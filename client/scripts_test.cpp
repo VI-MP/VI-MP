@@ -8,6 +8,8 @@
 // Prints what the scripts log. Exit code 0 when resources started and no script error happened.
 // VIMP_TEST_REMOTE=1: there is also another player, whose copy is made again after 4 s and who leaves after 8 s,
 // and the blips the scripts add and remove on it are counted.
+// VIMP_TEST_WEAPONS=1 (testdata/weapons): GiveWeaponToPed must reach the game once plainly and once into the hand,
+// and RemoveAllPedWeapons once (the resource checks what each returns, another ped included).
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -34,6 +36,7 @@ uint64_t g_pushed[16];
 int g_pushedN = 0;
 int g_blipsAdded = 0, g_blipsRemoved = 0;
 uint64_t g_lastRemoved = 0;
+int g_gives = 0, g_givesInHand = 0, g_strips = 0;
 }  // namespace
 
 VH_API void nativeInit(uint64_t id) {
@@ -195,6 +198,19 @@ int main(int argc, char** argv) {
         }
         return out;
     };
+    // Weapons: what the game would be asked (vimp.cpp does it in the game), our ped is PLAYER_PED_ID's stub.
+    env.giveWeapon = [](Entity ped, uint32_t item, uint32_t ammo, bool forceInHand) {
+        if (ped.a != 0x1111 || ped.b != 0x2222) return -2;
+        printf("give weapon 0x%08X, %u rounds%s\n", item, ammo, forceInHand ? ", into the hand" : "");
+        ++(forceInHand ? g_givesInHand : g_gives);
+        return 1;
+    };
+    env.removeAllWeapons = [](Entity ped) {
+        if (ped.a != 0x1111 || ped.b != 0x2222) return false;
+        ++g_strips;
+        return true;
+    };
+    static bool weaponsTest = getenv("VIMP_TEST_WEAPONS") != nullptr;
     char tmp[MAX_PATH];
     GetTempPathA(MAX_PATH, tmp);
     scripts::init(env, tmp);
@@ -241,5 +257,11 @@ int main(int argc, char** argv) {
            g_errors, g_prompts);
     if (fakeRemote)
         printf("blips: %d added, %d removed, last removed %llu\n", g_blipsAdded, g_blipsRemoved, (unsigned long long)g_lastRemoved);
-    return scripts::running() > 0 && g_errors == 0 ? 0 : 1;
+    bool weaponsOk = true;
+    if (weaponsTest) {
+        weaponsOk = g_gives == 1 && g_givesInHand == 1 && g_strips == 1;
+        printf("weapons: %d given, %d into the hand, %d stripped: %s\n", g_gives, g_givesInHand, g_strips,
+               weaponsOk ? "ok" : "WRONG");
+    }
+    return scripts::running() > 0 && g_errors == 0 && weaponsOk ? 0 : 1;
 }

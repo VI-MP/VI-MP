@@ -50,6 +50,7 @@
 #include "logup.h"
 #include "crashlog.h"
 #include "pausecalc.h"
+#include "stripgive.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -4325,6 +4326,30 @@ int scriptCarResult(int ticket, Entity* out) {
     return st;
 }
 
+uint32_t g_pendingScriptEquipHash = 0;
+uint64_t g_pendingScriptEquipUntil = 0;
+stripgive::State g_scriptStrip;  // a give right after RemoveAllPedWeapons adds again (stripgive.h)
+
+void scriptWeaponStep(uint64_t now) {
+    if (!g_pendingScriptEquipHash) return;
+    if (now > g_pendingScriptEquipUntil || !wsync::on()) {
+        g_pendingScriptEquipHash = 0;
+        return;
+    }
+    Ped me = PLAYER::PLAYER_PED_ID();
+    if (!me.valid()) return;
+    uint32_t pid = pedId(me);
+    uint64_t inv = wsync::inventoryOf(pid);
+    uint64_t it = inv ? wsync::findItem(inv, g_pendingScriptEquipHash) : 0;
+    if (it && !stripgive::mayDraw(g_scriptStrip, now, it)) return;  // still the stripped one
+    if (it) {
+        wsync::drawItem(resolveEntity(&me), pid, it);
+        guardedSetWeapon(me, g_pendingScriptEquipHash);
+        logf("weapon: auto-equipped 0x%08X after async grant", g_pendingScriptEquipHash);
+        g_pendingScriptEquipHash = 0;
+    }
+}
+
 void scriptCarStep() {
     if (g_scriptCars.empty() || !newcars::room("a resource's car")) return;
     ScriptCar c = g_scriptCars.front();
@@ -5962,6 +5987,7 @@ void tickBody() {
     g_carMe = me;  // spawnWorker makes the car
     g_step = "scripts";
     scripts::tick();
+    scriptWeaponStep(now);
     native_prompts::tick();
     g_step = "voice";
     voiceFrame(me, now, gameInFront());
@@ -6230,14 +6256,65 @@ void scriptMain() {
         env.askVehicle = askScriptCar;
         env.vehicleResult = scriptCarResult;
         // GiveWeaponToPed: our own ped only, with the function that arms the copies (weaponsync.h).
-        env.giveWeapon = [](Entity ped, uint32_t item, uint32_t ammo) {
+        env.giveWeapon = [](Entity ped, uint32_t item, uint32_t ammo, bool forceInHand) {
             Ped me = PLAYER::PLAYER_PED_ID();
             if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
             if (!wsync::weaponExists(item)) return -1;
-            uint64_t inv = wsync::inventoryOf(pedId(me));
-            bool ok = inv && wsync::addWeaponItem(inv, item, ammo);
-            logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo, ok ? "asked" : inv ? "refused" : "no inventory");
+            uint32_t pid = pedId(me);
+            uint64_t inv = wsync::inventoryOf(pid);
+            if (!inv) {
+                logf("weapon: a resource gave us 0x%08X with %u rounds: no inventory", item, ammo);
+                return 0;
+            }
+            if (wsync::weaponsEnabled(pid) == 0) wsync::enableWeapons(me);
+            uint64_t now = nowMs();
+            bool justStripped = stripgive::settling(g_scriptStrip, now);
+            uint64_t listed = wsync::findItem(inv, item);
+            uint64_t existing = stripgive::onGive(g_scriptStrip, now, listed);
+            bool ok = existing != 0;
+            if (!ok) {
+                ok = wsync::addWeaponItem(inv, item, ammo);
+                logf("weapon: a resource gave us 0x%08X with %u rounds: %s%s", item, ammo, ok ? "asked" : "refused",
+                     justStripped ? (listed ? " (just stripped; the old item is still listed)" : " (just stripped)") : "");
+            }
+            if (ok && forceInHand) {
+                // Just stripped: the old item may still be listed, so wait for the new one (scriptWeaponStep).
+                uint64_t it = existing ? existing : wsync::findItem(inv, item);
+                if (stripgive::mayDraw(g_scriptStrip, now, it)) {
+                    wsync::drawItem(resolveEntity(&me), pid, it);
+                    guardedSetWeapon(me, item);
+                    logf("weapon: auto-equipped 0x%08X immediately", item);
+                } else {
+                    g_pendingScriptEquipHash = item;
+                    g_pendingScriptEquipUntil = nowMs() + 3500;
+                }
+            }
             return ok ? 1 : 0;
+        };
+        env.removeAllWeapons = [](Entity ped) {
+            Ped me = PLAYER::PLAYER_PED_ID();
+            if (!me.valid() || ped.a != me.a || ped.b != me.b) return false;
+            g_pendingScriptEquipHash = 0;
+            g_pendingScriptEquipUntil = 0;
+            stripgive::stripped(g_scriptStrip, nowMs());
+            if (nativeExists(wsync::kRemoveWeaponsOfClass)) {
+                for (int carryClass = 1; carryClass <= 3; ++carryClass) {
+                    __try {
+                        vh::invoke<void>(wsync::kRemoveWeaponsOfClass, me, carryClass, 0);
+                    } __except (EXCEPTION_EXECUTE_HANDLER) {
+                        break;
+                    }
+                }
+            }
+            if (nativeExists(wsync::kHidePedWeapons)) {
+                __try {
+                    vh::invoke<void>(wsync::kHidePedWeapons, me, 2, TRUE);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                }
+            }
+            guardedSetWeapon(me, 0xA2719263u);  // WEAPON_UNARMED
+            logf("weapon: a resource stripped all weapons from our ped");
+            return true;
         };
         // Resource pages (nui.h): the vimp.exe that started the game says where it is (VIMP_NUI_HOST).
         env.nuiHost = iniString("nui_host", "");

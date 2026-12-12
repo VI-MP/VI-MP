@@ -62,6 +62,7 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `GetGroundZFor_3dCoord(x, y, z)` | Returns `found, z`, as in FiveM |
 | `GetVehiclePedIsIn(ped, last)` | On top of `GET_VEHICLE_PED_IS_USING` |
 | `GetEntityModel(e)` | The whole 64-bit key (the plain native keeps 32 bits) |
-| `GiveWeaponToPed(ped, weapon, ammo)` | GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its `WEAPONSPEC_*` name, or that name), not a GTA V weapon hash. Only the player's own ped; needs `weapon_give=1` (the default). Returns `true`, or `false` and why |
+| `GiveWeaponToPed(ped, weapon, ammo, isHidden, bForceInHand)` | GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its `WEAPONSPEC_*` name, or that name), not a GTA V weapon hash. Only the player's own ped; needs `weapon_give=1` (the default). A weapon the ped already has is not given again. `bForceInHand`: also drawn, once the game has added it (within 3.5 s). `isHidden` is ignored. Returns `true`, or `false` and why |
+| `RemoveAllPedWeapons(ped)` | Takes every weapon from the player's own ped and leaves it unarmed. Returns `false` for any other ped |
 
 Natives GTA VI does not have, so resources must do without: `SetPedArmour` (no armour), ammo by weapon, `NetworkOverrideClockTime` (keep the clock on the server and set it in each game).

@@ -684,9 +684,16 @@ if not IS_SERVER then
 	end
 	-- GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its WEAPONSPEC_* name, or
 	-- that name), not a GTA V weapon hash. Only the player's own ped can be given one; the others see it once
-	-- it is in the hand, as any weapon. Returns true, or false and why ("unknown weapon", "refused", "not allowed").
-	function GiveWeaponToPed(ped, weapon, ammo)
-		return host.give_weapon(ped, weapon, math.floor(tonumber(ammo) or 120))
+	-- it is in the hand, as any weapon. A weapon the ped already has is not given again. With bForceInHand the
+	-- weapon is also drawn, once the game has added it. Returns true, or false and why ("unknown weapon",
+	-- "refused", "not allowed").
+	function GiveWeaponToPed(ped, weapon, ammo, _isHidden, bForceInHand)
+		return host.give_weapon(ped, weapon, math.floor(tonumber(ammo) or 120), bForceInHand == true)
+	end
+	-- Takes every weapon from the player's own ped and puts its hands back to unarmed. Returns true, or false for
+	-- any other ped.
+	function RemoveAllPedWeapons(ped, _p1)
+		return host.remove_all_weapons(ped)
 	end
 	function DeleteEntity(e) host.delete_entity(e) end
 	DeleteVehicle = DeleteEntity

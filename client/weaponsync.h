@@ -83,6 +83,9 @@ constexpr uint64_t kOutTagValue = 0xA1212100ull;
 
 // _HIDE_PED_WEAPONS(ped, 2, true): what puts a drawn weapon away (ReVIved's c93-86 note).
 constexpr uint64_t kHidePedWeapons = 0x21C39C1303337791ull;
+// _0xB6BD7F776A5B4AEC(ped, carry class, 0): drops every weapon item of one carry class (1..3 hold all a ped
+// can carry). Unnamed in ViceHook's table; named _REMOVE_ALL_PED_WEAPONS_OF_CATEGORY by what it does in game.
+constexpr uint64_t kRemoveWeaponsOfClass = 0xB6BD7F776A5B4AECull;
 
 int g_on = -1;  // -1 not checked, 0 off, 1 on
 uintptr_t g_base = 0;

@@ -35,7 +35,9 @@ struct Env {
     int (*vehicleResult)(int ticket, Entity* out) = nullptr;
     // GiveWeaponToPed: puts a weapon item with `ammo` rounds into the inventory of the player's own ped. 1 asked of
     // the game, 0 the game refused, -1 no such weapon in this game, -2 not our ped or weapon_give is off.
-    int (*giveWeapon)(Entity ped, uint32_t item, uint32_t ammo) = nullptr;
+    int (*giveWeapon)(Entity ped, uint32_t item, uint32_t ammo, bool forceInHand) = nullptr;
+    // RemoveAllPedWeapons: strips weapons across carry classes 1..3 and holsters the player's own ped.
+    bool (*removeAllWeapons)(Entity ped) = nullptr;
     // The vimp.exe that shows resource pages (nui.h); empty: none.
     std::string nuiHost;
     // A convar the client itself sets (vimp_client_*, what it does on its own, e.g. player blips); "": not one.
