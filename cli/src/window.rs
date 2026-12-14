@@ -187,6 +187,20 @@ struct HttpInfo {
     /// Its mode for the list, from its public convars (`sets gametype`, `sets tags`): "rp", "free", "races" or its
     /// own word; "" when it says neither.
     mode: String,
+    /// Its icon (`load_server_icon`): a PNG in base64, "" when it has none or sent something else.
+    icon: String,
+}
+
+/// The longest icon taken from a server, in base64 characters (64 KiB of PNG and its padding).
+const ICON_MAX_B64: usize = 87_400;
+
+/// A server's icon as it sent it, if it is base64 of a PNG (the signature's first bytes) of a sane length: the
+/// list puts it in a `data:image/png` address, so nothing else may pass.
+fn clean_icon(b64: &str) -> String {
+    let ok = b64.len() <= ICON_MAX_B64
+        && b64.starts_with("iVBORw0KGgo")
+        && b64.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/' || c == b'=');
+    if ok { b64.to_string() } else { String::new() }
 }
 
 /// A server's mode from what it says of itself. A known word in `gametype`, else in `tags`, gives one of the
@@ -224,7 +238,8 @@ fn parse_info(body: &str) -> HttpInfo {
     };
     let var = |k: &str| j.get("vars").and_then(|v| v.str(k)).unwrap_or("");
     let mode = mode_of(var("gametype"), var("tags"));
-    HttpInfo { version, resources, mode }
+    let icon = j.str("icon").map(clean_icon).unwrap_or_default();
+    HttpInfo { version, resources, mode, icon }
 }
 
 /// The info.json of the servers that answered, asked in parallel, and remembered (10 minutes; 1 minute when it
@@ -512,6 +527,10 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
             let other_version = !version.is_empty() && version != update::current();
             // Its own word (sets gametype / sets tags); a server that says nothing is freeroam.
             let mode = http.map(|i| i.mode.as_str()).filter(|m| !m.is_empty()).unwrap_or("free");
+            let icon = match http.map(|i| i.icon.as_str()).filter(|i| !i.is_empty()) {
+                Some(i) => format!("\"data:image/png;base64,{i}\""),
+                None => "null".to_string(),
+            };
             let name = match &r.label {
                 Some(l) if r.found.info.is_some() && !l.eq_ignore_ascii_case(&name) => format!("{name} ({l})"),
                 _ => name,
@@ -519,7 +538,7 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
             format!(
                 "{{\"id\":{a},\"addr\":{a},\"name\":{},\"sub\":{},\"mode\":{},\"players\":{players},\"slots\":{slots},\"ping\":{ping},\
                  \"fav\":{},\"manual\":{},\"recent\":{},\"public\":{},\"official\":{},\"from\":\"{}\",\"local\":{here},\"lan\":{lan},\"locked\":{locked},\
-                 \"version\":{},\"otherVersion\":{other_version},\"description\":{},\"resources\":[{resources}],\"who\":[{who}]}}",
+                 \"version\":{},\"otherVersion\":{other_version},\"description\":{},\"icon\":{icon},\"resources\":[{resources}],\"who\":[{who}]}}",
                 jstr(&name),
                 jstr(&format!("{} · {place}", r.addr)),
                 jstr(mode),
@@ -2563,7 +2582,13 @@ mod tests {
     #[test]
     fn server_http_documents() {
         let i = parse_info(r#"{"enhancedHostSupport":false,"resources":["vimp-trainer","",7,"he\u0001llo"],"server":"VI:MP 0.2.8-beta.6","vars":{"sv_maxClients":"32"},"version":0}"#);
-        assert_eq!(i, HttpInfo { version: "0.2.8-beta.6".into(), resources: vec!["vimp-trainer".into(), "hello".into()], mode: String::new() });
+        assert_eq!(i, HttpInfo { version: "0.2.8-beta.6".into(), resources: vec!["vimp-trainer".into(), "hello".into()], mode: String::new(), icon: String::new() });
+        // The icon: base64 of a PNG and nothing else.
+        let icon = |v: &str| parse_info(&format!(r#"{{"icon":"{v}","server":"VI:MP 0.3.0"}}"#)).icon;
+        assert_eq!(icon("iVBORw0KGgoAAAANSUhEUgAA"), "iVBORw0KGgoAAAANSUhEUgAA");
+        assert_eq!(icon("R0lGODlhAQABAAAAACw="), "");
+        assert_eq!(icon("iVBORw0KGgo' onerror='x"), "");
+        assert_eq!(icon(&format!("iVBORw0KGgo{}", "A".repeat(ICON_MAX_B64))), "");
         // The mode: a known word in gametype, else in tags; another gametype as it comes.
         let mode = |vars: &str| parse_info(&format!(r#"{{"server":"VI:MP 0.3.0","vars":{{{vars}}}}}"#)).mode;
         assert_eq!(mode(r#""tags":"roleplay, english""#), "rp");

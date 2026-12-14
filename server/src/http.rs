@@ -35,6 +35,54 @@ pub struct Info {
     pub files: Arc<FileIndex>,
     /// sv_password: the client files are given only to a request that says it (`X-VIMP-Password`).
     pub password: Option<String>,
+    /// `load_server_icon`: the PNG in base64 (see `load_icon`), info.json's "icon" as FXServer has it.
+    pub icon: Option<Arc<str>>,
+}
+
+/// The largest icon file taken.
+pub const ICON_MAX_BYTES: usize = 64 * 1024;
+/// An icon's sides, in pixels: square, as FXServer asks (96 there), from 16 to 256.
+pub const ICON_SIDES: std::ops::RangeInclusive<u32> = 16..=256;
+
+/// Standard base64, padded.
+pub fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// A server icon's bytes as info.json carries them (base64), or why they are refused: it must be a PNG, square,
+/// with sides in `ICON_SIDES` and no larger than `ICON_MAX_BYTES`.
+pub fn icon_base64(png: &[u8]) -> Result<String, String> {
+    if png.len() > ICON_MAX_BYTES {
+        return Err(format!("{} bytes: the most is {ICON_MAX_BYTES}", png.len()));
+    }
+    // The signature, then the first chunk: its length (13), "IHDR", width and height.
+    if png.len() < 24 || png[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] || &png[12..16] != b"IHDR" {
+        return Err("not a PNG image".into());
+    }
+    let side = |at: usize| u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]);
+    let (w, h) = (side(16), side(20));
+    if w != h || !ICON_SIDES.contains(&w) {
+        return Err(format!("{w}x{h}: it must be square, {} to {} pixels a side (96x96 is the usual)", ICON_SIDES.start(), ICON_SIDES.end()));
+    }
+    Ok(base64(png))
+}
+
+/// Reads the file `load_server_icon` names.
+pub fn load_icon(path: &std::path::Path) -> Result<String, String> {
+    let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if len > ICON_MAX_BYTES as u64 {
+        return Err(format!("{len} bytes: the most is {ICON_MAX_BYTES}"));
+    }
+    icon_base64(&std::fs::read(path).map_err(|e| e.to_string())?)
 }
 
 /// The value of header `name` in a request (its first line skipped), trimmed.
@@ -82,9 +130,11 @@ impl Info {
                     vars.push(format!("\"sv_maxClients\":{}", esc(&self.max.to_string())));
                 }
                 let cmds: Vec<String> = self.chat_commands.iter().map(|c| esc(c)).collect();
+                // base64 has nothing to escape
+                let icon = self.icon.as_deref().map(|i| format!("\"icon\":\"{i}\",")).unwrap_or_default();
                 // FXServer's fields, then VI:MP's chat: the clients' /help lists these commands and sends them here.
                 Some(format!(
-                    "{{\"enhancedHostSupport\":false,\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{\"commands\":[{}]}}}}",
+                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{\"commands\":[{}]}}}}",
                     res.join(","),
                     esc(&format!("VI:MP {}", self.version)),
                     vars.join(","),
@@ -323,6 +373,32 @@ fn send_file(mut s: TcpStream, file: Option<Arc<Vec<u8>>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_icon() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        // A PNG's first 24 bytes are all the check reads.
+        let png = |w: u32, h: u32| {
+            let mut b = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+            b.extend(w.to_be_bytes());
+            b.extend(h.to_be_bytes());
+            b
+        };
+        assert_eq!(icon_base64(&png(96, 96)), Ok(base64(&png(96, 96))));
+        assert!(icon_base64(&png(96, 64)).unwrap_err().contains("square"));
+        assert!(icon_base64(&png(8, 8)).is_err() && icon_base64(&png(512, 512)).is_err());
+        assert_eq!(icon_base64(b"GIF89a.................."), Err("not a PNG image".into()));
+        let mut big = png(96, 96);
+        big.resize(ICON_MAX_BYTES + 1, 0);
+        assert!(icon_base64(&big).is_err());
+
+        let with = Info { version: "0.3.0".into(), max: 8, icon: Some("QUJD".into()), ..Default::default() };
+        assert!(with.respond("/info.json").unwrap().starts_with(r#"{"enhancedHostSupport":false,"icon":"QUJD","resources":[]"#));
+        assert!(!Info::default().respond("/info.json").unwrap().contains("icon"));
+    }
 
     #[test]
     fn the_three_documents() {

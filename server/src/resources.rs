@@ -372,6 +372,8 @@ pub struct ServerCfg {
     /// `endpoint_add_udp` / `endpoint_add_tcp` addresses, in order (FXServer listens on each; we
     /// take the first UDP one, and TCP is always the same port).
     pub endpoints: Vec<String>,
+    /// `load_server_icon <file>`: the PNG the server lists show beside the name, relative to the cfg that names it.
+    pub icon: Option<PathBuf>,
 }
 
 impl ServerCfg {
@@ -444,6 +446,7 @@ impl ServerCfg {
                     self.convars.insert(w[1].clone(), (w[2..].join(" "), true));
                 }
                 ("exec", n) if n >= 2 && depth < 8 => self.exec(&base.join(&w[1]), depth + 1)?,
+                ("load_server_icon", n) if n >= 2 => self.icon = Some(base.join(&w[1])),
                 ("endpoint_add_udp" | "endpoint_add_tcp", n) if n >= 2 => {
                     if !self.endpoints.contains(&w[1]) {
                         self.endpoints.push(w[1].clone());

@@ -27,6 +27,10 @@
 # Only to use another masterlist (an http or https URL). Default: https://masterlist.vimp.app/heartbeat
 #set sv_masterUrl "https://masterlist.vimp.app/heartbeat"
 
+# The picture the server list shows before the name: a square PNG, 96x96 as in FiveM (16 to 256 a side, 64 KiB
+# at most), beside this file.
+#load_server_icon icon.png
+
 # Extra info the server list shows next to the name: "sets" is like "set" but public.
 #sets tags "freeroam, english"
 # The launcher lists a server as Roleplay, Racing or Freeroam from those tags ("roleplay" or "rp", "racing",

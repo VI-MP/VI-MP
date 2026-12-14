@@ -956,6 +956,14 @@ fn main() {
     let max = cfg_max;
     let mut public: Vec<(String, String)> = Vec::new();
     let mut rt = load_resources(&opts, &mut core, &mut public);
+    // load_server_icon: the picture the server lists show beside the name.
+    let icon: Option<std::sync::Arc<str>> = opts.cfg.as_ref().and_then(|c| c.icon.as_ref()).and_then(|p| match vimp_server::http::load_icon(p) {
+        Ok(b64) => Some(b64.into()),
+        Err(e) => {
+            log(&format!("server.cfg: load_server_icon {}: {e}: no icon", p.display()));
+            None
+        }
+    });
     // FXServer's info.json, players.json and dynamic.json, on the TCP port of the same number.
     let mut http = match vimp_server::http::Http::bind(&bind) {
         Ok(h) => Some(h),
@@ -1040,6 +1048,7 @@ fn main() {
                 players: core.player_ids().into_iter().map(|id| (id, core.player_name(id).unwrap_or("").to_string())).collect(),
                 resources: rt.as_ref().map(|s| s.rt.resource_names()).unwrap_or_default(),
                 vars: public.clone(),
+                icon: icon.clone(),
                 chat_commands: core.chat_commands(),
                 files: core.file_index(),
                 password: core.password(),
