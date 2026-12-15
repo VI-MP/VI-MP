@@ -162,6 +162,9 @@ vimp_use_cs(vimp)
 add_executable(wire_test wire_test.cpp)
 target_link_libraries(wire_test PRIVATE ws2_32)
 target_compile_options(wire_test PRIVATE /W4 /EHsc /utf-8)
+# The tests that join a real server say this version in their HELLO, as vimp.asi does: a server with
+# vimp_min_client_version (its own version by default) turns one that says none or an older one away.
+target_compile_definitions(wire_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 
 # follow_test: replays a recording through follow.h (how a remote ped follows its poses), no game.
 add_executable(follow_test follow_test.cpp)
@@ -282,7 +285,7 @@ add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
 add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp native_prompts.cpp voice.cpp)
-target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING)
+target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm)
 target_compile_options(scripts_test PRIVATE /W4 /EHsc /utf-8)
@@ -293,6 +296,7 @@ vimp_use_cs(scripts_test)
 add_executable(voice_test voice_test.cpp voice.cpp)
 target_link_libraries(voice_test PRIVATE ws2_32 opus winmm)
 target_compile_options(voice_test PRIVATE /W4 /EHsc /utf-8)
+target_compile_definitions(voice_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 
 # script_guard_test: the checks on resource names, file paths and script blobs (script_guard.h) and
 # the client scripts' Lua libraries (script_sandbox.cpp), no game, no server.
