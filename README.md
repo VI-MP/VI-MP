@@ -160,8 +160,15 @@ By default you start in online freeroam from a new game with its prologue ended:
 objectives, the same for everyone, at the server's spawn point (the prologue locks the pause map, though). VI:MP uses
 a data folder of its own (`<larp>\vimp\<name>\data`), cleared of saves before each start, so your story save is never
 touched. Settings > "Start from" > Base save (or `--base-save`) starts from VI:MP's base save instead (`base-save`
-beside `vimp.exe`, past the prologue: the map opens, but the story's texts and objectives come with it); `--save`
-starts from your own save.
+beside `vimp.exe`, past the prologue: the map opens, but the story's texts and objectives come with it). A server
+can separately opt in to a server-provided save with
+`set vimp_base_save "base-save"`; this requires a valid HTTPS endpoint at the server's public hostname and game port
+(the server's built-in HTTP listener does not provide TLS). To receive one, enable **Server base save** in Settings,
+or pass `--server-base-save` to `vimp play` (equivalently, set `server_base_save on` in the launcher config).
+This is off by default, preserving connections to existing servers. When enabled, the launcher requires HTTPS,
+validates any advertised save, and installs it into the isolated VI:MP data folder before launch; failures block
+launch without HTTP fallback. `--save` continues from your own save and `--new-game` starts a new game; both bypass
+server-save preflight even when enabled. An advertised server save takes precedence over the local Base save setting.
 The world has only players by default; `players_only=0` in `vimp.ini` brings back the game's own people and
 traffic.
 
@@ -329,6 +336,7 @@ The main `vimp_*` convars (`set` in `server.cfg`; the `setr` ones are also sent 
 | `vimp_builtin_ui` (`setr`) | `on` | `off`: VI:MP's own name tags, player list, notices, chat, voice chip and badge are not drawn for this server's players. Each has its own: `vimp_ui_tags`, `vimp_ui_players`, `vimp_ui_notices`, `vimp_ui_chat`, `vimp_ui_voice`, `vimp_ui_badge`. |
 | `vimp_personal` (`setr`) | `on` | `0`: the players' own pages from resources.vimp.app are not shown on this server (their themes still are). See docs/RESOURCES.md. |
 | `vimp_resources` | `resources` | The resources folder, next to `server.cfg`. |
+| `vimp_base_save` | off | Opt in to serving a bounded base save from a folder beside `server.cfg`; clients require a valid HTTPS endpoint at the public server hostname and game port. See [docs/HOSTING.md](docs/HOSTING.md#server-provided-base-save). |
 | `vimp_autoreload` | `0` | `1` restarts a resource when its files change (for development). |
 | `vimp_deferral_timeout` | `120` | Seconds a `playerConnecting` handler has to let a player in. |
 | `vimp_client_logs` | `off` | Keep the players' `vimp.log`, sent while they play (each is told so in the chat). |

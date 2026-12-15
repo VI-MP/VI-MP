@@ -493,6 +493,8 @@
   "news.bar.open": "Ler",
   "news.bar.close": "Ocultar este aviso",
   "set.base_save": "Começar de",
+  "set.server_base_save": "Save base do servidor",
+  "set.server_base_save.hint": "Ativa o save fornecido pelo servidor. Exige HTTPS verificado; uma falha impede o início. É separado do save base local.",
   "set.base_save.hint": "O modo livre começa de um novo jogo: sem história, então sem mensagens, ligações ou objetivos, mas o mapa da pausa fica bloqueado. Save base (experimental): o mesmo save para todos, depois do prólogo, o mapa abre, mas a história vem junto.",
   "opt.base_save.off": "Novo jogo",
   "opt.base_save.on": "Save base (experimental)",

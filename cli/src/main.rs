@@ -19,6 +19,7 @@ mod audio;
 mod client_digest;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod discord;
+mod basesave;
 mod hostcfg;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod hub;
@@ -100,6 +101,7 @@ play options:
   --base-save          freeroam from VI:MP's base save instead of a new game (base-save beside vimp.exe,
                        past the prologue: the pause map opens, but the story's texts, calls and
                        objectives come too). Config `base_save on` (launcher: Settings) does the same
+  --server-base-save   opt in to a server-provided save over HTTPS (also config `server_base_save on`)
   --new-game           a new game even with config `base_save on` (the default)
   --set KEY=VALUE      any variable for the game (LARP_PERF_OVERLAY=1...)
   --vimp key=value     any client setting of vimp.ini for this start (debug=0, ui_scale=1.25...)
@@ -872,6 +874,29 @@ fn quote(s: &str) -> String {
 const OLD_PLAY_OPTIONS: [&str; 7] = ["--resolution", "--fps", "--upscaler", "--quality", "--fg", "--fg-gen", "--controls"];
 
 fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
+    cmd_play_with_fetch(ctx, a, basesave::fetch)
+}
+
+fn should_fetch_server_base_save(
+    enabled: bool,
+    freeroam: bool,
+    fresh: bool,
+    keep_save: bool,
+    explicit_new_game: bool,
+    dry: bool,
+) -> bool {
+    enabled && freeroam && fresh && !keep_save && !explicit_new_game && !dry
+}
+
+fn cmd_play_with_fetch(
+    ctx: &Ctx,
+    a: &mut Args,
+    fetch_base_save: impl FnOnce(
+        &str,
+        Option<&str>,
+        &Path,
+    ) -> Result<Option<Vec<(String, Vec<u8>)>>, String>,
+) -> ExitCode {
     // The flags, by the layers' common names (DATA_DIR...); each becomes the layer's own variable below.
     let mut flags: Vec<(String, String)> = Vec::new();
     let mut put = |k: &str, v: String| flags.push((k.to_string(), v));
@@ -898,9 +923,11 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     let no_install = a.flag("--no-install");
     let keep_save = a.flag("--save");
     let fresh = a.flag("--fresh") || (freeroam && !keep_save);
-    // A new game by default: no story, so no texts, calls or objectives (but the prologue locks the pause map).
-    // The base save is opt-in, by flag or by the launcher's setting.
-    let new_game = a.flag("--new-game") || !(a.flag("--base-save") || ctx.get("base_save").as_deref() == Some("on"));
+    let explicit_new_game = a.flag("--new-game");
+    let server_base_save = a.flag("--server-base-save") || ctx.get("server_base_save").as_deref() == Some("on");
+    // Without a server save, freeroam keeps the existing new-game default unless the local base save is enabled.
+    let local_base_save = a.flag("--base-save") || ctx.get("base_save").as_deref() == Some("on");
+    let mut new_game = explicit_new_game || !local_base_save;
     let mut base_save = false;
     let old: Vec<&str> = OLD_PLAY_OPTIONS.iter().copied().filter(|f| a.opt(f).is_some()).collect();
     if !old.is_empty() {
@@ -991,6 +1018,29 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     for (k, v) in set {
         env.insert(k, v);
     }
+    let server_save =
+        if should_fetch_server_base_save(server_base_save, freeroam, fresh, keep_save, explicit_new_game, dry) {
+            let password = vimp
+                .iter()
+                .rev()
+                .find(|(k, _)| k.eq_ignore_ascii_case("VIMP_PASSWORD"))
+                .map(|(_, v)| v.clone())
+                .or_else(|| {
+                    env.iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("VIMP_PASSWORD"))
+                        .map(|(_, v)| v.clone())
+                })
+                .or_else(|| inherited("VIMP_PASSWORD"));
+            match fetch_base_save(&server, password.as_deref(), &rescache::dir()) {
+                Ok(save) => save,
+                Err(error) => return fail(format!("base save preflight failed: {error}")),
+            }
+        } else {
+            None
+        };
+    if server_save.is_some() {
+        new_game = false;
+    }
     if fresh {
         let data_var = rt.var("DATA_DIR");
         let from = data_var.as_ref().and_then(|v| env.get(v).cloned().or_else(|| inherited(v))).unwrap_or_default();
@@ -1007,11 +1057,22 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                 // every start; its story comes with it (texts, calls, objectives).
                 if !new_game {
                     let base = exe_dir().join(BASE_SAVE);
-                    match if dry { Ok(base.is_dir().then_some(0)) } else { put_base_save(&base, &to) } {
+                    let result = if let Some(files) = &server_save {
+                        put_server_base_save(files, &to).map(Some)
+                    } else if dry {
+                        Ok(base.is_dir().then_some(0))
+                    } else {
+                        put_base_save(&base, &to)
+                    };
+                    match result {
                         Ok(Some(n)) => {
                             base_save = true;
                             if n > 0 {
-                                println!("  base save: {n} slot(s) from {}", base.display());
+                                if server_save.is_some() {
+                                    println!("  base save: {n} file(s) from server");
+                                } else {
+                                    println!("  base save: {n} slot(s) from {}", base.display());
+                                }
                             }
                         }
                         Ok(None) => println!("  no {} beside vimp.exe: the game starts a new game (the prologue)", BASE_SAVE),
@@ -1021,6 +1082,7 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                 env.insert(var, to.display().to_string());
             }
             // A custom layer: we do not know where it keeps its saves, so it plays from them.
+            _ if server_save.is_some() => return fail(format!("{}: cannot install the server base save without a known data folder", rt.label())),
             _ => println!("  {}: no data folder VI:MP knows, so freeroam starts from your save", rt.label()),
         }
     }
@@ -1303,6 +1365,86 @@ fn save_slots_dir(data: &Path) -> PathBuf {
     first_dir(&saves)
         .and_then(|user| first_dir(&user))
         .unwrap_or_else(|| saves.join("0009000000000001").join("00000000-0000-0000-0000-00007952987a"))
+}
+
+fn ensure_save_directory(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
+        Ok(_) => Err(format!("base save: refusing non-directory path {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(path).map_err(|e| format!("base save: cannot create {}: {e}", path.display()))?;
+            let metadata = std::fs::symlink_metadata(path).map_err(|e| format!("base save: cannot inspect {}: {e}", path.display()))?;
+            if metadata.file_type().is_dir() {
+                Ok(())
+            } else {
+                Err(format!("base save: refusing non-directory path {}", path.display()))
+            }
+        }
+        Err(error) => Err(format!("base save: cannot inspect {}: {error}", path.display())),
+    }
+}
+
+fn put_server_base_save(files: &[(String, Vec<u8>)], data: &Path) -> Result<usize, String> {
+    if files.is_empty() {
+        return Err("base save: no files to install".into());
+    }
+    for (path, _) in files {
+        if !basesave::valid_path(path) {
+            return Err(format!("base save: invalid destination path {path}"));
+        }
+    }
+    let slots = save_slots_dir(data);
+    ensure_save_directory(data)?;
+    let relative = slots.strip_prefix(data).map_err(|_| "base save: invalid destination")?;
+    let mut current = data.to_path_buf();
+    for component in relative.components() {
+        let std::path::Component::Normal(component) = component else {
+            return Err("base save: invalid destination".into());
+        };
+        current.push(component);
+        ensure_save_directory(&current)?;
+    }
+
+    for (index, (path, bytes)) in files.iter().enumerate() {
+        let mut parts = path.split('/');
+        let mut parent = slots.clone();
+        let count = parts.clone().count();
+        for component in parts.by_ref().take(count - 1) {
+            parent.push(component);
+            ensure_save_directory(&parent)?;
+        }
+        let file_name = parts.next().ok_or("base save: invalid destination path")?;
+        let destination = parent.join(file_name);
+        if std::fs::symlink_metadata(&destination).is_ok() {
+            return Err(format!(
+                "base save: destination already exists: {}",
+                destination.display()
+            ));
+        }
+        let temporary = parent.join(format!(
+            ".vimp-base-save-{}-{index}.part",
+            std::process::id()
+        ));
+        let result = (|| {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&temporary, &destination)
+        })();
+        if let Err(error) = result {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!(
+                "base save: cannot install {}: {error}",
+                destination.display()
+            ));
+        }
+    }
+    Ok(files.len())
 }
 
 /// Copies the base save's slots (`base`'s `SARC*` folders) into the data folder `data`, over what is there.
@@ -2143,5 +2285,40 @@ mod tests {
         assert_eq!(put_base_save(&base, &root.join("data2")).unwrap(), Some(1));
         assert!(other.join("SARC0000~ab").join("v1").join("0").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn server_base_save_preflight_honors_explicit_launch_modes() {
+        assert!(should_fetch_server_base_save(true, true, true, false, false, false));
+        assert!(!should_fetch_server_base_save(false, true, true, false, false, false));
+        assert!(!should_fetch_server_base_save(true, false, true, false, false, false));
+        assert!(!should_fetch_server_base_save(true, true, false, false, false, false));
+        assert!(!should_fetch_server_base_save(true, true, true, true, false, false));
+        assert!(!should_fetch_server_base_save(true, true, true, false, true, false));
+        assert!(!should_fetch_server_base_save(true, true, true, false, false, true));
+    }
+
+    #[test]
+    fn server_base_save_validates_every_path_before_installing_files() {
+        let root = std::env::temp_dir().join(format!(
+            "vimp-server-base-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let data = root.join("data");
+        let valid = ("SARC0000~server/v5/0".to_string(), b"synthetic".to_vec());
+        let invalid = ("SARC0000~server/../../escape".to_string(), b"bad".to_vec());
+
+        assert!(put_server_base_save(&[valid.clone(), invalid], &data).is_err());
+        assert!(!data.exists());
+
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(put_server_base_save(&[valid], &data).unwrap(), 1);
+        let slots = save_slots_dir(&data);
+        assert_eq!(
+            std::fs::read(slots.join("SARC0000~server").join("v5").join("0")).unwrap(),
+            b"synthetic"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

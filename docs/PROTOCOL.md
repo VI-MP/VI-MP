@@ -10,6 +10,22 @@ and that many UTF-8 bytes; *data* is a length byte (at most 200) and that many b
 
 A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks 2: update vimp.asi".
 
+## Optional base-save preflight
+
+This launcher-only HTTP exchange is separate from the UDP protocol and its feature handshakes. A server with
+`vimp_base_save` enabled adds `"vimpBaseSave":true` to `/info.json`. An opted-in launcher requests that document
+over HTTPS at the original game hostname and port; it does not follow redirects or fall back to HTTP. Absence of the
+field (or `false`) means no server save; a non-200 response, malformed document or invalid advertisement fails the
+preflight. Older launchers ignore the field.
+
+When advertised, `GET /vimp/base-save.json` returns
+`{"version":1,"files":[{"path":"SARC.../v5/0","sha256":"<hex>","size":123}]}`. Paths have 2–4 components,
+start with a `SARC` directory, and use only ASCII letters, digits, `_`, `-` and `~` (excluding reserved names).
+The manifest is at most 64 KiB, with 1–64 files, at most 4 MiB each and 16 MiB total. Files are fetched at
+`/vimp/base-save/<sha256>` and verified by size and SHA-256. For password servers the manifest and files require
+`X-VIMP-Password`. The built-in listener is HTTP; hosts must provide a private backend and external TLS termination.
+The client setting is off by default. See [HOSTING.md](HOSTING.md#server-provided-base-save).
+
 ## Concepts
 
 - **Entity**: anything the network knows. It has a network id (`net`, u16) and an owner (the player whose

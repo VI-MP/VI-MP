@@ -493,6 +493,8 @@
   "news.bar.open": "Lesen",
   "news.bar.close": "Diesen Hinweis ausblenden",
   "set.base_save": "Starten mit",
+  "set.server_base_save": "Basis-Spielstand des Servers",
+  "set.server_base_save.hint": "Lädt optional einen Spielstand vom Server. Geprüftes HTTPS ist erforderlich; bei Fehlern startet das Spiel nicht. Unabhängig vom lokalen Basis-Spielstand.",
   "set.base_save.hint": "Freeroam startet mit einem neuen Spiel: keine Story, also keine Nachrichten, Anrufe oder Ziele, aber die Pausenkarte bleibt gesperrt. Basis-Spielstand (experimentell): derselbe Spielstand für alle, nach dem Prolog, die Karte öffnet sich, aber die Story kommt mit.",
   "opt.base_save.off": "Neues Spiel",
   "opt.base_save.on": "Basis-Spielstand (experimentell)",

@@ -493,6 +493,8 @@
   "news.bar.open": "Lire",
   "news.bar.close": "Masquer cet avis",
   "set.base_save": "Commencer depuis",
+  "set.server_base_save": "Sauvegarde de base du serveur",
+  "set.server_base_save.hint": "Active le téléchargement de la sauvegarde du serveur. HTTPS vérifié est requis ; un contrôle échoué bloque le lancement. Distinct de la sauvegarde locale.",
   "set.base_save.hint": "Le mode libre commence par une nouvelle partie : pas d'histoire, donc ni messages, ni appels, ni objectifs, mais la carte du menu pause reste bloquée. Sauvegarde de base (expérimental) : la même sauvegarde pour tous, après le prologue, la carte s'ouvre, mais l'histoire vient avec.",
   "opt.base_save.off": "Nouvelle partie",
   "opt.base_save.on": "Sauvegarde de base (expérimental)",

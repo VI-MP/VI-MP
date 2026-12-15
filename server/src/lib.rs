@@ -9,6 +9,7 @@
 pub mod ace;
 pub mod admin;
 pub mod bans;
+pub mod base_save;
 pub mod bridge;
 pub mod combat;
 pub mod crime;

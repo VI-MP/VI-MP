@@ -37,7 +37,7 @@ fn usage() -> ! {
          --name: what the server list shows. --spawn: where freeroam players start.
          --password: players must give it to join (the server list shows the server as locked).
          --cfg: a FiveM-style server.cfg (ensure/start, set/setr/sets, exec, sv_hostname, sv_maxclients,
-         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_client_logs, vimp_server_log, vimp_npc_sync, vimp_npc_max, vimp_npc_damage, vimp_vehicle_keep, vimp_world, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js, vimp_js_node, vimp_csharp, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
+         sv_password, endpoint_add_udp, and VI:MP's vimp_base_save, vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_client_logs, vimp_server_log, vimp_npc_sync, vimp_npc_max, vimp_npc_damage, vimp_vehicle_keep, vimp_world, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js, vimp_js_node, vimp_csharp, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
          --resources, else vimp_resources, else the resources folder next to it. Flags win over the cfg.
          Public list: off by default; set sv_master 1 in the cfg to send a heartbeat to the masterlist
          (sv_masterUrl changes where to).
@@ -904,6 +904,30 @@ fn resource_key_line(path: &std::path::Path, r: &Result<([u8; 32], bool), String
 
 fn main() {
     let (bind, cfg, opts) = config();
+    let base_save = opts
+        .cfg
+        .as_ref()
+        .and_then(|server_cfg| server_cfg.var("vimp_base_save"))
+        .map(str::trim)
+        .filter(|path| !path.is_empty() && !path.eq_ignore_ascii_case("off"))
+        .map(|configured| {
+            let root = opts
+                .cfg_path
+                .as_deref()
+                .and_then(|path| std::path::Path::new(path).parent())
+                .unwrap_or(std::path::Path::new("."));
+            let path = root.join(configured);
+            match vimp_server::base_save::BaseSave::load(&path) {
+                Ok(save) => {
+                    log(&format!("base save: serving {}", path.display()));
+                    std::sync::Arc::new(save)
+                }
+                Err(error) => {
+                    log(&format!("base save: {error}"));
+                    std::process::exit(1)
+                }
+            }
+        });
     let sock = UdpSocket::bind(&bind).unwrap_or_else(|e| {
         eprintln!("cannot bind {bind}: {e}");
         std::process::exit(1)
@@ -1059,6 +1083,10 @@ fn main() {
             None
         }
     };
+    if base_save.is_some() && http.is_none() {
+        log("base save: cannot serve without the TCP info listener");
+        std::process::exit(1);
+    }
     let mut master = match &opts.master {
         Some(url) => {
             if bind.starts_with("127.") || bind.starts_with("localhost") {
@@ -1144,6 +1172,7 @@ fn main() {
                 banner: banner.clone(),
                 chat_commands: core.chat_commands(),
                 files: core.file_index(),
+                base_save: base_save.clone(),
                 password: core.password(),
             });
         }

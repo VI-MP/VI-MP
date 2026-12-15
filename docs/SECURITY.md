@@ -48,6 +48,21 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **Server list** (the window, `vimp servers`): small UDP "info" requests from a random local port to your saved
   servers, to ports 7700-7999 and 17900-17999 on `127.0.0.1`, and one broadcast on your local network to port 7788.
 - **Playing**: the game (`vimp.asi`) talks UDP to the one server you connect to, voice chat included.
+- **A server-provided base save**: this client feature is off by default. When enabled in launcher Settings, with
+  `--server-base-save`, or via `server_base_save on`, before a normal freeroam launch the launcher and `vimp play`
+  request `/info.json` over HTTPS to discover whether the server opted in (`vimp_base_save`). If it advertises a save, the
+  client fetches the manifest and files over HTTPS. Windows' `curl.exe` verifies the certificate and hostname;
+  redirects and HTTP fallback are disabled. Files are bounded and checked against the manifest's paths, sizes and
+  SHA-256 hashes before they are copied into VI:MP's isolated data folder. The story-save folder is not the
+  destination. With the feature enabled, a server without a valid HTTPS endpoint at its public hostname and game
+  port cannot be joined through these launch paths, even if it has no base save. With it disabled no base-save
+  discovery occurs. Explicit CLI `--save` and `--new-game` bypass this preflight. `vimp-server` itself serves plain HTTP and needs an external
+  TLS terminator. For a password server, the base-save HTTP endpoints require the password header, which the client
+  sends over HTTPS. This protects transport to the TLS terminator, not against a malicious server or a compromised
+  endpoint; no downloaded save is treated as trusted game state. The existing game protocol's UDP HELLO still
+  carries the password and is not protected by this HTTPS preflight.
+  The preflight uses System32's `curl.exe` on Windows when present, otherwise `curl` from PATH; the selected curl
+  must support HTTPS and certificate verification. Missing or unsupported curl blocks the opted-in launch.
 - **Hosting**: `vimp-server` listens on UDP and TCP (the TCP side answers FiveM-style `info.json`/`players.json`)
   on `127.0.0.1:7788` by default, which only this PC can reach. It listens on `0.0.0.0` (every network) only when you
   choose "Who can join: Network and internet" on the Host server screen, pass `vimp host --lan`, or give an address with

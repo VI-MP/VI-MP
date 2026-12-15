@@ -493,6 +493,8 @@
   "news.bar.open": "Leer",
   "news.bar.close": "Ocultar este aviso",
   "set.base_save": "Empezar desde",
+  "set.server_base_save": "Partida base del servidor",
+  "set.server_base_save.hint": "Activa la partida proporcionada por el servidor. Requiere HTTPS verificado; un fallo impide el inicio. Es distinta de la partida base local.",
   "set.base_save.hint": "El modo libre empieza desde una partida nueva: sin historia, así que sin mensajes, llamadas ni objetivos, pero el mapa de pausa queda bloqueado. Partida base (experimental): la misma partida para todos, pasado el prólogo, así que el mapa abre, pero viene con la historia.",
   "opt.base_save.off": "Partida nueva",
   "opt.base_save.on": "Partida base (experimental)",

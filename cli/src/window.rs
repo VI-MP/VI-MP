@@ -37,6 +37,23 @@ use vimp_proto::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+fn launch_after_preflight<T>(
+    preflight: Result<(), String>,
+    launch: impl FnOnce() -> T,
+) -> Result<T, String> {
+    preflight.map(|()| launch())
+}
+
+fn preflight_base_save(enabled: bool, addr: &str, password: Option<&str>, cache: &Path) -> Result<(), String> {
+    if enabled {
+        crate::basesave::fetch(addr, password, cache)
+            .map(|_| ())
+            .map_err(|e| format!("Base save preflight failed: {e}"))
+    } else {
+        Ok(())
+    }
+}
+
 /// The community links in the page's footer. The page asks for one by name (`{cmd:'open', link}`); it cannot
 /// make us open any other address.
 const LINKS: [(&str, &str); 3] = [
@@ -952,7 +969,7 @@ fn host_cfg_from(msg: &str, base: HostCfg) -> (HostCfg, Vec<String>) {
 
 /// The keys of config.ini the Settings screen edits. Graphics, controls and intro movies are not among them:
 /// the game takes those from the layer's own settings (its F10 menu, settings.ini...), as when the layer starts it.
-const SETTINGS: [&str; 10] = ["language", "name", "larp", "runtime", "game", "base_save", "auto_update", "update_channel", "news", "discord"];
+const SETTINGS: [&str; 11] = ["language", "name", "larp", "runtime", "game", "base_save", "server_base_save", "auto_update", "update_channel", "news", "discord"];
 /// Keys older launchers wrote to config.ini (Settings > Graphics and controls). Nothing reads them now; saving
 /// the settings takes them out.
 const OLD_SETTINGS: [&str; 6] = ["resolution", "upscaler", "quality", "fg", "controls", "skip_intro"];
@@ -1060,8 +1077,8 @@ fn check_setting(key: &str, value: &str) -> Result<Option<String>, String> {
         "game" if std::path::Path::new(v).is_file() => Ok(Some(v.to_string())),
         "game" => Err(format!("{v} is not a file")),
         // Freeroam from VI:MP's base save instead of a new game (main.rs play): off is the default: no key.
-        "base_save" if v == "off" => Ok(None),
-        "base_save" => one_of(&["on"]),
+        "base_save" | "server_base_save" if v == "off" => Ok(None),
+        "base_save" | "server_base_save" => one_of(&["on"]),
         // auto is the default: no key.
         "auto_update" if v == "auto" => Ok(None),
         "auto_update" => one_of(&["notify", "off"]),
@@ -1420,11 +1437,18 @@ impl Host {
         self.eval(format!("window.vimp.notice&&window.vimp.notice({{kind:{},text:{}}})", jstr(kind), jstr(text)));
     }
 
-    /// Downloads the server's resources into the cache (rescache) before the game starts, with the progress in the
-    /// join panel (0.08 to 0.84). A server that does not list its files, or a download that fails, is no stop: the
-    /// game gets what is missing from the server, as before.
-    fn prefetch(&self, addr: &str, password: Option<&str>, log: &mut Vec<String>) {
-        let Some(a) = resolve(addr) else { return };
+    /// Validates any advertised base save before the game starts, then best-effort prefetches resources as before.
+    fn prefetch(
+        &self,
+        addr: &str,
+        password: Option<&str>,
+        server_base_save: bool,
+        log: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let inherited_password = std::env::var("VIMP_PASSWORD").ok();
+        let password = password.or(inherited_password.as_deref());
+        preflight_base_save(server_base_save, addr, password, &rescache::dir())?;
+        let Some(a) = resolve(addr) else { return Ok(()) };
         self.join_progress("Checking resources", "Asking the server which resources it runs…", 0.08, log);
         let dir = rescache::dir();
         let mut last = Instant::now() - Duration::from_secs(1);
@@ -1462,6 +1486,7 @@ impl Host {
             Err(e) => log.push(format!("Resources: {e}; the game downloads them instead")),
         }
         self.join_progress("Resources ready", "Starting the game…", 0.84, log);
+        Ok(())
     }
 
     fn join_progress(&self, step: &str, sub: &str, progress: f64, log: &[String]) {
@@ -2472,7 +2497,12 @@ impl Host {
 
     /// `vimp play <addr> --name <profile>`: our own CLI, so the window and the command line start the game
     /// the same way. It returns once the game is on its way.
-    fn play(self: &Arc<Self>, addr: String, password: Option<String>, server_label: Option<String>) {
+    fn play(
+        self: &Arc<Self>,
+        addr: String,
+        password: Option<String>,
+        server_label: Option<String>,
+    ) {
         let me = self.clone();
         std::thread::spawn(move || {
             let mut ctx = Ctx::load();
@@ -2485,17 +2515,32 @@ impl Host {
             let my_gen = me.session_gen.fetch_add(1, Ordering::SeqCst) + 1;
             let mut log = vec![format!("Connecting to {addr}"), format!("Profile: {name}")];
             me.join_progress("Preparing client", "Checking client files beside vimp.exe…", 0.06, &log);
-            me.prefetch(&addr, password.as_deref(), &mut log);
-            me.notice("info", &format!("Starting the game on {addr} as {name}..."));
-            log.push("Starting vimp play…".into());
-            me.join_progress("Installing mods", &format!("Joining {label}"), 0.86, &log);
-            let out = Command::new(std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe")))
-                .args(["play", &addr, "--name", &name])
-                .args(password.iter().flat_map(|p| ["--password".to_string(), p.clone()]))
-                .args(known.then_some("--known-server"))
-                .stdin(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
+            let server_base_save = ctx.get("server_base_save").as_deref() == Some("on");
+            let launch = launch_after_preflight(me.prefetch(&addr, password.as_deref(), server_base_save, &mut log), || {
+                me.notice("info", &format!("Starting the game on {addr} as {name}..."));
+                log.push("Starting vimp play…".into());
+                me.join_progress("Installing mods", &format!("Joining {label}"), 0.86, &log);
+                let mut command = Command::new(std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe")));
+                command
+                    .args(["play", &addr, "--name", &name])
+                    .args(known.then_some("--known-server"))
+                    .stdin(Stdio::null())
+                    .creation_flags(CREATE_NO_WINDOW);
+                if let Some(password) = password.as_deref() {
+                    command.env("VIMP_PASSWORD", password);
+                }
+                command.output()
+            });
+            let out = match launch {
+                Ok(out) => out,
+                Err(error) => {
+                    me.notice("bad", &error);
+                    me.stage.store(STAGE_NONE, Ordering::SeqCst);
+                    me.set_session(STAGE_NONE, "", "");
+                    let _ = me.refresh.send(());
+                    return;
+                }
+            };
             match out {
                 Ok(o) if o.status.success() => {
                     log.push("Game process started".into());
@@ -3134,6 +3179,40 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "local synthetic HTTPS integration test"]
+    fn local_gui_https_base_save_preflight() {
+        let addr = std::env::var("VIMP_TEST_LOCAL_ADDR").unwrap();
+        let cache = std::env::var_os("VIMP_CACHE_DIR")
+            .map(PathBuf::from)
+            .unwrap();
+        let expected = std::env::var("VIMP_TEST_LOCAL_SUCCESS").unwrap() == "1";
+        let enabled = std::env::var("VIMP_TEST_LOCAL_ENABLED").map_or(true, |v| v == "1");
+        let result = preflight_base_save(enabled, &addr, None, &cache);
+        if expected {
+            result.unwrap();
+        } else {
+            let error = result.unwrap_err();
+            let expected_error = std::env::var("VIMP_TEST_LOCAL_ERROR").unwrap();
+            assert!(error.contains(&expected_error), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_failed_preflight_never_starts_the_game() {
+        let mut launched = false;
+        let result = launch_after_preflight(Err("invalid base save".into()), || launched = true);
+        assert_eq!(result, Err("invalid base save".into()));
+        assert!(!launched);
+
+        assert_eq!(launch_after_preflight(Ok(()), || 7), Ok(7));
+    }
+
+    #[test]
+    fn disabled_server_save_does_not_probe() {
+        assert!(preflight_base_save(false, "not a valid address!", None, Path::new("unused")).is_ok());
+    }
+
+    #[test]
     fn a_started_game_is_in_game_once_its_process_runs() {
         let s = Duration::from_secs;
         // Starting until the game's process is seen; then in game, without waiting for the server.
@@ -3352,6 +3431,9 @@ mod tests {
     #[test]
     fn settings_are_checked() {
         assert_eq!(check_setting("auto_update", ""), Ok(None));
+        assert_eq!(check_setting("server_base_save", "off"), Ok(None));
+        assert_eq!(check_setting("server_base_save", "on"), Ok(Some("on".into())));
+        assert!(check_setting("server_base_save", "sometimes").is_err());
         assert_eq!(check_setting("name", "  Lu[c]ia=  "), Ok(Some("Lucia".into())));
         assert!(check_setting("larp", "C:\\nowhere").is_err());
         // Graphics and intro movies are the layer's now: the Settings screen no longer takes them.

@@ -136,8 +136,47 @@ The settings most servers touch (all of them, with defaults, are in
 | `vimp_db` | `vimp.db` | Where resources keep their data (SQLite) |
 | `vimp_db_strict` | `1` | Keeps a resource's SQL inside the database: no other files (`ATTACH`, `VACUUM`), no `load_extension`, no `vimp_kvp`. Resources still share all their tables. `0` only for a resource that needs it |
 | `vimp_server_keys` | `1` | Players with per-server keys keep their license and cannot be impersonated with a key taken elsewhere ([SERVER-KEYS.md](SERVER-KEYS.md)) |
+| `vimp_base_save` | off | Opt in to serving a base save from a folder beside `server.cfg` (details below) |
 | `vimp_js` | `0` | `1` runs the resources' server JavaScript, in the Node.js of the `node` folder beside `vimp-server` ([JAVASCRIPT.md](JAVASCRIPT.md)) |
 | `vimp_csharp` | `0` | `1` runs the resources' server C#, in the .NET of the `dotnet` folder beside `vimp-server`, with the C# host of its `cs` folder ([CSHARP.md](CSHARP.md)) |
+
+### Server-provided base save
+
+By default, players start freeroam from a new game. To have players start from the same server-selected save, place
+only the save-slot files under a folder beside `server.cfg`, then opt in:
+
+```cfg
+set vimp_base_save "base-save"
+```
+
+To start past the prologue, the operator must provide a compatible save already past it. VI:MP does not include
+a save, and an arbitrary save does not guarantee that the prologue is skipped.
+
+The server snapshots files in its `SARC*` folders at startup (up to 64 files, 4 MiB each and 16 MiB total); it
+refuses symlinks, invalid names and oversized snapshots. It does not distribute other files or change the server's
+source save. Keep this folder under the operator's control: a server-provided save is data from that server, not a
+trusted or authoritative game state.
+
+The `vimp-server` TCP listener serves plain HTTP, not TLS. To enable this feature, provide an HTTPS endpoint at the
+same public hostname and game port using an external TLS terminator and a private backend arrangement. Forward
+`/info.json` and `/vimp/` unchanged, preserve `X-VIMP-Password` for password-protected servers, and keep the backend
+private; the built-in listener cannot terminate TLS itself. Players must enable **Server base save** in launcher
+Settings or pass `--server-base-save` to `vimp play` (config `server_base_save on`). This is off by default; when
+off no base-save discovery request is made and existing servers remain compatible. When enabled, the launcher and
+`vimp play` request `/info.json` over HTTPS even when a server offers no base save. The client verifies certificate
+and hostname, does not follow redirects and never falls back to HTTP. Any failed request, including HTTP 404, blocks
+launch. The explicit CLI options `--save` and `--new-game` bypass this preflight even when enabled.
+Because the built-in server binds TCP and UDP to the same address and port, the TLS terminator must use a separate
+public address or a port-forwarding arrangement so its public TCP port can reach the private backend TCP listener
+without binding the same local TCP socket.
+
+The launcher and `vimp play` validate the complete manifest, paths, sizes and SHA-256 hashes before copying any
+server files into VI:MP's isolated per-player data folder. The player's story-save folder is not used as the
+destination. An advertised server save takes precedence over a player's local Base save setting; if the server does
+not advertise one, the existing local setting still applies. `--save` continues from that player's save, while
+`--new-game` explicitly skips server-save download and starts the prologue.
+This only happens through the launcher or `vimp play`; launching the game directly does not preload the save, so
+this is not an enforceable anti-cheat mechanism.
 
 VI:MP itself gives players no commands to make cars or teleport, and the `empty` world has no traffic: a freeroam
 server that wants them adds a resource (`CreateVehicle`, `SetEntityCoords`), for example the trainer, `vimp-trainer`.

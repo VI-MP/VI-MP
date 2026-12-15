@@ -37,6 +37,8 @@ pub struct Info {
     pub chat_commands: Vec<String>,
     /// The client files (Core::file_index), for `/vimp/files.json` and `/vimp/file/<sha256>`.
     pub files: Arc<FileIndex>,
+    /// The server operator's opted-in base save, served only over the existing HTTP listener.
+    pub base_save: Option<Arc<crate::base_save::BaseSave>>,
     /// sv_password: the client files are given only to a request that says it (`X-VIMP-Password`).
     pub password: Option<String>,
     /// `load_server_icon`: the picture at `/icon.png`, and info.json's "iconVersion".
@@ -171,9 +173,10 @@ impl Info {
                 // also puts the picture here, in base64; nothing of VI:MP's reads it, so it is left out.)
                 let icon = self.banner.as_ref().map(|i| format!("\"bannerVersion\":\"{}\",", i.version)).unwrap_or_default()
                     + &self.icon.as_ref().map(|i| format!("\"iconVersion\":\"{}\",", i.version)).unwrap_or_default();
+                let base_save = if self.base_save.is_some() { ",\"vimpBaseSave\":true" } else { "" };
                 // FXServer's fields, then VI:MP's chat: the clients' /help lists these commands and sends them here.
                 Some(format!(
-                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{\"commands\":[{}]}}}}",
+                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{\"commands\":[{}]}}{base_save}}}",
                     res.join(","),
                     esc(&format!("VI:MP {}", self.version)),
                     vars.join(","),
@@ -196,6 +199,7 @@ impl Info {
                 Some(format!("[{}]", p.join(",")))
             }
             "/vimp/files.json" => Some(self.files.list.clone()),
+            "/vimp/base-save.json" => self.base_save.as_ref().map(|save| save.manifest.clone()),
             "/dynamic.json" => Some(format!(
                 "{{\"clients\":{},\"gametype\":{},\"hostname\":{},\"iv\":\"0\",\"mapname\":{},\"sv_maxclients\":{}}}",
                 self.players.len(),
@@ -358,6 +362,11 @@ fn answer(p: Pending, info_now: &mut Option<Info>, info: &impl Fn() -> Info) {
     if method == "GET" {
         if let Some(hex) = bare.strip_prefix("/vimp/file/") {
             let file = sha256::from_hex(hex).and_then(|h| info_now.get_or_insert_with(info).files.by_hash.get(&h).cloned());
+            return send_file(s, file, "application/octet-stream");
+        }
+        if let Some(hex) = bare.strip_prefix("/vimp/base-save/") {
+            let file = sha256::from_hex(hex)
+                .and_then(|hash| info_now.get_or_insert_with(info).base_save.as_ref()?.files.get(&hash).cloned());
             return send_file(s, file, "application/octet-stream");
         }
         // Its pictures are as public as info.json: a list shows a locked server's too.
@@ -566,6 +575,16 @@ mod tests {
 
     #[test]
     fn a_locked_server_gives_its_files_only_with_the_password() {
+        let bytes = Arc::new(b"synthetic".to_vec());
+        let hash = sha256::sha256(&bytes);
+        let save = Arc::new(crate::base_save::BaseSave {
+            manifest: format!(
+                r#"{{"version":1,"files":[{{"path":"SARC0000~test/v5/0","sha256":"{}","size":{}}}]}}"#,
+                sha256::hex(&hash),
+                bytes.len()
+            ),
+            files: std::collections::HashMap::from([(hash, bytes)]),
+        });
         let ask = |path: &'static str, pw: Option<&'static str>| {
             let mut h = Http::bind("127.0.0.1:0").unwrap();
             let addr = h.listener.local_addr().unwrap();
@@ -578,7 +597,7 @@ mod tests {
                 out
             });
             for _ in 0..400 {
-                h.poll(|| Info { password: Some("secreto".into()), ..Default::default() });
+                h.poll(|| Info { password: Some("secreto".into()), base_save: Some(save.clone()), ..Default::default() });
                 if t.is_finished() {
                     return t.join().unwrap();
                 }
@@ -589,9 +608,21 @@ mod tests {
         assert!(ask("/vimp/files.json", None).starts_with("HTTP/1.1 401"));
         assert!(ask("/vimp/files.json", Some("otro")).starts_with("HTTP/1.1 401"));
         assert!(ask(&*Box::leak(format!("/vimp/file/{}", "0".repeat(64)).into_boxed_str()), None).starts_with("HTTP/1.1 401"));
+        assert!(ask("/vimp/base-save.json", None).starts_with("HTTP/1.1 401"));
+        assert!(ask(&*Box::leak(format!("/vimp/base-save/{}", sha256::hex(&hash)).into_boxed_str()), None).starts_with("HTTP/1.1 401"));
         assert!(ask("/vimp/files.json", Some("secreto")).starts_with("HTTP/1.1 200"));
+        assert!(ask("/vimp/base-save.json", Some("secreto")).contains(r#""version":1"#));
+        assert!(
+            ask(
+                &*Box::leak(format!("/vimp/base-save/{}", sha256::hex(&hash)).into_boxed_str()),
+                Some("secreto")
+            )
+            .ends_with("\r\n\r\nsynthetic")
+        );
         // FiveM's documents stay open: the server lists show a locked server too.
-        assert!(ask("/info.json", None).starts_with("HTTP/1.1 200"));
+        let info = ask("/info.json", None);
+        assert!(info.starts_with("HTTP/1.1 200"));
+        assert!(info.contains(r#""vimpBaseSave":true"#));
     }
 
     fn ask(first: Duration, gap: Duration, parts: &'static [&'static [u8]]) -> String {

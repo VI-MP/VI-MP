@@ -493,6 +493,8 @@
   "news.bar.open": "Read",
   "news.bar.close": "Hide this notice",
   "set.base_save": "Start from",
+  "set.server_base_save": "Server base save",
+  "set.server_base_save.hint": "Opt in to a server-provided save. Requires verified HTTPS; a failed check prevents launch. Separate from the local base save.",
   "set.base_save.hint": "Freeroam starts from a new game: no story, so no texts, calls or objectives, but the pause map stays locked. Base save (experimental): the same save for everyone, past the prologue, so the map opens, but the story comes with it.",
   "opt.base_save.off": "New game",
   "opt.base_save.on": "Base save (experimental)",

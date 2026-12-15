@@ -158,6 +158,10 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # The least VI:MP version a player's game may have to join: server (this server's own version), off (any), or a
 # version like 0.2.9-beta.2. Games before 0.2.9-beta.2 say no version, and count as older. Default: server.
 #set vimp_min_client_version "server"
+# To give freeroam players a common starting save, put its SARC* save-slot folders under this folder beside
+# server.cfg, then set the path here. The default is off. This server serves plain HTTP: clients require a valid
+# HTTPS endpoint at this server's public hostname and game port, provided by an external TLS terminator.
+#set vimp_base_save "base-save"
 
 # ---------------------------------------------------------------- Sync plan (Phases 0-6, all OFF by default)
 # Every switch below works from server.cfg alone (clients do not need to edit vimp.ini; both `set` and `setr`
