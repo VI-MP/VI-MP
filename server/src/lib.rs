@@ -78,6 +78,8 @@ pub const DEFAULT_NPC_CLAIMS: usize = 24;
 pub const MAX_NPC_CLAIMS: usize = 64;
 /// The most poses of one entity a snapshot carries besides its newest (those that came since the last tick).
 pub const FRESH_KEPT: usize = 3;
+/// vimp_pose_fill: a pose this much older than the newest is of no use to anyone's playback (ms).
+const FILL_MAX_AGE_MS: i32 = 500;
 /// Chat: at most this many lines from one player in `CHAT_WINDOW_MS`.
 pub const CHAT_BURST: usize = 5;
 pub const CHAT_WINDOW_MS: u64 = 5_000;
@@ -214,6 +216,11 @@ pub struct Config {
     pub net_budget_kbps: u32,
     /// N10 (vimp_congestion_control, off by default): throttle far entity poses when client loss or RTT rises.
     pub congestion_control: bool,
+    /// vimp_pose_fill (off by default): a pose that reaches the server after a newer one of the same entity (overtaken
+    /// on the way, or a client's repeat of one that was lost) still goes on to the players, who put it in its place in
+    /// time. Off: it is dropped, and the copy is drawn straight across the gap. Clients read it too, and send each pose
+    /// once more with the next one.
+    pub pose_fill: bool,
     /// S4 (vimp_object_sync, off by default): sync broken and looted world objects and keep them for late joiners.
     pub object_sync: bool,
     /// S10 (vimp_npc_handover, off by default): hand over shared NPCs to the nearest capable player when their
@@ -276,6 +283,7 @@ impl Default for Config {
             priority_sync: false,
             net_budget_kbps: 0,
             congestion_control: false,
+            pose_fill: false,
             object_sync: false,
             npc_handover: false,
             traffic_sync: false,
@@ -570,6 +578,8 @@ struct Entity {
     seq: u32,
     /// A MOVE from the owner came since it got the entity: `seq` is its own count.
     seq_known: bool,
+    /// vimp_pose_fill: which of the 64 counts before `seq` came (bit 0: the one just before).
+    seqs_seen: u64,
     nodes: BTreeMap<u8, (u16, Vec<u8>)>,
     /// Vehicles: one more at every hand-over. A MOVE that carries another epoch is from an earlier owner.
     epoch: u16,
@@ -590,6 +600,17 @@ struct Entity {
 }
 
 impl Entity {
+    /// vimp_pose_fill: whether an older pose (count `seq`, taken at `t`) is one that never came, and recent enough to
+    /// matter. Notes that it came.
+    fn fills(&mut self, seq: u32, t: u32) -> bool {
+        let back = self.seq.wrapping_sub(seq);
+        if !(1..=64).contains(&back) || self.seqs_seen & (1 << (back - 1)) != 0 {
+            return false;
+        }
+        self.seqs_seen |= 1 << (back - 1);
+        self.pose.is_some_and(|(newest, _)| (1..=FILL_MAX_AGE_MS).contains(&vimp_proto::tdiff(newest, t)))
+    }
+
     fn new(owner: u16, kind: u8, nodes: BTreeMap<u8, (u16, Vec<u8>)>) -> Entity {
         Entity {
             owner,
@@ -601,6 +622,7 @@ impl Entity {
             relayed: false,
             seq: 0,
             seq_known: false,
+            seqs_seen: !0,
             nodes,
             epoch: 0,
             handed_at: None,
@@ -1450,8 +1472,18 @@ impl Core {
                 }
                 // Late or repeated datagrams are older than what we hold.
                 if e.seq_known && seq.wrapping_sub(e.seq) as i32 <= 0 {
+                    if self.cfg.pose_fill && e.fills(seq, t) {
+                        self.fill(id, net, t, pose, now);
+                    }
                     return;
                 }
+                let ahead = seq.wrapping_sub(e.seq);
+                e.seqs_seen = match ahead {
+                    _ if !e.seq_known => !0, // nothing from before the first one
+                    1..=63 => (e.seqs_seen << ahead) | (1 << (ahead - 1)),
+                    64 => 1 << 63,
+                    _ => 0,
+                };
                 let first = e.pose.is_none() && net == id;
                 let reported = e.handed_at.take().is_some();
                 e.seq = seq;
@@ -1648,6 +1680,36 @@ impl Core {
             self.rate_held += 1;
         }
         go
+    }
+
+    /// vimp_pose_fill: a pose of `net` older than its newest, on to the players who see it.
+    fn fill(&mut self, from: u16, net: u16, t: u32, pose: Pose, now: u64) {
+        if !self.cfg.relay_instant {
+            let Some(e) = self.entities.get_mut(&net) else { return };
+            if e.fresh.len() < FRESH_KEPT {
+                let at = e.fresh.partition_point(|(s, _)| vimp_proto::tdiff(*s, t) < 0);
+                e.fresh.insert(at, (t, pose));
+            }
+            return;
+        }
+        let to: Vec<u16> = self.players.iter().filter(|(&i, p)| i != from && p.sees.contains(&net)).map(|(&i, _)| i).collect();
+        let batch = self.cfg.relay_batch_ms;
+        for i in to {
+            // Distance rates: this player gets only some of its poses, the one that is late is not missed.
+            if self.rate_next.contains_key(&(i, net)) {
+                continue;
+            }
+            let due = self.relay_last.get(&i).map_or(now, |&l| (l + batch).max(now));
+            let q = self.relay_out.entry(i).or_insert_with(|| (Vec::new(), due));
+            if q.0.iter().filter(|m| m.net == net).count() > FRESH_KEPT {
+                continue;
+            }
+            // Before the newer ones that wait: a snapshot has an entity's poses oldest first.
+            let at = q.0.iter().position(|m| m.net == net && vimp_proto::tdiff(m.t, t) > 0).unwrap_or(q.0.len());
+            q.0.insert(at, Moved { net, t, pose });
+            self.relay_due = Some(self.relay_due.map_or(q.1, |d| d.min(q.1)));
+        }
+        self.poll(now);
     }
 
     fn flush_relay(&mut self, now: u64) {

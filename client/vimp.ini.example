@@ -31,6 +31,10 @@ delay_ms=70
 ; adaptive_delay=1: each player (and the car they drive) is shown as far behind as their poses need to arrive in time
 ; over your network and theirs (from delay_ms up to delay_max_ms; on a LAN it stays at delay_ms). 0: always delay_ms.
 adaptive_delay=1
+; predict=1: players on foot are shown one pose sooner (30-50 ms): the newest pose is carried on by its speed for up to
+; one interval (60 ms at most) instead of waiting for the next; less or none of it when their poses come irregularly.
+; 0 (default): as before. Server: setr vimp_predict 1|0.
+predict=0
 ; interp=hermite: between two of a player's poses their copy (and car) is drawn on a curve through both, with the
 ; speeds they sent, so a turn is followed instead of cut straight and the speed does not jump at each pose; a span
 ; over 0.4 s (lost poses) or a teleport is drawn straight. linear: always straight (as before 0.2.7).

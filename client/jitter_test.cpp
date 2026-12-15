@@ -193,6 +193,31 @@ void stallTests() {
     CHECK(!jitter::ownStall(5000, off));   // delay_stall_ms=0: as before
 }
 
+// predict: one interval less of delay on a steady line, all of it kept on one that is not.
+static void predictTests() {
+    jitter::Params k;
+    k.minMs = 60;
+    k.intervalMs = 43;
+    auto line = [](int base, int spread) {
+        jitter::Lateness l;
+        for (int i = 0; i < 60; ++i) l.add(base + spread * (i % 10) / 9, 0, 60);
+        return l;
+    };
+    jitter::Lateness steady = line(60, 20), rough = line(150, 250);
+    int before = steady.target(k), roughBefore = rough.target(k);
+    CHECK(steady.cut(k) == 0);  // off: as before
+    k.predictMs = jitter::kPredictMs;
+    CHECK(steady.target(k) == before - 43);
+    CHECK(rough.target(k) == roughBefore);
+    k.intervalMs = 100;  // a 10 Hz sender: no more than kPredictMs of it
+    CHECK(steady.cut(k) == jitter::kPredictMs);
+    CHECK(jitter::predictCut(50, 83, k) == 29);  // in between: part of it
+    k.minMs = 300;
+    CHECK(steady.target(k) == 300);  // never under delay_ms
+    jitter::Lateness none;
+    CHECK(none.target(k) == 300 && none.cut(k) == 0);
+}
+
 void intervalTests() {
     std::vector<uint32_t> t;
     for (uint32_t i = 0; i < 30; ++i) t.push_back(1000 + i * 50);
@@ -240,6 +265,7 @@ int main() {
     intervalTests();
     gapTests();
     stallTests();
+    predictTests();
     latenessTests();
     delayTests();
     slewTests();

@@ -510,6 +510,10 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_motion_hz",
     "vimp_delay_ms",
     "vimp_delay_max_ms",
+    // On foot, the newest pose carried on by its speed instead of waiting for the next one (client/jitter.h, predict)
+    "vimp_predict",
+    // The server takes poses that come late: each is sent once more with the next one (client/vimp.cpp sendPose)
+    "vimp_pose_fill",
     "vimp_catchup_rate",
     "vimp_trim_max_m",
     "vimp_blend_as",

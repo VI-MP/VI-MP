@@ -84,6 +84,7 @@ struct Settings {
     float tagHeight = 1.0f;
     int delayMs = 70;                        // interpolation delay (with adaptive_delay: the least); 120 before 0.2.7-beta.5
     bool adaptiveDelay = true;               // adaptive_delay=1: each sender drawn as far behind as its poses need (jitter.h)
+    bool predict = false;                    // predict=1: on foot, the newest pose carried on by its speed for up to one interval (jitter.h)
     bool poseNear = true;                    // pose_near=1: more poses while another player is near and we are on foot
     int delayMaxMs = 400;                    // delay_max_ms: the most adaptive_delay goes to
     int delayStallMs = 150;                  // delay_stall_ms: poses read after a pause of ours this long are not lateness
@@ -1114,6 +1115,7 @@ void loadSettings() {
     g_cfg.tagHeight = static_cast<float>(std::atof(iniString("tag_height", "1.0").c_str()));
     g_cfg.delayMs = std::atoi(iniString("delay_ms", "70").c_str());
     g_cfg.adaptiveDelay = iniString("adaptive_delay", "1") != "0";
+    g_cfg.predict = iniString("predict", "0") == "1";
     g_cfg.poseNear = iniString("pose_near", "1") != "0";
     g_cfg.delayMaxMs = std::max(g_cfg.delayMs, std::atoi(iniString("delay_max_ms", "400").c_str()));
     g_cfg.delayStallMs = std::max(0, std::atoi(iniString("delay_stall_ms", "150").c_str()));
@@ -1294,6 +1296,21 @@ void sendMsg(const Writer& w) {
            reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
 }
 
+// vimp_pose_fill: our poses (our ped's, and the car's we drive) are sent once more, each with the next one. A lost one is
+// then missing for one interval instead of for good; the server passes it on only when it never came. Not a pose older
+// than 250 ms: nobody draws that far back.
+std::map<uint16_t, std::pair<uint64_t, Writer>> g_posesSent;
+void sendPose(uint16_t net, const Writer& w, bool again, uint64_t now) {
+    if (again) {
+        auto f = g_posesSent.find(net);
+        if (f != g_posesSent.end() && now - f->second.first <= 250) sendMsg(f->second.second);
+        g_posesSent.insert_or_assign(net, std::make_pair(now, w));
+    } else if (!g_posesSent.empty()) {
+        g_posesSent.erase(net);
+    }
+    sendMsg(w);
+}
+
 // ---- state --------------------------------------------------------------------------------------
 
 // Why another player's shot was not shown here (combatsync.h), counted per copy.
@@ -1462,6 +1479,7 @@ struct Remote {
     uint64_t controlsAt = 0;
     // Network sync (jitter.h): how far behind the shared clock it is drawn (adaptive_delay), and the news it had.
     jitter::Delay delay;
+    int predictCut = 0;  // a car: what predict takes off that delay (ms), taken off its lead as well
     bool stale = false;                // no news for 5 s: its copy is gone, its record kept until news comes again
     uint64_t staleSince = 0;
     // blips.h: the map blip on its copy, and the copy it is on.
@@ -1571,6 +1589,10 @@ bool g_nearNow = false;     // on our last pose: on foot, with another player wi
 uint64_t g_nearLogAt = 0;   // its changes are logged at most every 30 s
 // What the server says each kind of sync data goes at (syncrates.h: vimp_sync_hz, vimp_pose_hz, vimp_npc_rate...).
 syncrates::Rates g_rates = syncrates::read([](const char*) { return std::string(); });
+//   vimp_predict 0|1: predict, in place of vimp.ini's while on that server.
+//   vimp_pose_fill on|off: the server takes poses that come late; each of ours goes once more with the next (sendPose).
+int g_srvPredict = -1;    // the server's vimp_predict (-1: it says none)
+bool g_poseAgain = false; // its vimp_pose_fill
 int g_iniDelayMs = -1;    // vimp.ini's delay_ms, kept while a server's vimp_delay_ms is in force
 float g_iniCatchup = -1;  // vimp.ini's catchup_rate, kept while a server's vimp_catchup_rate is in force
 float g_iniTrim = -1;     // vimp.ini's trim_max_m, kept while a server's vimp_trim_max_m is in force
@@ -1638,6 +1660,7 @@ jitter::Params jitterParams() {
     k.minMs = g_cfg.delayMs;
     k.maxMs = std::max(g_cfg.delayMs, g_cfg.delayMaxMs);
     k.stallMs = g_cfg.delayStallMs;
+    k.predictMs = (g_srvPredict >= 0 ? g_srvPredict != 0 : g_cfg.predict) ? jitter::kPredictMs : 0;
     k.intervalMs = g_poseMs;  // ours; delayStep uses each sender's own (senderIntervalMs)
     return k;
 }
@@ -1849,6 +1872,15 @@ void applyServerSync(uint64_t now) {
                  : nearEvery > 0 ? "vimp_pose_hz is already as high" : "the server's vimp_pose_hz_near 0");
         g_nearEvery = nearEvery;
         g_nearM = nearMf;
+    }
+    int predict = convarInt("vimp_predict", 0, 1);
+    std::string fill = scripts::serverConvar("vimp_pose_fill");
+    bool again = fill == "on" || fill == "1" || fill == "true" || fill == "yes";
+    if (predict != g_srvPredict || again != g_poseAgain) {
+        logf("sync: predict %s, our poses sent %s", predict > 0 ? "on (the server's)" : predict == 0 ? "off (the server's)"
+             : g_cfg.predict ? "on" : "off", again ? "twice (the server's vimp_pose_fill)" : "once");
+        g_srvPredict = predict;
+        g_poseAgain = again;
     }
     int d = convarInt("vimp_delay_ms", 30, 400);
     if (d > 0) {
@@ -3358,6 +3390,13 @@ void delayStep(Remote& rm, uint64_t now) {
     k.intervalMs = senderIntervalMs(rm);  // its own rate, not ours (mixed clients on one server)
     auto f = g_lateness.find(rm.owner);
     float target = static_cast<float>(f != g_lateness.end() ? f->second.target(k) : k.minMs);
+    // A car is already drawn past its newest pose (carTime): what predict takes off its delay comes off that lead.
+    rm.predictCut = 0;
+    if (rm.kind == ENTITY_VEHICLE && f != g_lateness.end() && k.predictMs > 0) {
+        jitter::Params without = k;
+        without.predictMs = 0;
+        rm.predictCut = f->second.target(without) - f->second.target(k);
+    }
     rm.delay.step(target, now, k);
 }
 
@@ -4014,7 +4053,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
 uint32_t carTime(const Remote& rm, uint64_t now) {
     uint32_t rt = renderTime(rm, now);
     if (g_cfg.carLeadMs <= 0 || rm.localClock || rm.samples.empty()) return rt;
-    uint32_t t = rt + static_cast<uint32_t>(g_cfg.carLeadMs);
+    uint32_t t = rt + static_cast<uint32_t>(std::max(0, g_cfg.carLeadMs - rm.predictCut));
     uint32_t cap = rm.samples.back().first + static_cast<uint32_t>(g_cfg.carLeadPastMs);
     if (tdiff(t, cap) > 0) t = cap;
     return tdiff(t, rt) > 0 ? t : rt;
@@ -6621,7 +6660,7 @@ void sendStage2(Ped me, uint64_t now) {
                 w.put<uint16_t>(mv.epoch);  // an older server does not read past the pose
                 if (vp.hasSpin) w.spin(vp.spin);  // nor past the epoch: its spin goes after it
             }
-            sendMsg(w);
+            sendPose(mv.net, w, g_poseAgain && vp.flags == F_VEHICLE, now);  // only the one we are in
         }
         if (g_cfg.mirror) feedMirrorVehicle(local, mv.model, vp, now);
         ++it;
@@ -8079,7 +8118,7 @@ void tickBody() {
             w.put<uint32_t>(++g_seq);
             w.put<uint32_t>(sharedNow(now));
             w.pose(p);
-            sendMsg(w);
+            sendPose(static_cast<uint16_t>(g_myId), w, g_poseAgain, now);
         }
         g_lastPose = now;
         static uint64_t myModel = 0;

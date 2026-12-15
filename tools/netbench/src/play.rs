@@ -19,6 +19,8 @@ pub struct PlayCfg {
     pub fall: f32,
     /// N8: smooth blend-back time (ms) after coming back from extrapolation (0: snap immediately, as baseline).
     pub blend_back_ms: f32,
+    /// jitter.h predictMs: at most this much of the sender's interval is covered by its speed, not waited for (0: none).
+    pub predict_ms: f32,
 }
 
 impl Default for PlayCfg {
@@ -33,6 +35,7 @@ impl Default for PlayCfg {
             rise: 0.15,
             fall: 0.03,
             blend_back_ms: 0.0,
+            predict_ms: 0.0,
         }
     }
 }
@@ -79,7 +82,10 @@ impl Playback {
         let mut v: Vec<i32> = self.late.iter().copied().collect();
         v.sort_unstable();
         let p = v[((v.len() - 1) as f64 * self.cfg.pct).round() as usize] as f32;
-        (p + self.interval + self.cfg.margin_ms).clamp(self.cfg.min_ms, self.cfg.max_ms)
+        // As jitter.h predictCut: none of it once the lateness spreads.
+        let spread = p - v[((v.len() - 1) as f64 * 0.5).round() as usize] as f32;
+        let cut = self.interval.min(self.cfg.predict_ms) * ((45.0 - spread) / 25.0).clamp(0.0, 1.0);
+        (p + self.interval - cut + self.cfg.margin_ms).clamp(self.cfg.min_ms, self.cfg.max_ms)
     }
 
     /// One frame at shared-clock time `st` (bench time `now`): the pose drawn, the delay used and whether it is past

@@ -212,6 +212,7 @@ void debugRows(std::vector<Opt>& o) {
     o.push_back(dtoggle("explosion_sync", P, "Explosions", "Explosions in your game are shown in the others' games, and theirs in yours.",
                         &g_cfg.explosionSync));
     o.push_back(dtoggle("adaptive_delay", P, "Adaptive delay", "Each player shown as far behind as their poses need.", &g_cfg.adaptiveDelay));
+    o.push_back(dtoggle("predict", P, "Closer to now", "Players on foot shown one pose sooner, carried on by their speed.", &g_cfg.predict));
     o.push_back(dtoggle("pose_near", P, "More poses when near", "Your pose goes 30 times a second while another player is within 50 m and you are on foot.",
                         &g_cfg.poseNear));
 

@@ -75,6 +75,9 @@ pub struct Client {
     last_ping: Option<u64>,
     pings: u32,
     move_seq: u32,
+    /// vimp_pose_fill, as client/vimp.cpp's sendPose: each MOVE goes once more, with the next one (`last_move`).
+    pub move_repeat: bool,
+    last_move: Option<(u16, Vec<u8>)>,
     out: Vec<Vec<u8>>,
 }
 
@@ -129,6 +132,8 @@ impl Client {
             last_ping: None,
             pings: 0,
             move_seq: 0,
+            move_repeat: false,
+            last_move: None,
             out: Vec::new(),
         }
     }
@@ -381,7 +386,15 @@ impl Client {
     pub fn send_move(&mut self, net: u16, pose: Pose, now: u64) {
         let (Some(_), Some(t)) = (self.id, self.server_now(now)) else { return };
         self.move_seq = self.move_seq.wrapping_add(1);
-        self.emit(Msg::Move { net, seq: self.move_seq, t, pose }.encode());
+        let b = Msg::Move { net, seq: self.move_seq, t, pose }.encode();
+        if self.move_repeat {
+            if let Some((was, prev)) = self.last_move.replace((net, b.clone())) {
+                if was == net {
+                    self.emit(prev);
+                }
+            }
+        }
+        self.emit(b);
     }
 
     /// A state node of mine: sent (reliably) only when it changes, and again after a rejoin.

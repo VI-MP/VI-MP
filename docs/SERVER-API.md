@@ -447,6 +447,8 @@ The `jumptest` resource (`server-data/resources/jumptest`) goes through several 
 | `vimp_relay` | `instant` | `instant` \| `tick` | Relay player poses immediately (`instant`) or on snapshot ticks. |
 | `vimp_relay_batch_ms` | `10` | **ms** (`0..50`) | Relay coalescing window (`0` = no batching). |
 | `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. |
+| `vimp_pose_fill` | `off` | `on` \| `off` | Poses that reach the server late still go on to the players, who put them in their place in time, and each client sends its poses twice (about 25 kbit/s more up at 60 a second): a lost pose leaves no gap. Replicated. |
+| `vimp_predict` | `0` | `0` \| `1` | Players on foot are shown one pose sooner (30 to 50 ms), carried on by their speed. Replicated; wins over `vimp.ini`'s `predict`. |
 | `vimp_net_batch` | `off` | `on` \| `off` | UDP packet batching (`HELLO_NET_V2`). |
 | `vimp_net_rto` | `off` | `on` \| `off` | Adaptive RTT-based retransmit timeout (RFC 6298). |
 | `vimp_net_fast_retransmit` | `off` | `on` \| `off` | Fast retransmit on duplicate ACKs. |

@@ -99,3 +99,22 @@ What the baseline says:
   range of each other (7 % of a core). Fine today; to watch once people and traffic are shared.
 - **Bandwidth is not the limit for players** (138 kbps down for 16, 466 for 64). It will be once people and traffic
   are shared (S13, S14): option N5 (rates by distance under a budget) is measured with them.
+
+## Pose fill and predict
+
+`--pose-fill` is `vimp_pose_fill`, `--predict-ms 60` is `vimp_predict 1`. The senders' speeds are now measured between
+two of their poses, as the game client does, not taken from the path: a guess is no better than it would be in a game.
+
+16 players, `--secs 30 --tick 60 --pose-hz 60 --fps 17-60 --delay-min 60 --hermite`, mean of seeds 1 to 3:
+
+| profile | | drawn behind (ms) | err p95 (m) | jumps a minute | events p99 (ms) | up (kbit/s) |
+|---|---|---|---|---|---|---|
+| good | before | 162 | 0.054 | 0.00 | 246 | 31 |
+| good | both, and `--rto --fast-retransmit --net-batch` | 115 | 0.053 | 0.00 | 147 | 54 |
+| normal | before | 239 | 0.190 | 0.05 | 375 | 30 |
+| normal | the same | 192 | 0.161 | 0.03 | 358 | 54 |
+| bad | before | 388 | 0.513 | 3.48 | 757 | 34 |
+| bad | the same | 357 | 0.426 | 4.94 | 737 | 57 |
+
+On the bad line predict costs some jumps; `--pose-fill` alone there: err p95 0.363, 3.20 jumps. This is the timeline a
+copy is given. How a ped or a car follows it is the game's, and is not in these numbers.

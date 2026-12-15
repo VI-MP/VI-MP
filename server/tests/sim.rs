@@ -664,6 +664,47 @@ fn instant_relay_gets_poses_and_events_there_sooner() {
     assert!(inst_ev_l + 30.0 < tick_ev_l, "events with loss: instant {inst_ev_l:.0} ms, tick {tick_ev_l:.0} ms");
 }
 
+/// Of A's poses of 20 s, the share B never holds, over a line that loses `loss` and lets datagrams overtake each other.
+fn poses_missing(fill: bool, instant: bool, loss: f64) -> f64 {
+    let cond = Conditions { loss, duplicate: 0.05, delay_ms: 25, jitter_ms: 60 };
+    let mut w = World::new(cond, 31);
+    w.core.cfg.relay_instant = instant;
+    w.core.cfg.pose_fill = fill;
+    let (a, b) = (w.add("Ana"), w.add("Beto"));
+    w.cl[a].move_repeat = fill;
+    w.run(3000, |w| w.walk(a, at(0.0)));
+    let ida = w.id(a);
+    let (mut sent, mut held) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    let mut x = 0.0;
+    w.run(20_000, |w| {
+        if w.now % 50 == 0 {
+            x += 0.1;
+            let l = w.local(a);
+            sent.extend(w.cl[a].server_now(l));
+            w.cl[a].send_move(ida, at(x), l);
+        }
+        let Some(rm) = w.cl[b].remotes.get(&ida) else { return };
+        let mut last = None;
+        for i in 0..rm.timeline.len() {
+            let (t, _) = rm.timeline.nth(i).unwrap();
+            assert!(last.is_none_or(|p| vimp_proto::tdiff(t, p) > 0), "in time order, none twice");
+            last = Some(t);
+            held.insert(t);
+        }
+    });
+    sent.difference(&held).count() as f64 / sent.len() as f64
+}
+
+#[test]
+fn pose_fill_brings_the_lost_and_overtaken_poses() {
+    for instant in [true, false] {
+        let (off, on) = (poses_missing(false, instant, 0.05), poses_missing(true, instant, 0.05));
+        eprintln!("poses the other never got, 5 % loss, instant {instant}: {:.1} %, with vimp_pose_fill {:.1} %", off * 100.0, on * 100.0);
+        // What is left is lost between the server and B.
+        assert!(on + 0.03 < off && on < 0.07, "instant {instant}: {on:.3} against {off:.3}");
+    }
+}
+
 /// `n` players walking near each other, each sending at 20 Hz on its own 10 ms slot: datagrams a second each client
 /// gets from the server, and how old the newest pose of player 0 is at player 1.
 fn crowd(n: usize, instant: bool, batch_ms: u64) -> (f64, f64) {

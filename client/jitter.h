@@ -34,7 +34,23 @@ struct Params {
     float riseRate = 0.15f;   // ms of delay per ms while it goes up
     float fallRate = 0.03f;   // and while it comes down
     int stallMs = 150;        // delay_stall_ms: see ownStall (0: every pose counts, as before)
+    int predictMs = 0;        // predict=1: kPredictMs (0: off). See predictCut
 };
+
+// predict: the delay without it waits for the pose after the moment drawn, one whole interval of its sender (43 ms for
+// a game at 23 poses a second), so that a copy is always drawn between two poses it holds. Each pose carries its speed,
+// and over one interval the newest one carried on by it is as good: netbench (measured speeds, 16 players, three seeds,
+// up to 60 Hz) drew everyone 35 to 47 ms nearer to now, with errors a few millimetres apart. So that part of the delay goes.
+//   - at most kPredictMs of it: the people of a 10 Hz sender are not guessed 100 ms ahead.
+//   - less once the lateness of the sender's poses spreads (its 90th percentile over its median), none at 45 ms: on
+//     such a line a pose is often later than one interval, and the guess grew long (twice the jumps in netbench).
+constexpr int kPredictMs = 60;
+inline int predictCut(int p50, int p90, const Params& k) {
+    int part = std::min(k.intervalMs, k.predictMs);
+    if (part <= 0) return 0;
+    float steady = static_cast<float>(45 - (p90 - p50)) / 25.0f;
+    return static_cast<int>(static_cast<float>(part) * std::max(0.0f, std::min(steady, 1.0f)) + 0.5f);
+}
 
 // Our own pass came `passGapMs` after the one before (the game stood still: loading, a hitch). What it reads waited for
 // us, not on the network: it is not counted as lateness. Counted, one 1.7 s hitch of ours took the delay of a sender on
@@ -64,13 +80,19 @@ struct Lateness {
         return v[i];
     }
 
+    // What predict takes off that delay now (ms).
+    int cut(const Params& k) const {
+        if (k.predictMs <= 0 || late.size() < 5) return 0;
+        return predictCut(pct(0.5f), pct(k.pct), k);
+    }
+
     // The delay this sender needs (ms). No poses yet: delay_ms.
     int target(const Params& k) const {
         if (late.size() < 5) return k.minMs;
         std::vector<int32_t> v(late.begin(), late.end());
         size_t i = static_cast<size_t>(k.pct * static_cast<float>(v.size() - 1) + 0.5f);
         std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(i), v.end());
-        int want = v[i] + k.intervalMs + k.marginMs;
+        int want = v[i] + k.intervalMs + k.marginMs - cut(k);
         return std::max(k.minMs, std::min(want, k.maxMs));
     }
 };

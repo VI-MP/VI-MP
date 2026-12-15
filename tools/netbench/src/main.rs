@@ -58,6 +58,8 @@ struct Opts {
     hermite: bool,
     extrap_ms: u32,
     blend_back_ms: f32,
+    predict_ms: f32,
+    pose_fill: bool,
     max_dgram: usize,
     session_token: bool,
 }
@@ -90,6 +92,8 @@ impl Default for Opts {
             hermite: false,
             extrap_ms: 250,
             blend_back_ms: 0.0,
+            predict_ms: 0.0,
+            pose_fill: false,
             max_dgram: vimp_proto::SNAPSHOT_MAX_BYTES,
             session_token: false,
         }
@@ -150,6 +154,8 @@ fn parse_args() -> Result<Opts, String> {
             "--hermite" => o.hermite = true,
             "--extrap-ms" => o.extrap_ms = v()?.parse().map_err(|_| "--extrap-ms MS")?,
             "--blend-back-ms" => o.blend_back_ms = v()?.parse().map_err(|_| "--blend-back-ms MS")?,
+            "--predict-ms" => o.predict_ms = v()?.parse().map_err(|_| "--predict-ms MS")?,
+            "--pose-fill" => o.pose_fill = true,
             "--max-dgram" => o.max_dgram = v()?.parse().map_err(|_| "--max-dgram BYTES")?,
             "--session-token" => o.session_token = true,
             "-h" | "--help" => return Err(String::new()),
@@ -214,6 +220,8 @@ struct Player {
     frame_ms: f64,
     /// When its next pose goes (ms), as client/vimp.cpp's g_nextPose: every 1000 / pose_hz on average.
     next_pose: f64,
+    /// Its last poses sent: when and where, for its measured speed.
+    sent_pos: std::collections::VecDeque<(u64, [f32; 3])>,
     skew: u64,
     shooter: bool,
     joined_at: Option<u64>,
@@ -263,6 +271,7 @@ impl Run {
             congestion_control: opts.congestion,
             max_dgram_bytes: opts.max_dgram,
             session_token: opts.session_token,
+            pose_fill: opts.pose_fill,
             ..Config::default()
         };
         let mut rng = Rng::new(opts.seed * 7919 + 1);
@@ -273,6 +282,7 @@ impl Run {
             let mut cl = Client::new(&format!("P{i}"));
             cl.set_rto(opts.rto, opts.fast_retransmit);
             cl.max_dgram = opts.max_dgram;
+            cl.move_repeat = opts.pose_fill;
             pl.push(Player {
                 cl,
                 up: Link::new(prof, true, opts.seed * 1000 + i as u64 * 2 + 1),
@@ -283,6 +293,7 @@ impl Run {
                 // 45 to 90 fps by default, as games run.
                 frame_ms: 1000.0 / (opts.fps.0 + rng.f() * (opts.fps.1 - opts.fps.0)),
                 next_pose: 0.0,
+                sent_pos: Default::default(),
                 skew: 1_000_000 * (i as u64 + 1) + 37,
                 shooter: i % 4 == 0,
                 joined_at: None,
@@ -447,7 +458,19 @@ impl Run {
                 // As vimp.asi: on average every `every` ms whatever the frame rate, at most one a frame.
                 let every = 1000.0 / self.opts.pose_hz.clamp(10, vimp_proto::MAX_POSE_HZ) as f64;
                 self.pl[i].next_pose = (self.pl[i].next_pose + every).max(now as f64 + every / 2.0);
-                let p = self.truth(i, now);
+                let mut p = self.truth(i, now);
+                // Its speed is measured between two of its poses (client/vimp.cpp, VEL_SPAN_MS), not known.
+                let sent = &mut self.pl[i].sent_pos;
+                if let Some(&(t, from)) = sent.iter().rev().find(|(t, _)| now - t >= 30).or(sent.front()) {
+                    if now > t && now - t <= 1000 {
+                        let dt = (now - t) as f32 / 1000.0;
+                        p.vel = std::array::from_fn(|k| (p.pos[k] - from[k]) / dt);
+                    }
+                }
+                sent.push_back((now, p.pos));
+                if sent.len() > 8 {
+                    sent.pop_front();
+                }
                 self.pl[i].cl.send_move(id, p, l);
                 if self.pl[i].shooter && self.rng.chance(0.15) {
                     self.pl[i].cl.event(id, EVENT_JUMP, stamp(now), l);
@@ -485,6 +508,7 @@ impl Run {
             margin_ms: self.opts.delay_margin,
             pct: self.opts.delay_pct,
             blend_back_ms: self.opts.blend_back_ms,
+            predict_ms: self.opts.predict_ms,
             ..PlayCfg::default()
         };
         let hermite = self.opts.hermite;
