@@ -52,3 +52,29 @@ as `/<line>`, as if typed in the chat.
 A call from one resource into another (an export, an event) counts for both: the caller waited for it.
 
 The server's own console has `resmon` too.
+
+## Experimental fast respawn
+
+This isolated-test feature is off by default. A server may set `setr vimp_fast_respawn "death"` and each
+player must also opt in with **F2 > Respawn > Fast respawn (test)** or the launcher's advanced settings.
+Setting the server policy to `off`, an absent or invalid policy, an older server, or `scripts=0` leaves the
+normal game sequence alone. The server policy wins over the player's choice and is checked again before the
+call. Older experimental clients do not understand this policy. Only the death location is supported:
+`vimp_spawn` and custom destinations do not control respawn.
+
+The original VI:MP death panel is not the game's WASTED screen. After consistent life has been observed,
+the feature requires coherent death and continuous rest: finite ground height from -0.25 to 1 m and speed
+from 0 to 0.5 m/s, no air, falling, ragdoll, water or vehicle. Rest must be confirmed for 500 ms within
+eight seconds of panel entry and then maintained for four seconds; the panel also needs four seconds of
+continuous submission. Motion resets rest. Water, vehicles, invalid readings and read failures disqualify
+the death. These bounds cannot prove safe collision or distinguish every fall. Display blockers, loss of
+connection, changed ped/session or a frame gap stop the attempt; chat may close within 500 ms after death.
+Any resource or personal NUI page blocks the feature, even unfocused. To use a custom death resource,
+disable this feature; replacing only its panel is not supported.
+
+At most one guarded `RESURRECT_PED` call is made per death, without a teleport or retry. A black overlay is
+submitted after the call; coherent live signals start one second of black and then a 1.5-second fade. It
+clears after at most four seconds from the call, or immediately on a failed guard. Live signals do not prove
+that control, camera, collision, saves or multiplayer synchronization are correct. A native exception or
+failed observation does not guarantee recovery. Test only with isolated, independently backed-up data and
+a rollback client; do not use on production data.

@@ -141,6 +141,7 @@ struct Settings {
     std::string voiceIn, voiceOut;           // voice_input_device, voice_output_device: Windows endpoint ids ("": default)
     bool voiceTestTone = false;              // voice_test_tone=1 (dev): a tone instead of the microphone, talking 3 s of 5
     bool scripts = true;                     // scripts=0: do not run the server's resources (no HELLO_SCRIPTS)
+    bool fastRespawn = false;                // experimental_fast_respawn: personal opt-in; server policy still required
     bool js = false;
     std::string cs;
     bool serverKeys = true;                  // server_keys=0: the install's key to every server, as before 0.3.1-beta.5 (serverkeys.h)
@@ -878,6 +879,7 @@ void loadSettings() {
     }
     g_cfg.promptDebug = iniString("prompt_debug", "0") == "1";
     g_cfg.scripts = iniString("scripts", "1") != "0";
+    g_cfg.fastRespawn = iniString("experimental_fast_respawn", "0") == "1";
     g_cfg.js = iniString("js", "0") == "1";
     g_cfg.cs = iniString("cs", "0");
     g_cfg.serverKeys = iniString("server_keys", "1") != "0";
@@ -8470,6 +8472,7 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
 #include "actionprobe.h"
 #include "phone.h"
 #include "console.h"
+#include "fastrespawn_client.h"
 
 // conn_lost: the countdown ran out. A BYE (the server would drop us anyway), the other players' copies taken away, our
 // lanes reset; no more HELLOs (g_lost.dropped). conn_lost_quit=1: the game closes, as elaaabozak's VI-MP does.
@@ -9076,6 +9079,7 @@ void tickBody() {
     // The F8 console and resmon on top of everything (console.h).
     g_step = "console";
     console::frame(now);
+    fastrespawn_client::frame();
 }
 
 void scriptMain() {

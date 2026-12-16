@@ -95,3 +95,12 @@ marker changes between the coordinate blip and the nearby-copy blip without dupl
 and stop/restart `playerblips`; verify dead, stale, departed, and disabled-resource markers disappear. Check
 `vimp.log` for the 60-second `blips: global summary` counters and zero errors. Repeat with an older client: it must
 not receive `GLOBAL_BLIPS` datagrams. This game-level test remains required before enabling the convar by default.
+
+## Experimental fast respawn
+
+Use isolated, backed-up data and a rollback client. With server policy absent or `off`, or the F2 personal
+option off, verify the normal sequence and no resurrection call. Enable `setr vimp_fast_respawn "death"` and
+the F2 option, then test repeated deaths on stationary ground, the panel and fade, actual controls, camera
+and collision, and delayed game death screens. Repeat with chat, focus, NUI pages, disconnect, policy disable,
+water, vehicles, falls and more than one player. Confirm cancellation never issues another call for the same
+death. The feature does not place players at the configured server spawn.

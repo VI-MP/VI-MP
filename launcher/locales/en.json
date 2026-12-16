@@ -107,6 +107,8 @@
   "game.debug.hint": "The network and sync panel, top left.",
   "game.tag_range": "Name tag distance",
   "game.ui_scale": "Interface size",
+  "game.experimental_fast_respawn": "Fast respawn (test)",
+  "game.experimental_fast_respawn.hint": "Opt in to experimental recovery at the death location when the server allows it.",
   "game.voice": "Voice chat",
   "game.voice_mode": "Talk",
   "game.voice_volume": "Voice volume",

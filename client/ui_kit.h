@@ -776,6 +776,21 @@ inline void badge(const BadgeView& v) {
     if (!v.ver.empty()) text(v.ver, tx + g, ty + u(2), u(15), SEMI, v.verWarn ? kWarn : kMist, 1, 0, false, 20);
 }
 
+struct RecoveryView {
+    std::string title = "YOU DIED", detail = "Preparing your respawn";
+    bool fallback = false;
+};
+
+inline void recovery(const RecoveryView& v) {
+    const float w = std::min(u(560), W * 0.88f), h = u(186);
+    const float x = (W - w) / 2, y = std::max(u(12), (H - h) * 0.42f), pad = u(28);
+    plate(x, y, w, h, kNight0, 0.94f);
+    stripe(x, y, w, u(4));
+    logo(x + pad, y + u(20), u(22), kSand, false);
+    text(v.title, x + pad, y + u(60), u(44), BLACK_IT, v.fallback ? kWarn : kSand);
+    text(v.detail, x + pad, y + u(126), u(22), SEMI, kMist, 1, 0, false);
+}
+
 // The connection-lost box, centred in the upper third (netlost.h): the server stopped answering, and we leave in
 // `left` seconds unless it answers again; `dropped`: we left. A bar under the text runs down with the time.
 struct LostView {

@@ -7,7 +7,7 @@
 // 5 voice (we talk, two others talk), 6 the menu's voice rows, 7 voice problems (no reply, silent microphone),
 // 8 waiting on playerConnecting, 9 refused with a long reason, 10 the menu's debug page (more rows than fit: scrolled),
 // 11 voice as the corner loudspeaker (we talk, two others talk), 12 the loudspeaker quiet, 15 the connection-lost box
-// (counting down), 16 the same once disconnected.
+// (counting down), 16 the same once disconnected, 17-20 recovery (preparing, countdown, requested, unavailable).
 //
 // VIMP_PREVIEW_THEME=<theme.json> draws it in a player's theme (personal.h), as the game would.
 #include <windows.h>
@@ -101,7 +101,13 @@ int wmain(int argc, wchar_t** argv) {
         }
         begin(g_w, g_h, 1.0f, 100000);
         float sx = g_w / 1920.f, sy = g_h / 1080.f;
-        if (scene == 0) {
+        if (scene >= 17 && scene <= 20) {
+            RecoveryView v;
+            if (scene == 18) v.detail = "Respawn in 3 s";
+            if (scene == 19) { v.title = "RESPAWNING"; v.detail = "Returning to the world"; }
+            if (scene == 20) { v.detail = "Leaving recovery to the game"; v.fallback = true; }
+            recovery(v);
+        } else if (scene == 0) {
             TagView c{"Sofia", "down", kDanger, true, 0, 62, 1240 * sx, 545 * sy, 0.78f, 0.85f};
             TagView a{"Lucia", "", kSand, false, 0.82f, 4, 606 * sx, 262 * sy, 1, 1};
             TagView b{"Mateo", "armed", kSunset, false, 0.46f, 5, 700 * sx, 156 * sy, 1, 1};

@@ -253,6 +253,7 @@ void drop(const std::string& res) {
 }
 
 bool hasPage(const std::string& res) { return g_pages.count(res) != 0; }
+bool hasAnyPage() { return !g_pages.empty(); }
 
 void message(const std::string& res, const std::string& json) {
     if (g_failed || !g_pages.count(res)) return;

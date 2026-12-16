@@ -30,6 +30,7 @@ void page(const std::string& res, const std::string& path, const std::map<std::s
 // It stopped: its page goes, and with it the focus it held.
 void drop(const std::string& res);
 bool hasPage(const std::string& res);
+bool hasAnyPage();
 // SendNUIMessage: a JSON text, to the resource's page as a `message` event.
 void message(const std::string& res, const std::string& json);
 // SetNuiFocus: keyboard and mouse to the page (the game gets neither unless keepInput is set).

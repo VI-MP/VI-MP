@@ -46,7 +46,8 @@ UI, and images, so `ui_kit.h` draws each string in Barlow Condensed into a textu
 - **Settings menu**, in the middle (`menu_key`, F2: Esc is the game's own menu): the debug panel, name tags and their
   distance, the player list, notices, the text chat, the interface size, and the voice chat (on or off, push to talk
   or open microphone, volume, microphone gain; on a server where no resource uses voice the row says so). Up and down choose a row, left and right or Enter change it, Esc or F2
-  close it; a pad's D-pad, A and B work too. While it is open the game gets no keyboard. A change shows at once and is
+  close it; a pad's D-pad, A and B work too. The experimental Respawn row is a personal opt-in only; the server must
+  also permit recovery. See [CONSOLE.md](CONSOLE.md#experimental-fast-respawn). While it is open the game gets no keyboard. A change shows at once and is
   written to `vimp.ini` (code: `client/settings.h`).
 
 `vimp.ini` is watched while playing: when another program changes one of the menu's keys (the launcher's Settings,
@@ -83,7 +84,7 @@ them for everyone (`docs/RESOURCES.md`, "The server decides").
 
 `build\client\Release\ui_preview.exe <background.jpg> <out.png>` draws every part with sample players over an image;
 scene 4 (`ui_preview <in> <out> 1920 1080 4`) draws the settings menu, scenes 15 and 16 the connection-lost box (counting
-down, then disconnected).
+down, then disconnected), and scenes 17 through 20 the experimental recovery panel.
 With `VIMP_PREVIEW_THEME=<theme.json>` it draws them in a player's theme (a `theme` resource), as the game would: the
 pictures of the official themes on resources.vimp.app are made this way.
 `vimp-bot --names Lucia,Mateo,Sofia --showcase` puts three bots on a server to look at in game: one loses health and

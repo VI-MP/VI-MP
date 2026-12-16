@@ -109,6 +109,9 @@
 # Where freeroam players start: x,y,z or x,y,z,heading. Without it, where the game puts them (a new game: its
 # prologue's place). A beach in Vice City:
 set vimp_spawn "-2283.9,-5936.5,2.9,0"
+# Experimental recovery at the death location: off unless explicitly enabled, and requires player opt-in.
+# This does not use vimp_spawn. See docs/CONSOLE.md before testing.
+#setr vimp_fast_respawn "death"
 # Metres within which players see each other. 50 to 1000. Default: 300.
 #set vimp_range 300
 # Global map blips: send fresh player positions to all clients while the playerblips resource is running.

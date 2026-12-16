@@ -228,6 +228,11 @@ Blobs (`proto/src/blob.rs`) carry what does not fit in one item: resource files 
 The lane is in order, so the receiver appends pieces until one has `more` 0. Strings inside a blob are a
 u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 
+The experimental `vimp_fast_respawn` policy uses the existing replicated CONVAR (7), sent only after
+HELLO_SCRIPTS. `death` permits locally opted-in clients to try recovery at the death location; absent, `off`
+or invalid values do not. Older clients ignore this setting and cannot be controlled by it. Disconnect clears
+the policy. No new message, client request or destination is added.
+
 | Kind | Name | Body | Direction |
 |---|---|---|---|
 | 1 | HELLO_SCRIPTS | (none) | client: I run scripts. Until then the server sends this client no BLOB, so an older vimp.asi never gets an item it cannot read |
@@ -235,6 +240,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 3 | FILE | string resource, string path, bytes | server: a client file of a started resource |
 | 4 | START | string resource, then its client scripts in run order (strings) | server: every file of it was sent; start it. A START of a resource that already runs replaces it |
 | 5 | STOP | resource name, the whole body (no length) | server: stop it and forget its files. A restart is STOP, the new FILEs, START |
+| 7 | CONVAR | string name, string value | server: replicated convar, after HELLO_SCRIPTS; cleared on disconnect |
 | 8 | CHAT | client: the line (UTF-8). Server: u16 sender's player id (0: the server), string name, string line | both ways: text chat (below) |
 | 9 | HELLO_CHAT | (none) | client: I show chat. Until then the server sends this client no CHAT |
 | 10 | HELLO_VEHICLES | client: (none). Server: (none), or (0.3.0) u8 flags, bit 0 it takes PARK | both ways: I take part in vehicles handed over (below) |

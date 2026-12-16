@@ -313,6 +313,9 @@ target_compile_options(chatedit_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(concore_test concore_test.cpp)
 target_compile_options(concore_test PRIVATE /W4 /EHsc /utf-8)
 
+add_executable(fastrespawn_test fastrespawn_test.cpp)
+target_compile_options(fastrespawn_test PRIVATE /W4 /EHsc /utf-8)
+
 # chatcmd_test: the chat's commands (chatcmd.h: words, coordinates, times, players, the server's list, Tab), no game.
 add_executable(chatcmd_test chatcmd_test.cpp)
 target_compile_options(chatcmd_test PRIVATE /W4 /EHsc /utf-8)

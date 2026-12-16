@@ -531,6 +531,7 @@
   ];
   // Advanced: the trace channel (docs/TRACE.md). '' is the client's default; read when the game starts.
   const ADVANCED = () => [
+    ['experimental_fast_respawn', ONOFF()],
     ['trace', [['', t('opt.auto.dev')], ['1', t('opt.on')], ['0', t('opt.off')]]],
     ['trace_level', ['error', 'warn', 'info', 'debug'].map((v) => [v, t(`opt.level.${v}`)])],
     ['trace_snapshot_hz', [['', t('opt.auto.debug')], ...[0, 1, 2, 5, 10].map((v) => [String(v), v ? t('unit.hz', { n: v }) : t('opt.off')])]],

@@ -1020,10 +1020,11 @@ fn settings_json(ctx: &Ctx) -> String {
 /// The client's settings the in-game menu (F2) has too, with the client's defaults (chat, the player list, name
 /// tags and blips are not here: the server's resources decide them). The launcher writes them
 /// to larp\mods\vimp.ini, and a running game picks the change up within a second.
-const GAME_SETTINGS: [(&str, &str); 20] = [
+const GAME_SETTINGS: [(&str, &str); 21] = [
     ("debug", "0"),
     ("tag_range", "150"),
     ("ui_scale", "1"),
+    ("experimental_fast_respawn", "0"),
     ("voice", "1"),
     ("voice_mode", "ptt"),
     ("voice_volume", "1"),
@@ -1060,8 +1061,8 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
         _ => Err(format!("{key}: {v} is not a number from {lo} to {hi}")),
     };
     match key {
-        "debug" | "voice" | "native_tags" if v == "0" || v == "1" => Ok(v.to_string()),
-        "debug" | "voice" | "native_tags" => Err(format!("{key}: {v} is not 0 or 1")),
+        "debug" | "voice" | "native_tags" | "experimental_fast_respawn" if v == "0" || v == "1" => Ok(v.to_string()),
+        "debug" | "voice" | "native_tags" | "experimental_fast_respawn" => Err(format!("{key}: {v} is not 0 or 1")),
         "voice_mode" if v == "ptt" || v == "open" => Ok(v.to_string()),
         "voice_mode" => Err(format!("voice_mode: {v} is not ptt or open")),
         "trace" | "trace_csv" if v.is_empty() || v == "0" || v == "1" => Ok(v.to_string()),
@@ -3543,6 +3544,8 @@ mod tests {
     fn game_settings_are_checked() {
         assert_eq!(check_game_setting("debug", "0"), Ok("0".into()));
         assert!(check_game_setting("debug", "yes").is_err());
+        assert_eq!(check_game_setting("experimental_fast_respawn", "1"), Ok("1".into()));
+        assert!(check_game_setting("experimental_fast_respawn", "yes").is_err());
         assert_eq!(check_game_setting("ui_scale", " 1.25 "), Ok("1.25".into()));
         assert!(check_game_setting("ui_scale", "9").is_err());
         assert_eq!(check_game_setting("voice_mode", "open"), Ok("open".into()));

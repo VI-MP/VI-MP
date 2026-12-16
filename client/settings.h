@@ -313,6 +313,9 @@ std::vector<Opt>& opts() {
                        &g_phoneOff));
     o.push_back(number("ui_scale", "Interface", "Interface size", "Everything VI:MP draws, bigger or smaller.", &ui::s.scale,
                        numbers({0.75f, 0.9f, 1, 1.1f, 1.25f, 1.5f}, percent)));
+    o.push_back(toggle("experimental_fast_respawn", "Respawn", "Fast respawn (test)",
+                       "Your opt-in only. The server must allow it; test mode revives at the death location.",
+                       &g_cfg.fastRespawn));
     {
         // The player's own switch; voiceFollowResources opens the microphone within a second, if a resource uses voice.
         Opt v = toggle("voice", "Voice", "Voice chat", "Off: you neither hear nor are heard.", &g_cfg.voice);
