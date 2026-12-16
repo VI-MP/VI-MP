@@ -17,6 +17,7 @@ pub mod deferral;
 pub mod entities;
 pub mod features;
 pub mod drops;
+pub mod grid;
 pub mod http;
 pub mod ident;
 pub mod keys;
@@ -160,6 +161,7 @@ pub struct Config {
     pub distance_rates: bool,
     /// vimp_distance_rates_vehicles (off by default): the same for vehicles; off, a vehicle's poses all go, as before.
     pub distance_rates_vehicles: bool,
+    pub interest_grid: bool,
     /// vimp_npc_sync (on by default): players whose game says HELLO_NPCS share the game's own people near them
     /// (ENTITY_PED claims) and see the others'. Off: no answer to HELLO_NPCS, so no one shares any.
     pub npc_sync: bool,
@@ -256,6 +258,7 @@ impl Default for Config {
             relay_batch_ms: 10,
             distance_rates: true,
             distance_rates_vehicles: false,
+            interest_grid: true,
             recv_batch: 64,
             min_client: None,
             server_keys: true,
@@ -629,6 +632,8 @@ pub struct Core {
     players: BTreeMap<u16, Player>,
     by_addr: HashMap<SocketAddr, u16>,
     entities: BTreeMap<u16, Entity>,
+    grid: grid::Grid,
+    interest_near: Vec<u16>,
     next_id: u16,
     tick: u32,
     global_blips_seq: u32,
@@ -749,6 +754,8 @@ impl Core {
             players: BTreeMap::new(),
             by_addr: HashMap::new(),
             entities: BTreeMap::new(),
+            grid: grid::Grid::default(),
+            interest_near: Vec::new(),
             next_id: 0,
             tick: 0,
             global_blips_seq: 0,
@@ -3313,10 +3320,22 @@ impl Core {
         }
 
         let (rin, rout) = (self.cfg.range_in * self.cfg.range_in, self.cfg.range_out * self.cfg.range_out);
+        let cell = self.cfg.range_in.max(self.cfg.range_out) + 1.0;
+        let use_grid = self.cfg.interest_grid && cell.is_finite() && cell >= 1.0;
+        if use_grid {
+            self.grid.fill(cell, self.entities.iter().filter_map(|(&net, e)| e.pose.map(|(_, pose)| (net, e.bucket, pose))));
+        }
+        let mut near = std::mem::take(&mut self.interest_near);
         let ids: Vec<u16> = self.players.keys().copied().collect();
         for id in ids {
             let me = self.entities.get(&id).and_then(|e| e.pose).map(|p| p.1);
             let my_bucket = self.players.get(&id).map(|p| p.bucket).unwrap_or(entities::DEFAULT_BUCKET);
+            let by_grid = match me {
+                Some(m) if use_grid => self.grid.near(my_bucket, &m, &mut near, self.entities.len() / 2),
+                _ => false,
+            };
+            let all = (!by_grid).then(|| self.entities.iter());
+            let close = by_grid.then(|| near.iter().filter_map(|n| self.entities.get_key_value(n)));
             let p = self.players.get_mut(&id).unwrap();
             let mut moved = Vec::new();
             let mut sees = HashSet::new();
@@ -3325,7 +3344,7 @@ impl Core {
             let use_prio = self.cfg.priority_sync || self.cfg.congestion_control || self.cfg.net_budget_kbps > 0;
             let mut prio_cands: Vec<(u16, u8, f32, f32, bool)> = Vec::new();
             let mut prio_poses: HashMap<u16, Vec<Moved>> = HashMap::new();
-            for (&net, e) in &self.entities {
+            for (&net, e) in all.into_iter().flatten().chain(close.into_iter().flatten()) {
                 let Some((t, pose)) = e.pose else { continue };
                 if e.owner == id {
                     continue;
@@ -3491,6 +3510,7 @@ impl Core {
                 self.send_player_raw(addr, tok, d);
             }
         }
+        self.interest_near = near;
         // Every player had this tick's poses: the next snapshot starts from the newest again.
         for e in self.entities.values_mut() {
             e.fresh.clear();

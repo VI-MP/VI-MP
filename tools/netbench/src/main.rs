@@ -9,6 +9,7 @@
 //!
 //!   vimp-netbench [--profile lan|good|normal|bad|awful|all] [--players N] [--secs S] [--seed K]
 //!                 [--delay adaptive|<ms>] [--tick HZ] [--pose-hz HZ] [--fps LO-HI] [--relay instant|tick] [--csv]
+//!                 [--spread M] [--cars N] [--full-scan]
 
 mod net;
 mod play;
@@ -22,7 +23,7 @@ use play::{PlayCfg, Playback, Stats};
 use vimp_proto::blob;
 use vimp_proto::client::Client;
 use vimp_proto::sim::Rng;
-use vimp_proto::{appearance, rec, Pose, EVENT_JUMP, NODE_APPEARANCE, NODE_HEALTH, NODE_IDENTITY, NODE_OUTFIT, NODE_WEAPON};
+use vimp_proto::{appearance, rec, Pose, ENTITY_VEHICLE, EVENT_JUMP, NODE_APPEARANCE, NODE_HEALTH, NODE_IDENTITY, NODE_OUTFIT, NODE_WEAPON};
 use vimp_server::{Config, Core};
 
 const REC: &str = include_str!("../../../testdata/rec-larp1.csv");
@@ -60,6 +61,9 @@ struct Opts {
     blend_back_ms: f32,
     max_dgram: usize,
     session_token: bool,
+    spread: Option<f64>,
+    cars: u16,
+    full_scan: bool,
 }
 
 impl Default for Opts {
@@ -92,6 +96,9 @@ impl Default for Opts {
             blend_back_ms: 0.0,
             max_dgram: vimp_proto::SNAPSHOT_MAX_BYTES,
             session_token: false,
+            spread: None,
+            cars: 0,
+            full_scan: false,
         }
     }
 }
@@ -152,6 +159,9 @@ fn parse_args() -> Result<Opts, String> {
             "--blend-back-ms" => o.blend_back_ms = v()?.parse().map_err(|_| "--blend-back-ms MS")?,
             "--max-dgram" => o.max_dgram = v()?.parse().map_err(|_| "--max-dgram BYTES")?,
             "--session-token" => o.session_token = true,
+            "--spread" => o.spread = Some(v()?.parse().map_err(|_| "--spread M")?),
+            "--cars" => o.cars = v()?.parse::<u16>().ok().filter(|n| *n <= 16).ok_or("--cars 0..16")?,
+            "--full-scan" => o.full_scan = true,
             "-h" | "--help" => return Err(String::new()),
             _ => return Err(format!("unknown {k}")),
         }
@@ -263,13 +273,17 @@ impl Run {
             congestion_control: opts.congestion,
             max_dgram_bytes: opts.max_dgram,
             session_token: opts.session_token,
+            interest_grid: !opts.full_scan,
             ..Config::default()
         };
         let mut rng = Rng::new(opts.seed * 7919 + 1);
         let mut pl = Vec::new();
         for i in 0..opts.players + 1 {
             let ang = rng.f() * std::f64::consts::TAU;
-            let r = 5.0 + rng.f() * 60.0;
+            let r = match opts.spread {
+                Some(s) => s * rng.f().sqrt(),
+                None => 5.0 + rng.f() * 60.0,
+            };
             let mut cl = Client::new(&format!("P{i}"));
             cl.set_rto(opts.rto, opts.fast_retransmit);
             cl.max_dgram = opts.max_dgram;
@@ -442,6 +456,9 @@ impl Run {
                 }
                 c.set_node(id, NODE_WEAPON, vec![0; 9]);
                 c.set_node(id, NODE_HEALTH, vec![200, 0, 0]);
+                for k in 0..self.opts.cars {
+                    c.claim(k, ENTITY_VEHICLE);
+                }
             }
             if now as f64 >= self.pl[i].next_pose {
                 // As vimp.asi: on average every `every` ms whatever the frame rate, at most one a frame.
@@ -449,6 +466,14 @@ impl Run {
                 self.pl[i].next_pose = (self.pl[i].next_pose + every).max(now as f64 + every / 2.0);
                 let p = self.truth(i, now);
                 self.pl[i].cl.send_move(id, p, l);
+                for k in 0..self.opts.cars {
+                    if let Some(&car) = self.pl[i].cl.mine.get(&k) {
+                        let a = now as f64 / 1000.0 * 0.4 + f64::from(k);
+                        let r = 30.0 + f64::from(k) * 25.0;
+                        let c = pose(f64::from(p.pos[0]) + r * a.cos(), f64::from(p.pos[1]) + r * a.sin(), -r * 0.4 * a.sin(), r * 0.4 * a.cos(), 1 << 5);
+                        self.pl[i].cl.send_move(car, c, l);
+                    }
+                }
                 if self.pl[i].shooter && self.rng.chance(0.15) {
                     self.pl[i].cl.event(id, EVENT_JUMP, stamp(now), l);
                 }
@@ -666,7 +691,8 @@ fn main() {
             }
             eprintln!(
                 "vimp-netbench [--profile lan|good|normal|bad|awful|all] [--players N] [--secs S] [--seed K] \
-                 [--delay adaptive|<ms>] [--tick HZ] [--pose-hz HZ] [--fps LO-HI] [--relay instant|tick] [--csv]"
+                 [--delay adaptive|<ms>] [--tick HZ] [--pose-hz HZ] [--fps LO-HI] [--relay instant|tick] [--csv] \
+                 [--spread M] [--cars N] [--full-scan]"
             );
             std::process::exit(2);
         }

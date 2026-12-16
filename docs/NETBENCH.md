@@ -17,6 +17,9 @@ cargo run --release -p vimp-netbench -- --profile all --players 16 --secs 60
   --fps LO-HI                               the games' frame rates (default 45-90)
   --relay instant|tick                      vimp_relay
   --csv                                     CSV instead of a Markdown table
+  --spread M                                players start anywhere within M metres of the centre (a whole map)
+  --cars N                                  each player drives N cars of its own (0..16) around it
+  --full-scan                               every entity for every player, without the interest grid
 ```
 
 ## What it simulates
@@ -24,7 +27,10 @@ cargo run --release -p vimp-netbench -- --profile all --players 16 --secs 60
 - **Players.** A quarter replay `testdata/rec-larp1.csv` (a real recording, mostly on foot), forward then back so it
   never jumps; a quarter run a 25 m circle at 6 m/s; a quarter drive a figure of eight in town (up to ~33 m/s); a
   quarter a wide one at highway speed (up to ~55 m/s). Each starts at its own point of its path, 5-65 m from the
-  others' centre, so some leave and enter each other's 300 m range.
+  others' centre, so some leave and enter each other's 300 m range. With `--spread M` they start anywhere within
+  M metres of it instead (evenly over the disc), as players spread over a map do.
+- **Cars.** With `--cars N`, each player claims N cars (`ENTITY_VEHICLE`) and sends their poses with its own, each
+  circling it 30, 55, 80... m away: the shared things a server has to place for everyone.
 - **Games.** Each client runs frames at its own 45-90 fps with a little jitter, sends its pose every 50 ms on
   average (`--pose-hz`), at most one a frame (as `vimp.asi` does), sets its name, look, three 200-byte outfit parts, weapon and health
   nodes on joining, changes its weapon now and then, and a quarter of them send an event (a 12-byte JUMP) on 15 % of
@@ -99,3 +105,33 @@ What the baseline says:
   range of each other (7 % of a core). Fine today; to watch once people and traffic are shared.
 - **Bandwidth is not the limit for players** (138 kbps down for 16, 466 for 64). It will be once people and traffic
   are shared (S13, S14): option N5 (rates by distance under a budget) is measured with them.
+
+## The interest grid
+
+Each tick the server decides, for every player, which entities it sees. Without the grid it looks at every entity
+for every player (players x entities). With the grid it first puts every entity with a pose into
+square cells on x/y as wide as the leaving range plus a metre (351 m by default), by routing bucket, and each
+player only looks at its own cell and the 8 around it. What comes out is the same: the same entities, the same
+range and hysteresis, the same buckets, in the same order (ascending net id); a player with no pose yet still sees
+everyone. When half of all entities or more are around the player anyway, it looks at all of them as before, so
+a crowd costs no more than without the grid. `server/src/grid.rs` checks it: random worlds (cell edges, buckets,
+huge and broken coordinates) against the full scan, and two servers side by side, with and without the grid, that
+must agree on what every player sees at every tick while ten players and their cars move in and out of each
+other's range and change buckets.
+
+The full scan (`--full-scan`) against the grid, `good`, 20 s, every player drives 16 cars of its own (`--cars 16`),
+develop at 0.3.3-beta.10, 2026-12-16:
+
+| players | where | server_ms_s full scan | server_ms_s grid | err_p95_m, jumps_min, join_ms |
+| --- | --- | --- | --- | --- |
+| 64 | `--spread 3000` | 53.9 | 44.0 (-18 %) | the same |
+| 128 | `--spread 3000` | 215.7 | 170.9 (-21 %) | the same |
+| 250 | `--spread 3000` | 866.4 | 680.3 (-21 %) | the same |
+| 64 | together | 464.5 | 465.8 | the same |
+| 128 | together | 2615.5 | 2612.5 | the same |
+| 64, no cars | `--spread 3000` | 3.2 | 3.1 | the same |
+
+It helps when players are spread over the map and share many entities, the roleplay case. With everyone
+together, everyone still has to receive everyone: that part stays the square of the players. Other per-player
+work still looks at every player (a pose relayed at once, `relay_instant`, and voice proximity); the grid could
+serve there later.
