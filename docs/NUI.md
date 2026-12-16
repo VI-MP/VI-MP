@@ -70,6 +70,8 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 14 devtools | to the window | (none; opens WebView2 DevTools from the F8 console command `nui_devtools`) |
 | 15 surface | to the game | in-game mode only: picture section, width, height, frame event, input section, input event |
 | 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
+| 17 sheet | to the window | in-game mode only, world anchors: resource, path (empty: none any more), width, height (CSS pixels) |
+| 18 layout | to the game | in-game mode only: picture width, height, shown width, height, page scale, then per sheet: resource, x, y, width, height (pixels). Sent before a picture of that size |
 
 ### Links out of a page
 
@@ -210,6 +212,73 @@ before the hook is taken for SDR; the pages would look washed out); and how it l
 to other Present hooks (RTSS, Steam, Discord, NVIDIA overlays: hooks by inline patch keep working with a vtable hook
 and the other way round). Every one of these ends, at worst, in the overlay window with a line in vimp.log, except
 a crash or a hang inside the driver, which the trial file turns into the overlay at the next start.
+
+## World anchors: UI pinned to places and entities
+
+A name tag placed by the page trails the camera: the script works out where it is, sends a message, the page moves it
+in a frame of its own, and the picture is captured and copied. Each step waits for the next one's turn, so the
+tag shows where the camera was some frames ago, however fast each step is. With world anchors the page draws the tag
+**once**, at a fixed place, and vimp.asi draws that piece of the page's picture where it belongs in every frame of the
+game. Only a change of what the tag shows goes through the page.
+
+```lua
+-- client.lua; sheet.html is listed in fxmanifest.lua's files, next to the resource's normal ui_page
+if SetNuiAnchor then                                   -- an older client does not have it
+    SetNuiAnchorSheet('ui/sheet.html', 800, 200)       -- CSS pixels
+    SetNuiAnchor('shop', {
+        pos = vector3(100.0, 200.0, 11.0),
+        sprite = { x = 0, y = 0, w = 220, h = 60 },    -- the piece of the sheet
+        maxDistance = 25.0, fadeFrom = 20.0,
+    })
+end
+
+-- each frame, for a script that can also do it the old way
+local ready, width, height = GetNuiAnchorView()
+if not ready then --[[ place it with GetScreenCoordFromWorldCoord and SendNUIMessage, as before ]] end
+```
+
+The **sheet** is a second page of the resource, loaded beside its `ui_page` (which it needs, even an empty one). It is
+never on the screen itself. It has a transparent background, gets the same `SendNUIMessage` messages, can call
+callbacks with `fetch`, and never gets input. Its width is at most the screen's and the sheets of all resources
+together are at most as tall as the screen (one that does not fit is left out, and `ready` stays false). Every pixel of it makes
+the picture that is captured and copied bigger, so keep it as small as what is drawn on it, and still: something that
+moves all the time on the sheet costs as much as it does on a page. Leave a pixel or two between its pieces. Place them with
+CSS, or with sizes the script sends: `window.innerWidth` can still be 0 when the sheet's own script first runs, with no
+`resize` event after.
+
+`SetNuiAnchor(id, options)` makes an anchor or replaces the one with that `id`; it returns `true`, or `false` and why.
+Call it again only when something changes, not every frame.
+
+| Option | Default | |
+|---|---|---|
+| `pos` | | a place: `vector3`, `{ x =, y =, z = }` or `{ x, y, z }`. Or: |
+| `entity` | | an entity's handle; the anchor follows it and is not drawn while it does not exist here |
+| `offset` | `0, 0, 0` | with `entity`: added to its position, along the world's axes |
+| `relative` | `false` | `offset` turns with the entity (x right, y forward, z up) |
+| `bone` | | a ped's bone id: `offset` is added to the bone's position |
+| `sprite` | | `{ x =, y =, w =, h = }` or `{ x, y, w, h }`: CSS pixels of the sheet; cut to the sheet |
+| `pivot` | `{ 0.5, 1.0 }` | the point of the piece put on the place, 0..1 of it (the middle of its bottom edge) |
+| `maxDistance` | `50.0` | metres from the player's ped, at most 1000; further away it is not drawn |
+| `fadeFrom` | none | from this distance to `maxDistance` it fades out |
+| `scaleNear`, `scaleFar` | `1.0` | its size at 0 m and at `maxDistance`, up to 4; in between, in between |
+| `opacity` | `1.0` | 0..1 |
+| `offscreen` | `'hide'` | `'edge'`: in front of the camera but outside the picture, it stays at the edge. Behind the camera it is never drawn |
+
+`RemoveNuiAnchor(id)` takes one away, `RemoveNuiAnchor()` all of the resource's; a resource that stops loses its
+anchors and its sheet. At most 128 anchors a resource; the nearest 256 of all resources are drawn in a frame, near ones over
+far ones, all of them under the pages. They are not hidden behind walls (a script that wants that tests the line of
+sight and sets `opacity` or removes the anchor), and a click goes to the page, not to a sprite.
+
+How it works: the helper makes its window taller than the game's and puts the sheets in the strip below what the
+screen shows (`cli/src/nui_sheets.rs`), and tells vimp.asi where (frame 18). Every script tick, after the scripts, vimp.asi works out each
+anchor's place with the same projection as `GetScreenCoordFromWorldCoord` (`client/nui_anchor.h`) and hands the list to the
+render thread, which draws the pieces from the texture it already has, then the pages. Nothing is done while no resource has
+a sheet and an anchor. They need the frame drawing: in the overlay window and in the window mode `ready` is false.
+
+Not tried in a game: the chain from a Lua script to the pixels was checked with a software Direct3D device and a
+made-up camera, where each sprite was at the place of the same frame's camera. In the game the projection uses the
+camera the game last rendered, as `GetScreenCoordFromWorldCoord` does, so an anchor may still be a frame off the
+picture it is drawn on.
 
 ## Functions added with it
 

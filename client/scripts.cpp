@@ -1705,6 +1705,195 @@ int h_nui_has_page(lua_State* L) {
     return 1;
 }
 
+// ---- world anchors (nui_anchor.h) ----
+// The numbers of the option `key` of the table at `t`: a vector, { x =, y =, z = } or { 1, 2, 3 }. How many (at most
+// `max`), -1 if it is not there. No metamethods: nothing here can raise an error.
+int optNumbers(lua_State* L, int t, const char* key, const char* const* names, int max, float* out) {
+    lua_pushstring(L, key);
+    lua_rawget(L, t);
+    const int v = lua_gettop(L);
+    int n = -1;
+    if (lua_type(L, v) == LUA_TVECTOR) {
+        float c[4];
+        n = std::min({nativeVec(L, v, c), max, 4});
+        std::copy(c, c + std::max(n, 0), out);
+    } else if (lua_istable(L, v)) {
+        for (n = 0; n < max; ++n) {
+            lua_pushstring(L, names[n]);
+            lua_rawget(L, v);
+            if (!lua_isnumber(L, -1)) {
+                lua_pop(L, 1);
+                lua_rawgeti(L, v, n + 1);
+            }
+            const bool num = lua_isnumber(L, -1) != 0;
+            if (num) out[n] = static_cast<float>(lua_tonumber(L, -1));
+            lua_pop(L, 1);
+            if (!num) break;
+        }
+    } else if (!lua_isnil(L, v)) {
+        n = 0;  // there, and not a place
+    }
+    lua_settop(L, v - 1);
+    return n;
+}
+// A number option: false if it is there and not a number.
+bool optNumber(lua_State* L, int t, const char* key, float& out) {
+    lua_pushstring(L, key);
+    lua_rawget(L, t);
+    const bool nil = lua_isnil(L, -1), num = lua_isnumber(L, -1) != 0;
+    if (num) out = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+    return nil || num;
+}
+
+// The options of SetNuiAnchor at index `t`: nullptr when read, else what is wrong.
+const char* readAnchor(lua_State* L, int t, nuianchor::Anchor& a) {
+    static const char* const kXyz[] = {"x", "y", "z"};
+    static const char* const kXywh[] = {"x", "y", "w", "h"};
+    float v[4];
+    lua_pushstring(L, "entity");
+    lua_rawget(L, t);
+    if (!lua_isnil(L, -1)) {
+        if (!lua_isnumber(L, -1) || lua_tointeger(L, -1) <= 0) return "entity is not an entity";
+        a.entity = lua_tointeger(L, -1);
+    }
+    lua_pop(L, 1);
+    // `pos` for a place in the world, `offset` with an entity.
+    int n = optNumbers(L, t, a.entity ? "offset" : "pos", kXyz, 3, v);
+    if (n == 3) a.at = {v[0], v[1], v[2]};
+    else if (n >= 0) return a.entity ? "offset is not three numbers" : "pos is not three numbers";
+    else if (!a.entity) return "pos or entity is needed";
+    float bone = -1;
+    if (!optNumber(L, t, "bone", bone) || !(bone >= -1 && bone <= 65535)) return "bone is not a bone id";
+    a.bone = static_cast<int>(bone);
+    lua_pushstring(L, "relative");
+    lua_rawget(L, t);
+    a.relative = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    if (optNumbers(L, t, "sprite", kXywh, 4, v) != 4) return "sprite is not { x, y, w, h }";
+    a.sx = v[0], a.sy = v[1], a.sw = v[2], a.sh = v[3];
+    n = optNumbers(L, t, "pivot", kXyz, 2, v);
+    if (n == 2) a.pivotX = v[0], a.pivotY = v[1];
+    else if (n >= 0) return "pivot is not two numbers";
+    if (!optNumber(L, t, "maxDistance", a.maxDistance) || !optNumber(L, t, "fadeFrom", a.fadeFrom) || !optNumber(L, t, "scaleNear", a.scaleNear) ||
+        !optNumber(L, t, "scaleFar", a.scaleFar) || !optNumber(L, t, "opacity", a.opacity))
+        return "maxDistance, fadeFrom, scaleNear, scaleFar and opacity are numbers";
+    lua_pushstring(L, "offscreen");
+    lua_rawget(L, t);
+    const char* off = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : lua_isnil(L, -1) ? "hide" : "";
+    const bool edge = std::strcmp(off, "edge") == 0, hide = std::strcmp(off, "hide") == 0;
+    lua_pop(L, 1);
+    if (!edge && !hide) return "offscreen is 'hide' or 'edge'";
+    a.keepOnScreen = edge;
+    return nullptr;
+}
+
+// SetNuiAnchor(id, options): true, or false and why.
+int h_nui_anchor_set(lua_State* L) {
+    size_t n = 0;
+    const char* id = luaL_checklstring(L, 1, &n);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    nuianchor::Anchor a;
+    const char* why = readAnchor(L, 2, a);
+    if (!why) why = nui::setAnchor(vmOf(L)->name, std::string(id, n), a);
+    lua_pushboolean(L, why == nullptr);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+// RemoveNuiAnchor(id); with no id, all of the resource's.
+int h_nui_anchor_remove(lua_State* L) {
+    if (lua_isnoneornil(L, 1)) {
+        nui::removeAnchors(vmOf(L)->name);
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    size_t n = 0;
+    const char* id = luaL_checklstring(L, 1, &n);
+    lua_pushboolean(L, nui::removeAnchor(vmOf(L)->name, std::string(id, n)));
+    return 1;
+}
+// SetNuiAnchorSheet(path, width, height): whether it was asked for (GetNuiAnchorView says when it is there).
+int h_nui_anchor_sheet(lua_State* L) {
+    size_t n = 0;
+    const char* path = luaL_optlstring(L, 1, "", &n);
+    const float w = static_cast<float>(luaL_optnumber(L, 2, 0)), h = static_cast<float>(luaL_optnumber(L, 3, 0));
+    const std::string p = script_guard::normalizedPagePath(std::string(path, n));
+    const bool ok = (p.empty() || script_guard::validResourceFile(p)) && nui::anchorSheet(vmOf(L)->name, p, w, h);
+    lua_pushboolean(L, ok);
+    return 1;
+}
+// GetNuiAnchorView(): ready, width, height.
+int h_nui_anchor_view(lua_State* L) {
+    float w = 0, h = 0;
+    lua_pushboolean(L, nui::anchorsReady(vmOf(L)->name, w, h));
+    lua_pushnumber(L, w);
+    lua_pushnumber(L, h);
+    return 3;
+}
+
+// The game's side of nui::placeAnchors, each frame after the scripts.
+nuianchor::Vec3 vecResult(const uint64_t* r) {
+    nuianchor::Vec3 v{NAN, NAN, NAN};
+    if (r) std::memcpy(&v, r, sizeof v);
+    return v;
+}
+nuianchor::Vec3 entityPlace(const Entity& e) {
+    nativeInit(0x6C660BB25792A0F9ull);  // GET_ENTITY_COORDS(entity, alive)
+    nativePush64(e.a);
+    nativePush64(e.b);
+    nativePush64(0);
+    return vecResult(nativeCall());
+}
+bool playerPlace(nuianchor::Vec3& out) {
+    nativeInit(0x6471F11FF69D8A77ull);  // PLAYER_PED_ID
+    const uint64_t* r = nativeCall();
+    Entity me{};
+    if (r) std::memcpy(&me, r, sizeof me);
+    if (!me.valid()) return false;
+    out = entityPlace(me);
+    return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
+}
+bool anchorPlace(const nuianchor::Anchor& a, nuianchor::Vec3& out) {
+    if (!a.entity) return out = a.at, true;
+    const Entity e = entityOf(a.entity);
+    if (!e.valid()) return false;
+    nativeInit(0xD1F0E9882BD42914ull);  // DOES_ENTITY_EXIST
+    nativePush64(e.a);
+    nativePush64(e.b);
+    const uint64_t* r = nativeCall();
+    if (!r || !(r[0] & 0xFF)) return false;
+    if (a.relative) {
+        nativeInit(0x4F1ED7B7E7660CD7ull);  // GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(entity, offset)
+        nativePush64(e.a);
+        nativePush64(e.b);
+        pushVec(a.at.x, a.at.y, a.at.z);
+        out = vecResult(nativeCall());
+        return true;
+    }
+    if (a.bone >= 0) {
+        nativeInit(0xBF1794B1E83F8039ull);  // GET_PED_BONE_COORDS(ped, bone, offset)
+        nativePush64(e.a);
+        nativePush64(e.b);
+        nativePush64(static_cast<uint64_t>(a.bone));
+        pushVec(0, 0, 0);
+        out = vecResult(nativeCall());
+        if (out.x == 0 && out.y == 0 && out.z == 0) return false;  // no such bone
+    } else {
+        out = entityPlace(e);
+    }
+    out.x += a.at.x;
+    out.y += a.at.y;
+    out.z += a.at.z;
+    return true;
+}
+nuianchor::Projected anchorProject(const nuianchor::Vec3& v) {
+    nuianchor::Projected p;
+    const int on = g_env.project ? g_env.project(v.x, v.y, v.z, p.x, p.y) : 0;
+    p.where = on == 2 ? nuianchor::Projected::Inside : on == 1 ? nuianchor::Projected::Outside : nuianchor::Projected::Behind;
+    return p;
+}
+
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
 int h_spawn_vehicle(lua_State* L) {
     if (!g_env.askVehicle) { lua_pushnil(L); return 1; }
@@ -2036,6 +2225,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
+        {"nui_anchor_set", h_nui_anchor_set}, {"nui_anchor_remove", h_nui_anchor_remove},
+        {"nui_anchor_sheet", h_nui_anchor_sheet}, {"nui_anchor_view", h_nui_anchor_view},
         {"set_outfit_piece", h_set_outfit_piece},
         {"replace_outfit_item", h_replace_outfit_item},
         {"nui_has_page", h_nui_has_page}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit}, {"spawn_result", h_spawn_result},
@@ -2536,7 +2727,10 @@ void tick() {
             if ((vm = findVm(name)) != nullptr) charge(vm, t0);
         }
     }
-    nui::flush();  // what the scripts sent their pages leaves now, not at the next frame's poll
+    // World anchors, with this frame's camera and places; and what the scripts sent their pages leaves now, not at the
+    // next frame's poll.
+    nui::placeAnchors(playerPlace, anchorPlace, anchorProject);
+    nui::flush();
     // In-game mode: a page with the keyboard keeps it from the game, as the page window in front did (the game reads
     // its keys with GetAsyncKeyState, which the message hook cannot hold back).
     if (nui::keyboardTaken()) blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);

@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **167** FiveM-compatible & VI:MP scripting API functions and **19** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **171** FiveM-compatible & VI:MP scripting API functions and **19** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 167 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 171 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 19 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,502 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 1 named by VI:MP |
 | Guide-named GTA VI natives | 552 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
@@ -46,6 +46,10 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 |---|---|
 | `PlayerId` | Returns the local player's client-side player index. |
 | `IsPlayerDead` | Checks whether the local player is dead. |
+| `SetNuiAnchorSheet` | Loads a second page of the resource whose pieces SetNuiAnchor draws at places of the world. |
+| `GetNuiAnchorView` | Returns whether world anchors are drawn now, and the screen's size in the pages' CSS pixels. |
+| `SetNuiAnchor` | Draws a rectangle of the resource's sprite sheet at a place of the world, or on an entity, in every frame of the game. |
+| `RemoveNuiAnchor` | Takes a world anchor away. |
 | `CreateVehicle` | Spawns a GTA VI vehicle asynchronously and yields the script thread until ready. |
 | `GiveWeaponToPed` | Adds a GTA VI weapon item to the local player's inventory. |
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |

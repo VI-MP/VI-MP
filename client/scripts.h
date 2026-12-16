@@ -72,6 +72,10 @@ struct Env {
     int nuiCursor = 0;
     // Frame (true) or overlay: how in-game pages are drawn first (nui.h); the frame falls back to the overlay itself.
     bool nuiFrame = true;
+    // World anchors (nui_anchor.h): where a point is on the screen, 0..1 from the top left, as
+    // GetScreenCoordFromWorldCoord says it: 2 on the screen, 1 in front of the camera but outside the picture, 0 behind
+    // the camera or not known.
+    int (*project)(float x, float y, float z, float& sx, float& sy) = nullptr;
     // A convar the client itself sets (vimp_client_*, what it does on its own, e.g. player blips); "": not one.
     // GetConvar reads it before the server's.
     std::string (*clientConvar)(const std::string& name) = nullptr;

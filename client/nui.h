@@ -11,6 +11,8 @@
 #include <map>
 #include <string>
 
+#include "nui_anchor.h"
+
 namespace nui {
 
 // The vimp.exe that shows the pages (empty: resource pages stay off) and the log. `ingame` (vimp.asi always
@@ -50,9 +52,26 @@ void reply(uint32_t id, const std::string& text);
 // Every frame: connects, sends and reads. `call` gets each callback the pages made: resource, name,
 // body (as the page sent it) and the id to reply to.
 void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t)>& call);
-// Sends what was queued since the last poll() at the end of the scripts' frame: without it a message waited for the
-// next frame of the game before it left.
+// Sends what was queued since the last poll() (messages, anchors' sheets), at the end of the scripts' frame: without it
+// a message waited for the next frame of the game before it left.
 void flush();
+
+// World anchors (nui_anchor.h, docs/NUI.md): pieces of a resource's sprite sheet drawn at places of the world.
+// The resource's sheet: one of its files, `w` x `h` CSS pixels; an empty path takes it away.
+bool anchorSheet(const std::string& res, const std::string& path, float w, float h);
+// Whether the resource's anchors are drawn now: its sheet is in the picture and the pages go into the game's frame.
+// `w`, `h`: the screen's size in the pages' CSS pixels (0 while not known).
+bool anchorsReady(const std::string& res, float& w, float& h);
+// nullptr when kept, else why not.
+const char* setAnchor(const std::string& res, const std::string& id, const nuianchor::Anchor& a);
+bool removeAnchor(const std::string& res, const std::string& id);
+void removeAnchors(const std::string& res);
+// Every frame, after the scripts: where each anchor is on the screen now, for the game's renderer. `begin` is asked
+// once, only when there is something to draw, for the player's place (false: none, nothing is drawn); `where` and
+// `project` as in nuianchor::Registry::sprites. Costs nothing while no resource has an anchor.
+void placeAnchors(const std::function<bool(nuianchor::Vec3&)>& begin,
+                  const std::function<bool(const nuianchor::Anchor&, nuianchor::Vec3&)>& where,
+                  const std::function<nuianchor::Projected(const nuianchor::Vec3&)>& project);
 
 // The server dropped us: every page goes (the helper stays for the next server).
 void reset();

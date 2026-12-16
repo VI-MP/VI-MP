@@ -189,6 +189,10 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `SetNuiFocusKeepInput(keep)` | `keep: boolean` | — | Cursor-only (`SetNuiFocus(false, true)`) keeps full raw game keyboard movement; keyboard focus keeps `RegisterKeyMapping` and voice PTT active. |
 | `IsNuiFocused()` | — | `boolean` | True if any NUI page holds focus. |
 | `IsNuiFocusKeepingInput()` | — | `boolean` | True if keep-input is active. |
+| `SetNuiAnchorSheet(path, width, height)` (VI:MP) | `path: string`, `width`, `height: number` (CSS **px**) | `boolean` | World anchors: the file drawn as the resource's sprite sheet, never on the screen itself. Without arguments: none any more. Only there when the client has it (`if SetNuiAnchor then`). See NUI.md, "World anchors". |
+| `GetNuiAnchorView()` (VI:MP) | — | `ready: boolean, width, height: number` | Whether this resource's anchors are drawn now (else do without), and the screen's size in CSS pixels. |
+| `SetNuiAnchor(id, options)` (VI:MP) | `id: string`, `options: table` | `boolean, reason: string` | Draws a rectangle of the sheet at a place of the world, or on an entity, in every frame of the game. |
+| `RemoveNuiAnchor(id)` (VI:MP) | `id: string` | `boolean` | Takes one away; without `id`, all of the resource's. |
 | `GetNuiCursorPosition()` | — | `x: int, y: int` (**px**) | Cursor position in game client-area pixels. |
 | `SetCursorLocation(x, y)` | `x, y: number` (**normalized `0.0..1.0`**) | `boolean` | Moves cursor while game or NUI is foreground. |
 

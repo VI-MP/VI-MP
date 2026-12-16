@@ -211,6 +211,7 @@ HRESULT STDMETHODCALLTYPE colorSpaceHook(IDXGISwapChain3* sc, DXGI_COLOR_SPACE_T
 
 // ---- the drawing ----------------------------------------------------------------------------------------------
 constexpr int kFrames = 3;          // frame slots of ours in flight
+constexpr UINT kConstants = 12;     // nui_frame.hlsl's cbuffer: rect, opt, part
 constexpr int kCursorSize = 32;     // the cursor's picture, in pixels of the client area
 constexpr DWORD kSlotWaitMs = 100;  // the most a frame waits for a slot of ours (then it is drawn without the page)
 constexpr int kMaxSkips = 300;      // frames in a row without a free slot before giving up
@@ -332,7 +333,7 @@ bool makeDevice(Renderer& r) {
     D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
     D3D12_ROOT_PARAMETER params[2] = {};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    params[0].Constants = {0, 0, 8};
+    params[0].Constants = {0, 0, kConstants};
     params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable = {1, &range};
@@ -686,6 +687,11 @@ void drawFrame(IDXGISwapChain* sc) {
         copyRect(l, r.cursorTex, c.upload, curAt, cur);
         barrier(l, r.cursorTex, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     }
+    auto quad = [&](const Quad& q, float linear, float opacity, const Uv& uv) {
+        const float k[kConstants] = {q.x0, q.y0, q.x1, q.y1, linear, kLinearWhite, opacity, 0, uv.u0, uv.v0, uv.u1, uv.v1};
+        l->SetGraphicsRoot32BitConstants(0, kConstants, k, 0);
+        l->DrawInstanced(4, 1, 0, 0);
+    };
     const bool drawPage = r.texState == D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     barrier(l, bb, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
     const D3D12_CPU_DESCRIPTOR_HANDLE rtv = r.rtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -702,19 +708,22 @@ void drawFrame(IDXGISwapChain* sc) {
     const float linear = target == Target::Linear ? 1.0f : 0.0f;
     D3D12_GPU_DESCRIPTOR_HANDLE table = r.srvHeap->GetGPUDescriptorHandleForHeapStart();
     if (drawPage) {
-        const Quad q = full();
-        const float k[8] = {q.x0, q.y0, q.x1, q.y1, linear, kLinearWhite, 0, 0};
-        l->SetGraphicsRoot32BitConstants(0, 8, k, 0);
         l->SetGraphicsRootDescriptorTable(1, table);
-        l->DrawInstanced(4, 1, 0, 0);
+        const uint32_t viewH = v.viewH && v.viewH < r.h ? v.viewH : r.h;
+        // World anchors first, so menus and HUDs lie over them.
+        for (uint32_t i = 0; i < v.nSprites; ++i) {
+            const nuianchor::Sprite& s = v.sprites[i];
+            Uv uv;
+            if (spriteUv(s, r.w, r.h, uv))
+                quad(clip(s.x, s.y, s.w, s.h, static_cast<float>(r.w), static_cast<float>(viewH)), linear, s.opacity, uv);
+        }
+        quad(full(), linear, 1, viewUv(viewH, r.h));
     }
     if (v.cursor && (r.cursorFilled || !cur.empty())) {
         const Quad q = cursorQuad(v.cx, v.cy, v.cw, v.ch, static_cast<uint32_t>(bd.Width), bd.Height, kCursorSize);
-        const float k[8] = {q.x0, q.y0, q.x1, q.y1, linear, kLinearWhite, 0, 0};
         table.ptr += r.srvStep;
-        l->SetGraphicsRoot32BitConstants(0, 8, k, 0);
         l->SetGraphicsRootDescriptorTable(1, table);
-        l->DrawInstanced(4, 1, 0, 0);
+        quad(q, linear, 1, Uv{});
     }
     barrier(l, bb, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     const HRESULT closed = l->Close();

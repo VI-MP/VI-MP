@@ -25,6 +25,8 @@
 #include <cstring>
 #include <string>
 
+#include "nui_anchor.h"
+
 namespace nuisurf {
 
 // ---- the picture's section ----------------------------------------------------------------------------------
@@ -59,6 +61,14 @@ inline Rect clampDirty(Rect r, uint32_t w, uint32_t h) {
     r.top = std::clamp(r.top, 0, H);
     r.bottom = std::clamp(r.bottom, 0, H);
     if (r.empty()) r = Rect{0, 0, W, H};
+    return r;
+}
+
+// The part of a changed rectangle the screen shows: with sprite sheets (nui_anchor.h) the picture goes on below
+// `viewH`. Empty when only a sheet changed.
+inline Rect inView(Rect r, uint32_t viewH) {
+    r.bottom = std::min(r.bottom, static_cast<int32_t>(viewH));
+    if (r.empty()) return Rect{};
     return r;
 }
 
@@ -238,9 +248,18 @@ inline void drawArrow(uint32_t* px, int w, int h) {
 void setDrawInFrame(bool frame);
 
 // FROM_SURFACE: the helper made a picture section (a new one for each size). The first call starts the thread
-// that shows it and the hook that takes the game's input.
-void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, const char* inputSection,
+// that shows it and the hook that takes the game's input. `viewH`: the screen shows the picture's first `viewH` rows
+// (all `h` of them without sprite sheets).
+void open(const char* section, uint32_t w, uint32_t h, uint32_t viewH, const char* frameEvent, const char* inputSection,
           const char* inputEvent);
+// The same picture section, laid out another way (nui_anchor.h: Layout). Ignored when it is not the section's size.
+void setView(uint32_t w, uint32_t h, uint32_t viewH);
+// World anchors: the pieces of the picture (of size w x h) to draw from the next frame on, the furthest first; none
+// with n 0. At most nuianchor::kMaxSprites are kept.
+void setSprites(const nuianchor::Sprite* s, size_t n, uint32_t w, uint32_t h);
+// Whether the pages are being drawn into the game's frame now, which world anchors need (the overlay window and the
+// window mode cannot draw a piece of the picture elsewhere).
+bool drawsSprites();
 void setFocus(const Focus& f);
 // The cursor: 0 auto (Windows' cursor while the game shows it, else ours on the raw mouse), 1 always
 // Windows' cursor, 2 always ours.
@@ -265,9 +284,12 @@ struct FrameView {
     bool shown = false;                  // a page is open and the game's window is there
     std::string section;                 // the picture's section
     uint32_t w = 0, h = 0, gen = 0;      // its size and generation (0: none yet)
+    uint32_t viewH = 0;                  // the rows of it the screen shows
     HWND game = nullptr;                 // the game's window
     bool cursor = false;                 // draw the page's cursor (a page holds the cursor, the game hides Windows')
     int cx = 0, cy = 0, cw = 1, ch = 1;  // where, in pixels of the client area (cw x ch)
+    uint32_t nSprites = 0;               // world anchors: pieces of the picture drawn under the page
+    nuianchor::Sprite sprites[nuianchor::kMaxSprites];
 };
 void frameView(FrameView& v);
 // The triple buffer's reader slot (take()) now held for picture generation `gen`, so the overlay can carry on

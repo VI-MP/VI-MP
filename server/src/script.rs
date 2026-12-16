@@ -2698,6 +2698,60 @@ mod tests {
         assert!(errs.lock().unwrap()[0].contains("kaboom"), "{:?}", errs.lock().unwrap());
     }
 
+    /// World anchors (docs/NUI.md): the functions are there only when the client's host has them, so a script can ask
+    /// with `if SetNuiAnchor`.
+    #[test]
+    fn client_nui_anchor_functions_follow_the_host() {
+        use std::sync::{Arc, Mutex};
+        for has in [false, true] {
+            let lua = Lua::new();
+            let calls: Arc<Mutex<Vec<String>>> = Default::default();
+            let host = lua.create_table().unwrap();
+            host.set("resource_name", lua.create_function(|_, ()| Ok("hud")).unwrap()).unwrap();
+            host.set("is_server", lua.create_function(|_, ()| Ok(false)).unwrap()).unwrap();
+            host.set("now", lua.create_function(|_, ()| Ok(0i64)).unwrap()).unwrap();
+            host.set("my_server_id", lua.create_function(|_, ()| Ok(1i64)).unwrap()).unwrap();
+            host.set("print", lua.create_function(|_, _: mlua::MultiValue| Ok(())).unwrap()).unwrap();
+            host.set("native", lua.create_function(|_, _: String| Ok(Value::Nil)).unwrap()).unwrap(); // no such native either
+            if has {
+                let c = calls.clone();
+                host.set("nui_anchor_sheet", lua.create_function(move |_, (p, w, h): (String, f64, f64)| { c.lock().unwrap().push(format!("sheet {p} {w} {h}")); Ok(true) }).unwrap()).unwrap();
+                let c = calls.clone();
+                host.set("nui_anchor_set", lua.create_function(move |_, (id, _): (String, mlua::Table)| { c.lock().unwrap().push(format!("set {id}")); Ok(true) }).unwrap()).unwrap();
+                let c = calls.clone();
+                host.set("nui_anchor_remove", lua.create_function(move |_, id: Option<String>| { c.lock().unwrap().push(format!("remove {id:?}")); Ok(true) }).unwrap()).unwrap();
+                host.set("nui_anchor_view", lua.create_function(|_, ()| Ok((true, 1920.0, 1080.0))).unwrap()).unwrap();
+            }
+            let mp = lua.create_table().unwrap();
+            mp.set("pack_args", lua.create_function(|_, _: mlua::MultiValue| Ok(String::new())).unwrap()).unwrap();
+            mp.set("unpack_args", lua.create_function(|_, _: String| Ok(mlua::MultiValue::new())).unwrap()).unwrap();
+            let js = lua.create_table().unwrap();
+            js.set("encode", lua.create_function(|_, _: Value| Ok("{}")).unwrap()).unwrap();
+            js.set("decode", lua.create_function(|l, _: String| l.create_table()).unwrap()).unwrap();
+            lua.globals().set("__host", host).unwrap();
+            lua.globals().set("msgpack", mp).unwrap();
+            lua.globals().set("json", js).unwrap();
+            lua.load(PRELUDE).exec().unwrap();
+            lua.globals().set("has", has).unwrap();
+            lua.load(r#"
+                for _, f in ipairs({ 'SetNuiAnchorSheet', 'GetNuiAnchorView', 'SetNuiAnchor', 'RemoveNuiAnchor' }) do
+                    assert((_G[f] ~= nil) == has, f)
+                end
+                if not has then return end
+                assert(SetNuiAnchorSheet('sheet.html', 800, 200) == true)
+                SetNuiAnchorSheet()
+                local ready, w, h = GetNuiAnchorView()
+                assert(ready == true and w == 1920 and h == 1080)
+                assert(SetNuiAnchor(7, {}) == true)
+                assert(SetNuiAnchor(nil, {}) == false and SetNuiAnchor('a') == false)
+                RemoveNuiAnchor(7)
+                RemoveNuiAnchor()
+            "#).exec().unwrap();
+            let want: &[&str] = if has { &["sheet sheet.html 800 200", "sheet  0 0", "set 7", "remove Some(\"7\")", "remove None"] } else { &[] };
+            assert_eq!(*calls.lock().unwrap(), want);
+        }
+    }
+
     #[test]
     fn joaat_matches_the_game() {
         assert_eq!(joaat("adder"), 0xB779A091);

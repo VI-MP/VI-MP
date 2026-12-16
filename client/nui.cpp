@@ -33,6 +33,8 @@ enum : uint8_t {
     TO_DEVTOOLS = 14,
     FROM_SURFACE = 15,  // in-game mode: picture section, width, height, frame event, input section, input event
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
+    TO_SHEET = 17,     // world anchors: a resource's sprite sheet: resource, path, width, height (CSS pixels)
+    FROM_LAYOUT = 18,  // in-game mode: what is where in the picture (nuianchor::parseLayout)
 };
 // The player's own pages (personal.h), apart from the resources' (an older page window ignores these kinds).
 enum : uint8_t { TO_PFILE = 7, TO_PPAGE = 8, TO_PDROP = 9, TO_PMESSAGE = 12 };
@@ -55,6 +57,12 @@ std::string g_focusRes;    // the resource that holds the focus ("" none)
 bool g_kb = false, g_cursor = false;
 bool g_ingameWanted = false;  // in-game pages: the helper is asked for it (--surface)
 bool g_ingame = false;        // and it said it does it (FROM_SURFACE): pages are drawn in the game
+// World anchors (nui_anchor.h).
+nuianchor::Registry g_anchors;
+nuianchor::Layouts g_layouts;
+uint32_t g_picW = 0, g_picH = 0;  // the picture's size (0: none yet)
+std::vector<nuianchor::Sprite> g_sprites;
+bool g_spritesShown = false;  // the renderer holds some
 uint64_t g_logWindowStart = 0;
 int g_logWindowCount = 0;
 
@@ -110,6 +118,18 @@ void sendFocus(const std::string& res, bool keyboard, bool cursor, bool keep) {
     nuisurf::setFocus(nuisurf::Focus{keyboard, cursor, keep});
     std::string kb = keyboard ? "1" : "0", cu = cursor ? "1" : "0", ki = keep ? "1" : "0";
     frame(TO_FOCUS, {&res, &kb, &cu, &ki});
+}
+
+void noSprites() {
+    if (!g_spritesShown) return;
+    g_spritesShown = false;
+    nuisurf::setSprites(nullptr, 0, 0, 0);
+}
+
+void forgetPicture() {
+    g_layouts.clear();
+    g_picW = g_picH = 0;
+    noSprites();
 }
 
 // Listens on a free local port and starts `vimp.exe nui` pointed at it and at the game's window.
@@ -169,6 +189,8 @@ void closeAll(const char* why) {
     g_cursor = false;
     g_failed = true;
     g_ingame = false;
+    g_anchors.clear();
+    forgetPicture();
     nuisurf::setFocus(nuisurf::Focus{});
     nuisurf::setShown(false);
     log(why);
@@ -183,6 +205,7 @@ void shownChanged() { nuisurf::setShown(!g_pages.empty() || !g_personal.empty())
 void surfaceOff(const std::string& why) {
     g_ingame = false;
     g_ingameWanted = false;  // a later FROM_SURFACE (a picture in flight) is ignored
+    forgetPicture();
     nuisurf::setShown(false);
     nuisurf::setFocus(nuisurf::Focus{});
     log("in-game pages off: " + why + "; pages are shown in the window over the game");
@@ -250,6 +273,7 @@ bool keyboardTaken() { return g_ingame && !g_focusRes.empty() && g_kb && !keepIn
 void page(const std::string& res, const std::string& path, const std::map<std::string, std::string>& files) {
     start();
     if (g_failed) return;
+    g_anchors.drop(res);  // a new start of the resource
     for (auto& [p, bytes] : files) {
         if (p == kUiPageMarker) continue;
         if (p.size() > 4 && p.compare(p.size() - 4, 4, ".lua") == 0) continue;  // scripts stay here
@@ -263,6 +287,7 @@ void page(const std::string& res, const std::string& path, const std::map<std::s
 
 void drop(const std::string& res) {
     g_keepInputByRes.erase(res);
+    removeAnchors(res);
     if (!g_pages.erase(res)) return;
     if (g_focusRes == res) focus(res, false, false);
     frame(TO_DROP, {&res});
@@ -404,11 +429,23 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                 if (ww > 0 && hh > 0 && ww <= 16384 && hh <= 16384) {
                     if (!g_ingame) log("the page window draws off-screen: pages are drawn in the game's window");
                     g_ingame = true;
-                    nuisurf::open(section.c_str(), static_cast<uint32_t>(ww), static_cast<uint32_t>(hh), frameEv.c_str(),
+                    g_picW = static_cast<uint32_t>(ww);
+                    g_picH = static_cast<uint32_t>(hh);
+                    const nuianchor::Layout* l = g_layouts.forPicture(g_picW, g_picH);
+                    nuisurf::open(section.c_str(), g_picW, g_picH, l ? l->viewH : g_picH, frameEv.c_str(),
                                   input.c_str(), inputEv.c_str());
                     shownChanged();
                     if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)});
                 }
+            }
+        } else if (kind == FROM_LAYOUT) {
+            std::vector<std::string> f;
+            std::string one;
+            while (f.size() <= 5 + 5 * nuianchor::kMaxSheets && takeField(p, n, one)) f.push_back(one);
+            nuianchor::Layout l;
+            if (g_ingameWanted && nuianchor::parseLayout(f, l)) {
+                nuisurf::setView(l.w, l.h, l.viewH);  // when the picture has this size already
+                g_layouts.add(std::move(l));
             }
         } else if (kind == FROM_HELLO) {
             log("the page window is ready");
@@ -433,6 +470,54 @@ void poll(const std::function<void(const std::string&, const std::string&, const
 
 void flush() {
     if (g_proc && !g_failed && g_sock != INVALID_SOCKET) sendQueued();
+}
+
+bool anchorSheet(const std::string& res, const std::string& path, float w, float h) {
+    if (g_failed || !g_pages.count(res)) return false;
+    if (!path.empty() && !(w >= 1 && h >= 1 && w <= nuianchor::kMaxSide && h <= nuianchor::kMaxSide)) return false;
+    char ws[32] = "0", hs[32] = "0";
+    if (!path.empty()) {
+        snprintf(ws, sizeof ws, "%.3f", w);
+        snprintf(hs, sizeof hs, "%.3f", h);
+    }
+    const std::string fw = ws, fh = hs;
+    frame(TO_SHEET, {&res, &path, &fw, &fh});
+    return true;
+}
+
+bool anchorsReady(const std::string& res, float& w, float& h) {
+    w = h = 0;
+    if (g_failed || !g_ingame) return false;
+    if (const nuianchor::Layout* newest = g_layouts.newest()) {
+        w = static_cast<float>(newest->viewW) / newest->scale;
+        h = static_cast<float>(newest->viewH) / newest->scale;
+    }
+    const nuianchor::Layout* l = g_layouts.forPicture(g_picW, g_picH);
+    return l && l->of(res) && nuisurf::drawsSprites();
+}
+
+const char* setAnchor(const std::string& res, const std::string& id, const nuianchor::Anchor& a) {
+    if (g_failed || !g_pages.count(res)) return "the resource has no page";
+    return g_anchors.set(res, id, a);
+}
+
+bool removeAnchor(const std::string& res, const std::string& id) { return g_anchors.remove(res, id); }
+
+void removeAnchors(const std::string& res) {
+    g_anchors.drop(res);
+    if (g_anchors.empty()) noSprites();  // at once: with no resource left no frame of the scripts comes to do it
+}
+
+void placeAnchors(const std::function<bool(nuianchor::Vec3&)>& begin,
+                  const std::function<bool(const nuianchor::Anchor&, nuianchor::Vec3&)>& where,
+                  const std::function<nuianchor::Projected(const nuianchor::Vec3&)>& project) {
+    const nuianchor::Layout* l = g_anchors.empty() || !g_ingame ? nullptr : g_layouts.forPicture(g_picW, g_picH);
+    nuianchor::Vec3 me;
+    if (!l || l->sheets.empty() || !nuisurf::drawsSprites() || !begin(me)) return noSprites();
+    g_anchors.sprites(*l, me, where, project, g_sprites);
+    if (g_sprites.empty()) return noSprites();
+    g_spritesShown = true;
+    nuisurf::setSprites(g_sprites.data(), g_sprites.size(), l->w, l->h);
 }
 
 void personalPage(const std::string& name, const std::string& path, const std::map<std::string, std::string>& files) {

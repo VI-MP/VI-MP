@@ -315,6 +315,188 @@ int main() {
         n3.frameFailed = true;
         check(!broke.step(n3, why) && broke.mode == Draw::Window, "never back up from the window mode");
     }
+
+    // ---- world anchors: nui_anchor.h -----------------------------------------------------------------------
+    {
+        using namespace nuianchor;
+        using Vec = std::vector<std::string>;
+        Layout l;
+        check(parseLayout({"1920", "1080", "1920", "1080", "1.0000"}, l) && l.viewH == 1080 && l.sheets.empty(), "layout: no sheet");
+        check(parseLayout({"1920", "1397", "1920", "1080", "1.2500", "a", "0", "1088", "1920", "200", "b", "0", "1296", "300", "101"}, l) &&
+                  l.sheets.size() == 2 && l.scale == 1.25f && l.of("b") && l.of("b")->y == 1296 && !l.of("c"),
+              "layout: two sheets, as cli/src/nui_sheets.rs writes them");
+        const Vec bad[] = {{},
+                           {"1920", "1080", "1920", "1080"},
+                           {"1920", "1080", "1920", "1081", "1"},
+                           {"1920", "1080", "0", "1080", "1"},
+                           {"1920", "-1", "1920", "1080", "1"},
+                           {"1920", "1080", "1920", "1080", "nan"},
+                           {"1920", "1080", "1920", "1080", "0"},
+                           {"99999", "1080", "1920", "1080", "1"},
+                           {"1920", "1300", "1920", "1080", "1", "a", "0", "1088", "1920"},
+                           {"1920", "1300", "1920", "1080", "1", "a", "0", "1088", "1920", "213"},
+                           {"1920", "1300", "1920", "1080", "1", "a", "0", "900", "1920", "100"},
+                           {"1920", "1300", "1920", "1080", "1", "a", "0", "1088", "0", "100"},
+                           {"1920", "1300", "1920", "1080", "1", "", "0", "1088", "10", "100"}};
+        bool refused = true;
+        for (const Vec& f : bad) {
+            Layout x;
+            x.w = 7;
+            refused = refused && !parseLayout(f, x) && x.w == 7;
+        }
+        check(refused, "layout: one that makes no sense is refused and changes nothing");
+
+        Layouts ls;
+        check(!ls.newest() && !ls.forPicture(1920, 1080), "layouts: none yet");
+        for (uint32_t i = 0; i < 12; ++i) {
+            Layout x;
+            x.w = 100 + i;
+            x.h = 50;
+            x.viewW = x.w;
+            x.viewH = i;
+            ls.add(x);
+        }
+        check(!ls.forPicture(103, 50) && ls.forPicture(104, 50) && ls.newest()->w == 111, "layouts: the last eight are kept");
+        Layout again = *ls.newest();
+        again.viewH = 33;
+        ls.add(again);
+        check(ls.forPicture(111, 50)->viewH == 33, "layouts: the newest of a size");
+    }
+    {
+        using namespace nuianchor;
+        Anchor ok;
+        ok.sw = 100;
+        ok.sh = 20;
+        check(!nuianchor::check(ok), "anchor: the defaults with a sprite are fine");
+        auto refused = [&](auto&& change) {
+            Anchor a = ok;
+            change(a);
+            return nuianchor::check(a) != nullptr;
+        };
+        check(refused([](Anchor& a) { a.at.x = NAN; }) && refused([](Anchor& a) { a.at.z = INFINITY; }) && refused([](Anchor& a) { a.at.y = 2e5f; }),
+              "anchor: a position that is not a place");
+        check(refused([](Anchor& a) { a.sw = 0; }) && refused([](Anchor& a) { a.sx = -1; }) && refused([](Anchor& a) { a.sh = NAN; }) &&
+                  refused([](Anchor& a) { a.sw = 1e9f; }),
+              "anchor: a sprite that is no rectangle");
+        check(refused([](Anchor& a) { a.maxDistance = 0; }) && refused([](Anchor& a) { a.maxDistance = 1001; }) && refused([](Anchor& a) { a.maxDistance = NAN; }),
+              "anchor: maxDistance");
+        check(refused([](Anchor& a) { a.scaleNear = 0; }) && refused([](Anchor& a) { a.scaleFar = 5; }) && refused([](Anchor& a) { a.scaleFar = NAN; }) &&
+                  refused([](Anchor& a) { a.opacity = 1.1f; }) && refused([](Anchor& a) { a.fadeFrom = NAN; }) && refused([](Anchor& a) { a.pivotX = NAN; }),
+              "anchor: scale, opacity, fadeFrom, pivot");
+        check(refused([](Anchor& a) { a.bone = 5; }) && refused([](Anchor& a) { a.relative = true; }) &&
+                  refused([](Anchor& a) { a.entity = 1, a.bone = 5, a.relative = true; }) && !refused([](Anchor& a) { a.entity = 1, a.bone = 5; }),
+              "anchor: bone and relative need an entity, and not each other");
+    }
+    {
+        using namespace nuianchor;
+        Layout l;
+        l.w = 1920, l.h = 1300, l.viewW = 1920, l.viewH = 1080;
+        l.sheets.push_back({"r", 0, 1088, 400, 200});
+        const nuianchor::Sheet& sh = l.sheets[0];
+        Anchor a;
+        a.sx = 10, a.sy = 20, a.sw = 100, a.sh = 30;
+        a.maxDistance = 20;
+        const Projected mid{Projected::Inside, 0.5f, 0.5f};
+        Sprite s;
+        check(place(a, mid, 5, l, sh, s) && s.sx == 10 && s.sy == 1108 && s.sw == 100 && s.sh == 30, "place: the piece, inside the sheet's strip");
+        check(s.x == 910 && s.y == 510 && s.w == 100 && s.h == 30 && s.opacity == 1, "place: its bottom middle on the point");
+        check(!place(a, mid, 20.01f, l, sh, s) && place(a, mid, 20, l, sh, s) && !place(a, mid, NAN, l, sh, s), "place: maxDistance");
+        check(!place(a, {Projected::Behind, 0.5f, 0.5f}, 5, l, sh, s), "place: behind the camera");
+        check(!place(a, {Projected::Inside, NAN, 0.5f}, 5, l, sh, s), "place: a projection that is not a number");
+        check(!place(a, {Projected::Outside, 1.01f, 0.5f}, 5, l, sh, s), "place: outside the picture is hidden");
+        Anchor edge = a;
+        edge.keepOnScreen = true;
+        check(place(edge, {Projected::Outside, 3.0f, -2.0f}, 5, l, sh, s) && s.x == 1820 && s.y == 0, "place: 'edge' keeps all of it at the edge");
+        check(!place(edge, {Projected::Behind, 0.5f, 0.5f}, 5, l, sh, s), "place: 'edge' is never for a point behind the camera");
+        check(place(a, {Projected::Inside, 0.0f, 0.5f}, 5, l, sh, s) && s.x == -50, "place: half outside is drawn, cut by the screen");
+
+        Anchor f = a;
+        f.fadeFrom = 10;
+        f.opacity = 0.5f;
+        check(opacityAt(f, 10) == 0.5f && std::fabs(opacityAt(f, 15) - 0.25f) < 1e-6f && opacityAt(f, 20) == 0, "opacity: fades from fadeFrom to maxDistance");
+        check(!place(f, mid, 20, l, sh, s), "place: faded out is not drawn");
+        f.fadeFrom = 25;
+        check(opacityAt(f, 19) == 0.5f, "opacity: fadeFrom past maxDistance: no fading, no division by zero");
+        Anchor z = a;
+        z.scaleNear = 1;
+        z.scaleFar = 0.5f;
+        check(place(z, mid, 10, l, sh, s) && std::fabs(s.w - 75) < 1e-4f && std::fabs(s.x - (960 - 37.5f)) < 1e-3f, "place: scaled half way");
+
+        Anchor past = a;
+        past.sx = 350;
+        check(place(past, mid, 5, l, sh, s) && s.sx == 350 && s.sw == 50, "place: cut to the sheet, never into the next one");
+        past.sx = 400;
+        check(!place(past, mid, 5, l, sh, s), "place: a piece outside the sheet is not drawn");
+        l.scale = 1.5f;
+        check(place(a, mid, 5, l, sh, s) && s.sx == 15 && s.sy == 1088 + 30 && s.sw == 150 && s.sh == 45, "place: CSS pixels times the page's scale");
+        l.scale = 1;
+        check(place(a, {Projected::Inside, 0.50013f, 0.50021f}, 5, l, sh, s) && s.x == std::round(s.x) && s.y == std::round(s.y), "place: whole pixels at its own size");
+    }
+    {
+        using namespace nuianchor;
+        Registry r;
+        Anchor a;
+        a.sw = 10, a.sh = 10;
+        Anchor nan = a;
+        nan.at.x = NAN;
+        check(r.empty() && !r.set("r", "one", a) && r.count("r") == 1 && !r.set("r", "one", a) && r.count("r") == 1, "registry: an id is kept once");
+        check(r.set("r", "one", nan) && r.count("r") == 1 && r.set("r", "", a) && r.set("r", std::string(65, 'x'), a) && !r.set("r", std::string(64, 'x'), a),
+              "registry: a bad anchor or id is refused, the old one stays");
+        while (r.count("r") < kMaxPerResource) r.set("r", std::to_string(r.count("r")), a);
+        check(r.set("r", "more", a) != nullptr && !r.set("r", "one", a) && !r.set("q", "more", a), "registry: the limit is per resource; replacing still works");
+        check(r.remove("r", "one") && !r.remove("r", "one") && !r.remove("nobody", "one") && !r.set("r", "more", a), "registry: remove makes room");
+        r.drop("r");
+        check(r.count("r") == 0 && r.count("q") == 1 && !r.empty(), "registry: a stopped resource's go, others' stay");
+        check(r.remove("q", "more") && r.empty(), "registry: empty again after the last one");
+
+        Layout l;
+        l.w = 1000, l.h = 700, l.viewW = 1000, l.viewH = 500;
+        l.sheets.push_back({"r", 0, 508, 100, 100});
+        std::vector<Sprite> out;
+        int asked = 0, projected = 0;
+        auto where = [&](const Anchor& x, Vec3& at) {
+            ++asked;
+            at = x.at;
+            return x.entity != 99;  // 99: an entity that is gone
+        };
+        auto project = [&](const Vec3&) {
+            ++projected;
+            return Projected{Projected::Inside, 0.5f, 0.5f};
+        };
+        r.set("nosheet", "a", a);
+        r.sprites(l, {}, where, project, out);
+        check(out.empty() && asked == 0, "sprites: a resource with no sheet in the picture costs nothing");
+        a.at = {30, 0, 0};
+        r.set("r", "far", a);
+        a.at = {3, 0, 0};
+        r.set("r", "near", a);
+        a.at = {500, 0, 0};
+        r.set("r", "toofar", a);
+        a.entity = 99;
+        a.at = {};
+        r.set("r", "gone", a);
+        r.sprites(l, {}, where, project, out);
+        check(out.size() == 2 && out[0].distance == 30 && out[1].distance == 3, "sprites: the furthest first");
+        check(projected == 2, "sprites: no projection for one too far away or gone");
+
+        std::vector<Sprite> many(kMaxSprites + 10);
+        for (size_t i = 0; i < many.size(); ++i) many[i].distance = static_cast<float>(i);
+        order(many);
+        check(many.size() == kMaxSprites && many.back().distance == 0 && many.front().distance == static_cast<float>(kMaxSprites - 1), "order: past the limit the nearest stay");
+    }
+    {
+        using namespace nuiframe;
+        const Uv whole = viewUv(1080, 1080), part = viewUv(1080, 1350), none = viewUv(0, 1080);
+        check(whole.v1 == 1 && none.v1 == 1 && std::fabs(part.v1 - 0.8f) < 1e-6f && part.u1 == 1, "uv: the page shows the view's rows only");
+        nuianchor::Sprite s;
+        s.sx = 100, s.sy = 1100, s.sw = 50, s.sh = 25;
+        Uv u;
+        check(spriteUv(s, 1000, 1250, u) && std::fabs(u.u0 - 0.1f) < 1e-6f && std::fabs(u.v0 - 0.88f) < 1e-6f && std::fabs(u.u1 - 0.15f) < 1e-6f && std::fabs(u.v1 - 0.9f) < 1e-6f,
+              "uv: a sprite's piece");
+        check(!spriteUv(s, 1000, 1120, u) && !spriteUv(s, 120, 1250, u) && !spriteUv(nuianchor::Sprite{}, 10, 10, u), "uv: one outside the picture is not drawn");
+        check(inView(Rect{0, 1000, 50, 1200}, 1080).bottom == 1080 && inView(Rect{0, 1090, 50, 1200}, 1080).empty() && inView(Rect{1, 2, 3, 4}, 1080).right == 3,
+              "the overlay window copies the view's rows only");
+    }
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

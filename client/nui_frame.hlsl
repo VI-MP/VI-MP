@@ -8,6 +8,8 @@
 cbuffer Draw : register(b0) {
     float4 rect;  // x0, y0 (top left), x1, y1 (bottom right), in clip space
     float4 opt;   // x: 1 = the target is linear (scRGB, FP16): sRGB is linearised; y: its brightness (1 = 80 nits)
+                  // z: opacity
+    float4 part;  // the piece of the picture: u0, v0 (top left), u1, v1 (bottom right)
 };
 Texture2D<float4> pic : register(t0);
 SamplerState smp : register(s0);
@@ -21,7 +23,7 @@ V vs_main(uint id : SV_VertexID) {
     float2 uv = float2(id & 1, id >> 1);
     V o;
     o.pos = float4(lerp(rect.xy, rect.zw, uv), 0, 1);
-    o.uv = uv;
+    o.uv = lerp(part.xy, part.zw, uv);
     return o;
 }
 
@@ -30,7 +32,11 @@ float3 srgbToLinear(float3 c) {
 }
 
 float4 ps_main(V i) : SV_Target {
-    float4 c = pic.Sample(smp, i.uv);
+    // Never past the piece's outer pixels: filtering would mix in what lies beside it in the picture.
+    float2 size;
+    pic.GetDimensions(size.x, size.y);
+    float2 half_px = 0.5 / size;
+    float4 c = pic.Sample(smp, clamp(i.uv, part.xy + half_px, part.zw - half_px)) * opt.z;
     if (opt.x > 0.5 && c.a > 0) c.rgb = srgbToLinear(saturate(c.rgb / c.a)) * c.a * opt.y;
     return c;
 }

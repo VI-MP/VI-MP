@@ -6004,6 +6004,14 @@ bool worldToScreen(Vector3 w, float& sx, float& sy) {
     return nativeScreen(w, own, sx, sy);
 }
 
+// For scripts' world anchors (scripts.h, Env::project): worldToScreen, telling a point outside the picture from one
+// behind the camera.
+int projectPoint(float x, float y, float z, float& sx, float& sy) {
+    sx = sy = NAN;  // left so for a point behind the camera
+    if (worldToScreen(vec(x, y, z), sx, sy)) return 2;
+    return std::isfinite(sx) && std::isfinite(sy) ? 1 : 0;
+}
+
 // ---- debug panel (debug_key, F11) --------------------------------------------------------------------------
 bool g_debugShown = true;
 
@@ -9089,6 +9097,7 @@ void scriptMain() {
         env.nuiIngame = true;
         env.nuiCursor = 0;
         env.nuiFrame = true;
+        env.project = projectPoint;
         env.pauseMenu = []() { return pausekeep::menuUp(); };
         env.measureResourceText = [](const std::string& text, float size) {
             return kit::plainMeasure(text, kit::u(size)) / kit::U;

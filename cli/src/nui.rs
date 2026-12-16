@@ -44,6 +44,9 @@
 //! through shared memory (announced with `FROM_SURFACE`), vimp.asi draws it in the game's window, and the game's
 //! keys and mouse come back through a second shared section and go to the page with the DevTools protocol. The
 //! game keeps the foreground the whole time.
+//!
+//! World anchors (cli/src/nui_sheets.rs, client/nui_anchor.h): a resource may have a second page, its sprite sheet, in
+//! a strip of that window below what the game shows. vimp.asi draws pieces of it at places of the world.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -83,6 +86,13 @@ const FROM_SURFACE: u8 = 15;
 // In-game mode only: vimp.asi cannot show the pictures or take the game's input (it says why in its log): back to
 // the window over the game. No fields.
 const TO_SURFACE_OFF: u8 = 16;
+// In-game mode only, world anchors (nui_sheets.rs): a resource's sprite sheet: resource, path (empty: none any more),
+// width, height (CSS pixels). An older vimp.asi never sends it.
+const TO_SHEET: u8 = 17;
+// In-game mode only: how the picture is laid out, sent before a picture of that size can come: width, height, the
+// shown part's width and height, the page's scale, then for each sheet: resource, x, y, width, height (pixels). An
+// older vimp.asi ignores it.
+const FROM_LAYOUT: u8 = 18;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
 /// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
@@ -623,7 +633,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .with_inner_size(PhysicalSize::new(1280u32, 720u32));
     // In-game mode: off every monitor from the start, and shown only while a page is open (see `Ev::Tick`).
     let builder = if surface_mode {
-        builder.with_position(PhysicalPosition::new(off_screen_x(), 0))
+        // Windows holds a window with a caption style (tao's, though hidden) to the size of the desktop unless told a
+        // bigger one: with sprite sheets the window is taller than the game's.
+        let max = crate::nui_sheets::MAX_SIDE;
+        builder.with_position(PhysicalPosition::new(off_screen_x(), 0)).with_max_inner_size(PhysicalSize::new(max, max))
     } else {
         builder
     };
@@ -801,6 +814,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut focus_dirty = false;
     let mut pages: HashSet<String> = HashSet::new();
     let mut personal_pages: HashSet<String> = HashSet::new();
+    // World anchors: the sheets asked for, in order, and the layout last told (to the root page and vimp.asi).
+    let mut sheets: Vec<crate::nui_sheets::Sheet> = Vec::new();
+    let mut sheets_changed = false;
+    let mut laid_out = crate::nui_sheets::Layout::default();
 
     fn sync_focus_styles(window: &tao::window::Window, st: &FocusState) {
         let wants_act = st.wants_activation();
@@ -981,6 +998,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         capture_failed = true;
                         surface_on.set(false);
                         set_page_scale(&webview, 0.0);
+                        // The window over the game has no strip for sheets: the pages fill it again.
+                        laid_out = Default::default();
+                        let plain = RootMsg::plain(r#"{"t":"layout","h":0,"sheets":[]}"#.into());
+                        if root_ready { post_root_msg(&webview, &plain) } else { pending_msgs.push(plain) }
                         shown = false;
                         last = (0, 0, 0, 0);
                         focus_dirty = true; // the focus held now: show_overlay applies it
@@ -1003,20 +1024,35 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         let msg = if any_page { "page window drawing off-screen" } else { "page window idle: no page is open" };
                         send(&writer, FROM_LOG, &[b"window", msg.as_bytes()]);
                     }
+                    let want = game_monitor_scale(game);
+                    if (want - scale).abs() > 0.001 {
+                        scale = want;
+                        set_page_scale(&webview, scale);
+                    }
                     let mut r = Rect::default();
                     unsafe { GetClientRect(game, &mut r) };
-                    let now = (off_screen_x(), 0, r.right - r.left, r.bottom - r.top);
+                    let (view_w, view_h) = (r.right - r.left, r.bottom - r.top);
+                    let mut now = (off_screen_x(), 0, view_w, view_h);
+                    if view_w > 0 && view_h > 0 {
+                        // The sheets' strip is added below the view. The root page and vimp.asi hear it before the
+                        // window changes, so no picture comes that they cannot read.
+                        let l = crate::nui_sheets::layout(view_w as u32, view_h as u32, scale, &sheets);
+                        if l != laid_out || sheets_changed {
+                            sheets_changed = false;
+                            let m = layout_msg(&l, &sheets);
+                            if root_ready { post_root_msg(&webview, &m) } else { pending_msgs.push(m) }
+                            let fields = l.fields();
+                            send(&writer, FROM_LAYOUT, &fields.iter().map(|f| f.as_bytes()).collect::<Vec<_>>());
+                            laid_out = l;
+                        }
+                        now.3 = laid_out.height as i32;
+                    }
                     // Also when the window's size moved on its own (a DPI change where it waits resizes it).
                     let size_off = window.inner_size() != PhysicalSize::new(now.2.max(0) as u32, now.3.max(0) as u32);
                     if (now != last || size_off) && now.2 > 0 && now.3 > 0 {
                         last = now;
                         window.set_outer_position(PhysicalPosition::new(now.0, now.1));
                         window.set_inner_size(PhysicalSize::new(now.2 as u32, now.3 as u32));
-                    }
-                    let want = game_monitor_scale(game);
-                    if (want - scale).abs() > 0.001 {
-                        scale = want;
-                        set_page_scale(&webview, scale);
                     }
                     if any_page && capture.is_none() && !capture_failed {
                         let w = writer.clone();
@@ -1122,6 +1158,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             return;
                         }
                         pages.insert(res.clone());
+                        sheets.retain(|s| s.res != res); // a new start of the resource: it asks again
                         let origin = cfx_origin(&res);
                         let url = format!("{origin}/{path}");
                         emit(RootMsg::plain(format!(
@@ -1135,6 +1172,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         let res = s(0);
                         pages.remove(&res);
                         files.lock().unwrap().remove(&res.to_ascii_lowercase());
+                        sheets.retain(|s| s.res != res); // the next tick lays the picture out without it
                         if let Some(eff) = focus.drop_resource(&res) {
                             if !surface_on.get() {
                                 apply_focus(&window, &webview, &eff, game, shown, &mut focus_dirty);
@@ -1207,6 +1245,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     TO_DEVTOOLS => {
                         open_devtools(&webview, &writer);
                     }
+                    TO_SHEET => {
+                        let (res, path) = (s(0), s(1).replace('\\', "/"));
+                        let path = path.trim_start_matches('/').to_string();
+                        let size = crate::nui_sheets::parse_side(&s(2)).zip(crate::nui_sheets::parse_side(&s(3)));
+                        let old = sheets.iter().position(|x| x.res == res);
+                        match size {
+                            Some((width, height)) if pages.contains(&res) && valid_file_path(&path) => {
+                                let sheet = crate::nui_sheets::Sheet { res, path, width, height };
+                                match old {
+                                    Some(i) => sheets[i] = sheet,
+                                    None => sheets.push(sheet),
+                                }
+                            }
+                            _ => {
+                                if let Some(i) = old {
+                                    sheets.remove(i);
+                                }
+                            }
+                        }
+                        sheets_changed = true; // applied on the next tick (33 ms at most)
+                    }
                     TO_SURFACE_OFF => {
                         if surface_on.get() {
                             fall_back = Some(("vimp.asi cannot show the pictures (vimp.log says why)".into(), false));
@@ -1217,6 +1276,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
         }
     });
+}
+
+/// The root page's `layout` message: the height the pages keep (CSS pixels; 0: the whole window) and the sheets shown.
+fn layout_msg(l: &crate::nui_sheets::Layout, sheets: &[crate::nui_sheets::Sheet]) -> RootMsg {
+    let css = |px: u32| px as f64 / l.scale;
+    let mut list = Vec::new();
+    for p in &l.placed {
+        let Some(s) = sheets.iter().find(|s| s.res == p.res) else { continue };
+        let origin = cfx_origin(&p.res);
+        list.push(format!(
+            r#"{{"res":{},"url":{},"origin":{},"x":{},"y":{},"w":{},"h":{}}}"#,
+            js_str(&p.res),
+            js_str(&format!("{origin}/{}", s.path)),
+            js_str(&origin),
+            css(p.x),
+            css(p.y),
+            css(p.w),
+            css(p.h)
+        ));
+    }
+    RootMsg::plain(format!(r#"{{"t":"layout","h":{},"sheets":[{}]}}"#, css(l.view_h), list.join(",")))
 }
 
 /// Intercepts `https://cfx-nui-<resource>/<path>` inside WebView2 so every resource runs in its own isolated
@@ -2125,38 +2205,50 @@ fn percent_decode(s: &str) -> String {
 /// personal page iframes (`http://personal.localhost/`).
 const ROOT: &str = r#"<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
-iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none;z-index:1}
+iframe{position:fixed;left:0;top:0;width:100%;height:var(--view-h,100%);border:0;background:transparent;pointer-events:none;z-index:1}
 iframe.focus{pointer-events:auto;z-index:1000000}
 iframe.personal{z-index:0;pointer-events:none}iframe.personal.hide{visibility:hidden}
+iframe.sheet{z-index:0;pointer-events:none}
 </style></head><body><script>
-const frames={},calls={};let next=1,order=0,focusState={res:'',kb:false,cursor:false};
+const frames={},sheets={},calls={};let next=1,order=0,focusState={res:'',kb:false,cursor:false};
 const deliver=(fr,d)=>{try{fr.el.contentWindow.postMessage(d,fr.origin)}catch(e){}};
 const applyFrameFocus=fr=>{const on=fr.res===focusState.res&&(focusState.kb||focusState.cursor);
  fr.el.classList.toggle('focus',on&&focusState.cursor);fr.el.style.zIndex=on?'1000000':String(fr.z);
  if(on&&focusState.kb&&fr.ready){fr.el.focus();try{fr.el.contentWindow.focus()}catch(e){}}};
-const markReady=fr=>{if(fr.ready)return;fr.ready=true;for(const m of fr.q)deliver(fr,m);fr.q.length=0;applyFrameFocus(fr)};
+const markReady=fr=>{if(fr.ready)return;fr.ready=true;for(const m of fr.q)deliver(fr,m);fr.q.length=0;if(!fr.sheet)applyFrameFocus(fr)};
 window.__vimpPage=(res,url,origin)=>{__vimpDrop(res);const el=document.createElement('iframe');
  el.setAttribute('allowtransparency','true');el.setAttribute('allow','clipboard-read; clipboard-write; autoplay');
  const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],z:++order};
  frames[res]=fr;el.style.zIndex=String(fr.z);
  el.onload=()=>markReady(fr);
  el.src=url;document.body.appendChild(el)};
-window.__vimpDrop=res=>{const fr=frames[res];if(fr){fr.el.remove();delete frames[res]}
+window.__vimpDrop=res=>{const fr=frames[res];if(fr){fr.el.remove();delete frames[res]}__vimpNoSheet(res);
  for(const id in calls){if(calls[id].res===res)delete calls[id]}
  if(focusState.res===res)focusState={res:'',kb:false,cursor:false}};
-window.__vimpMsg=(res,data)=>{const fr=frames[res];if(!fr)return;
- if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}};
+window.__vimpMsg=(res,data)=>{for(const fr of [frames[res],sheets[res]]){if(!fr)continue;
+ if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}}};
+window.__vimpNoSheet=res=>{const fr=sheets[res];if(fr){fr.el.remove();delete sheets[res]}};
+window.__vimpLayout=(h,list)=>{const st=document.documentElement.style;
+ if(h>0)st.setProperty('--view-h',h+'px');else st.removeProperty('--view-h');
+ const keep=new Set(list.map(s=>s.res));for(const k of Object.keys(sheets))if(!keep.has(k))__vimpNoSheet(k);
+ const place=(el,s)=>{const c=el.style;c.left=s.x+'px';c.top=s.y+'px';c.width=s.w+'px';c.height=s.h+'px'};
+ for(const s of list){let fr=sheets[s.res];
+  if(fr&&fr.url!==s.url){__vimpNoSheet(s.res);fr=null}
+  if(!fr){const el=document.createElement('iframe');el.className='sheet';el.setAttribute('allowtransparency','true');el.setAttribute('tabindex','-1');
+   fr=sheets[s.res]={res:s.res,sheet:true,el,url:s.url,origin:s.origin,ready:false,q:[]};const f=fr;el.onload=()=>markReady(f);
+   place(el,s);el.src=s.url;document.body.appendChild(el)}
+  else place(fr.el,s)}};
 window.__vimpFocus=(res,kb,cursor)=>{focusState={res:kb||cursor?res:'',kb:!!kb,cursor:!!cursor};
  for(const k in frames){if(frames[k])applyFrameFocus(frames[k])}};
 window.__vimpReply=(id,text)=>{const c=calls[id];delete calls[id];if(!c)return;
- const fr=frames[c.res];if(!fr)return;
+ const fr=c.sheet?sheets[c.res]:frames[c.res];if(!fr)return;
  deliver(fr,{__vimpReply:1,id:c.localId,text:text==null||text===''?'{}':String(text)})};
 window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')return;
- let owner=null;for(const k in frames){const f=frames[k];if(f&&f.el.contentWindow===e.source&&e.origin===f.origin){owner=f;break}}
+ let owner=null;for(const m of [frames,sheets])for(const k in m){const f=m[k];if(f&&f.el.contentWindow===e.source&&e.origin===f.origin)owner=f}
  if(!owner)return;
  if(d.__vimpFrameReady===1){markReady(owner);
  }else if(d.__vimpCall===1){const localId=Number(d.id);if(!Number.isFinite(localId))return;
-  const ipcId=next++;calls[ipcId]={res:owner.res,localId};
+  const ipcId=next++;calls[ipcId]={res:owner.res,localId,sheet:!!owner.sheet};
   const target=typeof d.res==='string'&&d.res?d.res:owner.res;
   const name=typeof d.name==='string'?d.name:'';
   const body=d.body==null?'{}':String(d.body);
@@ -2181,6 +2273,7 @@ if(window.chrome&&window.chrome.webview){window.chrome.webview.addEventListener(
   case'drop':__vimpDrop(m.res);break;
   case'msg':__vimpMsg(m.res,m.data);break;
   case'focus':__vimpFocus(m.res,m.kb,m.cursor);break;
+  case'layout':__vimpLayout(m.h,m.sheets);break;
   case'reply':__vimpReply(m.id,m.text);break;
   case'ppage':__vimpPPage(m.name,m.url);break;
   case'pdrop':__vimpPDrop(m.name);break;
