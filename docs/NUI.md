@@ -113,7 +113,8 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    with Chromium's occlusion throttling off (an off-screen window would otherwise stop drawing), at the scale of the
    game's monitor (`cli/src/nui_surface.rs`).
 2. It captures that window with Windows.Graphics.Capture (a D3D11 texture per new picture; nothing when the page
-   does not change), copies it into a shared section of three slots (`Local\vimp-nui-surface-<pid>-<n>`, a new
+   does not change; at most one each 4 ms, so a page's animation keeps up with the game instead of Windows' default
+   of about 60 a second), copies it into a shared section of three slots (`Local\vimp-nui-surface-<pid>-<n>`, a new
    one per size) and announces it with frame 15. The slots are a lock-free triple buffer: the game always takes a
    whole, newest picture, with the rectangle that changed since the one it holds.
 3. vimp.asi draws it into the game's frame (`client/nui_frame.cpp`). Neither
