@@ -2536,6 +2536,7 @@ void tick() {
             if ((vm = findVm(name)) != nullptr) charge(vm, t0);
         }
     }
+    nui::flush();  // what the scripts sent their pages leaves now, not at the next frame's poll
     // In-game mode: a page with the keyboard keeps it from the game, as the page window in front did (the game reads
     // its keys with GetAsyncKeyState, which the message hook cannot hold back).
     if (nui::keyboardTaken()) blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);

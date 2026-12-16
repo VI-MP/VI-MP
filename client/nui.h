@@ -50,6 +50,10 @@ void reply(uint32_t id, const std::string& text);
 // Every frame: connects, sends and reads. `call` gets each callback the pages made: resource, name,
 // body (as the page sent it) and the id to reply to.
 void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t)>& call);
+// Sends what was queued since the last poll() at the end of the scripts' frame: without it a message waited for the
+// next frame of the game before it left.
+void flush();
+
 // The server dropped us: every page goes (the helper stays for the next server).
 void reset();
 
