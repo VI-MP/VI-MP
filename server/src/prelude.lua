@@ -782,6 +782,21 @@ if not IS_SERVER then
 		if host.nui_set_cursor then return host.nui_set_cursor(tonumber(x) or 0.0, tonumber(y) or 0.0) end
 		return false
 	end
+	-- World anchors (docs/NUI.md): a piece of the resource's sprite sheet, drawn by the game's own renderer at a place
+	-- of the world in every frame, so a name tag or a prompt does not trail the camera. The functions are only there
+	-- when the client has them: `if SetNuiAnchor then`.
+	if host.nui_anchor_set then
+		function SetNuiAnchorSheet(path, width, height)
+			return host.nui_anchor_sheet(path and tostring(path) or '', tonumber(width) or 0.0, tonumber(height) or 0.0)
+		end
+		function GetNuiAnchorView() return host.nui_anchor_view() end
+		function SetNuiAnchor(id, options)
+			if id == nil then return false, 'the id is missing' end
+			if type(options) ~= 'table' then return false, 'the options are not a table' end
+			return host.nui_anchor_set(tostring(id), options)
+		end
+		function RemoveNuiAnchor(id) return host.nui_anchor_remove(id ~= nil and tostring(id) or nil) end
+	end
 
 	-- Entities FiveM makes in one call; GTA VI makes them over a few frames, so these wait (call them from a thread).
 	-- The model is the game's 64-bit key (GET_ENTITY_MODEL of a car shows one), not a GTA V name hash.

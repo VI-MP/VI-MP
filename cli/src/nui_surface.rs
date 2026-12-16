@@ -565,6 +565,10 @@ mod platform {
     use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
     use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
+    /// The least time between two pictures, in 100 ns: 4 ms, so the capture never holds the page back (the page
+    /// draws at its screen's rate at most).
+    const MIN_PICTURE_INTERVAL_100NS: i64 = 40_000;
+
     /// A named section of the paging file, mapped whole.
     pub struct Shm {
         handle: HANDLE,
@@ -782,6 +786,11 @@ mod platform {
                 let _ = session.SetIsCursorCaptureEnabled(false);
                 // Windows 11: no yellow frame around the (off-screen) window. Older ones draw it where nobody looks.
                 let _ = session.SetIsBorderRequired(false);
+                // Windows 11 24H2 and later give at most ~60 pictures a second unless told otherwise, whatever the
+                // screen's rate (measured here: 54 a second with a 239 Hz screen). Older ones have no such limit
+                // (and no such property: the call fails and nothing changes). A page that does not change still
+                // costs nothing: there is no picture then.
+                let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: MIN_PICTURE_INTERVAL_100NS });
                 let state = Arc::new(Mutex::new(CaptureState {
                     device,
                     context,
@@ -816,7 +825,14 @@ mod platform {
         announce: &impl Fn(Announce),
     ) -> Result<(), String> {
         let e = |e: windows::core::Error| e.to_string();
-        let frame = pool.TryGetNextFrame().map_err(e)?;
+        // None waiting: the call for the one before took this one too (below).
+        let Ok(mut frame) = pool.TryGetNextFrame() else { return Ok(()) };
+        // Only the newest picture matters: one with a newer behind it (the copy before this was slow) is let go, so
+        // the game never gets an older one first.
+        while let Ok(newer) = pool.TryGetNextFrame() {
+            let _ = frame.Close();
+            frame = newer;
+        }
         let size = frame.ContentSize().map_err(e)?;
         if size.Width <= 0 || size.Height <= 0 {
             return Ok(());
@@ -850,11 +866,12 @@ mod platform {
             unsafe { st.device.CreateTexture2D(&sd, None, Some(&mut tex)) }.map_err(e)?;
             st.staging = Some((tex.ok_or("no staging texture")?, desc.Width, desc.Height));
         }
+        let mut made = None;
         if st.surface.as_ref().map(|s| (s.width, s.height)) != Some((w, h)) {
             st.generation += 1;
             let name = format!("{prefix}-{}", st.generation);
             st.surface = Some(Surface::create(&name, w, h)?);
-            announce(Announce { section: name, width: w, height: h });
+            made = Some(Announce { section: name, width: w, height: h });
         }
         let staging = st.staging.as_ref().unwrap().0.clone();
         unsafe {
@@ -863,6 +880,11 @@ mod platform {
             st.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).map_err(e)?;
             let published = st.surface.as_mut().unwrap().put(mapped.pData as *const u8, mapped.RowPitch as usize);
             st.context.Unmap(&staging, 0);
+            // Told only now, with the picture in it: the game shows the old section's until then, so the pages do not
+            // blink when the window changes size or a sprite sheet comes or goes.
+            if let Some(made) = made {
+                announce(made);
+            }
             if published {
                 frame_event.set();
             }

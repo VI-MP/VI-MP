@@ -95,6 +95,19 @@ inline Quad clip(float x, float y, float w, float h, float tw, float th) {
     th = std::max(th, 1.0f);
     return Quad{x / tw * 2 - 1, 1 - y / th * 2, (x + w) / tw * 2 - 1, 1 - (y + h) / th * 2};
 }
+// A piece of the page's picture, in texture coordinates.
+struct Uv {
+    float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+};
+// The part of a `tw` x `th` picture the screen shows: its first `viewH` rows (sprite sheets are below them).
+inline Uv viewUv(uint32_t viewH, uint32_t th) { return Uv{0, 0, 1, viewH && viewH < th ? static_cast<float>(viewH) / static_cast<float>(th) : 1.0f}; }
+// A world anchor's sprite (nui_anchor.h): false if its piece is not inside the tw x th picture (nothing is drawn).
+inline bool spriteUv(const nuianchor::Sprite& s, uint32_t tw, uint32_t th, Uv& out) {
+    if (s.sx < 0 || s.sy < 0 || s.sw <= 0 || s.sh <= 0 || static_cast<int64_t>(s.sx) + s.sw > tw || static_cast<int64_t>(s.sy) + s.sh > th) return false;
+    const float w = static_cast<float>(tw), h = static_cast<float>(th);
+    out = Uv{static_cast<float>(s.sx) / w, static_cast<float>(s.sy) / h, static_cast<float>(s.sx + s.sw) / w, static_cast<float>(s.sy + s.sh) / h};
+    return true;
+}
 // The page covers the whole back buffer: it was made at the size of the game's client area, which is what the back
 // buffer is shown on (scaled by Windows if the two differ).
 inline Quad full() { return Quad{}; }

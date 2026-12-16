@@ -40,6 +40,7 @@ std::atomic<bool> g_kb{false}, g_cursorFocus{false}, g_keep{false}, g_shown{fals
 std::atomic<bool> g_stop{false}, g_threadDone{false}, g_relative{false}, g_failed{false};
 std::atomic<bool> g_drawInFrame{true};  // setDrawInFrame
 std::atomic<bool> g_want{false};       // a page is open and the game's window is there (the pages' thread says)
+std::atomic<bool> g_frameMode{false};  // the pages go into the game's frame (not the overlay window)
 std::atomic<bool> g_drawCursor{false}; // our cursor is to be drawn (a page holds the cursor, the game hides Windows')
 std::atomic<int> g_cursorMode{0};  // setCursorMode
 std::atomic<int> g_inHook{0};
@@ -51,9 +52,14 @@ HANDLE g_thread = nullptr;
 SRWLOCK g_lock = SRWLOCK_INIT;  // guards what follows
 struct Pending {
     std::string section, frameEvent;
-    uint32_t w = 0, h = 0;
+    uint32_t w = 0, h = 0, viewH = 0;
     uint32_t gen = 0;
 } g_pending;
+// World anchors: this frame's sprites, for a picture of spriteW x spriteH.
+nuianchor::Sprite g_sprites[nuianchor::kMaxSprites];
+uint32_t g_nSprites = 0, g_spriteW = 0, g_spriteH = 0;
+uint64_t g_spritesAt = 0;
+constexpr uint64_t kSpritesMs = 500;  // older than this, they are not drawn: the scripts stand still (a loading screen)
 Cursor g_cur;
 StepSource g_steps;
 struct Reader {
@@ -530,12 +536,14 @@ DWORD WINAPI surfaceMain(void*) {
     bool visible = false, curVisible = false;
     POINT lastPos{INT_MIN, INT_MIN}, lastCur{INT_MIN, INT_MIN};
     uint64_t nextLook = 0, nextStack = 0, nextMode = 0;
+    uint32_t lastViewH = 0;
     bool wasCursor = false;
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
 
     while (!g_stop.load(std::memory_order_acquire) && !g_failed.load(std::memory_order_acquire)) {
         const uint64_t now = GetTickCount64();
         const bool frameMode = fb.mode == nuiframe::Draw::Frame;
+        g_frameMode.store(frameMode, std::memory_order_relaxed);
         // The game's window (it can make a new one), and the hook on its thread.
         HWND game = g_game.load(std::memory_order_relaxed);
         if (now >= nextLook || !game || !IsWindow(game)) {
@@ -549,10 +557,11 @@ DWORD WINAPI surfaceMain(void*) {
         }
         // A new picture section (the overlay opens its own view; the frame drawing opens one on the render thread).
         Pending p;
-        uint32_t announced = 0;
+        uint32_t announced = 0, viewH = 0;
         {
             Locked l;
             announced = g_pending.gen;
+            viewH = g_pending.viewH;
             if (!frameMode && g_pending.gen != s.gen) p = g_pending;
         }
         if (p.gen && p.gen != s.gen) {
@@ -635,11 +644,20 @@ DWORD WINAPI surfaceMain(void*) {
                 g_reader.front = s.front;
             }
             if (slot < 0 && (s.needFull || pos.x != lastPos.x || pos.y != lastPos.y)) slot = static_cast<int>(s.front);
-            if (slot >= 0) {
-                Rect d = s.needFull || pos.x != lastPos.x || pos.y != lastPos.y ? Rect{0, 0, static_cast<int32_t>(s.w), static_cast<int32_t>(s.h)}
-                                                                                 : clampDirty(s.dirty(static_cast<uint32_t>(slot)), s.w, s.h);
+            if (!viewH || viewH > s.h) viewH = s.h;
+            if (viewH != lastViewH) {
+                lastViewH = viewH;
+                s.needFull = true;
+            }
+            Rect d;
+            if (slot >= 0)
+                d = inView(s.needFull || pos.x != lastPos.x || pos.y != lastPos.y
+                               ? Rect{0, 0, static_cast<int32_t>(s.w), static_cast<int32_t>(s.h)}
+                               : clampDirty(s.dirty(static_cast<uint32_t>(slot)), s.w, s.h),
+                           viewH);
+            if (!d.empty()) {
                 RECT dirty{d.left, d.top, d.right, d.bottom};
-                SIZE size{static_cast<LONG>(s.w), static_cast<LONG>(s.h)};
+                SIZE size{static_cast<LONG>(s.w), static_cast<LONG>(viewH)};
                 POINT src{0, 0};
                 UPDATELAYEREDWINDOWINFO info{sizeof info};
                 info.pptDst = &pos;
@@ -706,6 +724,7 @@ DWORD WINAPI surfaceMain(void*) {
         DeleteFileW(mark.c_str());
     }
     setMouseHook(false);
+    g_frameMode.store(false, std::memory_order_relaxed);
     unhook();
     if (curDc) {
         SelectObject(curDc, curOld);
@@ -723,13 +742,14 @@ DWORD WINAPI surfaceMain(void*) {
 
 }  // namespace
 
-void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, const char* inputSection, const char* inputEvent) {
+void open(const char* section, uint32_t w, uint32_t h, uint32_t viewH, const char* frameEvent, const char* inputSection, const char* inputEvent) {
     {
         Locked l;
         g_pending.section = section;
         g_pending.frameEvent = frameEvent;
         g_pending.w = w;
         g_pending.h = h;
+        g_pending.viewH = viewH && viewH <= h ? viewH : h;
         ++g_pending.gen;
     }
     if (!g_ring.load(std::memory_order_acquire)) {
@@ -758,6 +778,27 @@ void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, c
     }
 }
 
+void setView(uint32_t w, uint32_t h, uint32_t viewH) {
+    Locked l;
+    if (g_pending.gen && g_pending.w == w && g_pending.h == h && viewH && viewH <= h) g_pending.viewH = viewH;
+}
+
+void setSprites(const nuianchor::Sprite* s, size_t n, uint32_t w, uint32_t h) {
+    n = std::min(n, nuianchor::kMaxSprites);
+    Locked l;
+    std::copy(s, s + n, g_sprites);
+    g_nSprites = static_cast<uint32_t>(n);
+    g_spritesAt = GetTickCount64();
+    g_spriteW = w;
+    g_spriteH = h;
+}
+
+bool drawsSprites() {
+    if (!g_frameMode.load(std::memory_order_relaxed) || g_failed.load(std::memory_order_relaxed) || !nuiframe::draws()) return false;
+    const uint64_t ready = nuiframe::lastReady(), now = GetTickCount64();
+    return now < ready || now - ready < 2000;
+}
+
 void setFocus(const Focus& f) {
     g_kb.store(f.kb, std::memory_order_relaxed);
     g_keep.store(f.keep, std::memory_order_relaxed);
@@ -781,6 +822,11 @@ void frameView(FrameView& v) {
         v.h = g_pending.h;
         v.gen = g_pending.gen;
     }
+    v.viewH = g_pending.viewH;
+    // Sprites worked out for another size of the picture (it is changing) are left out of this frame.
+    const bool use = g_nSprites && g_spriteW == g_pending.w && g_spriteH == g_pending.h && GetTickCount64() - g_spritesAt <= kSpritesMs;
+    v.nSprites = use ? g_nSprites : 0;
+    std::copy(g_sprites, g_sprites + v.nSprites, v.sprites);
     v.game = g_game.load(std::memory_order_relaxed);
     v.cursor = g_drawCursor.load(std::memory_order_relaxed);
     v.cx = g_cur.x;

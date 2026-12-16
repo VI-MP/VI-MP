@@ -34,6 +34,8 @@ mod update;
 #[cfg(windows)]
 mod nui;
 #[cfg(windows)]
+mod nui_sheets;
+#[cfg(windows)]
 mod nui_surface;
 #[cfg(windows)]
 mod window;

@@ -1607,6 +1607,70 @@
       "example": "local keep = IsNuiFocusKeepingInput()"
     },
     {
+      "name": "SetNuiAnchorSheet",
+      "category": "NUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "path", "type": "string", "desc": "HTML file of the resource, drawn as its sprite sheet. Omitted or empty: no sheet any more."},
+        {"name": "width", "type": "number", "desc": "Width in CSS pixels, at most the screen's."},
+        {"name": "height", "type": "number", "desc": "Height in CSS pixels. All sheets together are at most as tall as the screen."}
+      ],
+      "returns": [
+        {"name": "asked", "type": "boolean", "desc": "False when the path or size is not valid or the resource has no page. GetNuiAnchorView says when the sheet is there."}
+      ],
+      "summary": "Loads a second page of the resource whose pieces SetNuiAnchor draws at places of the world.",
+      "notes": "The sheet itself is never on the screen. It gets the same SendNUIMessage messages as the ui_page. Only defined when the client has it: test with `if SetNuiAnchor then`.",
+      "example": "if SetNuiAnchor then\n    SetNuiAnchorSheet('ui/sheet.html', 800, 200)\nend"
+    },
+    {
+      "name": "GetNuiAnchorView",
+      "category": "NUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "ready", "type": "boolean", "desc": "True while this resource's anchors are drawn."},
+        {"name": "width", "type": "number", "desc": "The screen's width in CSS pixels (0 while not known)."},
+        {"name": "height", "type": "number", "desc": "The screen's height in CSS pixels (0 while not known)."}
+      ],
+      "summary": "Returns whether world anchors are drawn now, and the screen's size in the pages' CSS pixels.",
+      "notes": "False while the sheet loads or does not fit, and when the pages are not drawn into the game's frame: place the UI from the page then.",
+      "example": "local ready, w, h = GetNuiAnchorView()"
+    },
+    {
+      "name": "SetNuiAnchor",
+      "category": "NUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "id", "type": "string", "desc": "Name of the anchor, unique in the resource (64 bytes). An existing one is replaced."},
+        {"name": "options", "type": "table", "desc": "pos, or entity with offset / relative / bone; sprite {x, y, w, h}; pivot, maxDistance, fadeFrom, scaleNear, scaleFar, opacity, offscreen ('hide' or 'edge')."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "Whether the anchor was taken."},
+        {"name": "reason", "type": "string", "desc": "Why not, when ok is false."}
+      ],
+      "summary": "Draws a rectangle of the resource's sprite sheet at a place of the world, or on an entity, in every frame of the game.",
+      "notes": "The renderer places it, so it does not trail the camera as an element moved by the page does. Call it again only when something changes. At most 128 a resource. See docs/NUI.md, World anchors.",
+      "example": "SetNuiAnchor('shop', {\n    pos = vector3(100.0, 200.0, 11.0),\n    sprite = { x = 0, y = 0, w = 220, h = 60 },\n    maxDistance = 25.0,\n    fadeFrom = 20.0,\n})"
+    },
+    {
+      "name": "RemoveNuiAnchor",
+      "category": "NUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "id", "type": "string", "desc": "The anchor's id. Omitted: all of the resource's."}
+      ],
+      "returns": [
+        {"name": "removed", "type": "boolean", "desc": "Whether there was one."}
+      ],
+      "summary": "Takes a world anchor away.",
+      "notes": "A resource that stops loses its anchors by itself.",
+      "example": "RemoveNuiAnchor('shop')"
+    },
+    {
       "name": "GetNuiCursorPosition",
       "category": "NUI",
       "side": "client",
