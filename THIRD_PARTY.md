@@ -14,6 +14,7 @@ the following.
 | Barlow and Barlow Condensed, Copyright 2017 The Barlow Project Authors, https://github.com/jpt/barlow | `assets/fonts`, and inside `vimp.asi` | SIL Open Font License 1.1 (`assets/fonts/OFL-Barlow.txt`, `OFL-BarlowCondensed.txt`) | Unchanged. |
 | The name tags' Scaleform movie of ReVIved-MP, https://github.com/ReVIvedMP/ReVIved-MP, commit 60ea182 (Copyright (c) the ReVIvedMP contributors), which embeds DejaVu Sans Bold (Copyright (c) 2003 Bitstream, Inc.; DejaVu changes are public domain) and ReVIved-MP's icon pack | `client/gfx/tags.gfx`, and inside `vimp.asi` | GPL-3.0-or-later; the font under the Bitstream Vera licence (`third_party/licenses/DejaVu-LICENSE.txt`) | Unchanged. Source: `client/src/overlay/nametags/Main.hx` and `TagBuild.hx` there (Haxe 4.3, `build.py`). |
 | Mr Dafoe, Copyright (c) 2011 Alejandro Paul (Sudtipos), Reserved Font Name "Mr Dafoe" | `assets/fonts` | SIL Open Font License 1.1 (`assets/fonts/OFL-MrDafoe.txt`) | Unchanged. |
+| unslop, a UI design skill for AI coding agents, by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)), https://github.com/heydamir/unslop, commit 896748a | `.agents/skills/unslop` (`.claude/skills/unslop/SKILL.md` is our pointer to it) | Creative Commons Attribution 4.0 (`.agents/skills/unslop/LICENSE`) | `skills/unslop` unchanged, with the repository's `LICENSE` added. For agents working on the UI; not part of any build or release. |
 
 ## Used, not included
 

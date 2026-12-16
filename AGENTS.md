@@ -68,6 +68,12 @@ Docs to open before you work in an area:
 
 Runbooks in `.agents/skills/`: `vimp-build-test`, `vimp-add-sync-feature`, `vimp-netbench`, `vimp-release`.
 
+For UI work (the launcher's page in `launcher/`, in-game NUI, a resource's HTML), use the `unslop` skill in
+`.agents/skills/unslop`: it audits a screen for the usual AI-looking tells and fixes spacing, colour, icons, copy,
+type, layout, details, visuals and motion in that order. It is third-party (Damir Sokolovsky, CC BY 4.0, see
+`THIRD_PARTY.md`): keep its credit and its `LICENSE`, and update it by copying the folder again from its repository
+instead of editing it here.
+
 ## 2. How a change gets in
 
 1. Branch from `develop`. Never from `main`, never straight to `main`.
