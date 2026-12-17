@@ -1352,6 +1352,7 @@ struct MenuRow {
     float meter = -1;            // 0..1: a live meter instead of the value (the microphone)
     float mark = -1;             // 0..1: a tick on the meter (where the open microphone starts talking)
     bool button = false;         // the value is a button ("Play"): Enter presses it
+    bool plain = false;          // resource-provided strings must not create persistent text textures
 };
 struct MenuView {
     std::string title = "SETTINGS", keyName, status;
@@ -1405,7 +1406,10 @@ inline void menu(const MenuView& v) {
         const MenuRow& r = v.rows[i];
         if (i == first || r.group != last) {
             last = r.group;
-            text(upper(r.group), x + pad, ry + u(12), u(15), BOLD, kMist, 1, 0, false, 140);
+            if (r.plain) {
+                auto lines = plainWrap(r.group, u(15), u(460), u(460));
+                if (!lines.empty()) plain(lines.front(), x + pad, ry + u(12), u(15), kMist);
+            } else text(upper(r.group), x + pad, ry + u(12), u(15), BOLD, kMist, 1, 0, false, 140);
             rect(x + pad, ry + groupH - u(5), w - 2 * pad, u(1), kMist2, 0.5f);
             ry += groupH;
         }
@@ -1415,7 +1419,10 @@ inline void menu(const MenuView& v) {
             plate(x + u(8), ry + u(2), w - u(16), rowH - u(4), 0xFFFFFF, 0.08f);
             slant(x + u(8) - lean(rowH - u(4)) * 0.5f, ry + u(2), u(6) + lean(rowH - u(4)), rowH - u(4), kFlamingo, 1);
         }
-        text(r.label, x + pad + u(8), cy - u(21) * 0.62f, u(21), SEMI, on ? kSand : 0xD9D2E9, 1, 0, false);
+        if (r.plain) {
+            auto lines = plainWrap(r.label, u(21), u(360), u(360));
+            if (!lines.empty()) plain(lines.front(), x + pad + u(8), cy - u(21) * 0.62f, u(21), on ? kSand : 0xD9D2E9);
+        } else text(r.label, x + pad + u(8), cy - u(21) * 0.62f, u(21), SEMI, on ? kSand : 0xD9D2E9, 1, 0, false);
         float vx = x + w - pad - u(8);
         if (r.meter >= 0) {
             meterBar(vx - u(240), cy - u(7), u(240), u(14), r.meter, r.mark);

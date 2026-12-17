@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <atomic>
+#include <cerrno>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -110,6 +111,7 @@ latent::Outbox g_latentOut;
 latent::Inbox g_latentIn;
 std::vector<std::unique_ptr<Vm>> g_vms;
 resource_draw::Frame g_drawFrame;
+resource_settings::Registry g_settings;
 // Files that came for each resource, until (and after) it starts: resource -> path -> bytes.
 std::map<std::string, std::map<std::string, std::string>> g_files;
 script_guard::FileBudget g_fileBudget;  // what g_files holds (script_guard.h)
@@ -1212,23 +1214,48 @@ std::string kvpPath(const Vm* vm) {
     return file.string();
 }
 
-void kvpLoad(Vm* vm) {
+bool kvpLoad(Vm* vm) {
     std::string path = kvpPath(vm);
-    if (path.empty()) return;
+    if (path.empty()) return false;
     FILE* f = fopen(path.c_str(), "rb");
-    if (!f) return;
+    if (!f) return errno == ENOENT;
     std::string all;
     char buf[4096];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
-    fclose(f);
+    const bool read = !ferror(f);
+    const bool closed = fclose(f) == 0;
+    if (!read || !closed) return false;
     const uint8_t* p = reinterpret_cast<const uint8_t*>(all.data());
     size_t left = all.size();
     std::string k, v;
     while (takeStr(p, left, k) && takeStr(p, left, v)) vm->kvp[k] = v;
+    return true;
+}
+
+std::string settingPrefix(const Vm* vm) {
+    return std::string(resource_settings::kKvpPrefix) + vm->name + ":";
 }
 
 void kvpSave(Vm* vm) {
+    // Windows may map names differing only in case to the same KVP file. Preserve the other
+    // resource's reserved setting keys when two such resources flush their independent maps.
+    Vm disk;
+    disk.name = vm->name;
+    if (!kvpLoad(&disk)) {
+        logLine("scripts: cannot read storage for " + vm->name);
+        return;
+    }
+    const std::string own = settingPrefix(vm);
+    const std::string reserved = resource_settings::kKvpPrefix;
+    for (auto it = vm->kvp.begin(); it != vm->kvp.end();) {
+        if (it->first.compare(0, reserved.size(), reserved) == 0 &&
+            it->first.compare(0, own.size(), own) != 0) it = vm->kvp.erase(it);
+        else ++it;
+    }
+    for (const auto& entry : disk.kvp)
+        if (entry.first.compare(0, reserved.size(), reserved) == 0 &&
+            entry.first.compare(0, own.size(), own) != 0) vm->kvp[entry.first] = entry.second;
     std::vector<uint8_t> out;
     for (auto& kv : vm->kvp) {
         putStr(out, kv.first);
@@ -1237,9 +1264,18 @@ void kvpSave(Vm* vm) {
     std::string path = kvpPath(vm);
     if (path.empty()) {
         logLine("scripts: no storage file for " + vm->name);
-    } else if (FILE* f = fopen(path.c_str(), "wb")) {
-        fwrite(out.data(), 1, out.size(), f);
-        fclose(f);
+        return;
+    }
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) {
+        logLine("scripts: cannot write storage for " + vm->name);
+        return;
+    }
+    const bool wrote = fwrite(out.data(), 1, out.size(), f) == out.size();
+    const bool closed = fclose(f) == 0;
+    if (!wrote || !closed) {
+        logLine("scripts: cannot write storage for " + vm->name);
+        return;
     }
     vm->kvpDirty = false;
 }
@@ -1916,7 +1952,10 @@ int h_raw_keymap(lua_State* L) {
 
 int h_kvp_get(lua_State* L) {
     Vm* vm = vmOf(L);
-    auto f = vm->kvp.find(luaL_checkstring(L, 1));
+    const char* key = luaL_checkstring(L, 1);
+    if (std::strncmp(key, resource_settings::kKvpPrefix, std::strlen(resource_settings::kKvpPrefix)) == 0)
+        return luaL_error(L, "reserved setting storage key");
+    auto f = vm->kvp.find(key);
     if (f == vm->kvp.end()) lua_pushnil(L);
     else lua_pushlstring(L, f->second.data(), f->second.size());
     return 1;
@@ -1924,10 +1963,73 @@ int h_kvp_get(lua_State* L) {
 
 int h_kvp_set(lua_State* L) {
     Vm* vm = vmOf(L);
-    if (lua_isnil(L, 2)) vm->kvp.erase(luaL_checkstring(L, 1));
-    else vm->kvp[luaL_checkstring(L, 1)] = luaL_checkstring(L, 2);
+    const char* key = luaL_checkstring(L, 1);
+    if (std::strncmp(key, resource_settings::kKvpPrefix, std::strlen(resource_settings::kKvpPrefix)) == 0)
+        return luaL_error(L, "reserved setting storage key");
+    if (lua_isnil(L, 2)) vm->kvp.erase(key);
+    else vm->kvp[key] = luaL_checkstring(L, 2);
     vm->kvpDirty = true;
     return 0;
+}
+
+const char* registerSetting(lua_State* L, const char* name, size_t nameLen, const char* label, size_t labelLen) {
+    Vm* vm = vmOf(L);
+    const std::string key = settingPrefix(vm) + std::string(name, nameLen);
+    const auto it = vm->kvp.find(key);
+    bool value = lua_toboolean(L, 4) != 0;
+    if (it != vm->kvp.end()) {
+        if (it->second == "1") value = true;
+        else if (it->second == "0") value = false;
+        else return "invalid saved setting value";
+    }
+    return g_settings.add(vm->name, std::string(name, nameLen), std::string(label, labelLen), value);
+}
+
+int l_register_setting(lua_State* L) {
+    size_t nameLen = 0, labelLen = 0, kindLen = 0;
+    luaL_checktype(L, 1, LUA_TSTRING);
+    luaL_checktype(L, 2, LUA_TSTRING);
+    luaL_checktype(L, 3, LUA_TSTRING);
+    luaL_checktype(L, 4, LUA_TBOOLEAN);
+    const char* name = lua_tolstring(L, 1, &nameLen);
+    const char* label = lua_tolstring(L, 2, &labelLen);
+    const char* kind = lua_tolstring(L, 3, &kindLen);
+    if (!nameLen || nameLen > 48) return luaL_argerror(L, 1, "expected 1 to 48 ASCII letters, digits, _ or -");
+    for (size_t i = 0; i < nameLen; ++i) {
+        const char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return luaL_argerror(L, 1, "expected ASCII letters, digits, _ or -");
+    }
+    wchar_t wideLabel[64];
+    WORD types[64];
+    if (!labelLen || labelLen > 64)
+        return luaL_argerror(L, 2, "expected 1 to 64 bytes of UTF-8 text");
+    const int wideLen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, label, static_cast<int>(labelLen), wideLabel, 64);
+    if (!wideLen || !GetStringTypeW(CT_CTYPE1, wideLabel, wideLen, types))
+        return luaL_argerror(L, 2, "expected 1 to 64 bytes of UTF-8 text");
+    for (int i = 0; i < wideLen; ++i) {
+        const wchar_t c = wideLabel[i];
+        if ((types[i] & C1_CNTRL) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) ||
+            (c >= 0x2066 && c <= 0x2069) || c == 0xfeff)
+            return luaL_argerror(L, 2, "control characters are not allowed");
+    }
+    if (kindLen != 7 || std::memcmp(kind, "boolean", 7) != 0)
+        return luaL_argerror(L, 3, "only boolean is supported");
+    const char* error = registerSetting(L, name, nameLen, label, labelLen);
+    if (error) return luaL_error(L, "%s", error);
+    return 0;
+}
+
+int l_get_setting(lua_State* L) {
+    size_t len = 0;
+    luaL_checktype(L, 1, LUA_TSTRING);
+    const char* name = lua_tolstring(L, 1, &len);
+    bool value = false;
+    if (!g_settings.value(vmOf(L)->name, std::string(name, len), value))
+        return luaL_error(L, "setting is not registered");
+    lua_pushboolean(L, value);
+    return 1;
 }
 
 int h_rt_ref(lua_State* L) {
@@ -2089,6 +2191,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     luaL_unref(L, LUA_REGISTRYINDEX, hostRef);
     const std::pair<const char*, lua_CFunction> drawFns[] = {
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
+        {"RegisterVimpSetting", l_register_setting}, {"GetVimpSetting", l_get_setting},
     };
     for (const auto& f : drawFns) {
         lua_pushlightuserdata(L, raw);
@@ -2126,7 +2229,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushboolean(L, 0);
     lua_setfield(L, -2, "__metatable");
     lua_pop(L, 1);
-    kvpLoad(raw);
+    if (!kvpLoad(raw)) logLine("scripts: cannot read storage for " + name);
     g_vms.push_back(std::move(vm));
     if (raw->js) {
         const std::string e = js::start(name);
@@ -2207,6 +2310,7 @@ void stopResource(const std::string& nameIn) {
     it = std::find_if(g_vms.begin(), g_vms.end(), [&](auto& v) { return v->name == name; });
     if (it == g_vms.end()) return;
     g_drawFrame.remove(name);
+    g_settings.remove(name);
     if ((*it)->kvpDirty) kvpSave(it->get());
     nui::drop(name);
     deletePrompts(name);
@@ -2474,6 +2578,24 @@ void rollUsage(uint64_t now) {
 }
 
 void tick() {
+    resource_settings::Row changed;
+    while (g_settings.next(changed)) {
+        Vm* vm = findVm(changed.resource);
+        if (!vm) continue;
+        vm->kvp[settingPrefix(vm) + changed.name] = changed.value ? "1" : "0";
+        vm->kvpDirty = true;
+        std::string payload = packOneString(changed.name);
+        payload[0] = '\x92';
+        payload.push_back(changed.value ? '\xc3' : '\xc2');
+        callIn(vm, "__vimp_dispatch", [&](lua_State* L) {
+            lua_pushliteral(L, "onVimpSettingChanged");
+            lua_pushlstring(L, payload.data(), payload.size());
+            lua_pushnil(L);
+            lua_pushboolean(L, false);
+            lua_pushnil(L);
+            return 5;
+        });
+    }
     nui::poll([](const std::string& res, const std::string& name, const std::string& body, uint32_t id) {
         Vm* vm = findVm(res);
         if (!vm) {
@@ -2556,6 +2678,8 @@ void tick() {
 
 void beginDrawFrame() { g_drawFrame.begin(); }
 const std::vector<resource_draw::Command>& drawCommands() { return g_drawFrame.commands(); }
+std::vector<resource_settings::Row> settingRows() { return g_settings.rows(); }
+bool toggleSetting(uint64_t id) { return g_settings.toggle(id); }
 
 void reset() {
     while (!g_vms.empty()) stopResource(std::string(g_vms.back()->name));

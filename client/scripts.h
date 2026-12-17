@@ -11,6 +11,7 @@
 
 #include "types.h"
 #include "resource_draw.h"
+#include "resource_settings.h"
 
 namespace scripts {
 
@@ -104,6 +105,8 @@ void onBlob(uint8_t kind, const std::vector<uint8_t>& body);
 void tick();
 void beginDrawFrame();
 const std::vector<resource_draw::Command>& drawCommands();
+std::vector<resource_settings::Row> settingRows();
+bool toggleSetting(uint64_t id);
 // The server dropped us or we joined again: stop every resource (the server sends them again).
 void reset();
 // resmon (the F8 console): each running resource, what its Lua took per frame on average over the last whole second,

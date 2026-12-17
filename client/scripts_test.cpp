@@ -231,11 +231,116 @@ int drawingTest() {
     return g_errors ? 1 : 0;
 }
 
+int settingTest() {
+    char temp[MAX_PATH], dir[MAX_PATH];
+    if (!GetTempPathA(MAX_PATH, temp) || !GetTempFileNameA(temp, "vis", 0, dir) ||
+        !DeleteFileA(dir) || !CreateDirectoryA(dir, nullptr)) {
+        std::printf("cannot create isolated test directory\n");
+        return 1;
+    }
+    scripts::Env env;
+    env.nuiIngame = false;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, dir);
+    const std::string first = R"lua(
+        assert(not pcall(RegisterVimpSetting, "", "Label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "bad/name", "Label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "bad\0label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\255", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\194\133", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\226\128\174", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "Label", "number", false))
+        assert(not pcall(RegisterVimpSetting, "a", "Label", "boolean", 1))
+        assert(not pcall(GetVimpSetting, "missing"))
+        assert(not pcall(SetResourceKvp, "__vimp_setting:show", "1"))
+        assert(not pcall(GetResourceKvpString, "__vimp_setting:show"))
+        RegisterVimpSetting("show", "Show panel", "boolean", false)
+        assert(not GetVimpSetting("show"))
+        assert(not pcall(RegisterVimpSetting, "show", "Duplicate", "boolean", false))
+        local changes = 0
+        AddEventHandler("onVimpSettingChanged", function(name, value)
+            assert(name == "show" and value == GetVimpSetting(name))
+            changes = changes + 1
+        end)
+        RegisterCommand("checksetting", function()
+            assert(changes == 1 and GetVimpSetting("show"))
+        end)
+    )lua";
+    startTestResource("setting_a", first);
+    startTestResource("setting_b", R"lua(
+        RegisterVimpSetting("show", "Other setting", "boolean", false)
+        AddEventHandler("onVimpSettingChanged", function() error("event escaped resource") end)
+    )lua");
+    auto rows = scripts::settingRows();
+    if (rows.size() != 2 || rows[0].value || rows[1].value || !scripts::toggleSetting(rows[0].id)) ++g_errors;
+    scripts::tick();
+    if (!scripts::command("checksetting")) ++g_errors;
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || !rows[0].value || rows[1].value) ++g_errors;
+    const uint64_t stale = rows[0].id;
+    if (!scripts::toggleSetting(stale)) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'s','e','t','t','i','n','g','_','a'});
+    if (scripts::toggleSetting(stale) || scripts::settingRows().size() != 1) ++g_errors;
+    startTestResource("setting_a", R"lua(
+        RegisterVimpSetting("show", "Show panel", "boolean", false)
+        assert(GetVimpSetting("show"))
+        AddEventHandler("onVimpSettingChanged", function() error("stale event") end)
+    )lua");
+    scripts::tick();
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || rows[0].value || !rows[1].value) ++g_errors;
+    scripts::reset();
+    if (!scripts::settingRows().empty()) ++g_errors;
+    startTestResource("limit", R"lua(
+        for i = 1, 16 do RegisterVimpSetting("s" .. i, "Label", "boolean", false) end
+        assert(not pcall(RegisterVimpSetting, "overflow", "Label", "boolean", false))
+    )lua");
+    if (scripts::settingRows().size() != 16) ++g_errors;
+    scripts::reset();
+    for (int i = 0; i < 8; ++i) {
+        startTestResource("cap" + std::to_string(i), R"lua(
+            for i = 1, 16 do RegisterVimpSetting("s" .. i, "Label", "boolean", false) end
+        )lua");
+    }
+    startTestResource("overflow", R"lua(
+        assert(not pcall(RegisterVimpSetting, "s", "Label", "boolean", false))
+    )lua");
+    if (scripts::settingRows().size() != 128) ++g_errors;
+    scripts::reset();
+    startTestResource("Case", R"lua(RegisterVimpSetting("show", "Upper", "boolean", false))lua");
+    startTestResource("case", R"lua(RegisterVimpSetting("show", "Lower", "boolean", true))lua");
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || !scripts::toggleSetting(rows[0].id) || !scripts::toggleSetting(rows[1].id)) ++g_errors;
+    scripts::tick();
+    scripts::reset();
+    startTestResource("Case", R"lua(
+        RegisterVimpSetting("show", "Upper", "boolean", false)
+        assert(GetVimpSetting("show"))
+    )lua");
+    startTestResource("case", R"lua(
+        RegisterVimpSetting("show", "Lower", "boolean", true)
+        assert(not GetVimpSetting("show"))
+    )lua");
+    scripts::reset();
+    const std::string file = std::string(dir) + "\\vimp-kvp-setting_a.txt";
+    const std::string caseFile = std::string(dir) + "\\vimp-kvp-Case.txt";
+    if (!DeleteFileA(file.c_str()) || !DeleteFileA(caseFile.c_str()) || !RemoveDirectoryA(dir)) {
+        std::printf("cannot clean isolated test directory %s\n", dir);
+        ++g_errors;
+    }
+    std::printf(g_errors ? "setting test failed: %d\n" : "setting test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
+    if (argc > 1 && std::strcmp(argv[1], "--setting-test") == 0) return settingTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;

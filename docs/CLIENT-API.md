@@ -143,6 +143,38 @@ end)
 
 `SetResourceKvp(k, v)` (`SetResourceKvpNoSync`), `SetResourceKvpInt(k, v)`, `SetResourceKvpFloat(k, v)`, `GetResourceKvpString(k)`, `GetResourceKvpInt(k)`, `GetResourceKvpFloat(k)`, `DeleteResourceKvp(k)`. Stored locally per resource in `vimp-kvp-<resource>.txt`.
 
+### Resource settings in F2
+
+Client Lua can add personal preferences to the existing F2 menu:
+
+```lua
+local showPanel = true
+if RegisterVimpSetting and GetVimpSetting then
+    RegisterVimpSetting("show_panel", "Show panel", "boolean", showPanel)
+    showPanel = GetVimpSetting("show_panel")
+    AddEventHandler("onVimpSettingChanged", function(name, value)
+        if name == "show_panel" then showPanel = value end
+    end)
+end
+```
+
+`RegisterVimpSetting(name, label, kind, default)` registers a row owned by the calling resource. Currently
+`kind` must be `"boolean"` and `default` a Lua boolean. Names are 1–48 ASCII letters, digits, `_` or `-`;
+labels are 1–64 bytes of valid UTF-8 without control characters. Duplicate names in one resource, invalid
+arguments, and more than 16 settings per resource or 128 overall raise a Lua error. The same name in different
+resources is independent. `GetVimpSetting(name)` returns a boolean and raises an error if not registered.
+
+The saved value, if present, takes precedence over the default. The `onVimpSettingChanged(name, value)` local
+event is delivered only to the owning resource on the script tick after a player changes the row; it is not
+sent on registration. Resources can also read the current value at any time with `GetVimpSetting`. Changes use
+the resource's local KVP storage, not `vimp.ini`, and are saved on the regular KVP flush or resource stop.
+Keys beginning `__vimp_setting:` are reserved for these settings and cannot be accessed through the KVP API.
+Resources already using that prefix must migrate their keys to another prefix before updating clients.
+Guard the functions as in the example when supporting older clients that do not provide this API.
+Rows and pending changes disappear when a resource stops or the client disconnects; restarting the resource
+registers its rows again and restores the saved values. They are unavailable with `scripts=0`, and do not appear
+in the launcher. Settings are preferences, not an authorization or trust boundary.
+
 ---
 
 ## Native UI prompts (`UiPrompt*`)
