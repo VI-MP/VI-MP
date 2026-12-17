@@ -235,6 +235,9 @@ if IS_SERVER then
 				table.insert(ids, 1, 'license2:' .. lic)
 				table.insert(ids, 1, 'license:' .. lic)
 			end
+			-- Confirmed by the server owner's portal (server/src/identity.rs), never said by the game.
+			local discord = host.player_discord and host.player_discord(tonumber(id) or 0)
+			if discord then table.insert(ids, 'discord:' .. discord) end
 			-- "1.2.3.4:5000" or "[::1]:5000": the address, as FiveM's ip: identifier.
 			local ip = (GetPlayerEndpoint(id) or ''):match('^%[?(.-)%]?:%d+$')
 			if ip then table.insert(ids, 'ip:' .. ip) end

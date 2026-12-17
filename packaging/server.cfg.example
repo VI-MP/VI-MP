@@ -156,6 +156,11 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # here. The links are kept in server-keys.txt beside this file. 0: the key is not read, as on an older server.
 # Default: 1.
 #set vimp_server_keys 1
+# Sign-in with your own portal (docs/IDENTITY-PROVIDER.md): off (default), optional or required.
+#set vimp_identity off
+#sets vimp_identity_url "https://portal.example"
+#set vimp_identity_verify_url "http://127.0.0.1:3001/vimp/v1/ticket"
+#set vimp_identity_key ""
 # Game files: the server always checks the program files of its players' games (VI:MP's own files against the
 # release the player has; no other .asi/.dll/.exe in the game's mods folder; no unsigned DLL loaded from outside
 # the game's folder) and puts out a player who fails (docs/HOSTING.md, "Modified games"). These two lists tune it.

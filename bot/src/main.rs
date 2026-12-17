@@ -76,11 +76,13 @@ struct Cfg {
     /// resource sends `synctest:go` (or at once in front of --center, facing --heading degrees).
     synctest: bool,
     heading: f32,
+    /// A sign-in ticket for the first bot (docs/IDENTITY-PROVIDER.md).
+    ticket: Option<String>,
 }
 
 fn usage() -> ! {
     eprintln!(
-        "vimp-bot [--server 127.0.0.1:{DEFAULT_PORT}] [--count 3] [--prefix bot] [--radius 5] [--speed 1.4]\n\
+        "vimp-bot [--server 127.0.0.1:{DEFAULT_PORT}] [--count 3] [--prefix bot] [--radius 5] [--speed 1.4] [--ticket T]\n\
          \x20        [--center x,y,z] [--model 0x32EDCFD0174003E8] [--wander] [--seconds N] [--names Ana,Mateo] [--showcase]\n\
          \x20        [--activities [--car-model 0xAB8A9425D879B1C4] [--gun 0x362C337E]]   (walk, jump, sprint, shoot, drive)\n\
          \x20        [--degrees]   (headings in degrees, as before; radians by default, as the game reads them)\n\
@@ -125,6 +127,7 @@ fn cfg() -> Cfg {
         jumptest: false,
         synctest: false,
         heading: 0.0,
+        ticket: None,
     };
     let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
@@ -178,6 +181,7 @@ fn cfg() -> Cfg {
             "--radius" => c.radius = v.parse().unwrap_or_else(|_| usage()),
             "--heading" => c.heading = v.parse().unwrap_or_else(|_| usage()),
             "--speed" => c.speed = v.parse().unwrap_or_else(|_| usage()),
+            "--ticket" => c.ticket = Some(v),
             "--replay" => {
                 c.replay = Some(v);
                 c.count = 1;
@@ -365,6 +369,7 @@ fn main() {
                     let mut cl = Client::new(&name);
                     // A bot's install key is of its name: the same bot is the same `license:` every run.
                     cl.key = Some(format!("bot{}", name.bytes().map(|b| format!("{b:02x}")).collect::<String>()).chars().chain("0".repeat(16).chars()).take(64).collect());
+                    cl.ticket = c.ticket.clone().filter(|_| i == 0);
                     cl
                 },
                 phase,

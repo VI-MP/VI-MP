@@ -434,7 +434,32 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>)
     core.ask_before_joining(true);
     core.script_damage = true;
     core.script_chat = true;
+    // A sign-in vouched for by the server owner's portal (identity.rs, docs/IDENTITY-PROVIDER.md).
+    let convar = |name: &str| loaded.convars.get(name).map(|c| c.0.trim().to_string()).unwrap_or_default();
+    let mode = vimp_server::identity::Mode::parse(&convar("vimp_identity")).unwrap_or_else(|| {
+        // Not a word we know: the strict one, so a typo never opens the server.
+        log(&format!("server.cfg: vimp_identity {} is not off, optional or required: taking required", convar("vimp_identity")));
+        vimp_server::identity::Mode::Required
+    });
+    let identity = vimp_server::identity::Settings { mode, verify_url: convar("vimp_identity_verify_url"), key: convar("vimp_identity_key") };
+    if let Some(why) = identity.problem() {
+        log(&format!("server.cfg: {why}: stopping"));
+        std::process::exit(1);
+    }
+    if mode != vimp_server::identity::Mode::Off {
+        // The launcher reads it from info.json to know where to sign the player in.
+        let url = convar("vimp_identity_url");
+        if !url.is_empty() {
+            public.retain(|(k, _)| k != "vimp_identity_url");
+            public.push(("vimp_identity_url".into(), url));
+        }
+        public.retain(|(k, _)| k != "vimp_identity");
+        public.push(("vimp_identity".into(), if mode == vimp_server::identity::Mode::Required { "required" } else { "optional" }.into()));
+        log(&format!("identity: {} (tickets are redeemed with the portal)", convar("vimp_identity")));
+    }
+    core.identity = vimp_server::identity::Identity::new(identity);
     let mut rt = Runtime::new(loaded.convars.clone());
+    rt.set_identities(core.identity.known.clone());
     // What the resources keep (server KVP, VimpDbQuery, oxmysql): vimp.db beside server.cfg, or vimp_db's file;
     // "off": in memory, nothing kept past this run.
     let want = loaded.convars.get("vimp_db").map(|c| c.0.trim().to_string()).unwrap_or_default();

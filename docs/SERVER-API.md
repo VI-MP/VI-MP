@@ -138,10 +138,10 @@ export 'openMenu'
 | `GetPlayerFromIndex(index)` | `index: integer` (0-based) | `string \| nil` | Player server ID at index. |
 | `DoesPlayerExist(id)` | `id: integer \| string` | `boolean` | True if player is connected. |
 | `GetPlayerName(id)` | `id: integer \| string` | `string \| nil` | Player display name. |
-| `GetPlayerIdentifiers(id)` | `id: integer \| string` | `string[]` | Ordered list: `license:<key>`, `license2:<key>`, `vimp:<name>`, `ip:<addr>`. Works inside `playerConnecting`. |
+| `GetPlayerIdentifiers(id)` | `id: integer \| string` | `string[]` | Ordered list: `license:<key>`, `license2:<key>`, `vimp:<name>`, `discord:<id>` (only with a [sign-in](IDENTITY-PROVIDER.md)), `ip:<addr>`. Works inside `playerConnecting`. |
 | `GetPlayerIdentifier(id, index)` | `id`, `index: integer` (0-based) | `string \| nil` | Single identifier (`0` is `license:<key>`). |
 | `GetNumPlayerIdentifiers(id)` | `id` | `integer` | Identifier count. |
-| `GetPlayerIdentifierByType(id, kind)` | `id`, `kind: 'license' \| 'license2' \| 'vimp' \| 'ip'` | `string \| nil` | Preferred way to fetch `license:...`. |
+| `GetPlayerIdentifierByType(id, kind)` | `id`, `kind: 'license' \| 'license2' \| 'vimp' \| 'discord' \| 'ip'` | `string \| nil` | Preferred way to fetch `license:...`. |
 | `GetPlayerEndpoint(id)` / `GetPlayerEP(id)` | `id` | `string \| nil` | Remote UDP address (`ip:port`). |
 | `GetPlayerPed(id)` | `id` | `integer` | On server, equals the player's entity/server ID. |
 | `DoesEntityExist(ent)` | `ent: integer` | `boolean` | True for connected players or tracked vehicles/NPCs. |

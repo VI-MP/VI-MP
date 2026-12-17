@@ -141,6 +141,12 @@ impl Host {
         self.players.get(&id).or_else(|| self.connecting.get(&id).map(|c| &c.info))
     }
 
+    /// The discord id the portal confirmed for a player (identity.rs).
+    fn discord(&self, id: u16) -> Option<String> {
+        let license = self.who(id)?.license.as_ref()?;
+        self.identities.lock().unwrap().get(license).cloned()
+    }
+
     /// Passes on where a connection stands; one that is decided is closed.
     fn decide(&mut self, id: u16, verdict: Connect) {
         if !matches!(verdict, Connect::Wait(_)) {
@@ -212,6 +218,8 @@ fn metadata(m: &Manifest, key: &str) -> Vec<String> {
 
 #[derive(Default)]
 struct Host {
+    /// The portal's confirmed sign-ins (identity.rs): license -> discord id. Shared with the core.
+    identities: crate::identity::Known,
     /// name -> (value, replicated)
     convars: HashMap<String, (String, bool)>,
     players: BTreeMap<u16, PlayerInfo>,
@@ -417,6 +425,11 @@ impl Runtime {
     /// The resources keep their data in `db` from now on (vimp.db beside server.cfg): before any resource starts.
     pub fn set_db(&mut self, db: Db) {
         *self.db.lock().unwrap() = db;
+    }
+
+    /// Where the confirmed sign-ins are (the core's `identity.known`).
+    pub fn set_identities(&mut self, known: crate::identity::Known) {
+        self.host.lock().unwrap().identities = known;
     }
 
     /// vimp_db_strict (db.rs): whether a resource's SQL is kept inside the database (no other files, no vimp_kvp). On unless turned off.
@@ -783,6 +796,8 @@ impl Runtime {
             "player_license",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().who(id).and_then(|p| p.license.clone())))?,
         )?;
+        let h = host.clone();
+        t.set("player_discord", lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().discord(id)))?)?;
         let h = host.clone();
         t.set(
             "drop_player",
@@ -1298,6 +1313,9 @@ impl Runtime {
             }
             if let Some(l) = &p.license {
                 v.push(format!("identifier.license:{l}"));
+            }
+            if let Some(d) = h.discord(id) {
+                v.push(format!("identifier.discord:{d}"));
             }
         }
         v

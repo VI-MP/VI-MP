@@ -25,6 +25,8 @@ pub struct Client {
     pub name: String,
     /// The install's key, said in HELLO (the server makes the `license:` identifier of it).
     pub key: Option<String>,
+    /// A sign-in ticket, said in HELLO (only with a session number).
+    pub ticket: Option<String>,
     /// This start's session number, said in HELLO and repeated in WELCOME (0: an older client, sends none).
     pub session: u64,
     pub id: Option<u16>,
@@ -125,6 +127,7 @@ impl Client {
             my_nodes: HashMap::new(),
             last_hello: None,
             key: None,
+            ticket: None,
             session: new_session(name),
             last_ping: None,
             pings: 0,
@@ -442,6 +445,7 @@ impl Client {
         if self.id.is_none() {
             if self.refused.is_none() && self.last_hello.is_none_or(|t| now.saturating_sub(t) >= 1000) {
                 self.out.push(match (&self.key, self.session) {
+                    (k, s) if s != 0 && self.ticket.is_some() => Msg::hello_with_ticket(&self.name, k.as_deref().unwrap_or(""), "", s, env!("CARGO_PKG_VERSION"), "", self.ticket.as_deref().unwrap_or("")),
                     (k, s) if s != 0 => Msg::hello_with_version(&self.name, k.as_deref().unwrap_or(""), "", s, env!("CARGO_PKG_VERSION")),
                     (Some(k), _) => Msg::hello_with_key(&self.name, k),
                     (None, _) => Msg::Hello { version: VERSION, name: self.name.clone() }.encode(),

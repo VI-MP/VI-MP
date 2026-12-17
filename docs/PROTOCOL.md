@@ -44,7 +44,7 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 
 | Type | Name | Body | Direction, when |
 |---|---|---|---|
-| 1 | HELLO | u16 version (2), string name; then (each optional, in this order) u8 + install key, u8 + password, u64 session number, u8 + client version, u8 + per-server key ([below](#per-server-keys)) | client: every 1 s until WELCOME or REFUSE. The name and the password are UTF-8; one that is not is read as Windows-1252, which is what clients up to 0.3.5-beta.1 sent for a name with an accent (they were dropped unanswered before) |
+| 1 | HELLO | u16 version (2), string name; then (each optional, in this order) u8 + install key, u8 + password, u64 session number, u8 + client version, u8 + per-server key ([below](#per-server-keys); length 0: none, when only a ticket follows), u8 + sign-in ticket ([IDENTITY-PROVIDER.md](IDENTITY-PROVIDER.md)) | client: every 1 s until WELCOME or REFUSE. The name and the password are UTF-8; one that is not is read as Windows-1252, which is what clients up to 0.3.5-beta.1 sent for a name with an accent (they were dropped unanswered before) |
 | 16 | CONNECTING | u64 the HELLO's session number (0: it had none), u16 + text (UTF-8, at most 512 bytes) | server: not let in yet (below); an older client ignores it |
 | 2 | MOVE | u16 net, u32 seq, u32 t, pose | client: 20 Hz, for each entity it owns; the server drops a seq not newer than the last |
 | 3 | BYE | (none) | client, on leaving |

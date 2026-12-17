@@ -803,6 +803,17 @@ void keepPreviousLog() {
     }
 }
 
+// The sign-in ticket the launcher got for the server it started the game for (VIMP_TICKET), or "". It goes only to
+// that server: another one (vimp.ini, or a server joined by hand) is not told it.
+std::string signInTicket() {
+    char ticket[80] = {}, server[300] = {};
+    DWORD got = GetEnvironmentVariableA("VIMP_TICKET", ticket, sizeof ticket);
+    DWORD to = GetEnvironmentVariableA("VIMP_TICKET_SERVER", server, sizeof server);
+    if (got == 0 || got >= sizeof ticket || to == 0 || to >= sizeof server || !goodKey(ticket)) return "";
+    if (serverkeys::normalize(server) != serverkeys::normalize(g_cfg.server)) return "";
+    return ticket;
+}
+
 // The whole of a file, or "" (the kept log, read once).
 std::string readWhole(const std::string& path) {
     std::string out;
@@ -8837,9 +8848,16 @@ void tickBody() {
         }
         // Then, with server_keys on (the default), this server's own key (docs/SERVER-KEYS.md); an older server reads nothing past
         // the version.
-        if (!keys.serverKey.empty()) {
+        const std::string ticket = signInTicket();
+        if (!keys.serverKey.empty() || !ticket.empty()) {
             w.put<uint8_t>(static_cast<uint8_t>(keys.serverKey.size()));
             for (char c : keys.serverKey) w.put<uint8_t>(static_cast<uint8_t>(c));
+        }
+        // Then the launcher's sign-in ticket for this server, if it got one (docs/IDENTITY-PROVIDER.md). A server
+        // without a sign-in reads nothing past the server key.
+        if (!ticket.empty()) {
+            w.put<uint8_t>(static_cast<uint8_t>(ticket.size()));
+            for (char c : ticket) w.put<uint8_t>(static_cast<uint8_t>(c));
         }
         sendMsg(w);
         g_lastHello = now;

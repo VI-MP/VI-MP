@@ -468,6 +468,15 @@
     return n > 44 ? 'fit-3' : n > 30 ? 'fit-2' : n > 18 ? 'fit-1' : '';
   }
 
+  // The server's sign-in (identity.rs): who is signed in at its portal, or the button to sign in.
+  const signIn = (s) => {
+    if (!s.identity) return '';
+    const { host, name } = s.identity;
+    return name
+      ? `<div class="btn2" data-signout title="${esc(t('detail.signout'))}">${esc(t('detail.signedin', { name }))}</div>`
+      : `<div class="btn2" data-signin title="${esc(host)}">${esc(t('detail.signin', { host }))}</div>`;
+  };
+
   function drawDetail() {
     const s = st.servers.find((x) => x.id === st.sel);
     const d = $('#detail');
@@ -497,6 +506,7 @@
         ${shown.length ? `<div><h3>${esc(t('detail.playing'))}</h3><div class="who">${shown.map((p) => `<div><b title="${esc(p.name)}">${esc(p.name)}</b>${p.ping > 0 ? ` <span>${p.ping} ${esc(t('unit.ms'))}</span>` : ''}</div>`).join('')}${more > 0 ? `<div>${esc(tn('detail.more', more))}</div>` : ''}</div></div>` : ''}
       </div>
       <div class="enter">
+        ${signIn(s)}
         ${s.locked && can ? `<label class="field pw"><input id="join-pw" type="password" placeholder="${esc(t('detail.password'))}" spellcheck="false"></label>` : ''}
         ${connectButton(s, can)}
         <div class="btn2" id="copy">${esc(t('detail.copy'))}</div>
@@ -1530,6 +1540,8 @@
     // A server's resources window: ✕ or a click outside it closes it.
     if (!$('#resbox').hidden) { if (tg.closest('[data-resclose]') || !tg.closest('.modal-card')) closeServerResources(); return; }
     // "+N" (or the heading) under a server's resources: all of them.
+    if (tg.closest('[data-signin]')) return send({ cmd: 'sign_in', id: st.sel });
+    if (tg.closest('[data-signout]')) return send({ cmd: 'sign_out', id: st.sel });
     if (tg.closest('[data-resall]')) {
       const s = tg.closest('#joinflow') ? st.join : st.servers.find((x) => x.id === st.sel);
       if (s) return openServerResources((s.resources || []).filter(Boolean), s.server || s.name || '');

@@ -22,6 +22,8 @@ mod discord;
 mod hostcfg;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod hub;
+#[cfg(windows)]
+mod identity;
 mod ini;
 mod link;
 mod locales;
@@ -149,6 +151,11 @@ fn config_path() -> PathBuf {
 /// The window's Resources tab installs them here; vimp.asi shows them (VIMP_PERSONAL_DIR).
 fn personal_dir() -> PathBuf {
     config_path().parent().map(Path::to_path_buf).unwrap_or_else(exe_dir).join("personal")
+}
+
+/// Where the sign-ins are kept (identity.rs): beside config.ini.
+fn signin_dir() -> PathBuf {
+    config_path().parent().map(Path::to_path_buf).unwrap_or_else(exe_dir)
 }
 
 /// The server the window hosts: server.cfg (and its resources folder) in a `server` folder beside config.ini.
@@ -877,6 +884,26 @@ fn quote(s: &str) -> String {
 /// those from the layer's own settings now: they are taken and left out, so an old shortcut still starts.
 const OLD_PLAY_OPTIONS: [&str; 7] = ["--resolution", "--fps", "--upscaler", "--quality", "--fg", "--fg-gen", "--controls"];
 
+/// `vimp sign-in <host:port>` / `vimp sign-out <host:port>`: the sign-in that server asks for.
+#[cfg(windows)]
+fn cmd_sign(a: &mut Args, sign_in: bool) -> ExitCode {
+    let Some(server) = a.0.first().cloned() else { return fail("which server? host:port".to_string()) };
+    let Some(p) = identity::server_provider(&server) else { return fail(format!("{server} asks for no sign-in (or does not answer)")) };
+    let done = if sign_in {
+        println!("Sign in at {} in your browser...", identity::host(&p.url));
+        identity::sign_in(&signin_dir(), &p.url, window::open_url).map(|name| format!("Signed in as {name}."))
+    } else {
+        identity::sign_out(&signin_dir(), &p.url).map(|_| "Signed out.".to_string())
+    };
+    match done {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(e),
+    }
+}
+
 fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     // The flags, by the layers' common names (DATA_DIR...); each becomes the layer's own variable below.
     let mut flags: Vec<(String, String)> = Vec::new();
@@ -1081,6 +1108,18 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         }
     }
     env.insert("VIMP_SERVER".into(), server.clone());
+    // The server's sign-in (identity.rs): a ticket for this one join, said only to it.
+    #[cfg(windows)]
+    if let Some(p) = identity::server_provider(&server) {
+        match identity::ticket(&signin_dir(), &p.url, &server) {
+            Ok(t) => {
+                env.insert("VIMP_TICKET".into(), t);
+                env.insert("VIMP_TICKET_SERVER".into(), server.clone());
+            }
+            Err(e) if p.required => return fail(e),
+            Err(e) => println!("  sign-in: {e}"),
+        }
+    }
     // Per-server keys (docs/SERVER-KEYS.md): whether this server already has the install's key.
     env.insert("VIMP_KNOWN_SERVER".into(), if known_server { "1" } else { "0" }.into());
     if let Some(n) = &name {
@@ -1118,7 +1157,7 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     );
     if dry {
         for (k, v) in &env {
-            println!("  {k}={}", if k == "VIMP_PASSWORD" && !v.is_empty() { "***" } else { v });
+            println!("  {k}={}", if (k == "VIMP_PASSWORD" || k == "VIMP_TICKET") && !v.is_empty() { "***" } else { v });
         }
         println!("{} {args} > {}", quote(&larp_exe.display().to_string()), quote(&log.display().to_string()));
         return ExitCode::SUCCESS;
@@ -1967,6 +2006,8 @@ fn main() -> ExitCode {
         "remove" | "uninstall" => cmd_remove(&ctx, &mut a),
         "status" => cmd_status(&ctx, &mut a),
         "play" | "connect" => cmd_play(&ctx, &mut a),
+        #[cfg(windows)]
+        "sign-in" | "sign-out" => cmd_sign(&mut a, cmd == "sign-in"),
         // Started by `vimp play` to take the client out after the game; not for people.
         "mods-guard" => cmd_mods_guard(&mut a),
         "host" => cmd_host(&mut a),

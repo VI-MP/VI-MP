@@ -27,6 +27,7 @@ Start with the row that describes you. Every document is listed once, under the 
 | [HOSTING.md](HOSTING.md) | From the first start to the Public tab: ports, `server.cfg`, admins, bans, resources, backups |
 | [../packaging/server.cfg.example](../packaging/server.cfg.example) | Every setting the server reads, with its default |
 | [SERVER-KEYS.md](SERVER-KEYS.md) | Per-server keys: how players' licenses are protected and what to back up |
+| [IDENTITY-PROVIDER.md](IDENTITY-PROVIDER.md) | `discord:` identifiers through a server owner's own portal |
 | [MASTERLIST.md](MASTERLIST.md) | Showing a server in the launcher's Public tab |
 | [../examples/](../examples/) | Running the server elsewhere: a Pterodactyl egg and a node updater |
 

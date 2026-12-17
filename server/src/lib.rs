@@ -19,6 +19,7 @@ pub mod features;
 pub mod drops;
 pub mod http;
 pub mod ident;
+pub mod identity;
 pub mod integrity;
 pub mod keys;
 pub mod luaval;
@@ -723,6 +724,8 @@ pub struct Core {
     bans: bans::Bans,
     /// Per-server keys and the licenses they are linked to (keys.rs).
     links: keys::Links,
+    /// The portal's sign-in (identity.rs; off unless main.rs sets one).
+    pub identity: identity::Identity,
     /// What HELLO_KEYS will tell a game that is joining, by its address (sent after WELCOME).
     key_states: HashMap<SocketAddr, u8>,
     /// The client version of a HELLO, until its player is in (`enter`).
@@ -855,6 +858,7 @@ impl Core {
             unix_at_zero: 0,
             bans: bans::Bans::default(),
             links: keys::Links::default(),
+            identity: identity::Identity::default(),
             key_states: HashMap::new(),
             client_versions: HashMap::new(),
             official: HashMap::new(),
@@ -1193,6 +1197,7 @@ impl Core {
         let (name, license, addr) = self.known(id)?;
         let name = name.to_string();
         let mut ids: Vec<String> = license.iter().map(|l| format!("license:{l}")).collect();
+        ids.extend(license.as_ref().and_then(|l| self.identity.discord(l)).map(|d| format!("discord:{d}")));
         // Not this computer's own address: that would lock the host out of their own server.
         if !addr.ip().is_loopback() {
             ids.push(format!("ip:{}", addr.ip()));
@@ -1643,7 +1648,7 @@ impl Core {
                         return;
                     }
                 }
-                self.join(from, name, key, Msg::hello_server_key(b), Msg::hello_session(b), replaced, now)
+                self.join(from, name, key, Msg::hello_server_key(b), Msg::hello_ticket(b), Msg::hello_session(b), replaced, now)
             }
             // A late HELLO of an earlier start (one this session replaced): not ours to answer.
             (Msg::Hello { .. }, Some(id))
@@ -1662,7 +1667,7 @@ impl Core {
                     replaced.drain(..replaced.len() - REPLACED_KEPT);
                 }
                 self.drop_player(id, RECONNECTED);
-                self.join(from, name, key, Msg::hello_server_key(b), Msg::hello_session(b), replaced, now);
+                self.join(from, name, key, Msg::hello_server_key(b), Msg::hello_ticket(b), Msg::hello_session(b), replaced, now);
             }
             // Our WELCOME was lost, or a repeated HELLO of this start came late: say it again.
             (Msg::Hello { .. }, Some(id)) => self.welcome(from, id, now),
@@ -2050,7 +2055,9 @@ impl Core {
 
     /// True, and the client told, if a ban keeps it out.
     fn refuse_banned(&mut self, from: SocketAddr, name: &str, license: Option<&str>) -> bool {
-        let Some(ban) = self.bans.find(&identifiers_of(from, name, license), self.unix_time()) else { return false };
+        let mut ids = identifiers_of(from, name, license);
+        ids.extend(license.and_then(|l| self.identity.discord(l)).map(|d| format!("discord:{d}")));
+        let Some(ban) = self.bans.find(&ids, self.unix_time()) else { return false };
         let (short, full) = Self::banned_refusal(ban);
         self.log.push(format!("refused {from} ({name}): banned (#{})", ban.id));
         self.out.push((from, Msg::refuse_with_text(&short, &full)));
@@ -2059,9 +2066,24 @@ impl Core {
 
     /// A new client's HELLO, past the password: refused, kept connecting, or in.
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, from: SocketAddr, name: String, key: Option<String>, server_key: Option<String>, session: Option<u64>, replaced: Vec<u64>, now: u64) {
+    fn join(&mut self, from: SocketAddr, name: String, key: Option<String>, server_key: Option<String>, ticket: Option<String>, session: Option<u64>, replaced: Vec<u64>, now: u64) {
         let name = if name.trim().is_empty() { "player".to_string() } else { name.trim().to_string() };
         let Some(license) = self.license_of(from, &name, key, server_key) else { return };
+        // A sign-in the server owner's portal vouches for (identity.rs), before bans and scripts see the player.
+        let gate = self.identity.check(license.as_deref(), ticket.as_deref(), now);
+        self.log.append(&mut self.identity.log);
+        match gate {
+            identity::Gate::Pass => {}
+            identity::Gate::Wait => {
+                self.out.push((from, Msg::connecting(session.unwrap_or(0), "Checking your sign-in...")));
+                return;
+            }
+            identity::Gate::Refuse(reason) => {
+                self.log.push(format!("refused {from} ({name}): {reason}"));
+                self.out.push((from, Msg::refuse_with_text("Discord sign-in needed", &reason)));
+                return;
+            }
+        }
         if self.refuse_banned(from, &name, license.as_deref()) {
             return;
         }

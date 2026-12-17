@@ -370,6 +370,8 @@ struct HttpInfo {
     banner_version: String,
     /// What it says of itself (`sets sv_projectDesc "..."`, as FXServer's lists read it), "" when nothing.
     description: String,
+    /// The portal it asks its players to sign in with (identity.rs), or "".
+    identity: String,
 }
 
 /// A region as a server wrote it, as an ISO 3166-1 alpha-2 code in capitals: "gb", "UK" (the usual word for GB)
@@ -430,7 +432,8 @@ fn parse_info(body: &str) -> HttpInfo {
     let icon_version = j.str("iconVersion").map(picture_version).unwrap_or_default();
     let banner_version = j.str("bannerVersion").map(picture_version).unwrap_or_default();
     let description = clean(var("sv_projectDesc"), 400);
-    HttpInfo { version, resources, region, mode, icon_version, banner_version, description }
+    let identity = crate::identity::provider_of(&j).map(|p| p.url).unwrap_or_default();
+    HttpInfo { version, resources, region, mode, icon_version, banner_version, description, identity }
 }
 
 /// The info.json of the servers that answered, asked in parallel, and remembered for a minute (15 seconds when it
@@ -804,8 +807,13 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
                 Some(l) if r.found.info.is_some() && !l.eq_ignore_ascii_case(&name) => format!("{name} ({l})"),
                 _ => name,
             };
+            // Its sign-in: the portal's host, and who is signed in there.
+            let identity = http.map(|i| i.identity.as_str()).filter(|u| !u.is_empty()).map_or("null".to_string(), |url| {
+                let name = or_null(crate::identity::signed_in(&crate::signin_dir(), url));
+                format!("{{\"host\":{},\"name\":{name}}}", jstr(crate::identity::host(url)))
+            });
             format!(
-                "{{\"id\":{a},\"addr\":{a},\"name\":{},\"sub\":{},\"mode\":{},\"players\":{players},\"slots\":{slots},\"ping\":{ping},\"pending\":{pending},\
+                "{{\"identity\":{identity},\"id\":{a},\"addr\":{a},\"name\":{},\"sub\":{},\"mode\":{},\"players\":{players},\"slots\":{slots},\"ping\":{ping},\"pending\":{pending},\
                  \"fav\":{},\"manual\":{},\"recent\":{},\"public\":{},\"official\":{},\"from\":\"{}\",\"local\":{here},\"lan\":{lan},\"locked\":{locked},\
                  \"version\":{},\"otherVersion\":{other_version},\"description\":{},\"region\":\"{region}\",\"icon\":{icon},\"banner\":{banner},\"photo\":{photo},\"resources\":[{resources}],\"who\":[{who}]}}",
                 jstr(&name),
@@ -1511,6 +1519,27 @@ impl Host {
         }
     }
 
+    /// Signs in with (or out of) the portal the server at `addr` names; the browser does the rest.
+    fn sign(&self, addr: &str, sign_in: bool) {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let Some(p) = crate::identity::server_provider(addr) else { return self.notice("bad", "This server asks for no sign-in, or does not answer.") };
+        if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return self.notice("info", "A sign-in is already open in your browser.");
+        }
+        let done = if sign_in {
+            self.notice("info", &format!("Sign in at {} in your browser.", crate::identity::host(&p.url)));
+            crate::identity::sign_in(&crate::signin_dir(), &p.url, open_url).map(|n| format!("Signed in as {n}."))
+        } else {
+            crate::identity::sign_out(&crate::signin_dir(), &p.url).map(|_| "Signed out.".to_string())
+        };
+        BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+        match done {
+            Ok(text) => self.notice("ok", &text),
+            Err(e) => self.notice("bad", &e),
+        }
+        let _ = self.refresh.send(());
+    }
+
     fn eval(&self, js: String) {
         let _ = self.proxy.send_event(UserEvent::Eval(js));
     }
@@ -1668,6 +1697,12 @@ impl Host {
                     self.notice("bad", &e);
                 }
                 let _ = self.refresh.send(());
+            }
+            "sign_in" | "sign_out" => {
+                let Some(addr) = field(msg, "id") else { return };
+                let me = self.clone();
+                let sign_in = cmd == "sign_in";
+                std::thread::spawn(move || me.sign(&addr, sign_in));
             }
             "open" => {
                 let Some(url) = field(msg, "link").as_deref().and_then(link_url) else { return };
@@ -3412,7 +3447,7 @@ mod tests {
     #[test]
     fn server_http_documents() {
         let i = parse_info(r#"{"enhancedHostSupport":false,"resources":["vimp-trainer","",7,"he\u0001llo"],"server":"VI:MP 0.2.8-beta.6","vars":{"sv_maxClients":"32"},"version":0}"#);
-        assert_eq!(i, HttpInfo { version: "0.2.8-beta.6".into(), resources: vec!["vimp-trainer".into(), "hello".into()], region: String::new(), mode: String::new(), icon_version: String::new(), banner_version: String::new(), description: String::new() });
+        assert_eq!(i, HttpInfo { version: "0.2.8-beta.6".into(), resources: vec!["vimp-trainer".into(), "hello".into()], region: String::new(), mode: String::new(), icon_version: String::new(), banner_version: String::new(), description: String::new(), identity: String::new() });
         // The icon: which one it is, when it says so in a word that can go in an address.
         let icon = |doc: &str| parse_info(doc).icon_version;
         assert_eq!(icon(r#"{"server":"VI:MP 0.3.1","iconVersion":"ab12cd34ef56"}"#), "ab12cd34ef56");

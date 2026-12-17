@@ -500,7 +500,8 @@ serve server lists and bots. Real txAdmin is evaluated once JavaScript and NUI e
   Cfx.re platform. VI:MP does not have them. ESX and QBCore store everything by `license:`. **Done:** `vimp.asi` makes a key
   per install and the server gives `license:<hash of the key>` (see "What is implemented"). It does not stop
   someone from making another identity, but it is stable and makes the frameworks work. A verified identity
-  (Discord or an account of our own) would be a separate service.
+  (Discord or an account of our own) would be a separate service. A server owner can run one:
+  [IDENTITY-PROVIDER.md](IDENTITY-PROVIDER.md) gives `discord:`.
 - The server licence key, the public server list, `cfx.re/join`, Tebex and the commerce functions.
 - Game builds (`sv_enforceGameBuild`) and GTA V's DLCs.
 
