@@ -1363,7 +1363,7 @@ struct Remote {
     bool standPending = false;
     int turnLogs = 0;  // stop_ahead: its player stood while the copy still went to the spot
     int psGiven = 0, psKept = 0, psDead = 0;
-    int psWhy[6] = {};    // why a go-straight order was given again: none before / 3 s / turned / near its end / off its line / dead
+    int psWhy[7] = {};    // why a go-straight order was given again: none before / 3 s / turned / near its end / off its line / dead / faster
     int psReset[3] = {};  // why the order was forgotten: its player stopped / placed / stand
     uint64_t farLogAt = 0;  // placings from far: when the last log line went, and how many since
     int farPlaced = 0;
@@ -3523,6 +3523,13 @@ bool keepStraight(Remote& rm, const float cur[3], float tx, float ty, float mbr,
         renew = true;
         ++rm.psDead;
         why = 5;
+    }
+    // Its player sped up past the order's pace (a run starts slow: the first order goes at a walk, 0.8-0.9): the blend
+    // ratio held every frame does not lift the order's own, and the copy walked at 0.8 m/s for 2 s while its player ran
+    // off, 5-6 m behind, then placed (synctest 17-12, sync-run: a teleport at the start of every run).
+    if (!renew && mbr >= rm.psMbr + 0.5f && now - rm.psAt > 250) {
+        renew = true;
+        why = 6;
     }
     if (!renew) { ++rm.psKept; return true; }
     ++rm.psWhy[why];
@@ -6741,11 +6748,11 @@ std::string moveText(const Remote& rm) {
     // rp-sync-v2: straight = go-straight orders given / kept running / given again because the last one stopped moving
     // the copy (since the start); snaps = placings because a gap lasted (catchup_mode=snap).
     std::snprintf(b, sizeof b, " | moving: %.2f m behind, %.2f m beside, placed %d, caught up %d frames, trimmed %d, rate %.2f, orders %d (%d held back, %d as it went slow), pace %.2f"
-                  " | %s, %s: straight %d given %d kept %d dead, snaps %d | renew first/3s/turn/near/off/dead %d/%d/%d/%d/%d/%d, forgot stop/place/stand %d/%d/%d",
+                  " | %s, %s: straight %d given %d kept %d dead, snaps %d | renew first/3s/turn/near/off/dead/faster %d/%d/%d/%d/%d/%d/%d, forgot stop/place/stand %d/%d/%d",
                   m.behindSum / m.n, m.besideSum / m.n, m.places, m.caught, m.trimmed, m.rateN ? m.rateSum / m.rateN : 0.0, m.orders, m.held, m.slowOrders,
                   m.blendN ? m.blendSum / m.blendN : 0.0, g_cfg.walkStraight ? "straight" : "anymeans", g_cfg.catchupSnap ? "snap" : "slide",
                   rm.psGiven, rm.psKept, rm.psDead, rm.follow.snaps, rm.psWhy[0], rm.psWhy[1], rm.psWhy[2], rm.psWhy[3], rm.psWhy[4],
-                  rm.psWhy[5], rm.psReset[0], rm.psReset[1], rm.psReset[2]);
+                  rm.psWhy[5], rm.psWhy[6], rm.psReset[0], rm.psReset[1], rm.psReset[2]);
     return b;
 }
 
