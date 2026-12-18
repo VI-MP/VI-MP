@@ -6260,6 +6260,7 @@ void carStep(Ped me) {
 // script's thread waits for the result (vehicleResult). Made as mission entities, as the test car is: once the player
 // sits in one, it is ours and goes to the others as any car of ours does (sendStage2).
 struct ScriptCar {
+    bool ped = false;
     int ticket = 0;
     uint64_t model = 0;
     Vector3 pos{};
@@ -6298,13 +6299,35 @@ int scriptCarResult(int ticket, Entity* out) {
     return st;
 }
 
+// Resource peds live on this client only. Mark them as mission entities before ambient population scanning.
+int askScriptPed(uint64_t model, float x, float y, float z, float heading) {
+    int t = askScriptCar(model, x, y, z, heading);
+    if (t > 0) g_scriptCars.back().ped = true;
+    return t;
+}
+
+void scriptPedMake(ScriptCar& c) {
+    c.state = -1;
+    if (!vh::invoke<BOOL>(0x292E82253C0F6216ull, c.model)) return;  // IS_MODEL_A_PED
+    if (!waitModel(c.model, "script ped")) return;
+    Ped p{};
+    if (spawnPed(c.model, c.pos, c.heading, &p) && p.valid()) {
+        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p, TRUE, TRUE);
+        c.out = p;
+        c.state = 1;
+    } else {
+        logf("script ped %d: spawnPed refused model 0x%016llX", c.ticket, (unsigned long long)c.model);
+    }
+}
+
 void scriptCarStep() {
-    if (g_scriptCars.empty() || !newcars::room("a resource's car")) return;
+    if (g_scriptCars.empty() || (!g_scriptCars.front().ped && !newcars::room("a resource's car"))) return;
     ScriptCar c = g_scriptCars.front();
     g_scriptCars.pop_front();
     g_scriptCarMaking = c.ticket;
     uint64_t t0 = nowMs();
-    if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
+    if (c.ped) scriptPedMake(c);
+    else if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
         logf("script car %d: 0x%016llX is no vehicle model", c.ticket, (unsigned long long)c.model);
         c.state = -1;
     } else if (spawnVehicle(c.model, c.pos, c.heading, &c.out) && c.out.valid()) {
@@ -9479,6 +9502,7 @@ void scriptMain() {
             return v;
         };
         env.askVehicle = askScriptCar;
+        env.askPed = askScriptPed;
         env.vehicleResult = scriptCarResult;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;

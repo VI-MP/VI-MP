@@ -37,6 +37,7 @@ struct Env {
     // CreateVehicle: asks the game for a vehicle (made over a few frames, off the script's pass); a ticket, 0
     // refused. Its result: 0 still being made, 1 made (in `out`), -1 the game would not make it.
     int (*askVehicle)(uint64_t model, float x, float y, float z, float heading) = nullptr;
+    int (*askPed)(uint64_t model, float x, float y, float z, float heading) = nullptr;
     int (*vehicleResult)(int ticket, Entity* out) = nullptr;
     // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen).
     int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic) = nullptr;

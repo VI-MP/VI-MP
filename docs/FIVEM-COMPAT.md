@@ -271,7 +271,7 @@ VI:MP) and 104 do not exist under that name. The full list is in FIVEM-NATIVES.m
 - The "disabled" variants of the controls (`IsDisabledControlPressed`): the game has the normal ones.
 - Creation: GTA VI creates asynchronously (`VI_CREATE_PED_ASYNC`, `VI_CREATE_VEHICLE_ASYNC`,
   `VI_CREATE_OBJECT_ASYNC`). `CreateVehicle` and `CreateObject` are offered with FiveM's signature by waiting inside
-  the script's thread (docs/CLIENT-API.md); `CreatePed` is not yet. `map` files and `stream/` folders: docs/MAPS.md.
+  the script's thread (docs/CLIENT-API.md); `CreatePed` also yields and creates a local mission ped. `map` files and `stream/` folders: docs/MAPS.md.
 
 **Needs research, one by one.**
 
@@ -563,4 +563,4 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 
 7. **The game's natives as they are.** GTA VI's names in CamelCase and GTA VI's arguments, with no GTA V or RedM
    aliases, at least for now; see "As in the game" in section 4. What the engine needs on top is done by
-   `vimp.asi` underneath. The GTA V-named functions proposed above (`CreatePed`, `AddBlipForCoord`...) wait.
+   `vimp.asi` underneath. The GTA V-named functions proposed above (`AddBlipForCoord`...) wait.
