@@ -47,6 +47,19 @@ public class ClientDemo : BaseScript
     [Command("cscmd")]
     private void CsCommand(List<object> args) => Debug.WriteLine($"[Command] cscmd {string.Join(" ", args)}");
 
+    [Command("csshot")]
+    private void Capture()
+    {
+        uint id = TakeVimpScreenshot((data, error) =>
+        {
+            if (data == null && !string.IsNullOrEmpty(error)) Debug.WriteLine($"csshot failed: {error}");
+            else if (data != null && data.StartsWith("data:image/jpeg;base64,") && error == null)
+                Debug.WriteLine($"csshot received {data.Length} characters");
+            else throw new InvalidOperationException("Invalid screenshot result");
+        }, width: 640, quality: 0.8);
+        Debug.WriteLine($"csshot request {id}");
+    }
+
     [EventHandler("csclient:back")]
     private void Back(string text) => Debug.WriteLine($"[EventHandler] got {text}");
 

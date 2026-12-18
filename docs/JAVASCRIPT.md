@@ -97,6 +97,8 @@ FiveM's server JS API, plus Node.
 
 ## Client JavaScript (V8, in the game)
 
+See [Game frame capture](CLIENT-API.md#game-frame-capture) for `TakeVimpScreenshot`, its parameters, return value and a client example.
+
 ### Turning it on
 
 1. **VI:MP's release** has it: its `vimp.asi` is built with `-DVIMP_JS=ON`. V8 comes in the

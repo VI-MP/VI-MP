@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
-#include <vector>
+#include "frame_format.h"
 
 #include "nui_surface.h"
 
@@ -108,11 +108,7 @@ inline Quad cursorQuad(int cx, int cy, int cw, int ch, uint32_t bw, uint32_t bh,
 }
 
 // ---- the back buffer ------------------------------------------------------------------------------------------
-// DXGI_FORMAT and DXGI_COLOR_SPACE_TYPE values (dxgiformat.h, dxgicommon.h), so this needs no DXGI header.
-enum : uint32_t {
-    FMT_R16G16B16A16_FLOAT = 10, FMT_R10G10B10A2_UNORM = 24, FMT_R8G8B8A8_UNORM = 28, FMT_B8G8R8A8_UNORM = 87,
-    CS_UNKNOWN = 0xFFFFFFFFu, CS_SRGB = 0, CS_SCRGB = 1, CS_HDR10 = 12,
-};
+using namespace frameformat;
 enum class Target {
     Unsupported,  // a format we do not draw on
     Sdr,          // 8 or 10 bits, sRGB-encoded like the page: drawn as it is
@@ -130,9 +126,6 @@ inline Target targetOf(uint32_t format, uint32_t colorSpace) {
         default: return Target::Unsupported;
     }
 }
-// scRGB 1.0 is 80 nits; Windows shows SDR white at about 200 by default.
-constexpr float kLinearWhite = 2.5f;
-
 // ---- which queue is the game's ----------------------------------------------------------------------------------
 // A Direct3D 12 Present does not say which command queue the swap chain belongs to, and our draw must go on that
 // queue, after the game's frame and before the Present. The ExecuteCommandLists hook lists every DIRECT queue it
@@ -227,9 +220,10 @@ struct Fallback {
 };
 
 // ---- the running part (nui_frame.cpp) -----------------------------------------------------------------------
-// Hooks the swap chain's and the command queue's vtables (on the pages' thread). False, with why, if it cannot:
+// Hooks the swap chain's and the command queue's vtables (on the script or pages' thread). False, with why, if it cannot:
 // nothing is left hooked then.
 bool install(std::string& why);
+bool active();
 // The last Present (GetTickCount64) at which the drawing was ready, whether a page was shown or not (0: never).
 uint64_t lastReady();
 // Frames drawn with a page on them.
@@ -241,18 +235,5 @@ bool failed(std::string& why);
 void disable(uint32_t& gen, uint32_t& front);
 // vimp.asi is being unloaded (DllMain): the vtables are put back, nothing is released.
 void stop();
-
-// ---- screenshots (shot.h) ------------------------------------------------------------------------------------
-// A picture of the game's frame without the pages on it, `maxWidth` wide at most, as a JPEG data URI. Asked from any
-// thread; the copy is made at a later Present (only while the pages are drawn in the game's frame) and the JPEG on a
-// thread of its own. The number names the answer takeShots gives.
-uint32_t requestShot(uint32_t maxWidth, float quality);
-struct ShotResult {
-    uint32_t id = 0;
-    std::string data;   // "data:image/jpeg;base64,..." (empty on an error)
-    std::string error;  // why there is no picture
-};
-// The answers since the last call (requests that waited too long are answered here with an error).
-std::vector<ShotResult> takeShots();
 
 }  // namespace nuiframe

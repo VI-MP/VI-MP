@@ -176,6 +176,10 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
   game's `mods` folder, and the client checks that the final path is inside that folder.
 - Natives called from scripts get copies of the strings they are given and only their own result buffers, and a
   native that returns text is read only from readable memory.
+- A client resource can [take a photo of the game frame](CLIENT-API.md#game-frame-capture) without opening a
+  page or asking for confirmation. It can include game HUD text and other content already rendered into the
+  game. The API does not capture the desktop or upload anything by itself. A resource can forward the image
+  to its server through script events.
 - Client JavaScript (`js=1`) runs in V8, which has no files, network or programs:
   only what the Lua sandbox gives it ([JAVASCRIPT.md](JAVASCRIPT.md)).
 - **Client C# is not sandboxed.** A server's `.net.dll` runs in .NET with the game's rights: it can read and write

@@ -80,6 +80,7 @@ RelRecv g_rx;
 std::vector<uint8_t> g_blob;
 uint8_t g_blobKind = 0;
 int g_errors = 0;
+int g_shotBusy = 0;
 int g_shotAnswers = 0;  // TakeVimpScreenshot answers seen by the drawing test
 int g_blobs[32] = {};
 int g_rels = 0;
@@ -204,6 +205,7 @@ int drawingTest() {
         std::printf("%s\n", line);
         if (std::strstr(line, "script error")) ++g_errors;
         // TakeVimpScreenshot with no game frame drawn on: answered through its callback, with no picture.
+        if (std::strstr(line, "shot busy")) ++g_shotBusy;
         if (std::strstr(line, "shot answer: nil not drawn")) ++g_shotAnswers;
     };
     env.measureResourceText = [](const std::string& text, float size) { return static_cast<float>(text.size()) * size; };
@@ -254,6 +256,15 @@ int drawingTest() {
     scripts::reset();
     if (!cmds.empty()) ++g_errors;
 
+    // Stopping a resource must release all slots immediately, even before a tick.
+    startTestResource("camera", R"lua(
+        for i = 1, 8 do
+            assert(TakeVimpScreenshot(function() error("stale capture") end) > 0)
+        end
+        assert(TakeVimpScreenshot() == 0)
+    )lua");
+    scripts::onBlob(5, std::vector<uint8_t>{'c','a','m','e','r','a'});
+
     // Screenshots: no game here, so each one is answered with an error, once, to the resource that asked.
     startTestResource("camera", R"lua(
         local function answer(data, err)
@@ -261,11 +272,17 @@ int drawingTest() {
         end
         assert(TakeVimpScreenshot({ width = 640, quality = 0.8 }, answer) > 0)
         assert(TakeVimpScreenshot(answer) > 0)
-        TakeVimpScreenshot()  -- no callback: answered and forgotten
+        for i = 1, 6 do assert(TakeVimpScreenshot({ width = 0/0 }) > 0) end
+        local returned = false
+        assert(TakeVimpScreenshot(function(data, err)
+            assert(returned and data == nil and err:find("too many"))
+            print("shot busy")
+        end) == 0)
+        returned = true
     )lua");
     scripts::tick();
     scripts::tick();
-    if (g_shotAnswers != 2) {
+    if (g_shotAnswers != 2 || g_shotBusy != 1) {
         std::printf("screenshots: %d answers, 2 expected\n", g_shotAnswers);
         ++g_errors;
     }

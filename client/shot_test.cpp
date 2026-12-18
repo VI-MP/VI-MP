@@ -29,11 +29,11 @@ int main() {
     CHECK(qualityOf(0.5) == 0.5f && qualityOf(0) == 0.92f && qualityOf(3) == 0.92f, "quality 0..1, else 0.92");
 
     // Formats.
-    CHECK(kindOf(nuiframe::FMT_B8G8R8A8_UNORM, nuiframe::CS_UNKNOWN) == Kind::Bgra8, "BGRA8");
-    CHECK(kindOf(nuiframe::FMT_R10G10B10A2_UNORM, nuiframe::CS_SRGB) == Kind::Rgb10, "10-bit SDR");
-    CHECK(kindOf(nuiframe::FMT_R10G10B10A2_UNORM, nuiframe::CS_HDR10) == Kind::None, "HDR10 is refused");
-    CHECK(kindOf(nuiframe::FMT_R16G16B16A16_FLOAT, nuiframe::CS_SCRGB) == Kind::Half, "FP16");
-    CHECK(kindOf(2, nuiframe::CS_UNKNOWN) == Kind::None, "another format is refused");
+    CHECK(kindOf(frameformat::FMT_B8G8R8A8_UNORM, frameformat::CS_UNKNOWN) == Kind::Bgra8, "BGRA8");
+    CHECK(kindOf(frameformat::FMT_R10G10B10A2_UNORM, frameformat::CS_SRGB) == Kind::Rgb10, "10-bit SDR");
+    CHECK(kindOf(frameformat::FMT_R10G10B10A2_UNORM, frameformat::CS_HDR10) == Kind::None, "HDR10 is refused");
+    CHECK(kindOf(frameformat::FMT_R16G16B16A16_FLOAT, frameformat::CS_SCRGB) == Kind::Half, "FP16");
+    CHECK(kindOf(2, frameformat::CS_UNKNOWN) == Kind::None, "another format is refused");
 
     // Pixels.
     uint8_t b, g, r;

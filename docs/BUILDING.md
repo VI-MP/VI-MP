@@ -93,6 +93,13 @@ cargo test --release
   `tools\test-ports.ps1 <folder>...` does the same with the builds installed on a PC, and closes each game as
   soon as the client is loaded in it.
 - Launcher translations: `node tools/i18n-check.mjs` ([TRANSLATING.md](TRANSLATING.md)).
+- [Game frame capture](CLIENT-API.md#game-frame-capture) on Windows: build the CMake targets `shot_test`,
+  `frame_capture_test` and `scripts_test` in Release. Run `shot_test.exe` for pixels and sizing,
+  `frame_capture_test.exe` for Direct3D 12 readback and JPEG decoding on WARP (the software adapter), and
+  `scripts_test.exe --draw-test` for callback routing and resource restarts. `node client/js_screenshot_test.mjs`
+  tests JS references with a simulated host. In the game, compare captures before and after opening a page,
+  check a resize and a resource restart during a burst, and watch frame times and memory over repeated shots.
+  Software adapter timings do not predict performance on the player's GPU.
 - Network changes are measured with `tools/netbench` ([NETBENCH.md](NETBENCH.md)).
 
 ## Test in the game on one PC

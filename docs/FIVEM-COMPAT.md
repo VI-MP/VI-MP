@@ -384,7 +384,7 @@ input), `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCu
 `GetParentResourceName()`, and `invokeNative('openUrl', url)` work. Missing: DUI and `SendLoadingScreenMessage`.
 With no page, callbacks that look like "ready" are still called once. In place of the `screenshot-basic` resource,
 `TakeVimpScreenshot(options, cb)` gives a JPEG data URI of the game's frame without the pages on it
-(`docs/CLIENT-API.md`); its options are `width` and `quality`, as `screenshot-basic`'s `quality`.
+even before a page opens. See [Game frame capture](CLIENT-API.md#game-frame-capture) for the Lua, JS and C# calls.
 
 **How it is in FiveM.** A Chromium (CEF) inside the game draws the pages of every resource over the picture.
 `ui_page` declares the page, `SendNUIMessage` sends it a message, the page answers with

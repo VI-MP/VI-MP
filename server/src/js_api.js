@@ -470,6 +470,17 @@ function vimpJs(env) {
 	]);
 
 	function nativeFn(res, n) {
+		if (!SERVER && n === 'TakeVimpScreenshot') {
+			// A fresh reference per request lets two captures share a callback without retaining it after delivery.
+			return (options, cb) => {
+				if (typeof options === 'function') {
+					cb = options;
+					options = null;
+				}
+				const done = typeof cb === 'function' ? once((data, err) => cb(data, err)) : cb;
+				return res.call(n, [options, done])[0];
+			};
+		}
 		return (...args) => {
 			const out = res.call(n, args);
 			return out.length > 1 ? out : out[0];

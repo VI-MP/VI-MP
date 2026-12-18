@@ -333,11 +333,15 @@ inline void drawArrow(uint32_t* px, int w, int h) {
 }
 
 // ---- the running part (nui_surface.cpp) -------------------------------------------------------------------
-// Called by nui.cpp on the script thread, except stop() (DllMain) and the three for nui_frame.cpp below.
+// Called on the script thread, except stop() (DllMain) and the three for nui_frame.cpp below.
 
 // true (frame, the default) draws the pages into the game's frame, false (overlay) in the layered
 // window. Before the first open().
 void setDrawInFrame(bool frame);
+
+// On the script thread, when a resource asks for a game frame. The same Present hook can run before
+// the first page opens, without starting a browser, a surface thread or an input hook.
+bool ensureFrame(std::string& why);
 
 // FROM_SURFACE: the helper made a picture section (a new one for each size). The first call starts the thread
 // that shows it and the hook that takes the game's input.

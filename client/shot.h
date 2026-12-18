@@ -1,10 +1,6 @@
 // shot.h: screenshots of the game's frame for scripts (TakeVimpScreenshot), the parts with no Direct3D in them.
 //
-// nui_frame.cpp copies the game's back buffer into a readback buffer at a Present, before the pages are drawn on it
-// (so the pages, a phone among them, are not in the picture), and once the GPU is done a thread of its own turns it
-// into a JPEG: each pixel to 8-bit BGR (shot::pixel), the picture made smaller by averaging boxes of pixels
-// (shot::shrink), WIC's JPEG encoder, then a data URI (shot::base64). The game's render thread only records the copy
-// and maps the buffer: it never waits for the GPU and never touches the pixels.
+// The capture worker converts a mapped frame to BGR, then encodes it as a JPEG data URI.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -13,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "nui_frame.h"  // the DXGI format and colour space values, kLinearWhite
+#include "frame_format.h"  // the DXGI format and colour space values, kLinearWhite
 
 namespace shot {
 
@@ -37,10 +33,10 @@ inline float qualityOf(double q) { return (q > 0 && q <= 1) ? static_cast<float>
 enum class Kind { None, Bgra8, Rgba8, Rgb10, Half };
 inline Kind kindOf(uint32_t format, uint32_t colorSpace) {
     switch (format) {
-        case nuiframe::FMT_B8G8R8A8_UNORM: return Kind::Bgra8;
-        case nuiframe::FMT_R8G8B8A8_UNORM: return Kind::Rgba8;
-        case nuiframe::FMT_R10G10B10A2_UNORM: return colorSpace == nuiframe::CS_HDR10 ? Kind::None : Kind::Rgb10;
-        case nuiframe::FMT_R16G16B16A16_FLOAT: return Kind::Half;
+        case frameformat::FMT_B8G8R8A8_UNORM: return Kind::Bgra8;
+        case frameformat::FMT_R8G8B8A8_UNORM: return Kind::Rgba8;
+        case frameformat::FMT_R10G10B10A2_UNORM: return colorSpace == frameformat::CS_HDR10 ? Kind::None : Kind::Rgb10;
+        case frameformat::FMT_R16G16B16A16_FLOAT: return Kind::Half;
         default: return Kind::None;
     }
 }
@@ -78,7 +74,7 @@ inline void pixel(Kind k, const uint8_t* p, uint8_t& b, uint8_t& g, uint8_t& r) 
         case Kind::Half: {
             uint16_t c[3];
             std::memcpy(c, p, 6);
-            r = srgb(half(c[0]) / nuiframe::kLinearWhite), g = srgb(half(c[1]) / nuiframe::kLinearWhite), b = srgb(half(c[2]) / nuiframe::kLinearWhite);
+            r = srgb(half(c[0]) / frameformat::kLinearWhite), g = srgb(half(c[1]) / frameformat::kLinearWhite), b = srgb(half(c[2]) / frameformat::kLinearWhite);
             return;
         }
         default: b = g = r = 0;
@@ -132,6 +128,8 @@ inline std::string base64(const uint8_t* p, size_t n) {
     }
     return s;
 }
+
+bool jpeg(const std::vector<uint8_t>& bgr, uint32_t w, uint32_t h, float quality, std::vector<uint8_t>& out, std::string& why);
 
 // How long a request may wait for a Present that takes it, and for its picture, before it is answered with an error.
 constexpr uint64_t kWaitMs = 5000;

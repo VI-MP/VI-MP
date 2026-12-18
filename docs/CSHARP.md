@@ -182,6 +182,8 @@ The tests need a .NET 10 SDK and are skipped with a note when there is none.
 
 ## Client C#
 
+See [Game frame capture](CLIENT-API.md#game-frame-capture) for `TakeVimpScreenshot`, its parameters, return value and a client example.
+
 A resource's `client_script 'MyResource.Client.net.dll'` runs in the games that run C#, with FiveM's client C# API.
 The server sends a resource's `.net.dll` client scripts only to those games (`HELLO_CS`, [PROTOCOL.md](PROTOCOL.md)):
 the others run its Lua and, if they run it, its JavaScript, as before.

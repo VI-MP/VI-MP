@@ -11,7 +11,8 @@
 #include <windows.h>
 
 #include "nui.h"
-#include "nui_frame.h"
+#include "nui_surface.h"
+#include "frame_capture.h"
 #include "shot.h"
 #include "script_guard.h"
 #include "script_sandbox.h"
@@ -1734,13 +1735,16 @@ int h_nui_reply(lua_State* L) {
     nui::reply(static_cast<uint32_t>(luaL_checkinteger(L, 1)), std::string(s, n));
     return 0;
 }
-// TakeVimpScreenshot (the prelude): asks nui_frame.cpp for a picture of the game's frame; the answer comes back to
+// TakeVimpScreenshot (the prelude): asks the native capture queue for a picture of the game's frame; the answer comes back to
 // the resource that asked through __vimp_shot (tick, below).
 std::map<uint32_t, std::string> g_shots;  // picture id -> resource
 int h_screenshot(lua_State* L) {
     const double w = luaL_optnumber(L, 1, shot::kDefaultWidth), q = luaL_optnumber(L, 2, 0.92);
-    const uint32_t id = nuiframe::requestShot(static_cast<uint32_t>(std::clamp(w, 0.0, 100000.0)), shot::qualityOf(q));
-    g_shots[id] = vmOf(L)->name;
+    const uint32_t width = std::isfinite(w) && w > 0 ? static_cast<uint32_t>(std::min(w, double(shot::kMaxWidth))) : 0;
+    std::string why;
+    if (!nuisurf::ensureFrame(why) && why.empty()) why = "the game frame is unavailable";
+    const uint32_t id = capture::request(width, shot::qualityOf(q), std::move(why));
+    if (id) g_shots[id] = vmOf(L)->name;
     lua_pushinteger(L, id);
     return 1;
 }
@@ -2426,6 +2430,15 @@ void stopResource(const std::string& nameIn) {
     deletePrompts(name);
     if ((*it)->js) js::stop(name);
     if ((*it)->cs) cs::stop(name);
+    // A restart creates a different VM with the same name. Drop its predecessor's callbacks and queued work.
+    for (auto shot = g_shots.begin(); shot != g_shots.end();) {
+        if (shot->second != name) {
+            ++shot;
+            continue;
+        }
+        capture::cancel(shot->first);
+        shot = g_shots.erase(shot);
+    }
     lua_close((*it)->L);
     g_vms.erase(it);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
@@ -2710,7 +2723,7 @@ void tick() {
     if (g_latent)
         for (const auto& piece : g_latentOut.pump(GetTickCount64(), g_env.pending ? g_env.pending() : 0))
             if (g_env.sendBlob) g_env.sendBlob(KIND_LATENT, piece);
-    for (auto& a : nuiframe::takeShots()) {
+    for (auto& a : capture::takeResults()) {
         auto it = g_shots.find(a.id);
         if (it == g_shots.end()) continue;
         const std::string res = it->second;

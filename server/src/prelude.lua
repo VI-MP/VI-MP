@@ -695,9 +695,9 @@ if not IS_SERVER then
 	function GetVimpVoiceState() return host.voice_state and host.voice_state() or nil end
 
 	-- VI:MP extension: a picture of the game's frame, without the resource pages on it (a phone's camera). `options`:
-	-- `width` (most pixels wide, 1280 by default, never wider than the game) and `quality` (JPEG, 0..1, 0.92).
-	-- `cb(data, err)`: data is "data:image/jpeg;base64,...", or nil and err says why (the pages are not drawn in the
-	-- game's frame, HDR10, no frame in 5 s...). Returns the request's number.
+	-- `width` (most pixels wide, 1280 by default, never wider than the game) and `quality` (JPEG, 0 < quality <= 1, 0.92).
+	-- `cb(data, err)`: data is "data:image/jpeg;base64,...", or nil and err says why (no access to the
+	-- game's frame, HDR10, no frame in 5 s...). Returns the request's number, or 0 when rejected.
 	local shots = {}
 	function TakeVimpScreenshot(options, cb)
 		if type(options) == 'function' then options, cb = nil, options end
@@ -707,6 +707,10 @@ if not IS_SERVER then
 			return 0
 		end
 		local id = host.screenshot(tonumber(options.width) or 1280, tonumber(options.quality) or 0.92)
+		if id == 0 then
+			if cb then Citizen.CreateThread(function() cb(nil, 'too many pictures asked at once') end) end
+			return 0
+		end
 		shots[id] = cb or false
 		return id
 	end

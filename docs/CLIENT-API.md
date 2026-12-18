@@ -10,6 +10,7 @@ For server-side scripting, events, console commands, and `server.cfg`, see [SERV
 - [Client scripting runtime & security sandbox](#client-scripting-runtime--security-sandbox)
 - [Calling GTA VI game natives](#calling-gta-vi-game-natives)
 - [Client Lua API](#client-lua-api)
+- [Game frame capture](#game-frame-capture)
 - [Native UI prompts (`UiPrompt*`)](#native-ui-prompts-uiprompt)
 - [NUI resource web pages (WebView2)](#nui-resource-web-pages-webview2)
 - [Voice chat (Mumble-compatible Opus)](#voice-chat-mumble-compatible-opus)
@@ -116,7 +117,90 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
-| `TakeVimpScreenshot([options,] cb)` | `options.width` (most **pixels** wide, default `1280`, never wider than the game), `options.quality` (JPEG, `0..1`, default `0.92`); `cb(data, err)` | `integer` (the request's number) | **VI:MP extension:** a picture of the game's frame **without the resource pages on it** (a phone's camera app). `data` is `"data:image/jpeg;base64,..."`; on failure it is `nil` and `err` says why. Works only while the pages are drawn in the game's frame (not in the overlay window fallback), and not when the game outputs HDR10. The copy is made at the next frame and encoded on a thread of its own; `cb` runs a few frames later, or with an error after 5 s. A picture is a few hundred KB: send it to the server with `TriggerLatentServerEvent`. |
+| `TakeVimpScreenshot([options,] cb)` | Maximum width, JPEG quality and callback | Integer request ID | [Game frame capture](#game-frame-capture) in Lua, JavaScript and C#. |
+
+### Game frame capture
+
+Use `TakeVimpScreenshot` in a **client resource** for a phone camera, an ID photo or a vehicle listing.
+It reads the game's Direct3D 12 back buffer before VI:MP draws resource pages and their cursor.
+It works without a `ui_page`, WebView2 or a browser extension. The game HUD and anything already rendered
+into the buffer can appear in the picture. The client never falls back to copying the desktop.
+
+| Runtime | Call | Immediate return |
+|---|---|---|
+| Lua | `TakeVimpScreenshot([options,] callback)` | `integer` |
+| [Client JavaScript](JAVASCRIPT.md#client-javascript-v8-in-the-game) | `TakeVimpScreenshot([options,] callback)` | `number` |
+| [Client C#](CSHARP.md#client-c) | `CitizenFX.Core.Native.API.TakeVimpScreenshot(Action<string, string> callback, int width = 1280, double quality = 0.92)` | `uint` |
+
+Use a Lua table or a JS object for `options`. Pass the callback alone to use both defaults.
+C# accepts the callback first and requires a non-null delegate. These calls belong in the resource's client
+scripts. They are unavailable in browser pages and server scripts.
+
+| Parameter | Meaning |
+|---|---|
+| `width` | Maximum width in pixels, default `1280`. Use a positive integer. The client limits the requested width to 64–3840, preserves aspect ratio and never enlarges the frame. Zero or negative values use the default. |
+| `quality` | JPEG quality, a number greater than 0 and at most 1. The default and fallback for out-of-range values is `0.92`. |
+| `callback(data, error)` | Called once on the resource's script thread while it is running. On success, `data` is a string starting with `data:image/jpeg;base64,` and `error` is empty (`nil` in Lua, `null` in JS and C#). On failure, `data` is `nil` or `null` and `error` is a descriptive string. |
+
+The return value identifies the request. A positive ID means a result is pending, including possible errors.
+Zero means rejection and the callback still receives an error. The client accepts up to eight outstanding
+requests across all resources and processes one image at a time. Ask for the next shot from the callback
+when taking several. Stopping or restarting the resource discards outstanding callbacks and their images.
+
+**Lua** — take a photo on the client's `photo` command.
+
+```lua
+RegisterCommand('photo', function()
+    local id = TakeVimpScreenshot({ width = 960, quality = 0.85 }, function(data, err)
+        if not data then print(err) return end
+        print(('Photo ready (%d characters)'):format(#data))
+    end)
+    print('Photo request ' .. id)
+end, false)
+```
+
+**JavaScript** — use the same command in a V8 client script.
+
+```js
+RegisterCommand('photo', () => {
+    const id = TakeVimpScreenshot({ width: 960, quality: 0.85 }, (data, error) => {
+        if (error) return console.log(error);
+        console.log(`Photo ready (${data.length} characters)`);
+    });
+    console.log(`Photo request ${id}`);
+}, false);
+```
+
+**C#** — compile against the updated client assembly and enable C# only for a trusted server.
+
+```csharp
+using CitizenFX.Core;
+using CitizenFX.Core.Native;
+
+public class CameraResource : BaseScript
+{
+    [Command("photo")]
+    private void Photo()
+    {
+        uint id = API.TakeVimpScreenshot((data, error) =>
+        {
+            if (error != null) { Debug.WriteLine(error); return; }
+            Debug.WriteLine($"Photo ready ({data.Length} characters)");
+        }, width: 960, quality: 0.85);
+        Debug.WriteLine($"Photo request {id}");
+    }
+}
+```
+
+The first request can initialize the shared graphics hooks. At a subsequent Present the client submits a
+GPU copy. A worker waits for the fence, reads and scales the pixels and encodes the JPEG. The callback
+runs on a script tick. A request still unfinished after five seconds gets a timeout on the next tick.
+Other errors include a full queue, unavailable hooks (including overlay fallback), unsupported formats,
+detected HDR10, a readback over 256 MiB or an encoding failure. A color space selected before the hooks
+were installed may go undetected. Check colors on the target display.
+
+The API keeps the image local. A resource controls what happens to it next. Tell players before sharing
+photos and avoid logging the data URI. For more details see [Security](SECURITY.md#mod-loading-into-the-game).
 
 ### Body shape
 

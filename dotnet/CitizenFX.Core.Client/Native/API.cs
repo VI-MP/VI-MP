@@ -82,6 +82,25 @@ namespace CitizenFX.Core.Native
         public static string GetGameName() => Get<string>("GetGameName");
         public static bool IsDuplicityVersion() => false;
         public static bool IsPauseMenuActive() => Get<bool>("IsPauseMenuActive");
+
+        /// <summary>Requests a game frame and returns its request ID. The callback receives (JPEG data URI, null)
+        /// or (null, error) on the script thread. Stopping the resource discards outstanding requests.</summary>
+        /// <param name="callback">Receives the data URI and error, in that order.</param>
+        /// <param name="width">Maximum width in pixels. The image keeps its aspect ratio.</param>
+        /// <param name="quality">JPEG quality greater than 0 and at most 1. Other values use 0.92.</param>
+        /// <returns>A positive request ID, or zero when the queue is full.</returns>
+        public static uint TakeVimpScreenshot(Action<string, string> callback, int width = 1280, double quality = 0.92)
+        {
+            ArgumentNullException.ThrowIfNull(callback);
+            var options = new Dictionary<string, object> { ["width"] = width, ["quality"] = quality };
+            var done = new RawFunction((_, args) =>
+            {
+                callback(args[0] as string, args[1] as string);
+                return Resource.NoValue;
+            }, once: true);
+            return Get<uint>("TakeVimpScreenshot", options, done.AsDelegate());
+        }
+
         public static int GetRenderingCam() => Get<int>("GetRenderingCam");
         public static void SetControlNormal(int padIndex, int control, float amount) => Run("SetControlNormal", padIndex, control, amount);
         public static void ExecuteCommand(string commandString) => Run("ExecuteCommand", commandString);

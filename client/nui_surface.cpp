@@ -574,6 +574,12 @@ DWORD WINAPI surfaceMain(void*) {
                 fb.mode = nuiframe::Draw::Overlay;
             }
         }
+        // A capture may have installed the hooks before the first page. If the pages have to use the
+        // overlay, retire those hooks before publishing a visible surface to the renderer.
+        if (fb.mode == nuiframe::Draw::Overlay && (nuiframe::active() || nuiframe::failed(why))) {
+            uint32_t gen = 0, front = 0;
+            nuiframe::disable(gen, front);
+        }
     }
     if (fb.mode == nuiframe::Draw::Overlay && overlayBroken) fail(overlayWhy);
     bool confirmed = false;
@@ -814,6 +820,41 @@ DWORD WINAPI surfaceMain(void*) {
 
 }  // namespace
 
+bool ensureFrame(std::string& why) {
+    if (g_stop.load(std::memory_order_acquire)) return why = "the game is closing", false;
+    if (failed(why) || nuiframe::failed(why)) return false;
+    // Both open() and this function run on the script thread. Once open() starts the surface
+    // thread, only that thread can install the hooks or choose the overlay for the session.
+    if (g_thread) return nuiframe::active() || (why = "the game's frame is not drawn on by the page renderer", false);
+
+    // Until the first page opens there is no surface thread to track a replacement game window.
+    // Do the lookup only on demand, at most once a second during a burst of requests.
+    static uint64_t nextLook = 0;
+    const uint64_t now = GetTickCount64();
+    if (now >= nextLook) {
+        g_game.store(gamewindow::find(), std::memory_order_relaxed);
+        nextLook = now + 1000;
+    }
+    HWND game = g_game.load(std::memory_order_relaxed);
+    if (!game || !IsWindow(game)) return why = "the game's frame is not drawn yet (no game window)", false;
+    if (nuiframe::active()) return true;
+
+    // Respect a previous failed trial. Only a page can confirm a new trial, so surfaceMain still
+    // owns the marker. It reuses this installation when the first page opens.
+    static std::string unavailable;
+    if (!unavailable.empty()) return why = unavailable, false;
+    // A resource may start while the renderer is still loading. Let a later request try again.
+    if (!GetModuleHandleW(L"d3d12.dll") || !GetModuleHandleW(L"dxgi.dll"))
+        return why = "the game's frame is not drawn yet (Direct3D 12 is not ready)", false;
+    if (nuiframe::initialMode(g_drawInFrame.load(std::memory_order_relaxed),
+                              GetFileAttributesW(trialMark().c_str()) != INVALID_FILE_ATTRIBUTES, why) != nuiframe::Draw::Frame ||
+        !nuiframe::install(why)) {
+        unavailable = why;  // avoid probing Direct3D on every request after a failure
+        return false;
+    }
+    return true;
+}
+
 void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, const char* inputSection, const char* inputEvent) {
     {
         Locked l;
@@ -947,9 +988,9 @@ bool failed(std::string& why) {
 }
 
 void stop() {
+    g_stop.store(true, std::memory_order_release);
     nuiframe::stop();  // the vtables first: the game calls them from its own threads
     if (!g_thread) return;
-    g_stop.store(true, std::memory_order_release);
     // The thread unhooks, destroys its windows and returns (into kernel32); it takes no loader lock before that,
     // so waiting for it here, in DllMain, cannot deadlock. Then a little more for its last instructions.
     for (int i = 0; i < 1000 && !g_threadDone.load(std::memory_order_acquire); ++i) Sleep(1);
