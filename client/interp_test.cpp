@@ -178,6 +178,29 @@ static SimResult simulate(int lat, int jit, int way) {
 }
 
 int main(int argc, char** argv) {
+    {
+        float at[3] = {3.0f, -2.0f, 6.0f}, v[3] = {4.0f, 2.0f, -1.0f};
+        float p[3], w[3], next[3], nextV[3];
+        interp::pedCarry(at, v, 0.05f, 0.15f, p, w);
+        check(std::fabs(p[0] - 3.2f) < 1e-5f && w[0] == 4.0f, "ped carries normally before braking");
+        interp::pedCarry(at, v, 0.11f, 0.15f, p, w);
+        interp::pedCarry(at, v, 0.1101f, 0.15f, next, nextV);
+        check(w[0] < v[0] && std::fabs((next[0] - p[0]) / 0.0001f - w[0]) < 0.01f,
+              "ped velocity is the derivative of position while braking");
+        interp::pedCarry(at, v, 0.15f, 0.15f, p, w);
+        interp::pedCarry(at, v, 0.8f, 0.15f, next, nextV);
+        check(near3(p, next, 1e-5f) && w[0] == 0 && w[1] == 0 && w[2] == 0 &&
+              nextV[0] == 0 && p[0] < at[0] + v[0] * 0.15f, "ped stops at a bounded point and stays there");
+        interp::pedCarry(at, v, 0.1f, 0.0f, p, w);
+        check(near3(p, at, 1e-5f) && w[0] == 0, "zero prediction does not move");
+        check(interp::playerFlags(0x21, 0x06, 0.99f, 99, 100) == 0x22,
+              "the next gait does not also release the current vehicle or start a jump");
+        check(interp::playerFlags(0x21, 0x06, 1.0f, 100, 100) == 0x06,
+              "discrete changes take place at the second sample");
+        check(interp::playerFlags(0x21, 0x06, 0.99f, UINT32_MAX, 1) == 0x22 &&
+              interp::playerFlags(0x21, 0x06, 1.0f, 1, 1) == 0x06,
+              "discrete timing handles the shared clock wrapping");
+    }
     // The ends and a straight, steady move: the curve is the line.
     {
         float p0[3] = {0, 0, 0}, p1[3] = {1, 0, 0}, v[3] = {10, 0, 0}, pos[3], vel[3];

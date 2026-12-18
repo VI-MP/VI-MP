@@ -534,8 +534,9 @@ choice of key was made before HELLO.
   pose 30 times a second, near or far, on foot or driving (fixed since 0.3.3; 0.3.3-beta.3 to beta.11 sent 30 near
   another player on foot and `vimp_pose_hz` otherwise).
 - Corrections (after 0.3.3-beta.6, client/blend.h): a person's copy is carried past its newest pose for at most
-  `vimp_ped_run_on_ms` (150; 250 before), and a step of the point it follows that its own motion
-  does not explain (a late pose, the end of a pause) is eased out over `vimp_error_blend_ms` (200; 0: followed at
+  `vimp_ped_run_on_ms` (150; 250 before). The on-foot player target starts braking halfway through that horizon and
+  supplies zero velocity at the end. Between player samples, gait can follow the closer sample but discrete flags stay
+  on the older sample until the new sample's time. A step of the point it follows that its own motion does not explain (a late pose, the end of a pause) is eased out over `vimp_error_blend_ms` (200; 0: followed at
   once, as before) instead of followed at once. A step past `teleport_m` (8 m) is not eased. Nothing changes on the
   wire.
 - Cars in the present (after 0.3.4, client/vimp.cpp `carTime`, client/interp.h `carryOn`): a remote car is drawn

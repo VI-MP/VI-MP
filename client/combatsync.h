@@ -708,12 +708,14 @@ void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
     // Where its player aims now, as the copy's aim and facing have it (aim_extrap_ms ahead), else the SHOOT's point.
     aim::Input ain;
     aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, ain);
+    const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+    const float copy[3] = {c.x, c.y, c.z};
     float live[3] = {}, at[3];
-    const bool haveLive = rm.aiming && aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, live);
+    const bool haveLive = rm.aiming && aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs,
+                                                       g_rates.everyMs(syncrates::kAim), copy, live);
     burst::shotTarget(shootAt, haveLive, live, at);
     bool inCar = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) != 0;
-    Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-    float copy[3] = {c.x, c.y, c.z}, hand[3], h = 0;
+    float hand[3], h = 0;
     combat::gunHand(copy, at, hand, h);
     Entity gun{};
     aimsync::muzzle(rm.ped, copy, at, hand, gun);

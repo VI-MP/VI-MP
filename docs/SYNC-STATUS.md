@@ -24,9 +24,9 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 |---|---|---|---|---|
 | F1 | Standing still, turning on the spot | Done | | 100 |
 | F2 | Walking, jogging, running, sprinting and the changes between them | Done | | 100 |
-| F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping | 95 |
+| F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping. The bounded target now also stops after a gap in poses; packet-loss behavior needs a game check | 95 |
 | F4 | Stairs, slopes, rough ground | Partial | The height is taken as it arrives | 50 |
-| F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263) | 100 |
+| F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263). The observer now checks crouch fallbacks separately for each spawned body; verify on a model swap | 100 |
 | F6 | Lying down, crawling (if the game has it) | Missing | | 0 |
 | F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump is now aimed at the spot its player took off from (it moved 1.6-3 m forward), not yet checked in the game. Getting out of a car or up from a ragdoll is no longer sent as a jump the copy then played (seen in the game with the mirror; #331) | 80 |
 | F8 | Vaulting a fence, climbing a wall, a ladder | Done | Walls and fences seen in the game; ladders not yet checked | 80 |
@@ -63,7 +63,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| C1 | Aiming (weapon up, where to) | Done | Sent 10 times a second (`vimp_aim_hz`, 5 before #320) and drawn 80 ms ahead along the sweep; a fast sweep is no longer seen in 200 ms steps, not yet checked in the game | 80 |
+| C1 | Aiming (weapon up, where to) | Done | Sent 10 times a second (`vimp_aim_hz`, 5 before #320) and drawn 80 ms ahead along the sweep; receipt bursts and large angle changes no longer inflate aim prediction in test replays; verify fast sweeps in the game | 80 |
 | C2 | Firing (every shot) | Done | A standing copy fires its own weapon (firing animation and muzzle flash), and its ammo no longer runs out in a long fight (#324); not yet checked in the game | 90 |
 | C3 | Automatic fire | Partial | A SHOOT goes out at most 8 times a second and now says how many shots it stands for; the copy fires the rest as bullets from its muzzle, at its player's rate, each where its player aims at that moment (#321). Not yet checked in the game | 65 |
 | C4 | A shot hits a player | Done | | 100 |

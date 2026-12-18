@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace aim {
 
@@ -139,22 +140,45 @@ inline void inputFrom(bool armed, bool aiming, const float aimAt[3], uint64_t ai
     }
 }
 
-// Where the copy should point: wants(), then a short extrapolation along the aim path while its player still aims
-// (the weapon node comes 10 times a second, vimp_aim_hz; between nodes the crosshair keeps moving, and 80 ms ahead
-// covers most of the 100 ms between two).
-inline bool resolvedAt(const Input& in, const float prevAt[3], uint64_t prevWhen, uint64_t now, int extrapMs, float at[3]) {
+// A receipt gap is not the capture gap: reliable delivery can bunch consecutive
+// samples. Do not infer a faster rate than the configured aim cadence or
+// project more than one observed step. A large change of ray (a snap/reversal,
+// or a target changing depth very close to the ped) is a raw sample, not a
+// trend. Use the existing walking aim re-order angle as the conservative
+// ceiling for both the observed and projected angular step.
+inline bool resolvedAt(const Input& in, const float prevAt[3], uint64_t prevWhen, uint64_t now, int extrapMs,
+                       double aimEveryMs, const float origin[3], float at[3]) {
     if (!wants(in, now, at)) return false;
     if (extrapMs <= 0 || !in.aiming || !prevWhen || prevWhen >= in.aimAtWhen) return true;
-    float dt = static_cast<float>(in.aimAtWhen - prevWhen);
-    if (dt < 20.f) return true;
-    float age = static_cast<float>(now > in.aimAtWhen ? now - in.aimAtWhen : 0);
-    float ext = age < static_cast<float>(extrapMs) ? age : static_cast<float>(extrapMs);
-    if (ext <= 0.f) return true;
-    float t = ext / dt;
-    const bool fromAim = in.aimAtWhen && (!in.shotAtWhen || in.aimAtWhen >= in.shotAtWhen);
-    if (!fromAim) return true;
-    for (int i = 0; i < 3; ++i) at[i] += (in.aimAt[i] - prevAt[i]) * t;
-    return std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]);
+    const uint64_t receivedGap = in.aimAtWhen - prevWhen;
+    if (receivedGap >= kAimFreshMs || !std::isfinite(aimEveryMs) || aimEveryMs <= 0.0) return true;
+    const double dt = std::fmax(static_cast<double>(receivedGap), aimEveryMs);
+    const double age = static_cast<double>(now > in.aimAtWhen ? now - in.aimAtWhen : 0);
+    const double t = std::fmin(1.0, std::fmin(age, static_cast<double>(extrapMs)) / dt);
+    if (t <= 0.0 || (in.shotAtWhen && in.aimAtWhen < in.shotAtWhen)) return true;
+
+    double raw[3], prev[3], next[3], point[3];
+    for (int i = 0; i < 3; ++i) {
+        raw[i] = static_cast<double>(in.aimAt[i]) - origin[i];
+        prev[i] = static_cast<double>(prevAt[i]) - origin[i];
+        point[i] = static_cast<double>(in.aimAt[i]) + (static_cast<double>(in.aimAt[i]) - prevAt[i]) * t;
+        next[i] = point[i] - origin[i];
+        if (!std::isfinite(point[i]) || std::fabs(point[i]) > std::numeric_limits<float>::max()) return true;
+    }
+    auto gradual = [&](const double ray[3]) {
+        double dot = 0.0, a2 = 0.0, b2 = 0.0;
+        for (int i = 0; i < 3; ++i) {
+            dot += raw[i] * ray[i];
+            a2 += raw[i] * raw[i];
+            b2 += ray[i] * ray[i];
+        }
+        constexpr double kMinAimRaySquared = 0.0001;  // same 1 cm zero-ray guard as retaskDue
+        return a2 > kMinAimRaySquared && b2 > kMinAimRaySquared &&
+               dot >= std::cos(kRunAimTurn) * std::sqrt(a2 * b2);
+    };
+    if (gradual(prev) && gradual(next))
+        for (int i = 0; i < 3; ++i) at[i] = static_cast<float>(point[i]);
+    return true;  // retain the already validated raw point if the preview is unsafe
 }
 
 // A copy's reload (EVENT_RELOAD: TASK_RELOAD_WEAPON, which gives the ped task 163 in place of its aim task: game+0x44C7F90

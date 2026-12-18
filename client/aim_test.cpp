@@ -93,11 +93,37 @@ int main() {
         std::memcpy(prev, in.aimAt, 12);
         prev[0] = 0;
         uint64_t prevWhen = 800;
-        check(resolvedAt(in, prev, prevWhen, 1100, 80, at) && std::fabs(at[0] - 14.f) < 1e-4f,
+        const float origin[3] = {-10, 0, 0};
+        check(resolvedAt(in, prev, prevWhen, 1100, 80, 100, origin, at) && std::fabs(at[0] - 14.f) < 1e-4f,
               "resolved: 100 ms after a point, 80 ms extrap along +X (10 + 10 ms at 50 m/s)");
-        check(resolvedAt(in, prev, prevWhen, 1100, 0, at) && at[0] == 10.f, "resolved: extrap 0 is the raw point");
+        check(resolvedAt(in, prev, prevWhen, 1100, 0, 100, origin, at) && at[0] == 10.f, "resolved: extrap 0 is the raw point");
         in.aiming = false;
-        check(resolvedAt(in, prev, prevWhen, 1100, 80, at) && at[0] == 10.f, "resolved: no extrap after the player stops aiming");
+        check(resolvedAt(in, prev, prevWhen, 1100, 80, 100, origin, at) && at[0] == 10.f, "resolved: no extrap after the player stops aiming");
+    }
+    {
+        Input in;
+        in.armed = in.aiming = true;
+        in.aimAt[0] = 100.0f;
+        in.aimAtWhen = 1100;
+        const float origin[3] = {0, 0, 0};
+        float prior[3] = {100, -10, 0}, at[3];
+        check(resolvedAt(in, prior, 1075, 1180, 80, 100, origin, at) && std::fabs(at[1] - 8.0f) < 1e-4f,
+              "resolved: bunched receipt cannot inflate the inferred aim rate");
+        check(resolvedAt(in, prior, 1075, 1400, 250, 100, origin, at) && at[1] == 10.0f,
+              "resolved: never project more than one observed step");
+        check(resolvedAt(in, prior, 1, 1180, 80, 100, origin, at) && at[1] == 0.0f,
+              "resolved: do not extend a trend across a stale gap");
+        float reversal[3] = {-100, 5, 0};
+        check(resolvedAt(in, reversal, 1000, 1180, 80, 100, origin, at) && at[0] == 100 && at[1] == 0,
+              "resolved: a direction reversal is presented raw, not extrapolated");
+        in.aimAt[0] = 10;
+        float longRay[3] = {100, 20, 0};
+        check(resolvedAt(in, longRay, 1000, 1180, 80, 100, origin, at) && at[0] == 10 && at[1] == 0,
+              "resolved: reject a projection that crosses behind the ped although the two samples were close in angle");
+        in.shotAt[0] = 22;
+        in.shotAtWhen = 1150;
+        check(resolvedAt(in, prior, 1075, 1180, 80, 100, origin, at) && at[0] == 22,
+              "resolved: a newer shot target must not be extrapolated as aim");
     }
     // A copy's frames.
     {

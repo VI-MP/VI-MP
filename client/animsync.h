@@ -552,8 +552,6 @@ void jumpWay15(uint16_t id, Remote& rm) {
 // The crouched motion states (the joaat of V's names) and which pair crouches a copy in this build:
 // 0 MotionState_Crouch_*, 1 MotionState_Stealth_*, 2 neither (TASK_DUCK while still). Learned once a session.
 constexpr uint32_t kCrouchIdle = 0x43FB099Eu, kCrouchWalk = 0x08C31A98u, kStealthIdle = 0x422D7A25u, kStealthWalk = 0x042AB6A2u;
-int g_crouchWay = 0;
-bool g_crouchChecked = false;
 
 // A copy just put somewhere at once: its AI and animation brought up to date in this frame, so it is not drawn a frame at
 // the new spot in the pose it had where it was. FORCE_PED_AI_AND_ANIMATION_UPDATE(ped, FALSE, FALSE) (rage.tools,
@@ -1002,45 +1000,56 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // (FORCE_PED_MOTION_STATE, the hashes of V's names, as MotionState_Walk already answers for the jump): crouched idle
     // still, crouched walk moving, so it crouches standing and walking and keeps its walk orders (no TASK_DUCK, no
     // slide). Given again when it starts or stops moving and every 1.5 s; the normal idle or walk once it stands up.
-    // Which states crouch a copy in this build is told by its head, 700 ms after the first: MotionState_Crouch_* first,
-    // then MotionState_Stealth_*; if neither lowers it, TASK_DUCK while still, as before ("duck:" in the log).
-    if (g_cfg.duckSync && g_crouchWay < 2) {
+    // The first check is after 700 ms. Two consistent measurements in this body
+    // generation select MotionState_Crouch_*, then MotionState_Stealth_*, then
+    // TASK_DUCK while still. An unreadable or ambiguous head cannot force fallback.
+    if (g_cfg.duckSync && rm.crouchWay < 2) {
         if (rm.stance == 2) {  // the old way had it (a stance before the check gave up on it)
             clearTo(0, "stands up (crouched motion from here)");
         }
         bool want = ducking && m <= anim::M_WALK && speed < 3.0f;
         bool moving = speed >= 0.3f;
         uint32_t st = 0;
-        if (want) st = g_crouchWay == 0 ? (moving ? kCrouchWalk : kCrouchIdle) : (moving ? kStealthWalk : kStealthIdle);
+        if (want) st = rm.crouchWay == 0 ? (moving ? kCrouchWalk : kCrouchIdle) : (moving ? kStealthWalk : kStealthIdle);
         if (st != rm.crouchState || (st && now - rm.crouchAt >= 1500)) {
             if (!pedOrdersOk(rm.ped)) return false;
             if (st && !rm.crouchState) {
                 rm.crouchHeadBefore = 0;
-                guardedHeadOffset(rm.ped, rm.crouchHeadBefore);
-                rm.crouchCheckAt = g_crouchChecked ? 0 : now + 700;
-                logf("duck: player %u (%s) crouches: %s", id, rm.name.c_str(), g_crouchWay == 0 ? "MotionState_Crouch" : "MotionState_Stealth");
+                if (rm.crouchBone == -2) findHeadBone(rm.ped, rm.crouchBone, false);
+                guardedHeadOffset(rm.ped, rm.crouchBone, rm.crouchHeadBefore);
+                rm.crouchVerify = {};
+                rm.crouchCheckAt = rm.crouchChecked ? 0 : now + 700;
+                rm.crouchCheckUntil = now + 1400;
+                logf("duck: player %u (%s) crouches: %s", id, rm.name.c_str(), rm.crouchWay == 0 ? "MotionState_Crouch" : "MotionState_Stealth");
             }
             uint32_t give = st ? st : (moving ? 0xD827C3DBu : 0x9072A713u);  // up again: MotionState_Walk / _Idle
             if (st || rm.crouchState) {
                 bb(id, st ? "crouch-motion" : "crouch-end");
                 vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, give, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
             }
-            if (!st && rm.crouchState) logf("duck: player %u (%s) stands up", id, rm.name.c_str());
+            if (!st && rm.crouchState) {
+                rm.crouchCheckAt = 0;
+                logf("duck: player %u (%s) stands up", id, rm.name.c_str());
+            }
             rm.crouchState = st;
             rm.crouchAt = now;
         }
         if (rm.crouchCheckAt && now >= rm.crouchCheckAt) {
             rm.crouchCheckAt = 0;
             float after = 0;
-            if (rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, after)) {
-                bool low = rm.crouchHeadBefore - after >= 0.2f;
+            const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, after);
+            const auto evidence = rm.crouchVerify.step(read, rm.crouchHeadBefore, after);
+            if (evidence == crouch::Evidence::pending && now + 100 <= rm.crouchCheckUntil) {
+                rm.crouchCheckAt = now + 100;
+            } else if (evidence != crouch::Evidence::pending) {
+                const bool low = evidence == crouch::Evidence::lowered;
                 logf("duck: player %u (%s): %s %s its copy's head (%.2f m over it before, %.2f after)%s", id, rm.name.c_str(),
-                     g_crouchWay == 0 ? "MotionState_Crouch" : "MotionState_Stealth", low ? "lowered" : "did NOT lower",
+                     rm.crouchWay == 0 ? "MotionState_Crouch" : "MotionState_Stealth", low ? "lowered" : "did NOT lower",
                      rm.crouchHeadBefore, after,
-                     low ? "" : g_crouchWay == 0 ? ": MotionState_Stealth next" : ": TASK_DUCK while still from here");
-                if (low) g_crouchChecked = true;
+                     low ? "" : rm.crouchWay == 0 ? ": MotionState_Stealth next" : ": TASK_DUCK while still from here");
+                if (low) rm.crouchChecked = true;
                 else {
-                    ++g_crouchWay;
+                    ++rm.crouchWay;
                     rm.crouchState = 0;  // given again at once with the next way
                 }
             }
@@ -1067,7 +1076,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (rm.duckCheckAt && now >= rm.duckCheckAt) {
             rm.duckCheckAt = 0;
             float after = 0;
-            if (rm.duckHeadBefore > 0 && guardedHeadOffset(rm.ped, after)) {
+            if (rm.duckHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, after)) {
                 static int said = 0;
                 if (said++ < 20)
                     logf("duck: player %u (%s): TASK_DUCK %s its copy's head (%.2f m over it before, %.2f after)", id,
@@ -1080,7 +1089,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (!pedOrdersOk(rm.ped)) return false;
         bb(id, "duck");
         rm.duckHeadBefore = 0;
-        guardedHeadOffset(rm.ped, rm.duckHeadBefore);
+        guardedHeadOffset(rm.ped, rm.crouchBone, rm.duckHeadBefore);
         rm.duckCheckAt = now + 800;
         TASK::TASK_DUCK(rm.ped, 2600);
         rm.duckRenew = now + 2000;

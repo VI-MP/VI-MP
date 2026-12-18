@@ -13,6 +13,18 @@ static void check(bool ok, const char* what) {
 }
 
 int main() {
+    {
+        crouch::Verify reads;
+        check(reads.step(true, 0.9f, 0.9f) == crouch::Evidence::pending, "one upright sample cannot downgrade crouch");
+        check(reads.step(false, 0.9f, 0.0f) == crouch::Evidence::pending, "a missing bone resets evidence");
+        check(reads.step(true, 0.9f, 0.9f) == crouch::Evidence::pending &&
+              reads.step(true, 0.9f, 0.9f) == crouch::Evidence::unchanged, "two good upright samples confirm fallback");
+        check(reads.step(true, 0.9f, 0.75f) == crouch::Evidence::pending, "borderline posture is unknown");
+        check(reads.step(true, 0.9f, 0.5f) == crouch::Evidence::pending &&
+              reads.step(true, 0.9f, 0.5f) == crouch::Evidence::lowered, "two good lowered samples confirm crouch");
+        crouch::Verify newBody;
+        check(newBody.step(true, 0.9f, 0.9f) == crouch::Evidence::pending, "a new body inherits no evidence");
+    }
     using crouch::Head;
     {
         Head h;

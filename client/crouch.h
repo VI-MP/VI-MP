@@ -9,11 +9,12 @@
 // above 0; rage.tools: _IS_PED_EFFECT_ACTIVE. In a session neither moved while the player crouched. The head does:
 // crouched, the head bone is ~0.4 m lower over the ped's own position than standing.
 //
-// Standing height is learned per ped (it differs by model and outfit): the highest offset seen recently on foot,
+// Standing height is learned per ped generation (it differs by model and outfit): the highest offset seen recently on foot,
 // lowered only slowly while standing, never while crouched. Crouched once the head is kDropOn below it for kHoldMs;
 // standing again once it is less than kDropOff below.
 #pragma once
 #include <cstdint>
+#include <cmath>
 
 namespace crouch {
 
@@ -25,6 +26,28 @@ constexpr float kMaxOff = 1.6f;
 constexpr float kSettle = 0.002f;   // how fast the standing height comes down a frame while standing
 constexpr float kRiseCap = 0.10f;
 constexpr uint64_t kRiseMs = 3000;
+
+enum class Evidence { pending, lowered, unchanged };
+
+struct Verify {
+    unsigned lowered = 0, unchanged = 0;
+    // An unreadable bone or an ambiguous height cannot fail the capability.
+    // Require two consistent observations (the caller spaces them in time).
+    Evidence step(bool known, float before, float after) {
+        const float drop = before - after;
+        if (!known || !std::isfinite(drop) || before < kMinOff || before > kMaxOff ||
+            after < kMinOff || after > kMaxOff || (drop > 0.10f && drop < 0.20f)) {
+            lowered = unchanged = 0;
+            return Evidence::pending;
+        }
+        if (drop >= 0.20f) {
+            unchanged = 0;
+            return ++lowered >= 2 ? Evidence::lowered : Evidence::pending;
+        }
+        lowered = 0;
+        return ++unchanged >= 2 ? Evidence::unchanged : Evidence::pending;
+    }
+};
 
 struct Head {
     float stand = 0;      // the head's height over the ped's position, standing
