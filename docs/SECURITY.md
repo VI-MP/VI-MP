@@ -192,6 +192,24 @@ Pages run in WebView2 (`cli/src/nui.rs`), which also checks resource names and p
 servers you trust, as with any game that runs server-provided scripts. Server-side resources are code the server's
 owner chose to run, with the server's rights.
 
+A server resource's active `ui_page` can request a [live game view](NUI.md#live-game-view-in-a-resource-page)
+without a prompt. It sees the player's current game frame, including the game's HUD, before VI:MP adds resource
+pages. This does not capture the desktop, microphone or webcam. The NUI helper checks the requesting frame's
+WebView2 source against the registered resource page and returns read-only pixels to that frame. Personal pages
+have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
+or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
+
+The `game-view` example lets a player start a public or restricted one-way stream. Any player on the server
+can tune in to a public stream without further approval. Use `/viewstop` to take it offline. The local
+`/viewrtc` test keeps both endpoints and their session descriptions inside the page.
+
+Player streams use [relay-only ICE](https://www.w3.org/TR/webrtc/#dom-rtcicetransportpolicy-relay).
+The browser sends only TURN candidates, clears related addresses and replaces SDP connection addresses
+with placeholders. The example server rejects direct candidates. If TURN fails, the example closes the call.
+The other player sees relay endpoints. The game server and TURN operator still see client network addresses.
+The TURN credentials sent to each client are readable by that client. Use short-lived credentials and
+keep the signing key on a trusted service. Other resources control their own WebRTC configuration and sharing.
+
 The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off) and by the Settings screen's
 level meter.
 

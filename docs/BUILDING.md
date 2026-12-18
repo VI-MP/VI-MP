@@ -93,6 +93,25 @@ cargo test --release
   `tools\test-ports.ps1 <folder>...` does the same with the builds installed on a PC, and closes each game as
   soon as the client is loaded in it.
 - Launcher translations: `node tools/i18n-check.mjs` ([TRANSLATING.md](TRANSLATING.md)).
+- Live game view: `node --test cli/tests/game_view.mjs cli/tests/game_view_rtc.mjs` exercises the browser
+  API with fake frames, including callback errors, signalling cancellation and WebRTC recovery.
+  On a Windows desktop with Direct3D 12 and WebView2, build `vimp.exe` and run the following from the repo root.
+  The integration test draws changing colours into an off-screen swap chain, checks the WebGL pixels before
+  and after a resize, checks that a slow source delivers more than one picture every two presents, verifies
+  the first frame after reopening the view, digital zoom and changing video decoded by a local WebRTC peer,
+  checks track shutdown, then opens a raw texture. The CfxLua test exercises the example's real client and
+  server handlers with controlled event delivery, including cancellation, viewer changes and relay checks.
+  Run from the repository root. These tests need no game or external service.
+
+  ```
+  cargo build --release -p vimp
+  cmake --build build\client --config Release --target shot_test game_view_calls_test game_view_test
+  build\client\Release\shot_test.exe
+  build\client\Release\game_view_calls_test.exe
+  build\client\Release\game_view_test.exe target\release\vimp.exe
+  ```
+
+  See [Live game view](NUI.md#live-game-view-in-a-resource-page) for the in-game check.
 - Network changes are measured with `tools/netbench` ([NETBENCH.md](NETBENCH.md)).
 
 ## Test in the game on one PC

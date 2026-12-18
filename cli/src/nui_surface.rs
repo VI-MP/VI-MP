@@ -575,16 +575,28 @@ mod platform {
 
     impl Shm {
         pub fn create(name: &str, len: usize) -> Result<Shm, String> {
+            Self::mapping(name, len, false)
+        }
+        pub fn create_new(name: &str, len: usize) -> Result<Shm, String> {
+            Self::mapping(name, len, true)
+        }
+        fn mapping(name: &str, len: usize, exclusive: bool) -> Result<Shm, String> {
+            use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
             unsafe {
+                let wide = HSTRING::from(name);
                 let h = CreateFileMappingW(
                     INVALID_HANDLE_VALUE,
                     None,
                     PAGE_READWRITE,
                     (len as u64 >> 32) as u32,
                     len as u32,
-                    &HSTRING::from(name),
+                    &wide,
                 )
                 .map_err(|e| format!("cannot make {name}: {e}"))?;
+                if exclusive && GetLastError() == ERROR_ALREADY_EXISTS {
+                    let _ = CloseHandle(h);
+                    return Err(format!("{name} already exists"));
+                }
                 let view = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, len);
                 if view.Value.is_null() {
                     let _ = CloseHandle(h);
@@ -595,6 +607,11 @@ mod platform {
         }
         pub fn bytes(&self) -> &[u8] {
             unsafe { std::slice::from_raw_parts(self.view, self.len) }
+        }
+        // The game view's control words can change while its pixel payload is locked for reading.
+        pub fn payload(&self, start: usize, len: usize) -> &[u8] {
+            assert!(start <= self.len && len <= self.len - start);
+            unsafe { std::slice::from_raw_parts(self.view.add(start), len) }
         }
         pub fn bytes_mut(&mut self) -> &mut [u8] {
             unsafe { std::slice::from_raw_parts_mut(self.view, self.len) }

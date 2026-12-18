@@ -61,6 +61,9 @@ use tao::window::WindowBuilder;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 use wry::{WebContext, WebViewBuilder};
 
+#[path = "game_view.rs"]
+mod game_view;
+
 // Frame kinds (client/nui.cpp has the same).
 const TO_FILE: u8 = 1;
 const TO_PAGE: u8 = 2;
@@ -83,6 +86,7 @@ const FROM_SURFACE: u8 = 15;
 // In-game mode only: vimp.asi cannot show the pictures or take the game's input (it says why in its log): back to
 // the window over the game. No fields.
 const TO_SURFACE_OFF: u8 = 16;
+const FROM_GAME_VIEW: u8 = 17;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
 /// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
@@ -734,6 +738,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .build(&window)
         .map_err(|e| format!("nui: cannot start WebView2 (is the WebView2 runtime installed?): {e}"))?;
     install_cfx_nui_protocol(&webview, cfx_files);
+    let views = game_view::install(&webview, writer.clone(), surface_mode);
     if std::env::var_os("VIMP_NUI_DEVTOOLS").is_none() {
         game_like(&webview);
     }
@@ -980,6 +985,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         capture_since = None;
                         capture_failed = true;
                         surface_on.set(false);
+                        views.borrow_mut().disable();
                         set_page_scale(&webview, 0.0);
                         shown = false;
                         last = (0, 0, 0, 0);
@@ -1122,6 +1128,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             return;
                         }
                         pages.insert(res.clone());
+                        views.borrow_mut().page(&res, &path);
                         let origin = cfx_origin(&res);
                         let url = format!("{origin}/{path}");
                         emit(RootMsg::plain(format!(
@@ -1134,6 +1141,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     TO_DROP => {
                         let res = s(0);
                         pages.remove(&res);
+                        views.borrow_mut().drop_page(&res);
                         files.lock().unwrap().remove(&res.to_ascii_lowercase());
                         if let Some(eff) = focus.drop_resource(&res) {
                             if !surface_on.get() {
@@ -1808,7 +1816,11 @@ fn prepare_resource_bytes(res: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
     if ty.starts_with("text/html") {
         let raw = String::from_utf8_lossy(&bytes);
         let rewritten = rewrite_nui_urls(&raw);
-        let shim = format!("<script>{}</script>", SHIM.replace("__RES__", &js_str(res)));
+        let shim = format!(
+            "<script>{}\n{}</script>",
+            SHIM.replace("__RES__", &js_str(res)),
+            include_str!("game_view.js")
+        );
         let at = find_html_inject_offset(&rewritten);
         let mut out = String::with_capacity(rewritten.len() + shim.len());
         out.push_str(&rewritten[..at]);

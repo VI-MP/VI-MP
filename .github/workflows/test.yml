@@ -111,3 +111,6 @@ jobs:
 
       - name: cargo test
         run: cargo test --release --locked -p vimp -p vimp-proto
+
+      - name: Game view and WebRTC browser tests
+        run: node --test cli/tests/game_view.mjs cli/tests/game_view_rtc.mjs
