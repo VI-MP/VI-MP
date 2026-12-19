@@ -103,8 +103,11 @@ play options:
   --save               freeroam starting from your save (default in freeroam: a new game, its prologue
                        ended, in a data folder of VI:MP's own, <larp>\\vimp\\<name>\\data or, for VIctory,
                        Darner and a layer built from its source, %LOCALAPPDATA%\\ViMP\\<layer>\\<name>\\data,
-                       made once from the layer's
-                       without the saves; settings and profile kept, the game's saves there cleared on
+                       made once from the layer's data. On native macOS the default outside the runtime is
+                       ~/Library/Application Support/ViMP/<layer>/<name>/data unless LOCALAPPDATA is set.
+                       Old profiles inside a source workspace are not moved; choose another name or copy
+                       the old profile out and use --save --data <copied data folder>.
+                       Fresh data starts without saves; settings and profile kept, its saves are cleared on
                        every start; your story is never touched)
   --base-save          freeroam from VI:MP's base save instead of a new game (base-save beside vimp.exe,
                        past the prologue: the pause map opens, but the story's texts, calls and
@@ -1176,7 +1179,10 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         let from = data_var.as_ref().and_then(|v| env.get(v).cloned().or_else(|| inherited(v))).unwrap_or_default();
         match data_var {
             Some(var) if !from.is_empty() => {
-                let to = rt.vimp_data(&file_word(name.as_deref()));
+                let to = match rt.vimp_data(&file_word(name.as_deref())) {
+                    Ok(to) => to,
+                    Err(e) => return fail(e),
+                };
                 if !dry {
                     if let Err(e) = fresh_data(Path::new(&from), &to) {
                         return fail(e);

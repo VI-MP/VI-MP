@@ -526,17 +526,50 @@ impl Runtime {
         }
     }
 
-    /// VI:MP's own data folders (freeroam without a save game): in larp's folder as before; for the others, and
-    /// for a larp built from its source (VODKA from AmericasLauncher: the program in `<repo>\target\...`), under
-    /// %LOCALAPPDATA%\ViMP\<family>, since VIctory and newer larp builds refuse game data inside their source tree.
-    pub fn vimp_data(&self, player: &str) -> PathBuf {
-        let base = match self.family {
-            Family::Larp if !in_source_tree(&self.root) => self.root.join("vimp"),
-            f => std::env::var_os("LOCALAPPDATA")
-                .map(|l| PathBuf::from(l).join("ViMP").join(f.word()))
-                .unwrap_or_else(|| self.root.join("vimp")),
-        };
-        base.join(player).join("data")
+    /// Freeroam without a save uses VI:MP's own data. A packaged larp keeps its portable layout;
+    /// source builds need a profile outside the workspace because newer larp/VODKA rejects data in it.
+    pub fn vimp_data(&self, player: &str) -> Result<PathBuf, String> {
+        if self.family == Family::Larp && !in_source_tree(&self.root) {
+            return Ok(self.root.join("vimp").join(player).join("data"));
+        }
+        let app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        #[cfg(target_os = "macos")]
+        {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            self.macos_vimp_data(player, app_data, home)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok(app_data
+                .map(|l| l.join("ViMP").join(self.family.word()))
+                .unwrap_or_else(|| self.root.join("vimp"))
+                .join(player)
+                .join("data"))
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn macos_vimp_data(&self, player: &str, app_data: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBuf, String> {
+        let path = |base: PathBuf| base.join("ViMP").join(self.family.word()).join(player).join("data");
+        // Honour an absolute override, including one from a launcher with its own data directory.
+        if let Some(app_data) = app_data.filter(|p| p.is_absolute()) {
+            return Ok(path(app_data));
+        }
+        let home = home.filter(|p| p.is_absolute()).ok_or("cannot find the macOS home folder; set LOCALAPPDATA to an absolute directory outside the runtime's workspace")?;
+        let new = path(home.join("Library").join("Application Support"));
+        if new.starts_with(&self.root) {
+            return Err("the macOS data folder would be inside the runtime's workspace; set LOCALAPPDATA to an absolute directory outside it".into());
+        }
+        let old = self.root.join("vimp").join(player).join("data");
+        let exists = |p: &Path| p.try_exists().map_err(|e| format!("cannot check {}: {e}", p.display()));
+        if !exists(&new)? && (exists(&old)? || exists(&old.with_extension("made"))?) {
+            return Err(format!(
+                "an older VI:MP profile exists at {}; it has not been moved or changed. For a fresh profile, use another player name. To keep this one, back up and copy the profile folder outside the runtime's workspace, then use --save --data <copied data folder>. The default location for this player is {}.",
+                old.display(),
+                new.display(),
+            ));
+        }
+        Ok(new)
     }
 
     /// The game the layer was pointed at: larp's game-dir.txt, Raptor's game-path.txt, VIctory Bogdy's
@@ -832,7 +865,7 @@ mod tests {
         std::fs::write(larp.join("bin").join("larp.exe"), b"..L\0A\0R\0P\0_\0N\0O\0_\0M\0O\0D\0S\0..").unwrap();
         let rt = Runtime::open(&larp, None, None, None).unwrap();
         assert!(!in_source_tree(&rt.root));
-        assert_eq!(rt.vimp_data("Alex"), larp.join("vimp").join("Alex").join("data"));
+        assert_eq!(rt.vimp_data("Alex").unwrap(), larp.join("vimp").join("Alex").join("data"));
 
         // VODKA built from its source (AmericasLauncher): the program in target\release under a Rust workspace.
         // larp refuses game data inside that tree, so VI:MP's goes to %LOCALAPPDATA%\ViMP\larp.
@@ -843,7 +876,7 @@ mod tests {
         let rt = Runtime::open(&repo, None, None, None).unwrap();
         assert_eq!(rt.family, Family::Larp);
         assert!(in_source_tree(&rt.root));
-        let data = rt.vimp_data("Alex");
+        let data = rt.vimp_data("Alex").unwrap();
         assert!(!data.starts_with(&repo), "{}", data.display());
         assert!(data.ends_with(Path::new("ViMP").join("larp").join("Alex").join("data")), "{}", data.display());
 
@@ -851,6 +884,36 @@ mod tests {
         let git = tmp("larp-git");
         std::fs::create_dir_all(git.join(".git")).unwrap();
         assert!(in_source_tree(&git.join("bin")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_source_profiles_use_application_support_and_do_not_move_old_data() {
+        let repo = tmp("vodka-old-profile");
+        std::fs::create_dir_all(repo.join("target/release")).unwrap();
+        std::fs::write(repo.join("Cargo.toml"), "[workspace]").unwrap();
+        std::fs::write(repo.join("target/release/vodka.exe"), b"..L\0A\0R\0P\0_\0D\0A\0T\0A\0_\0D\0I\0R\0..").unwrap();
+        let rt = Runtime::open(&repo, None, None, None).unwrap();
+        let home = tmp("vodka-profile-home");
+        let new = home.join("Library/Application Support/ViMP/larp/Alex/data");
+        let old = repo.join("vimp/Alex/data");
+        let explicit = home.join("override");
+        assert_eq!(rt.macos_vimp_data("Alex", None, Some(home.clone())).unwrap(), new);
+        assert_eq!(rt.macos_vimp_data("Alex", Some(explicit.clone()), None).unwrap(), explicit.join("ViMP/larp/Alex/data"));
+        assert!(rt.macos_vimp_data("Alex", None, None).is_err());
+        assert!(rt.macos_vimp_data("Alex", None, Some(repo.clone())).is_err());
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("Player~bb"), "previous profile").unwrap();
+        std::fs::write(old.with_extension("made"), "previous source").unwrap();
+        let err = rt.macos_vimp_data("Alex", None, Some(home.clone())).unwrap_err();
+        assert!(err.contains(&*old.to_string_lossy()) && err.contains(&*new.to_string_lossy()) && err.contains("--save --data"));
+        assert!(!new.exists());
+        assert_eq!(std::fs::read_to_string(old.join("Player~bb")).unwrap(), "previous profile");
+        assert_eq!(std::fs::read_to_string(old.with_extension("made")).unwrap(), "previous source");
+        // An already selected new profile takes precedence, with the old one untouched.
+        std::fs::create_dir_all(&new).unwrap();
+        assert_eq!(rt.macos_vimp_data("Alex", None, Some(home)).unwrap(), new);
+        assert!(old.join("Player~bb").is_file());
     }
 
     #[test]
