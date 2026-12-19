@@ -17,6 +17,8 @@
 //   icons of the side characters (Shirley's errands). See hideMissions().
 #pragma once
 
+#include "freeroam_handoff.h"
+
 namespace freeroam {
 
 struct State {
@@ -42,9 +44,7 @@ struct State {
     uint64_t lastKillPass = 0, lastKill = 0;
     uint64_t intruderSince = 0;        // a script to end is running since then (0: none)
     uint64_t lastIntruderStart = 0, lastIntruderRan = 0;  // the last one: when it started, how long it ran
-    bool release = false;              // a story script was ended: give the player back (cameras, tasks)
-    bool released = false;             // done once: the story starts its script again every second or so
-    bool cams = false;                 // a story script was ended: its cameras off (every time; a save's script comes back with its opening shot)
+    StoryHandoff storyHandoff;
     // the story's map icons
     uint64_t blipNext = 0;
     int blipPass = 0, blipHidden = 0;
@@ -168,8 +168,6 @@ void scanScripts(Ped me, uint64_t now) {
             // The story starts it again about once a second: log the first time, then every 100.
             if (g.killed % 100 == 0) logf("freeroam: ended script %08X (thread %d), %d times so far", h, id, g.killed + 1);
             ++g.killed;
-            if (!g.released) g.release = true;
-            g.cams = true;
         }
     }
     // The list without the scripts we end over and over: they would flood the log.
@@ -426,20 +424,14 @@ void step(Ped me, uint64_t now) {
         PLAYER::CLEAR_PLAYER_WANTED_LEVEL(me);
     }
     // A story script we ended may leave its cameras on and the player held: drop them, then place us again.
-    if (g.release) {
-        g.release = false;
-        g.released = true;
+    g.storyHandoff.afterScan(g.killed, [&] {
         CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
         ENTITY::FREEZE_ENTITY_POSITION(me, FALSE);
         logf("freeroam: script cameras off, player tasks cleared");
         g.placed = false;
         g.tries = 0;
-    }
-    if (g.cams) {
-        g.cams = false;
-        CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
-    }
+    });
     if (!g.placed && (g.haveLocalSpawn || g.serverSpawn)) place(me, now);
     if (now >= g.blipNext) {
         g.blipNext = now + 2000;

@@ -53,6 +53,16 @@ These bots emit replication stimuli, not a game-level verdict. Record the observ
 same-run client and server logs before marking an in-game result. A stimulus missing from the sender log makes
 that interval inconclusive, not a pass.
 
+## Freeroam: a resource's scripted camera
+
+1. Start freeroam from a save with an opening shot. Confirm the first story-script termination releases
+   the camera and player normally (look for `freeroam: script cameras off, player tasks cleared` once in `vimp.log`).
+2. Then activate a resource camera **once**, not on every tick. Keep it on for 15 seconds while the story
+   restarts. Compare against the same save and resource on the previous client. There should be no flicker or
+   cut back to gameplay. Stop the resource camera and verify the gameplay camera returns normally.
+3. Repeat without a camera resource: the opening shot should not stick or return. Record the save/build,
+   clip and client log. If story threads did not restart, the repeated-termination case is inconclusive.
+
 ## Chat moderation
 
 With two players, the `admin` and `chat` resources, and ACE rights for a moderator, verify `/mute` blocks the

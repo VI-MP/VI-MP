@@ -184,7 +184,7 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR"
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'profiler_test')
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'profiler_test', 'freeroam_handoff_test')
           cmake --build build/client --config Release --parallel --target vimp @tests
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
           foreach ($test in $tests) {

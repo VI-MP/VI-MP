@@ -333,6 +333,9 @@ target_compile_options(mouseblock_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(screenproj_test screenproj_test.cpp)
 target_compile_options(screenproj_test PRIVATE /W4 /EHsc /utf-8)
 
+add_executable(freeroam_handoff_test freeroam_handoff_test.cpp)
+target_compile_options(freeroam_handoff_test PRIVATE /W4 /EHsc /utf-8)
+
 add_executable(gamehud_test gamehud_test.cpp)
 target_compile_options(gamehud_test PRIVATE /W4 /EHsc /utf-8)
 
