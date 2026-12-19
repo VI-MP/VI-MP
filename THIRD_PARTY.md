@@ -62,3 +62,10 @@ read the same way.
 
 No game files, game code or Rockstar Games artwork are included. Grand Theft Auto and Rockstar Games are trademarks
 of Take-Two Interactive Software. This project is not affiliated with or endorsed by them.
+
+## Local pose preview
+
+Client skeleton layout and pose evaluation research from VI Emotes (https://github.com/skicarver522/VI-Emotes)
+and VISE. Additional character research by KLVS, Z-ROX, Modmee and ACDevkit (Kerosene).
+The client links MinHook from the ViceHook build (https://github.com/TsudaKageyu/minhook).
+See [MinHook licence](third_party/licenses/MinHook-LICENSE.txt).

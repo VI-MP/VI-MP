@@ -1996,6 +1996,75 @@ int bodyResult(lua_State* L, const char* reason) {
     lua_pushstring(L, reason);
     return 2;
 }
+// The local player only. Lua receives bone indices and a scan generation, never pointers.
+int h_scan_bones(lua_State* L) {
+    using namespace bonepreview;
+    luaL_checktype(L, 1, LUA_TTABLE);
+    if (lua_rawlen(L, 1) > maxTags) return luaL_error(L, "too many bone tags");
+    auto* scan = static_cast<Scan*>(lua_newuserdatauv(L, sizeof(Scan), 0));
+    scan->tagCount = static_cast<int>(lua_rawlen(L, 1));
+    for (int i = 0; i < scan->tagCount; ++i) {
+        lua_rawgeti(L, 1, i+1);
+        auto tag = luaL_checkinteger(L, -1);
+        if (tag < INT32_MIN || tag > UINT32_MAX) return luaL_error(L, "invalid bone tag");
+        scan->tags[i] = static_cast<uint32_t>(tag);
+        lua_pop(L, 1);
+    }
+    unsigned token = g_env.scanBones ? g_env.scanBones(vmOf(L)->name, *scan) : 0;
+    if (!token) return 0;
+    lua_pushinteger(L, token);
+    lua_newtable(L);
+    for (int i = 0; i < scan->count; ++i) {
+        const auto& b = scan->bones[i];
+        if (b.slot < 0) continue;
+        lua_createtable(L, 9, 0);
+        lua_pushinteger(L, b.parent); lua_rawseti(L, -2, 1);
+        lua_pushinteger(L, b.slot); lua_rawseti(L, -2, 2);
+        for (int j = 0; j < 3; ++j) { lua_pushnumber(L, b.position[j]); lua_rawseti(L, -2, j+3); }
+        for (int j = 0; j < 4; ++j) { lua_pushnumber(L, b.rotation[j]); lua_rawseti(L, -2, j+6); }
+        lua_rawseti(L, -2, i);
+    }
+    lua_newtable(L);
+    for (int i = 0; i < scan->tagCount; ++i) {
+        lua_pushinteger(L, scan->indices[i]); lua_rawseti(L, -2, i+1);
+    }
+    return 3;
+}
+int h_preview_bones(lua_State* L) {
+    auto token = luaL_checkinteger(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    if (token <= 0 || token > UINT32_MAX || lua_rawlen(L, 2) > bonepreview::maxEdits) return 0;
+    bonepreview::Batch batch{};
+    batch.count = static_cast<int>(lua_rawlen(L, 2));
+    for (int i = 0; i < batch.count; ++i) {
+        lua_rawgeti(L, 2, i+1);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        if (lua_rawlen(L, -1) != 11) return 0;
+        auto& e = batch.rows[i];
+        lua_rawgeti(L, -1, 1);
+        auto bone = luaL_checkinteger(L, -1);
+        if (bone <= 0 || bone >= bonepreview::maxBones) return 0;
+        e.bone = static_cast<int>(bone);
+        lua_pop(L, 1);
+        for (int j = 0; j < 10; ++j) {
+            lua_rawgeti(L, -1, j+2);
+            float v = static_cast<float>(luaL_checknumber(L, -1));
+            lua_pop(L, 1);
+            if (j < 3) e.delta[j] = v;
+            else if (j < 6) e.scale[j-3] = v;
+            else e.rotation[j-6] = v;
+        }
+        lua_pop(L, 1);
+    }
+    unsigned frames = 0;
+    if (!g_env.previewBones || !g_env.previewBones(vmOf(L)->name, static_cast<unsigned>(token), batch, frames)) return 0;
+    lua_pushinteger(L, frames);
+    return 1;
+}
+int h_clear_bones(lua_State* L) {
+    if (g_env.clearBones) g_env.clearBones(vmOf(L)->name);
+    return 0;
+}
 Entity bodyPed(lua_State* L) { return lua_isnumber(L, 1) ? entityOf(lua_tointeger(L, 1)) : Entity{}; }
 // SetPedBodyShape(ped, { [id] = offset, ... }): an id is a uint32 or its hex text.
 int h_set_ped_body_shape(lua_State* L) {
@@ -2347,6 +2416,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
         {"set_outfit_piece", h_set_outfit_piece},
         {"replace_outfit_item", h_replace_outfit_item},
+        {"scan_player_bones", h_scan_bones}, {"preview_player_bones", h_preview_bones}, {"clear_player_bones", h_clear_bones},
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
@@ -2533,6 +2603,7 @@ void stopResource(const std::string& nameIn) {
     if ((*it)->cs) cs::stop(name);
     lua_close((*it)->L);
     g_vms.erase(it);
+    if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (name == g_voiceOwner) {  // its voice goes with it: no resource drives voice, the microphone closes
         voice::scripted() = voice::Scripted{};

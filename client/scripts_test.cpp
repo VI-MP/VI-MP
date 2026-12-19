@@ -181,6 +181,43 @@ void startTestResource(const std::string& name, const std::string& code) {
 
 int g_quits = 0;
 
+int boneTest() {
+    scripts::Env env;
+    static int applied = 0, cleared = 0;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.scanBones = [](const std::string& name, bonepreview::Scan& scan) -> unsigned {
+        if (name != "bones" || scan.tagCount != 1 || scan.tags[0] != 42) return 0;
+        scan.indices[0] = 1;
+        scan.count = 2;
+        scan.bones[0].slot = -1;
+        scan.bones[1] = {3, 0, {1, 2, 3}, {0, 0, 0, 1}};
+        return 9;
+    };
+    env.previewBones = [](const std::string& name, unsigned token, const bonepreview::Batch& b, unsigned& passes) {
+        if (name != "bones" || token != 9 || b.count != 1 || b.rows[0].bone != 1 ||
+            b.rows[0].delta[1] != .05f || b.rows[0].scale[2] != 2 || b.rows[0].rotation[3] != 1) return false;
+        ++applied;
+        passes = 12;
+        return true;
+    };
+    env.clearBones = [](const std::string& name) { if (name == "bones") ++cleared; };
+    scripts::init(env, ".");
+    startTestResource("bones", R"lua(
+        local token, rig, ids = GetPlayerBoneRig({42})
+        assert(token == 9 and ids[1] == 1 and not rig[0])
+        assert(rig[1][2] == 3 and rig[1][5] == 3 and rig[1][9] == 1)
+        assert(not PreviewPlayerBones(token, {{1, 2}}))
+        assert(PreviewPlayerBones(token, {{1, 0,.05,0, 1,1,2, 0,0,0,1}}) == 12)
+        ClearPlayerBonePreview()
+    )lua");
+    scripts::reset();
+    std::printf("bone test: applied %d, cleared %d, errors %d\n", applied, cleared, g_errors);
+    return g_errors || applied != 1 || cleared < 2 ? 1 : 0;
+}
+
 int quitTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -443,6 +480,7 @@ int profilerTest() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();

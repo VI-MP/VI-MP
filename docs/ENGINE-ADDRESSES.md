@@ -324,3 +324,14 @@ with one `gamehud:` line in `vimp.log`.
 
 **Not known yet:** whether the game writes the held values into the player's saved profile (for example if they
 save their settings while on such a server).
+
+## Local player bone preview
+
+Only build 1.0.2.1 (1794606036). See client/playerbones.h for entry checks. VI Emotes and VISE
+skeleton pose research identified the handle resolver 0x0526E340, ped skeleton 0x04E258A0,
+tag lookup 0x04BEA240, parent 0x04DA5A50 and pose evaluation 0x04DA5740. After evaluation,
+the local preview refreshes the derived pose via 0x04DA4DB0. The state holds a buffer pointer at
+zero, bone count at +0x1d4 and slot count N at +0x1d8. Local and object transforms are 12 floats
+each (quaternion at 0, translation at 4, scale at 8). Object rows begin at N+1 and the signed
+16-bit index map follows 2*N+1 rows. The worker validates mapping and parent before staging
+writes and restores the local values after refresh. No pose buffer pointers are retained.

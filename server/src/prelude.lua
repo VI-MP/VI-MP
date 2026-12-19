@@ -982,6 +982,11 @@ if not IS_SERVER then
 	-- true, or false and why. Held until the ped is gone or the resource stops: a new ped needs them again.
 	-- GetPedBodyShape: the offsets on the ped now, or nil. GetPedBodyControls: { { id = , value = }, ... }, the controls
 	-- the ped has with its own values, or nil and why. Not defined in a client older than this.
+	if host.scan_player_bones then
+		function GetPlayerBoneRig(tags) return host.scan_player_bones(tags or {}) end
+		function PreviewPlayerBones(token, edits) return host.preview_player_bones(token, edits) end
+		function ClearPlayerBonePreview() host.clear_player_bones() end
+	end
 	if host.set_ped_body_shape then
 		function SetPedBodyShape(ped, controls) return host.set_ped_body_shape(ped, controls) end
 		function GetPedBodyShape(ped) return host.get_ped_body_shape(ped) end

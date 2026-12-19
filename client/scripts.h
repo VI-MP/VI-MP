@@ -11,6 +11,7 @@
 
 #include "types.h"
 #include "bodyshape.h"
+#include "bonepreview.h"
 #include "resource_draw.h"
 
 namespace scripts {
@@ -82,6 +83,9 @@ struct Env {
     const char* (*bodyControls)(Entity ped, std::vector<bodyshape::Control>& own) = nullptr;
     const char* (*setBodyScale)(Entity ped, float scale, const std::string& resource) = nullptr;
     const char* (*resetBody)(Entity ped) = nullptr;
+    unsigned (*scanBones)(const std::string&, bonepreview::Scan&) = nullptr;
+    bool (*previewBones)(const std::string&, unsigned, const bonepreview::Batch&, unsigned&) = nullptr;
+    void (*clearBones)(const std::string&) = nullptr;
     void (*bodyResourceStopped)(const std::string& resource) = nullptr;
     // The vimp.exe that shows resource pages (nui.h); empty: none.
     std::string nuiHost;
