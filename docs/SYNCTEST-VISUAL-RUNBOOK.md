@@ -29,8 +29,12 @@ macOS, use a separate run ID and note its launcher, runtime and client build.
        python3 tools/status-suite/check_capture.py --matrix tools/status-suite/status-matrix.json --run evidence/C2-base-001/run.json --lanes shoot --min-seconds 10 --require-audio
 
    This checks file integrity, matching run markers and samples, expected
-   roster, stream metadata and minimum length. It cannot verify the cue in the
-   video, hear the audio, prove that the bot log belongs to this run, or score
+   roster, stream metadata and minimum video length. It rejects clips whose
+   video timestamps are sparse or end while the audio continues (more than
+   0.5 seconds of timing padding, a gap over 1 second, or fewer than four
+   timed video packets per second on average). This is a bounded packet
+   check, not a frame decode or a target gameplay FPS. It cannot verify the
+   cue in the video, hear the audio, prove that the bot log belongs to this run, or score
    gameplay. Use the optional per-action C2 trace where available to confirm
    the actual bot/server/client chain. For other lanes only credit visible
    phases that can be aligned to verified stimuli.

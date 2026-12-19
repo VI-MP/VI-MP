@@ -12,31 +12,85 @@ from coverage_runner import Invalid, load_matrix, load_run
 from pack_run import observations
 
 
-def streams(path, require_audio):
-    # Do not probe playlists or allow network protocols. Keep MP4 data
-    # references disabled so they cannot open a separate media file.
+MAX_PROBE_PACKETS = 50000
+MAX_VIDEO_GAP = 1.0
+MIN_VIDEO_FPS = 4.0
+MAX_AV_PAD = 0.5
+
+
+def probe(path, *options):
+    # No playlists/network protocols or separate MP4 data references.
     suffix = path.suffix.lower()
     demuxer = ["-f", {".mp4": "mov", ".webm": "matroska"}[suffix]]
     if suffix == ".mp4":
         demuxer += ["-enable_drefs", "0"]
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", *demuxer,
-         "-show_entries", "format=duration:stream=codec_type,width,height,channels:stream_disposition=attached_pic",
-         "-of", "json", "-i", str(path)],
+         *options, "-of", "json", "-i", str(path)],
         text=True, capture_output=True, timeout=15, check=True,
     )
-    data = json.loads(result.stdout)
-    duration = float(data["format"]["duration"])
-    if not math.isfinite(duration) or duration <= 0:
-        raise ValueError("capture has no finite positive duration")
+    if result.stderr:
+        raise ValueError("ffprobe reported a media error")
+    return json.loads(result.stdout)
+
+
+def seconds(value):
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if math.isfinite(n) else None
+
+
+def streams(path, require_audio):
+    data = probe(path, "-show_entries",
+                 "format=start_time,duration:stream=index,codec_type,width,height,channels:stream_disposition=attached_pic")
+    duration = seconds(data["format"].get("duration"))
+    start = seconds(data["format"].get("start_time"))
+    if duration is None or duration <= 0 or start is None:
+        raise ValueError("capture has no finite timeline")
     media = data["streams"]
-    if not any(s.get("codec_type") == "video" and s.get("width", 0) > 0 and s.get("height", 0) > 0
-               and not s.get("disposition", {}).get("attached_pic") for s in media):
+    videos = [s for s in media if s.get("codec_type") == "video"
+              and s.get("width", 0) > 0 and s.get("height", 0) > 0
+              and not s.get("disposition", {}).get("attached_pic")]
+    if not videos:
         raise ValueError("capture has no video stream")
+    if len(videos) != 1:
+        raise ValueError("capture needs exactly one non-cover-art video stream")
     audio = any(s.get("codec_type") == "audio" and s.get("channels", 0) > 0 for s in media)
     if require_audio and not audio:
         raise ValueError("capture needs an audio stream")
-    return duration, audio
+
+    # Video packet timestamps work for WebM too, where stream duration and
+    # nb_frames can be absent. Read only a bounded prefix of demuxed packets.
+    # Sorting PTS accounts for reordered video; DTS is not a presentation clock.
+    packets = probe(path, "-read_intervals", f"%+#{MAX_PROBE_PACKETS}",
+                    "-select_streams", str(videos[0]["index"]),
+                    "-show_entries", "packet=pts_time,duration_time,size").get("packets", [])
+    frames = {}
+    for pkt in packets:
+        pts = seconds(pkt.get("pts_time"))
+        if pts is None or int(pkt.get("size", 0)) <= 0:
+            continue
+        dt = seconds(pkt.get("duration_time")) or 0
+        frames[pts] = max(frames.get(pts, 0), min(MAX_AV_PAD, max(0, dt)))
+    pts = sorted(frames)
+    if len(pts) < 2:
+        raise ValueError("capture video has fewer than two timed packets")
+    gaps = [b - a for a, b in zip(pts, pts[1:])]
+    # A muxer may omit packet duration. Allow only a normal single-packet
+    # interval after the final PTS, not arbitrary audio-led padding.
+    tail = frames[pts[-1]] or min(MAX_AV_PAD, sorted(gaps)[len(gaps) // 2])
+    span = pts[-1] - pts[0] + tail
+    end = pts[-1] + tail - start
+    if (pts[0] - start > MAX_AV_PAD or duration - end > MAX_AV_PAD
+            or span < duration - MAX_AV_PAD or max(gaps) > MAX_VIDEO_GAP
+            or len(pts) < duration * MIN_VIDEO_FPS):
+        raise ValueError(f"capture video is sparse or truncated: {len(pts)} timed packets, "
+                         f"{span:.2f}s of video vs {duration:.2f}s container")
+    # Keep downstream timestamps within the validated playable interval,
+    # rather than relying on an audio-extended duration.
+    return min(duration, span, max(0, end)), audio
 
 
 def preflight(matrix, bundle, lanes, mark, min_seconds, require_audio):

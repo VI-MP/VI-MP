@@ -1,7 +1,9 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -79,13 +81,44 @@ class CaptureTests(unittest.TestCase):
     @patch("check_capture.subprocess.run")
     def test_media_requires_audio_when_requested_and_real_video(self, run):
         def reply(media):
-            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(
-                {"format": {"duration": "12.0"}, "streams": media}))
-        video = {"codec_type": "video", "width": 16, "height": 16}
+            run.side_effect = [
+                subprocess.CompletedProcess([], 0, json.dumps(
+                    {"format": {"duration": "12.0", "start_time": "0.0"}, "streams": media}), ""),
+                subprocess.CompletedProcess([], 0, json.dumps(
+                    {"packets": [{"pts_time": i/10, "duration_time": 0.1, "size": 100}
+                                 for i in range(120)]}), ""),
+            ]
+        video = {"index": 0, "codec_type": "video", "width": 16, "height": 16}
         reply([video])
         with self.assertRaisesRegex(ValueError, "audio stream"):
             streams(self.video, True)
-        self.assertEqual(streams(self.video, False), (12.0, False))
+        reply([video])
+        self.assertAlmostEqual(streams(self.video, False)[0], 12.0)
         reply([dict(video, disposition={"attached_pic": 1})])
         with self.assertRaisesRegex(ValueError, "video stream"):
             streams(self.video, False)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg and ffprobe")
+    def test_cli_rejects_audio_longer_than_truncated_video_in_mp4_and_webm(self):
+        for suffix, vcodec, acodec in (
+                (".mp4", "mpeg4", "aac"), (".webm", "libvpx-vp9", "libopus")):
+            self.video = self.root / ("capture" + suffix)
+            for video_seconds, accepted in ((0.3, False), (2.2, True)):
+                with self.subTest(suffix=suffix, accepted=accepted):
+                    subprocess.run([
+                        "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                        f"testsrc2=size=64x64:rate=12:duration={video_seconds}",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=2.2",
+                        "-c:v", vcodec, "-c:a", acodec, str(self.video),
+                    ], capture_output=True, check=True, timeout=20)
+                    self.manifest()
+                    result = subprocess.run([
+                        sys.executable, str(MATRIX.with_name("check_capture.py")), "--matrix",
+                        str(MATRIX), "--run", str(self.bundle), "--lanes", "shoot",
+                        "--min-seconds", "2", "--require-audio",
+                    ], text=True, capture_output=True, timeout=40)
+                    self.assertEqual(result.returncode, 0 if accepted else 2, result.stderr)
+                    if accepted:
+                        self.assertEqual(json.loads(result.stdout)["gameplay"], "not_evaluated")
+                    else:
+                        self.assertIn("video is sparse or truncated", result.stderr)
