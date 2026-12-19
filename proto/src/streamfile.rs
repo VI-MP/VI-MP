@@ -5,7 +5,8 @@
 //! streamed file's type is its extension. Taken here: every type the game has a store for (so it can load one),
 //! except its scripts. Left out: `zscript` (compiled game scripts: a server's scripts are its resources, which run
 //! in VI:MP's sandbox, not the game's script machine), the types the game names but has no store for (`zmf`, `zbd`,
-//! `zpd`, `zbs`, `zsd`, `zsc`, `zcs`, `zpl`, `znd`...), and nested archives (`rpf`).
+//! `zpd`, `zbs`, `zsd`, `zsc`, `zcs`, `zpl`, `znd`...), and nested archives (`rpf`). One more is VI:MP's own: `dswap`, a
+//! block the game reads as it starts, given at that read (client/dswap.h).
 
 /// Lower case, without the dot.
 pub const EXTENSIONS: &[&str] = &[
@@ -19,6 +20,9 @@ pub const EXTENSIONS: &[&str] = &[
     "zad", "zas", "zasd", "zascd", "zpm", "zpmd", "zmmd", "zrd", "zjd", "zfd", "zsmam", "mrf",
     // interface movies
     "gfx",
+    // VI:MP's own, not a game type: a block of data the game reads as it starts, given at that read
+    // (client/dswap.h, docs/MAPS.md)
+    "dswap",
 ];
 
 /// The longest path of a file under `stream/`, and the longest file name: the game's own path buffer is 250 bytes,
@@ -79,6 +83,8 @@ mod tests {
     #[test]
     fn paths() {
         assert!(path_allowed("bench.zdr"));
+        // VI:MP's own: a block given at one of the game's reads (client/dswap.h).
+        assert!(path_allowed("lights/agencies.dswap") && path_allowed("A.DSWAP"));
         assert!(!path_allowed("nul.zdr") && !path_allowed("COM1.ztd") && !path_allowed("aux/bench.zdr"));
         assert!(path_allowed("console.zdr") && path_allowed("com10.zdr"));
         assert!(path_allowed("props/plaza_bench-01.ZTYP"));

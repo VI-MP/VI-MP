@@ -173,6 +173,44 @@ An archetype file (`ztyp`) of a new name is registered the same way, but the gam
 starts: if its models do not appear, join again. Older games, and games that started without streamed files (no hook
 in the game), are told nothing and get the new files at their next join.
 
+### Data the game reads as it starts (`.dswap`)
+
+Some of the game's data cannot be a streamed file: the game reads it once, with one DirectStorage request, while it
+starts, and its start-up code needs it right then. The light programs of the emergency vehicles (a `zmt` of
+`packs.rpf` with no known name) are one: a streamed copy, bound to the entry, is taken at mount, and the game then
+crashes in its start-up code (a null pointer), with the stock file as well as an edited one.
+
+For such data a resource's `stream/` folder can hold a `.dswap` file. It names that one read and carries the bytes
+the game should get; `vimp_stream.dll` gives them at that read, from memory, and leaves every other read alone.
+Nothing on disk changes. It goes to the players with the other streamed files (the same list, download, revision and
+`HELLO_STREAM` check), so a player who joins from the launcher has it before the game opens. A running game cannot
+take a new or changed `.dswap`: the chat says which, and it is taken at the next join.
+
+The layout is in `client/dswap.h`: `VIMPDSW1`, the archive's file name, the read's offset in it, the bytes stored
+there, the bytes the game gets, the request's options (its compression), then the block itself as the game gets it
+(decoded). The four numbers are the game's own request and hold for one game build (1.0.2.1, the only one
+`vimp_stream.dll` hooks); a file whose numbers name no read of the game is never given, and the log says so after
+five minutes. The block of a resource is its decoded bytes without the 16-byte header a loose resource has
+([vicerpf](https://github.com/0x000NULL/vicerpf)'s `mod pack --loose` writes that form). A refused file leaves the game
+its own data for that read; the player still joins. The block stays in memory while the game runs.
+
+The join check (`HELLO_STREAM`) says the game started with the server's files and its stream hook in; it does not
+check that each `.dswap` block was given. `vimp_stream.log` does. A server that streams a `.dswap` needs players on
+a launcher that knows the type: an older one refuses to join it, saying why, as for any type it does not know.
+[SECURITY.md](SECURITY.md) says what a `.dswap` can change.
+
+| `vimp_stream.log` | Means |
+|---|---|
+| `stream: data: lights.dswap: 16252928 bytes for the read of packs.rpf at 0x9AE6010` | the file is good and waits for that read |
+| `stream: data: lights.dswap: refused (...)` | the file is not taken, and why; the game keeps its own data |
+| `stream: data: hooked the game's DStorageGetFactory`, `...factory hooked`, `...queue hooked` | the game's DirectStorage is hooked (`docs/ENGINE-ADDRESSES.md`, "DirectStorage") |
+| `stream: data: lights.dswap given at the game's read of packs.rpf (16252928 bytes)` | the game got the block |
+| `stream: data: lights.dswap was not read by the game in 5 minutes (numbers made wrong?)` | no read of the game has its numbers |
+
+Tested in game (2026-12-19, GTA VI 1.0.2.1 under VODKA, VI:MP 0.3.5 with this change): a `.dswap` of the light
+programs with five departments' patterns, 16 MB. Its read was answered 14 s after start, the patterns showed on the
+police cars (a run without it showed the stock ones), and the game ran its whole test without a fault.
+
 The streaming layer is VISE's vise-vfs (MIT, https://github.com/letilav0/VISE), in `client/third_party/vise_vfs`.
 OpenVI (https://github.com/TheoBIET/OpenVI) reads the game's RPF9 archives and helps find the names and files to
 work from; files exported or made with any tool can go in `stream/`.

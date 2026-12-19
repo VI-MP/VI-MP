@@ -324,3 +324,32 @@ with one `gamehud:` line in `vimp.log`.
 
 **Not known yet:** whether the game writes the held values into the player's saved profile (for example if they
 save their settings while on such a server).
+
+## DirectStorage: data the game reads as it starts (`client/vimp_dswap.cpp`)
+
+Used for the `.dswap` files of a server's stream folders (docs/MAPS.md, "Data the game reads as it starts"). The game
+asks for its DirectStorage factory through its import of DStorageGetFactory, which its layer binds itself: the
+import table keeps no names and the layer exports no such function, so the slot is found by its RVA. The rest is
+the DirectStorage interface the layer gives the game (the Xbox API), not a game address.
+
+Source: VISE's vise-textures (MIT, https://github.com/letilav0/VISE, commit 67ddc83, `plugins/vise-textures/src/runtime.cpp`).
+Status: *seen* (2026-12-19, VI:MP 0.3.5 with this change: the slot hooked 417 ms after load, the factory and the
+queue hooked as the game made them, the `.dswap` block given at its read).
+
+| Name | RVA | What |
+|---|---|---|
+| DStorageGetFactory import | `0x06793FB8` | The game's import slot. Its function is wrapped: the original is called, and its factory hooked on the first call. |
+
+**Interface:** the factory's vtable slot 4 is OpenFile and slot 10 CreateQueue; a queue's vtable slot 3 is
+EnqueueRequest (the game's queues share one vtable, so the first queue's is hooked). A request is `0x48` bytes:
+options `+0x00` (the low byte its compression; `1 << 22` the memory source), destination `+0x08`, destination size
+`+0x18`, source `+0x20` (the file object from OpenFile, or the bytes with the memory source), offset `+0x28`, source
+size `+0x30`, intermediate size `+0x34`, name `+0x40`.
+
+**Check:** the build's PE timestamp and `SizeOfImage`; the slot inside the image's import address table (its data
+directory); the slot bound to readable code outside the image, the same function for 100 ms (the layer is done
+binding) before it is written; the factory's and the queue's vtables readable and their slots code. A failed check:
+one `stream: data:` line in `vimp_stream.log`, nothing hooked, the game keeps its own data. The game's own calls are
+passed on as they are; only VI:MP's reads of a request are guarded. The first factory the game gets is taken as
+DirectStorage's (its interface id is not checked).
+

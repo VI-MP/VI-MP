@@ -27,6 +27,7 @@
 
 #include "stream_hook.hpp"
 #include "stream_index.hpp"
+#include "vimp_dswap.h"
 
 namespace {
 
@@ -109,13 +110,18 @@ void start() {
         logLine("stream: VIMP_STREAM_DIR is not a folder");
         return;
     }
+    // Blocks of data the game reads as it starts (.dswap, vimp_dswap.cpp) first: it asks for DirectStorage in its
+    // first seconds.
+    const int blocks = vimp_dswap::start(root, &logLine);
     g_index = new vise_vfs::StreamIndex();
     g_hook = new vise_vfs::StreamHook();
     const auto st = g_index->scan(root);
     logLine("stream: " + std::to_string(st.file_count) + " files (" + std::to_string(st.total_bytes / 1024) + " KB) in " +
             root.string() + (st.skipped_long_paths ? ", " + std::to_string(st.skipped_long_paths) + " with too long a path left out" : "") +
             (st.skipped_symlinks ? ", " + std::to_string(st.skipped_symlinks) + " links left out" : ""));
-    if (!st.file_count) return;
+    // With only .dswap files the hook still goes in: a game whose hook is on says it took the server's files
+    // (vimp.cpp, streamRevision).
+    if (!st.file_count && !blocks) return;
     g_hook->register_addons_at_next_mount();
     g_state = 1;
     std::thread(watcher).detach();
@@ -149,6 +155,12 @@ extern "C" __declspec(dllexport) int vimp_stream_sync() {
 namespace {
 std::filesystem::path fromUtf8(const std::string& s) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+}
+
+bool isDswap(const std::filesystem::path& p) {
+    std::wstring ext = p.extension().wstring();
+    for (auto& c : ext) c = towlower(c);
+    return ext == L".dswap";
 }
 
 bool sameBytes(const std::filesystem::path& a, const std::filesystem::path& b) {
@@ -196,9 +208,30 @@ extern "C" __declspec(dllexport) int vimp_stream_add(const char* dir, char* out,
         int added = 0, changed = 0, removed = 0;
         std::string addedNames, rejoinNames;
         std::vector<std::string> seen;
+        // .dswap blocks are read once, as the game starts: a new, changed or gone one waits for the next join.
+        const auto blocks = vimp_dswap::found();
+        std::vector<bool> blockSeen(blocks.size(), false);
         for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
             const auto rel = it->path().filename();
+            if (isDswap(rel)) {
+                const auto u8 = rel.u8string();
+                const std::string name(reinterpret_cast<const char*>(u8.data()), u8.size());
+                bool known = false;
+                for (size_t i = 0; i < blocks.size(); ++i)
+                    if (blocks[i].filename() == rel) {
+                        known = blockSeen[i] = true;
+                        if (!sameBytes(blocks[i], it->path())) {
+                            ++changed;
+                            addTo(rejoinNames, name);
+                        }
+                    }
+                if (!known) {
+                    ++changed;
+                    addTo(rejoinNames, name);
+                }
+                continue;
+            }
             std::string stem, ext;
             if (!vise_vfs::parse_stream_relative_path(rel, stem, ext) || vise_vfs::is_ignored_stream_file(stem, ext)) continue;
             const std::string name = stem + "." + ext;
@@ -219,6 +252,12 @@ extern "C" __declspec(dllexport) int vimp_stream_add(const char* dir, char* out,
                 addTo(addedNames, name);
             }
         }
+        for (size_t i = 0; i < blocks.size(); ++i)
+            if (!blockSeen[i]) {
+                const auto u8 = blocks[i].filename().u8string();
+                ++removed;
+                addTo(rejoinNames, std::string(reinterpret_cast<const char*>(u8.data()), u8.size()));
+            }
         for (const auto& e : have) {
             const std::string name = e.stem + "." + e.ext;
             bool still = false;
