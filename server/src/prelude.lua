@@ -943,6 +943,16 @@ if not IS_SERVER then
 	function GiveWeaponToPed(ped, weapon, ammo)
 		return host.give_weapon(ped, weapon, math.floor(tonumber(ammo) or 120))
 	end
+	-- World markers: the game's own marker drawn in the world (VI:MP extension, 64 at most, shared with the game's
+	-- races). CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha) returns a
+	-- handle, or false and a reason ("unsupported", "not ready", "bad argument", "too many", "refused"). `type` is a
+	-- marker type hash or name (0x0C5B4035 is the race chevron), `colour` the name of a game colour ("COLOR_RED")
+	-- or its hash, rotations in degrees, `alpha` 0..255 (default 255). A marker cannot be moved: delete it and make
+	-- a new one. DeleteWorldMarker(handle) removes one; a resource's markers go when it stops.
+	if host.create_world_marker then
+		function CreateWorldMarker(...) return host.create_world_marker(...) end
+		function DeleteWorldMarker(handle) return host.delete_world_marker(handle) end
+	end
 	-- The player's own body becomes `model` (a 64-bit key: "0x" + 16 hex digits, or an integer). GTA VI's own
 	-- SET_PLAYER_MODEL does nothing in free roam, so the client makes a ped of the model and moves the player
 	-- into it; that takes a few frames. True once asked (false: one is still being made). `player` is always

@@ -59,6 +59,20 @@ struct Env {
     // GiveWeaponToPed: puts a weapon item with `ammo` rounds into the inventory of the player's own ped. 1 asked of
     // the game, 0 the game refused, -1 no such weapon in this game, -2 not our ped, or this build's inventory is not the dump's.
     int (*giveWeapon)(Entity ped, uint32_t item, uint32_t ammo) = nullptr;
+    // CreateWorldMarker / DeleteWorldMarker: the game's own world marker (the arrow, ring or chevron it draws at a
+    // place, as in its races). createMarker returns the game's marker id (>= 0), or -1 when it was not made;
+    // removeMarker takes that id back and says whether the game accepted it. Angles are radians, sizes and
+    // positions game units; every field was checked by the caller (finite, in range).
+    struct WorldMarkerSpec {
+        uint32_t type;      // marker type hash (0x0C5B4035: the race chevron)
+        uint32_t colour;    // joaat of a game colour name (COLOR_RED, ...)
+        float pos[3];
+        float rot[3];
+        float scale[3];
+        float opacity;      // 0..1
+    };
+    int (*createMarker)(const WorldMarkerSpec& m) = nullptr;
+    bool (*removeMarker)(int id) = nullptr;
     // SetPlayerModel: the player's own body becomes that model (made over a few frames, off the script's pass).
     // 1 asked, 0 one is already being made. playerModelState: 0 none asked yet, 1 being made, 2 done, -1 the last
     // one failed (the log says why).

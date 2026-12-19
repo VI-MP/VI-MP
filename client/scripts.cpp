@@ -95,6 +95,10 @@ struct Vm {
     // SetGameMouseBlocked(true): the game reads no mouse (the camera does not turn, clicks do not reach it) while
     // this is set, from the next frame until false or the resource stops (mouseblock.h).
     bool blockMouse = false;
+    // CreateWorldMarker: the handles this resource was given (ours, 1, 2, ...) and the game's marker id behind each.
+    // Removed with the resource (stopResource), so a stop, a rejoin or a disconnect leaves none in the world.
+    std::map<int, int> markers;
+    int nextMarker = 1;
 };
 
 // resmon: QueryPerformanceCounter ticks, and the frames in the second being counted.
@@ -1903,6 +1907,77 @@ int h_give_weapon(lua_State* L) {
     lua_pushstring(L, r == 0 ? "refused" : r == -1 ? "unknown weapon" : "not allowed");
     return 2;
 }
+// CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha): a handle (1, 2, ...) of a
+// marker the game draws in the world until DeleteWorldMarker(handle) or the resource stops; or false and a reason
+// ("unsupported", "not ready", "bad argument", "too many", "refused"). type: marker type hash or name; colour: the
+// name of a game colour or its hash; rotation in degrees; alpha 0..255 (default 255).
+constexpr size_t kMaxMarkersPerResource = 32;
+constexpr size_t kMaxMarkersAll = 48;  // the game allows 64, shared with its own races
+bool markerNumber(lua_State* L, int i, double lo, double hi, double def, bool optional, float& out) {
+    if (optional && lua_isnoneornil(L, i)) { out = static_cast<float>(def); return true; }
+    int ok = 0;
+    double v = lua_tonumberx(L, i, &ok);
+    if (!ok || !std::isfinite(v) || v < lo || v > hi) return false;
+    out = static_cast<float>(v);
+    return true;
+}
+int markerFail(lua_State* L, const char* why) {
+    lua_pushboolean(L, 0);
+    lua_pushstring(L, why);
+    return 2;
+}
+int h_create_world_marker(lua_State* L) {
+    if (!g_env.createMarker || !g_env.removeMarker) return markerFail(L, "unsupported");
+    Vm* vm = vmOf(L);
+    size_t all = 0;
+    for (auto& v : g_vms) all += v->markers.size();
+    if (vm->markers.size() >= kMaxMarkersPerResource || all >= kMaxMarkersAll) return markerFail(L, "too many");
+    const int tt = lua_type(L, 1);
+    if (tt != LUA_TNUMBER && tt != LUA_TSTRING) return markerFail(L, "bad argument");
+    Env::WorldMarkerSpec m{};
+    m.type = argInt(L, 1);
+    if (m.type == 0) return markerFail(L, "bad argument");
+    float v[9];
+    constexpr double kPos = 100000.0;
+    for (int k = 0; k < 3; k++)
+        if (!markerNumber(L, 2 + k, -kPos, kPos, 0, false, v[k])) return markerFail(L, "bad argument");
+    for (int k = 0; k < 3; k++)
+        if (!markerNumber(L, 5 + k, -100000.0, 100000.0, 0, true, v[3 + k])) return markerFail(L, "bad argument");
+    for (int k = 0; k < 3; k++)
+        if (!markerNumber(L, 8 + k, 0.01, 500.0, 1.0, true, v[6 + k])) return markerFail(L, "bad argument");
+    float alpha = 255.0f;
+    if (!markerNumber(L, 12, 0.0, 255.0, 255.0, true, alpha)) return markerFail(L, "bad argument");
+    const int ct = lua_type(L, 11);
+    m.colour = ct == LUA_TNUMBER || ct == LUA_TSTRING ? argInt(L, 11) : joaat("COLOR_RED");
+    if (m.colour == 0) return markerFail(L, "bad argument");
+    for (int k = 0; k < 3; k++) {
+        m.pos[k] = v[k];
+        m.rot[k] = v[3 + k] * 0.017453292519943295f;  // degrees in, radians to the game
+        m.scale[k] = v[6 + k];
+    }
+    m.opacity = alpha / 255.0f;
+    const int id = g_env.createMarker(m);
+    if (id < 0) return markerFail(L, id == -2 ? "not ready" : "refused");
+    const int handle = vm->nextMarker++;
+    vm->markers[handle] = id;
+    lua_pushinteger(L, handle);
+    return 1;
+}
+// DeleteWorldMarker(handle): true when it was this resource's and is gone.
+int h_delete_world_marker(lua_State* L) {
+    Vm* vm = vmOf(L);
+    int ok = 0;
+    lua_Integer handle = lua_tointegerx(L, 1, &ok);
+    auto it = ok ? vm->markers.find(static_cast<int>(handle)) : vm->markers.end();
+    if (it == vm->markers.end() || !g_env.removeMarker) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const int id = it->second;
+    vm->markers.erase(it);
+    lua_pushboolean(L, g_env.removeMarker(id) ? 1 : 0);
+    return 1;
+}
 // SetPlayerModel(player, model): true once asked. The game's own SET_PLAYER_MODEL does nothing in free roam (it
 // queues a request nothing applies), so vimp.cpp does what works: a new ped of the model, and control moved to it.
 int h_set_player_model(lua_State* L) {
@@ -2350,7 +2425,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
-        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
+        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},
@@ -2529,6 +2604,12 @@ void stopResource(const std::string& nameIn) {
     if ((*it)->kvpDirty) kvpSave(it->get());
     nui::drop(name);
     deletePrompts(name);
+    if (!(*it)->markers.empty()) {
+        for (auto& m : (*it)->markers)
+            if (g_env.removeMarker) g_env.removeMarker(m.second);
+        logLine("scripts: " + name + ": removed " + std::to_string((*it)->markers.size()) + " world marker(s)");
+        (*it)->markers.clear();
+    }
     if ((*it)->js) js::stop(name);
     if ((*it)->cs) cs::stop(name);
     lua_close((*it)->L);

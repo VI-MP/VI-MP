@@ -304,6 +304,55 @@ int pauseTest() {
     return g_errors ? 1 : 0;
 }
 
+// CreateWorldMarker / DeleteWorldMarker: the arguments are checked before the game is asked, a handle is only
+// this resource's, and what a resource made is taken back when it stops.
+std::vector<int> g_madeMarkers, g_removedMarkers;
+
+int markerTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.createMarker = [](const scripts::Env::WorldMarkerSpec& m) -> int {
+        if (m.type == 0x0BADBADu) return -1;  // the game refuses
+        g_madeMarkers.push_back(100 + static_cast<int>(g_madeMarkers.size()));
+        return g_madeMarkers.back();
+    };
+    env.removeMarker = [](int id) -> bool { g_removedMarkers.push_back(id); return true; };
+    scripts::init(env, ".");
+    startTestResource("markers", R"lua(
+        local a = CreateWorldMarker(0x0C5B4035, 1.0, 2.0, 3.0, 0, 0, 90, 1, 1, 2, 'COLOR_RED', 200)
+        local b = CreateWorldMarker('some_type', 1, 2, 3)
+        assert(a == 1 and b == 2, 'handles ' .. tostring(a) .. ' ' .. tostring(b))
+        local r, why = CreateWorldMarker(0x0C5B4035, 0/0, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0C5B4035, 1e9, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0C5B4035, 'x', 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0C5B4035, 0, 0, 0, 0, 0, 0, 0, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0C5B4035, 0, 0, 0, 0, 0, 0, 1, 1, 1, 'COLOR_RED', 300); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0, 0, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker({}, 0, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(nil); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0BADBAD, 0, 0, 0); assert(r == false and why == 'refused')
+        assert(DeleteWorldMarker(99) == false and DeleteWorldMarker('x') == false and DeleteWorldMarker(nil) == false)
+        assert(DeleteWorldMarker(a) == true and DeleteWorldMarker(a) == false)
+        for i = 1, 40 do CreateWorldMarker(0x0C5B4035, i, 0, 0) end
+        r, why = CreateWorldMarker(0x0C5B4035, 0, 0, 0); assert(r == false and why == 'too many', tostring(why))
+    )lua");
+    // 1 + 1 made before the first delete; then 31 more fill the 32 of this resource: 33 made in all, 1 removed.
+    if (g_madeMarkers.size() != 33 || g_removedMarkers.size() != 1) {
+        std::printf("marker test: made %zu removed %zu\n", g_madeMarkers.size(), g_removedMarkers.size());
+        ++g_errors;
+    }
+    scripts::reset();  // the resource stops: its 32 live markers go
+    if (g_removedMarkers.size() != 33) {
+        std::printf("marker test: after stop removed %zu\n", g_removedMarkers.size());
+        ++g_errors;
+    }
+    std::printf(g_errors ? "marker test failed: %d\n" : "marker test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 std::vector<std::string> g_shownLines, g_fileLines;
 
 int countLines(const std::vector<std::string>& lines, const char* text) {
@@ -449,6 +498,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
+    if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;
