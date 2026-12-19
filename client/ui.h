@@ -65,11 +65,13 @@ void onRoster(const std::vector<uint8_t>& body) {
         return;
     }
     if (!g_rosterOn) logf("ui: the server lists every player (%zu now)", g_roster.size());
+    g_voice.updateRoster(g_roster);
     g_rosterOn = true;
 }
 
 // A new session or none: the list of the server before is no longer true.
 void rosterReset() {
+    g_voice.resetSession();
     g_roster.clear();
     g_rosterOn = false;
 }

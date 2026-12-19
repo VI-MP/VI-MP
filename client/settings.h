@@ -158,7 +158,7 @@ void voiceRows(std::vector<Opt>& o) {
         m.get = [] { return std::string(); };
         m.set = [](const std::string&) {};
         m.meter = [] { return g_voiceOn ? kit::micMeter(g_voice.micLevel.load()) : 0.0f; };
-        m.mark = [] { return g_cfg.voiceOpen ? kit::micMeter(g_cfg.vadLevel) : -1.0f; };
+        m.mark = [] { return g_cfg.voiceMode == voice::Mode::Open ? kit::micMeter(g_cfg.vadLevel) : -1.0f; };
         o.push_back(m);
     }
     {
@@ -166,7 +166,7 @@ void voiceRows(std::vector<Opt>& o) {
               {{"1", "On"}, {"0", "Off"}}, true, false};
         h.transient = true;
         h.get = [] { return std::string(g_voice.monitor.load() ? "1" : "0"); };
-        h.set = [](const std::string& v) { g_voice.monitor = v != "0"; };
+        h.set = [](const std::string& v) { g_voice.monitor = !g_voice.listenOnly() && v != "0"; };
         o.push_back(h);
     }
     {
@@ -347,11 +347,16 @@ std::vector<Opt>& opts() {
         o.push_back(v);
     }
     {
-        Opt m{"voice_mode", "Voice", "Talk", "", {{"ptt", "Push to talk"}, {"open", "Open microphone"}}, false, false};
-        static std::string hint = "Push to talk: hold " + keyName(g_cfg.voiceKey) + ". Open: whenever the microphone hears you.";
+        Opt m{"voice_mode", "Voice", "Talk", "", {{"ptt", "Push to talk"}, {"open", "Open microphone"}, {"listen", "Listen only"}}, false, false};
+        static std::string hint = "Push to talk: hold " + keyName(g_cfg.voiceKey) + ". Open: when you speak. Listen only: never open the microphone.";
         m.hint = hint.c_str();
-        m.get = [] { return std::string(g_cfg.voiceOpen ? "open" : "ptt"); };
-        m.set = [](const std::string& v) { g_cfg.voiceOpen = v == "open"; };
+        m.get = [] { return std::string(voice::modeName(g_cfg.voiceMode)); };
+        m.set = [](const std::string& v) {
+            auto next = voice::parseMode(v);
+            const bool devicesChange = (g_cfg.voiceMode == voice::Mode::Listen) != (next == voice::Mode::Listen);
+            g_cfg.voiceMode = next;
+            if (devicesChange && g_voiceOn) { voiceStop(); voiceStart(); }
+        };
         o.push_back(m);
     }
     o.push_back(number("voice_volume", "Voice", "Voice volume", "How loud the others are.", &g_cfg.voiceVolume,

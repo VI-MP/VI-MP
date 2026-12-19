@@ -417,7 +417,7 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 |---|---|---|---|
 | `voice` | `1` | `0` \| `1` | The player's own voice switch. Voice runs only on a server with the `voice` resource (docs/VOICE.md). |
 | `voice_key` | `N` | key / VK code | Push-to-talk key. |
-| `voice_mode` | `ptt` | `ptt` \| `open` | Push-to-talk or voice-activity detection. |
+| `voice_mode` | `ptt` | `ptt` \| `open` \| `listen` | Push-to-talk, voice-activity detection, or playback without a microphone. |
 | `voice_vad` | `0.02` | RMS (`0..1`) | Activation threshold in `open` mode. |
 | `voice_volume` / `mic_gain` | `1` / `1` | multiplier | Playback and microphone gain. |
 

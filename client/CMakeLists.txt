@@ -401,6 +401,11 @@ target_link_libraries(voice_test PRIVATE ws2_32 opus winmm)
 target_compile_options(voice_test PRIVATE /W4 /EHsc /utf-8)
 target_compile_definitions(voice_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 
+# Local privacy and playback controls: real Opus, no game, server or audio devices.
+add_executable(voice_local_test voice_local_test.cpp voice.cpp)
+target_link_libraries(voice_local_test PRIVATE opus winmm)
+target_compile_options(voice_local_test PRIVATE /W4 /EHsc /utf-8)
+
 # script_guard_test: the checks on resource names, file paths and script blobs (script_guard.h) and
 # the client scripts' Lua libraries (script_sandbox.cpp), no game, no server.
 add_executable(script_guard_test script_guard_test.cpp script_sandbox.cpp)

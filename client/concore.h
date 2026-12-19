@@ -104,6 +104,8 @@ inline const std::vector<Spec>& specs() {
     static const std::vector<Spec> s = {
         {"help", "[command]", "the commands and how to use them", BUILTIN},
         {"clear", "", "empties the console", BUILTIN},
+        {"voicemute", "<id>", "silence this player only for you until they leave", BUILTIN},
+        {"voiceunmute", "<id>", "hear this player again (local only)", BUILTIN},
         {"resmon", "[0 | 1]", "what each resource takes: this game's, and the server's for its admins", BUILTIN},
         {"profiler", "record <frames> | view | help", "records what each resource's scripts run here, frame by frame", BUILTIN},
         {"nui_devtools", "", "opens WebView2 DevTools for active resource pages (NUI)", BUILTIN},

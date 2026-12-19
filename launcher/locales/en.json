@@ -105,6 +105,7 @@
   "opt.channel.beta": "Beta (test versions)",
   "opt.language.auto": "Automatic (Windows' language)",
   "unit.m": "{n} m",
+  "opt.voice.listen": "Listen only (no microphone)",
   "opt.voice.ptt": "Push to talk",
   "opt.voice.open": "Open microphone",
   "game.debug": "Debug panel",

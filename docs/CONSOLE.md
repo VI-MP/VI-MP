@@ -21,6 +21,7 @@ typed.
 |---|---|
 | `help [command]` | the commands and how to use them |
 | `clear` | empties the console |
+| `voicemute <id>` / `voiceunmute <id>` | silence or restore that player for yourself (see [Voice](VOICE.md#personal-mute)); never sent to the server |
 | `resmon [0 \| 1]` | shows or hides what each resource takes (see below) |
 | `profiler record <frames>` | records what each resource's scripts run, frame by frame; `profiler view` opens it (see below) |
 | `nui_devtools` | opens WebView2 DevTools for active resource pages (NUI). On a server with `setr vimp_nui_devtools off`, only for a player its access lists allow `vimp.nui_devtools` |

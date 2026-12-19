@@ -1080,8 +1080,8 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
     match key {
         "debug" | "voice" if v == "0" || v == "1" => Ok(v.to_string()),
         "debug" | "voice" => Err(format!("{key}: {v} is not 0 or 1")),
-        "voice_mode" if v == "ptt" || v == "open" => Ok(v.to_string()),
-        "voice_mode" => Err(format!("voice_mode: {v} is not ptt or open")),
+        "voice_mode" if matches!(v, "ptt" | "open" | "listen") => Ok(v.to_string()),
+        "voice_mode" => Err(format!("voice_mode: {v} is not ptt, open or listen")),
         "trace" | "trace_csv" if v.is_empty() || v == "0" || v == "1" => Ok(v.to_string()),
         "trace_legacy_log" if v == "0" || v == "1" => Ok(v.to_string()),
         "trace" | "trace_csv" | "trace_legacy_log" => Err(format!("{key}: {v} is not 0 or 1")),
@@ -1736,6 +1736,10 @@ impl Host {
                     return;
                 }
                 let me = self.clone();
+                if game_ini(&Ctx::load()).and_then(|p| Ini::load(&p).get("vimp", "voice_mode")).as_deref() == Some("listen") {
+                    me.eval("window.vimp.level&&window.vimp.level(-1)".to_string());
+                    return;
+                }
                 let last = Mutex::new((Instant::now(), 0f32));
                 let level = Box::new(move |rms: f32| {
                     // 25 times a second, the loudest of what came since.
@@ -3600,6 +3604,7 @@ mod tests {
         assert_eq!(check_game_setting("ui_scale", " 1.25 "), Ok("1.25".into()));
         assert!(check_game_setting("ui_scale", "9").is_err());
         assert_eq!(check_game_setting("voice_mode", "open"), Ok("open".into()));
+        assert_eq!(check_game_setting("voice_mode", "listen"), Ok("listen".into()));
         assert!(check_game_setting("server", "1").is_err());
         let mic = "{0.0.1.00000000}.{8a3f1c52-07b1-4c1e-9d8e-2a4b6c8d0e1f}";
         assert_eq!(check_game_setting("voice_input_device", mic), Ok(mic.into()));

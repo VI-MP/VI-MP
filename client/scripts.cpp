@@ -1763,7 +1763,7 @@ int h_voice_state(lua_State* L) {
     if (!s.on) { lua_pushnil(L); return 1; }
     lua_createtable(L, 0, 10);
     lua_pushboolean(L, s.talking); lua_setfield(L, -2, "talking");
-    lua_pushstring(L, s.open ? "open" : "ptt"); lua_setfield(L, -2, "mode");
+    lua_pushstring(L, voice::modeName(s.mode)); lua_setfield(L, -2, "mode");
     lua_pushstring(L, s.key.c_str()); lua_setfield(L, -2, "key");
     lua_pushnumber(L, s.level); lua_setfield(L, -2, "micLevel");
     lua_pushboolean(L, s.monitor); lua_setfield(L, -2, "monitor");

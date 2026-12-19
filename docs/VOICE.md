@@ -14,7 +14,7 @@ FiveM Mumble natives ([CLIENT-API.md](CLIENT-API.md#voice-chat-mumble-compatible
 The microphone opens only while a client script of the server drives voice (calls a Mumble native such as
 `MumbleSetTalkerProximity` or `MumbleSetVoiceTarget`). A server with no voice resource gets no voice from anybody; the F2
 menu's *Voice chat* row says that no resource on this server uses voice chat (the player's settings stay for the next).
-`stop voice` in the server console closes every microphone within a second; `ensure voice` opens them again.
+`stop voice` in the server console closes every microphone within a second; `ensure voice` opens them again unless the player chose listen-only (output only) or turned voice off.
 
 ## The `voice` resource
 
@@ -30,7 +30,7 @@ THE SERVER MUTED YOU, NO REPLY FROM THE SERVER, or THE MICROPHONE HEARS NOTHING.
 It draws with VI:MP's resource drawing natives (`DrawVimpText`, `DrawVimpRect`).
 
 A resource reads that state with `GetVimpVoiceState()` (client): `nil` while the microphone is off, else a table with
-`talking`, `mode` (`ptt` or `open`), `key`, `micLevel` (0..1), `monitor`, `muted`, `ackAgo` (seconds since the server's
+`talking`, `mode` (`ptt`, `open`, or `listen`), `key`, `micLevel` (0..1), `monitor`, `muted`, `ackAgo` (seconds since the server's
 last reply, `-1` never), `heardBy` and `serverMuted`.
 
 ### Updating a server from before
@@ -50,11 +50,28 @@ speakers off on every server; it cannot turn voice on where no resource uses it.
 |---|---|---|
 | `voice` | `1` | `0` turns voice off: no microphone, no speakers |
 | `voice_key` | `N` | Push-to-talk key: a letter, `F1`..`F12`, `CAPSLOCK`, `LALT`, or a virtual-key number |
-| `voice_mode` | `ptt` | `open` keeps the microphone open whenever it is louder than `voice_vad` |
+| `voice_mode` | `ptt` | `ptt`: push to talk; `open`: transmit on voice activity; `listen`: open speakers only, never the microphone |
 | `voice_vad` | `0.02` | Loudness that opens the microphone in `open` mode (RMS, 0..1) |
 | `voice_volume`, `mic_gain` | `1` | Volume of others' voices, and of your own microphone |
 | `voice_input_device` | empty | The microphone: a Windows endpoint id. Empty follows Windows' default |
 | `voice_output_device` | empty | The speakers or headphones, the same way |
+
+### Personal mute
+
+In F8, use `players` to find a server player ID, then `voicemute 7` or `voiceunmute 7`.
+This discards that speaker's buffered and incoming voice on **your client only**. It applies to proximity,
+radio and named targets. Other listeners, server routing, moderation and the sender's delivery counts do not
+change. The mute survives a distance cull and a voice-resource restart. It clears when the roster reports
+the player leaving or being replaced, or when you reconnect; it is not an account block list. Servers without
+the full roster cannot bind a new mute safely.
+
+**Three-client check (Windows):** With A/B/C in proximity, B mutes A: C should still hear A, and B should
+still hear C. Repeat on a shared radio channel out of proximity. Unmute on B and verify A is audible.
+Reconnect B; repeat with B muted locally by C and reuse B's ID after leaving. In F2 choose *Listen only*
+on B, hold PTT and try open-mic or resource PTT while B stays in listen-only mode: no outgoing frames,
+no input device opened (check log and Windows mic indicator with other capture apps closed), but A and C
+remain audible. Restart the voice resource and switch output devices; neither should open the microphone.
+Switch back to PTT and speak. Compare `voice=0`: neither capture nor playback.
 
 ### Settings (F2, and the launcher)
 
@@ -64,6 +81,7 @@ The F2 menu's *Microphone and speakers* rows:
 - *Hear yourself*: your microphone in your headphones, only for you, off when the menu closes;
 - *Test the speakers*: two short notes where the voices play.
 
+Listen-only also prevents the launcher's microphone test while the mode is selected.
 The launcher's Settings has the same: both lists, a level meter with *Hear yourself*, and a test sound. It writes
 the same keys to `larp\mods\vimp.ini`, and a running game switches devices within a second.
 

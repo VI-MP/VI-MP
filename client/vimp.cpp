@@ -139,7 +139,7 @@ struct Settings {
     // through the Mumble natives; without one the microphone stays closed.
     bool voice = true;                       // voice=0: no microphone, no speakers, no voice (the player's own switch)
     int voiceKey = 'N';                      // voice_key: push to talk (a letter, F1..F12, or a VK number)
-    bool voiceOpen = false;                  // voice_mode=open: talk whenever the microphone is loud enough
+    voice::Mode voiceMode = voice::Mode::Ptt;
     float voiceVolume = 1.f, micGain = 1.f;  // voice_volume, mic_gain
     float vadLevel = 0.02f;                  // voice_vad: the loudness that opens the microphone (RMS 0..1)
     std::string voiceIn, voiceOut;           // voice_input_device, voice_output_device: Windows endpoint ids ("": default)
@@ -938,7 +938,7 @@ void loadSettings() {
     g_cfg.serverKeys = iniString("server_keys", "1") != "0";
     g_cfg.voice = iniString("voice", "1") != "0";
     if (int vk = keyByName(iniString("voice_key", "N"))) g_cfg.voiceKey = vk;
-    g_cfg.voiceOpen = iniString("voice_mode", "ptt") == "open";
+    g_cfg.voiceMode = voice::parseMode(iniString("voice_mode", "ptt"));
     g_cfg.voiceVolume = static_cast<float>(atof(iniString("voice_volume", "1").c_str()));
     g_cfg.micGain = static_cast<float>(atof(iniString("mic_gain", "1").c_str()));
     g_cfg.vadLevel = static_cast<float>(atof(iniString("voice_vad", "0.02").c_str()));
@@ -2998,7 +2998,8 @@ void voiceStart() {
         sendto(g_sock, reinterpret_cast<const char*>(d.data()), static_cast<int>(d.size()), 0,
                reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
     };
-    g_voice.openMic = g_cfg.voiceOpen;
+    g_voice.openMic = g_cfg.voiceMode == voice::Mode::Open;
+    g_voice.setListenOnly(g_cfg.voiceMode == voice::Mode::Listen);
     g_voice.vadLevel = g_cfg.vadLevel;
     g_voice.volume = g_cfg.voiceVolume;
     g_voice.micGain = g_cfg.micGain;
@@ -3015,7 +3016,7 @@ void voiceStart() {
         voice::Core::Ack a = g_voice.ack();
         s.on = g_voiceOn;
         s.talking = g_voiceOn && !g_voice.muted.load() && (g_voice.selfTalking(now) || g_voice.transmitting(now));
-        s.open = g_cfg.voiceOpen;
+        s.mode = g_cfg.voiceMode;
         s.key = settings::keyName(g_cfg.voiceKey);
         s.level = g_voice.micLevel.load();
         s.monitor = g_voice.monitor.load();
@@ -3027,7 +3028,7 @@ void voiceStart() {
     };
     g_voiceOn = voice::startDevices(g_voice, [](const char* line) { logf("%s", line); });
     logf("voice: on for a resource of this server (%s, key 0x%02X)",
-         g_cfg.voiceOpen ? "open microphone" : "push to talk", g_cfg.voiceKey);
+         voice::modeName(g_cfg.voiceMode), g_cfg.voiceKey);
 }
 
 // The microphone and the speakers off: no resource uses voice, or the player turned it off.
@@ -3063,7 +3064,7 @@ void voiceFrame(Ped me, uint64_t now, bool focused) {
     if (g_cfg.voiceTestTone && g_cfg.voice && now % 5000 < 3000) g_voice.transmitFor(now, 60);  // tests: talk 3 s of 5
     // The settings menu changes these while playing; voice=0 there mutes both ways.
     g_voice.muted = (sc.active && sc.muted) || !g_cfg.voice;
-    g_voice.openMic = g_cfg.voiceOpen;
+    g_voice.openMic = g_cfg.voiceMode == voice::Mode::Open;
     g_voice.volume = g_cfg.voice ? g_cfg.voiceVolume : 0.f;
     g_voice.micGain = g_cfg.micGain;
 
@@ -8995,7 +8996,7 @@ void personalStep(Ped me, uint64_t now) {
     st.weatherHash = MISC::GET_PREV_WEATHER_TYPE_HASH_NAME();
     st.voiceOn = g_voiceOn;
     st.talking = g_voiceOn && voice::talkingFn && voice::talkingFn(g_myId);
-    st.voiceOpen = g_cfg.voiceOpen;
+    st.voiceMode = voice::modeName(g_cfg.voiceMode);
     st.voiceRange = voice::scripted().proximity;
     st.paused = pausekeep::menuUp();
     std::string json = personal::stateJson(st);

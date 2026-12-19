@@ -299,6 +299,23 @@ void run(const std::string& raw, uint64_t now) {
         }
         if (cmd == "help") help(w);
         else if (cmd == "clear") { g_conLog.clear(); g_scroll = 0; }
+        else if (cmd == "voicemute" || cmd == "voiceunmute") {
+            if (w.size() != 2 || w[1].empty() || w[1].size() > 5 || w[1].find_first_not_of("0123456789") != std::string::npos) {
+                warn("usage: " + cmd + " <server player ID>"); return;
+            }
+            unsigned long n = std::stoul(w[1]);
+            if (n > 65535 || static_cast<int>(n) == g_myId) { warn("choose another player's ID"); return; }
+            auto id = static_cast<uint16_t>(n);
+            if (cmd == "voiceunmute") g_voice.unmuteSpeaker(id);
+            else {
+                auto it = ui::g_roster.find(id);
+                if (!ui::g_rosterOn || it == ui::g_roster.end()) {
+                    warn("not in this server's player list; use players to check the ID"); return;
+                }
+                g_voice.muteSpeaker(id, it->second);
+            }
+            reply(cmd + " " + w[1] + ": applied only for you");
+        }
         else if (cmd == "resmon") resmonCommand(w);
         else if (cmd == "profiler") {
             for (const std::string& l : scripts::profiler(w)) reply(l);

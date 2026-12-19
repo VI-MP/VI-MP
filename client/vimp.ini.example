@@ -550,6 +550,7 @@ theme=
 ; than voice_vad (0..1).
 voice=1
 voice_key=N
+; listen keeps playback on without opening the microphone, including when a resource requests PTT.
 voice_mode=ptt
 voice_vad=0.02
 voice_volume=1

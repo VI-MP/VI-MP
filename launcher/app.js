@@ -526,7 +526,7 @@
     ['tag_range', [50, 100, 150, 250, 500].map((v) => [String(v), t('unit.m', { n: v })])],
     ['ui_scale', PCT([0.75, 0.9, 1, 1.1, 1.25, 1.5])],
     ['voice', ONOFF()],
-    ['voice_mode', [['ptt', t('opt.voice.ptt')], ['open', t('opt.voice.open')]]],
+    ['voice_mode', [['ptt', t('opt.voice.ptt')], ['open', t('opt.voice.open')], ['listen', t('opt.voice.listen')]]],
     ['voice_volume', PCT([0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2])],
     ['mic_gain', PCT([0.5, 0.75, 1, 1.5, 2, 3])],
     ['chat_lines', [3, 5, 7, 10, 15].map((v) => [String(v), String(v)])],
@@ -620,11 +620,12 @@
       ${devPick(g, 'voice_output_device', esc(t('audio.out')), a.outputs, esc(t('audio.out.hint')))}
       <div class="row"><label>${esc(t('audio.mictest'))}</label>
         <div class="meter" id="a-meter">${'<i></i>'.repeat(30)}</div>
-        <div class="btn2 ${st.micOn ? 'on' : ''}" id="a-mic">${esc(t(st.micOn ? 'audio.stop' : 'audio.test'))}</div>
+        <div class="btn2 ${st.micOn ? 'on' : ''}" id="a-mic" aria-disabled="${g.voice_mode === 'listen' ? 'true' : 'false'}">${esc(t(st.micOn ? 'audio.stop' : 'audio.test'))}</div>
         <div class="hint"><label class="check"><input type="checkbox" id="a-monitor" ${st.monitor ? 'checked' : ''}> ${esc(t('audio.monitor'))}</label> · ${esc(t('audio.mictest.hint'))}</div></div>
       <div class="row"><label>${esc(t('audio.outtest'))}</label><span class="note">${esc(t('audio.outtest.hint'))}</span><div class="btn2" id="a-play">${esc(t('audio.play'))}</div></div>`;
   };
   const micTest = (on) => {
+    if (on && $('#g-voice_mode')?.value === 'listen') return;
     st.micOn = on;
     const v = (id) => ($(id) || {}).value || '';
     send(on ? { cmd: 'mic_test', on: true, input: v('#g-voice_input_device'), output: v('#g-voice_output_device'), monitor: !!st.monitor, gain: v('#g-mic_gain') || '1' } : { cmd: 'mic_test', on: false });
@@ -1664,6 +1665,11 @@
   // Another microphone or speakers, hearing yourself or the gain: the running test follows.
   document.addEventListener('change', (e) => {
     if (e.target.id === 's-version') { st.verPick = e.target.value; st.verConfirm = null; drawVersionRow(); return; }
+    if (e.target.id === 'g-voice_mode') {
+      const listen = e.target.value === 'listen';
+      $('#a-mic')?.setAttribute('aria-disabled', String(listen));
+      if (listen && st.micOn) micTest(false);
+    }
     if (e.target.id === 'a-monitor') st.monitor = e.target.checked;
     if (st.micOn && (e.target.id === 'a-monitor' || e.target.matches('[data-dev]') || e.target.id === 'g-mic_gain')) micTest(true);
   });
