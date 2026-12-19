@@ -1858,6 +1858,17 @@ int h_spawn_vehicle(lua_State* L) {
     else lua_pushinteger(L, t);
     return 1;
 }
+// A local mission ped uses the same bounded ticket queue as CreateVehicle.
+int h_spawn_ped(lua_State* L) {
+    auto key = static_cast<uint64_t>(luaL_checkinteger(L, 1));
+    float x = static_cast<float>(luaL_checknumber(L, 2)), y = static_cast<float>(luaL_checknumber(L, 3));
+    float z = static_cast<float>(luaL_checknumber(L, 4)), h = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    int t = g_env.askPed && key && std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(h)
+        ? g_env.askPed(key, x, y, z, h) : 0;
+    if (t <= 0) lua_pushnil(L);
+    else lua_pushinteger(L, t);
+    return 1;
+}
 // nil while it is being made, false if the game would not make it, else its handle.
 int h_spawn_result(lua_State* L) {
     Entity e{};
@@ -2350,7 +2361,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
-        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
+        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},

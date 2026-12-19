@@ -897,6 +897,18 @@ if not IS_SERVER then
 
 	-- Entities FiveM makes in one call; GTA VI makes them over a few frames, so these wait (call them from a thread).
 	-- The model is the game's 64-bit key (GET_ENTITY_MODEL of a car shows one), not a GTA V name hash.
+	-- Local mission ped, heading in radians. A thread must yield while the model streams.
+	function CreatePed(pedType, model, x, y, z, heading)
+		if not host.spawn_ped then return 0 end
+		if type(x) == 'table' or type(x) == 'vector3' then x, y, z, heading = x.x, x.y, x.z, y end
+		local ticket = host.spawn_ped(tonumber(model) or 0, x, y, z, heading or 0.0)
+		if not ticket then return 0 end
+		while true do
+			local r = host.spawn_result(ticket)
+			if r ~= nil then return r or 0 end
+			Wait(0)
+		end
+	end
 	function CreateVehicle(model, x, y, z, heading)
 		if type(x) == 'table' or type(x) == 'vector3' then x, y, z, heading = x.x, x.y, x.z, y end
 		local ticket = host.spawn_vehicle(tonumber(model) or 0, x + 0.0, y + 0.0, z + 0.0, (heading or 0.0) + 0.0)
