@@ -300,8 +300,20 @@ What this stops, and what it does not:
   replaces its own `.exe` when it updates.
 - **It is new and has few users.** Reputation-based engines flag rare files.
 
+- **The installer is a standard Inno Setup installer.** Sandboxes such as VirusTotal's tag every Inno Setup
+  installer the same way: `overlay` (the compressed files are appended after the setup program), `obfuscated` /
+  `ObfuscatedPoly` (that LZMA2 data looks random to a heuristic), `self-delete` (the uninstaller copies itself to
+  %TEMP% to remove the folder it runs from, then deletes that copy), `detect-debug-environment` and `crypto`
+  (Inno Setup's own runtime). These describe how Inno Setup works, not anything VI:MP adds; a handful of
+  machine-learning engines may call such an unsigned file "Unsafe" or "Malicious". Code signing is what makes these
+  verdicts go away over time.
+
 If your antivirus quarantines a file, check the download (below) before allowing it, and report the false positive
 to the antivirus vendor. Never turn your antivirus off for VI:MP.
+
+Maintainers: VirusTotal keeps the list of where to report a false positive to each engine at
+<https://docs.virustotal.com/docs/false-positive-contacts>. Send the file (or its SHA-256 and the release link), say
+it is an open-source program built by GitHub Actions from this repository, and link this page.
 
 ## How to check a download
 
