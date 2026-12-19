@@ -161,8 +161,9 @@ vimp_use_cs(vimp)
 
 # vimp_stream.dll: the server's streamed files (stream/ folders of resources), for the game layer's mods folder, which
 # loads it before the game reads its first file (vimp_stream.cpp). VISE's vise-vfs Layer 2, MIT: third_party/vise_vfs.
+# Its .dswap blocks are given at the game's DirectStorage reads (vimp_dswap.cpp, dswap.h).
 set(VISE_VFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vise_vfs")
-add_library(vimp_stream SHARED vimp_stream.cpp "${VISE_VFS_DIR}/stream_hook.cpp" "${VISE_VFS_DIR}/hook_memory.cpp"
+add_library(vimp_stream SHARED vimp_stream.cpp vimp_dswap.cpp "${VISE_VFS_DIR}/stream_hook.cpp" "${VISE_VFS_DIR}/hook_memory.cpp"
             "${VISE_VFS_DIR}/thread_suspend.cpp")
 target_include_directories(vimp_stream PRIVATE "${VISE_VFS_DIR}" "${VISE_VFS_DIR}/include")
 target_compile_definitions(vimp_stream PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -192,6 +193,10 @@ target_compile_options(interp_test PRIVATE /W4 /EHsc /utf-8)
 # netlost_test: netlost.h (the connection-lost box and its countdown), no game.
 add_executable(netlost_test netlost_test.cpp)
 target_compile_options(netlost_test PRIVATE /W4 /EHsc /utf-8)
+
+# dswap_test: dswap.h (a .dswap file of a stream folder: its header, and which read of the game it answers), no game.
+add_executable(dswap_test dswap_test.cpp)
+target_compile_options(dswap_test PRIVATE /W4 /EHsc /utf-8)
 
 # filecache_test: filecache.h (the resource cache on disk: SHA-256, the layout, only a right file read back), no game.
 add_executable(filecache_test filecache_test.cpp)

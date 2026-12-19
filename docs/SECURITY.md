@@ -170,6 +170,13 @@ source at a pinned commit in the release workflow) hooks game functions, and `vi
 game (`GetAsyncKeyState`, `client/phone.h`) so the game does not see the keys that would open its phone
 (`phone_key` in `vimp.ini`).
 
+A server's streamed files (its resources' `stream/` folders, [MAPS.md](MAPS.md)) are game data, not programs: the
+game reads them as its own files, and `vimp_stream.dll` hooks the game's streaming registration (and, for `.dswap`
+files, its DirectStorage import, factory and queue) to give them. A `.dswap` file replaces the bytes of one read the
+game makes as it starts, whatever that read holds: it can change data the stream folder otherwise leaves out, such as
+the game's own compiled scripts. A wrong or hostile file can make the game misbehave or crash, as a bad model can.
+Join from the launcher only servers you trust; `vimp_stream.log` lists every `.dswap` a server gave and which read.
+
 Server resources can send Lua scripts and HTML pages to the players' games, as in FiveM. What the client accepts
 (`client/script_sandbox.cpp`, `client/script_guard.h`, `docs/FIVEM-COMPAT.md`):
 

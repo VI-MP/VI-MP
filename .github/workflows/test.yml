@@ -81,6 +81,12 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/integrity_test" client/integrity_test.cpp
           "$RUNNER_TEMP/integrity_test"
 
+      # client/dswap.h is plain C++: the .dswap files of a stream folder and which read of the game each answers.
+      - name: Data blocks given at the game's reads
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/dswap_test" client/dswap_test.cpp
+          "$RUNNER_TEMP/dswap_test"
+
       - name: Server endpoint formatting (offline)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_endpoint_test" client/server_endpoint_test.cpp
