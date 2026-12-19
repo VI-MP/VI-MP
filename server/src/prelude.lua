@@ -249,10 +249,23 @@ end
 -- ---- function references -------------------------------------------------------------------------
 -- A function passed to another resource (or over the network) travels as "resource:id".
 local refs, nextRef = {}, 0
+local refIds = setmetatable({}, { __mode = 'k' })
 function __vimp_reffunc(fn)
 	nextRef = nextRef + 1
 	refs[nextRef] = fn
+	local ids = refIds[fn]
+	if not ids then
+		ids = {}
+		refIds[fn] = ids
+	end
+	ids[#ids + 1] = nextRef
 	return RES .. ':' .. nextRef
+end
+local function unref(fn)
+	local ids = refIds[fn]
+	if not ids then return end
+	for _, id in ipairs(ids) do refs[id] = nil end
+	refIds[fn] = nil
 end
 function __vimp_callref(id, payload)
 	local fn = refs[tonumber(id)]
@@ -1224,6 +1237,83 @@ if IS_SERVER then
 		PerformHttpRequest(url, function(...) p:resolve(table.pack(...)) end, method, data, headers, options)
 		local r = Citizen.Await(p)
 		return table.unpack(r, 1, r.n)
+	end
+
+	local httpHandler, httpOpen = nil, {}
+	local function callable(f)
+		if type(f) == 'function' then return true end
+		local mt = type(f) == 'table' and getmetatable(f)
+		return mt and mt.__call ~= nil or false
+	end
+	local headerCase = {
+		__index = function(t, k)
+			if type(k) ~= 'string' then return nil end
+			local want = k:lower()
+			for name, v in pairs(t) do
+				if type(name) == 'string' and name:lower() == want then return v end
+			end
+		end,
+	}
+	local function httpClose(token)
+		local open = httpOpen[token]
+		if not open then return nil end
+		httpOpen[token] = nil
+		for _, fn in ipairs(open.fns) do unref(fn) end
+		return open
+	end
+	local errorsFrom, errors = nil, 0
+	local function httpRun(token, res, fn, ...)
+		local ok, err = xpcall(fn, debug.traceback, ...)
+		if ok then return end
+		local now = host.now()
+		if not errorsFrom or now - errorsFrom >= 60000 then errorsFrom, errors = now, 0 end
+		errors = errors + 1
+		if errors <= 10 then host.error(tostring(err)) end
+		if errors == 10 then host.error('SetHttpHandler: 10 errors within a minute, the next ones are not shown until it is over') end
+		if httpOpen[token] then
+			res.writeHead(500)
+			res.send()
+		end
+	end
+	function SetHttpHandler(handler)
+		if handler ~= nil and not callable(handler) then error('SetHttpHandler: a function is needed', 2) end
+		httpHandler = handler
+		host.http_handler(handler ~= nil)
+	end
+	function __vimp_http_in(token, method, path, headers, body, address)
+		local handler = httpHandler
+		if not handler then return false end
+		local open = {}
+		httpOpen[token] = open
+		local res = {}
+		local req = { address = address, method = method, path = path, headers = setmetatable(headers, headerCase) }
+		function req.setDataHandler(cb)
+			if not callable(cb) then return end
+			CreateThread(function() httpRun(token, res, cb, body) end)
+		end
+		function req.setCancelHandler(cb)
+			if callable(cb) then open.cancel = cb end
+		end
+		function res.writeHead(code, hdrs)
+			if not httpOpen[token] then return end
+			local n = tonumber(code)
+			host.http_reply(token, 'head', n and math.tointeger(n) or 200, type(hdrs) == 'table' and hdrs or nil, nil)
+		end
+		function res.write(data)
+			if not httpOpen[token] or data == nil then return end
+			host.http_reply(token, 'write', 0, nil, tostring(data))
+		end
+		function res.send(data)
+			if not httpClose(token) then return end
+			host.http_reply(token, 'end', 0, nil, data ~= nil and tostring(data) or nil)
+		end
+		open.fns = { req.setDataHandler, req.setCancelHandler, res.writeHead, res.write, res.send }
+		spawn(function() httpRun(token, res, handler, req, res) end, nil)
+		return true
+	end
+	function __vimp_http_cancel(token)
+		local open = httpClose(token)
+		if open and open.cancel then spawn(function() httpRun(token, nil, open.cancel) end, nil) end
 	end
 end
 function GetResourceState(res) return host.resource_state(res) end

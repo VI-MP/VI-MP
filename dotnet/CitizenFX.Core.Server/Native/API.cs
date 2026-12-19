@@ -90,6 +90,7 @@ namespace CitizenFX.Core.Native
         public static string LoadResourceFile(string resourceName, string fileName) => Get<string>("LoadResourceFile", resourceName, fileName);
         public static bool SaveResourceFile(string resourceName, string fileName, string data, int dataLength) => Get<bool>("SaveResourceFile", resourceName, fileName, data, dataLength);
 
+        public static void SetHttpHandler(InputArgument handler) => Run("SetHttpHandler", handler);
         public static void SetResourceKvp(string key, string value) => Run("SetResourceKvp", key, value);
         public static void SetResourceKvpInt(string key, int value) => Run("SetResourceKvpInt", key, value);
         public static void SetResourceKvpFloat(string key, float value) => Run("SetResourceKvpFloat", key, value);

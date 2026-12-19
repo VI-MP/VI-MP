@@ -5,7 +5,7 @@
 //! The runtime knows nothing of sockets: main.rs feeds it what players did (`ScriptIn`) and the
 //! players' names and positions, and takes what scripts asked for (`Out`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ use mlua::{Function, Lua, MultiValue, Value};
 use crate::ace::{self, Acl};
 use crate::db::{self, Db};
 use crate::fetch::{self, Fetcher};
+use crate::http;
 use crate::admin;
 use crate::deferral::{Connect, Deferrals};
 use crate::entities::{self, EntityView};
@@ -248,6 +249,9 @@ struct Host {
     discord_wait: HashMap<u16, DiscordWait>,
     /// The Discord id each connection proved, by its temporary id, until it joins.
     discord_of: HashMap<u16, String>,
+    http_handlers: HashSet<String>,
+    http_open: HashMap<u64, String>,
+    http_out: Vec<http::Reply>,
 }
 
 struct DiscordWait {
@@ -337,6 +341,41 @@ pub struct Runtime {
     js: Arc<Bridge>,
     cs: Arc<Bridge>,
     http: Arc<Fetcher>,
+}
+
+fn http_status(n: i64) -> u16 {
+    if (200..=599).contains(&n) {
+        n as u16
+    } else {
+        500
+    }
+}
+
+fn header_pairs(t: Option<mlua::Table>) -> mlua::Result<Vec<(String, String)>> {
+    let mut list = Vec::new();
+    let Some(t) = t else { return Ok(list) };
+    let text = |v: &Value| -> Option<String> {
+        match v {
+            Value::String(s) => s.to_str().ok().map(|s| s.to_string()),
+            Value::Integer(i) => Some(i.to_string()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    };
+    for pair in t.pairs::<Value, Value>() {
+        let (k, v) = pair?;
+        let Some(k) = text(&k) else { continue };
+        if let Value::Table(many) = &v {
+            for one in many.sequence_values::<Value>() {
+                if let Some(one) = text(&one?) {
+                    list.push((k.clone(), one));
+                }
+            }
+        } else if let Some(v) = text(&v) {
+            list.push((k, v));
+        }
+    }
+    Ok(list)
 }
 
 fn lerr(e: impl std::fmt::Display) -> mlua::Error {
@@ -574,6 +613,7 @@ impl Runtime {
         t.set("resource_name", lua.create_function(move |_, ()| Ok(r.clone()))?)?;
         t.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
         self.db_functions(lua, &t, &res)?;
+        self.http_server_functions(lua, &t, &res)?;
         t.set("now", lua.create_function(move |_, ()| Ok(start.elapsed().as_millis() as i64))?)?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
@@ -1184,6 +1224,46 @@ impl Runtime {
     }
 
     /// The server's KVP (this resource's keys), SQL and SaveResourceFile.
+    fn http_server_functions(&self, lua: &Lua, t: &mlua::Table, res: &str) -> mlua::Result<()> {
+        let (h, r) = (self.host.clone(), res.to_string());
+        t.set(
+            "http_handler",
+            lua.create_function(move |_, on: bool| {
+                let mut h = h.lock().unwrap();
+                if on {
+                    h.http_handlers.insert(r.clone());
+                } else {
+                    h.http_handlers.remove(&r);
+                }
+                Ok(())
+            })?,
+        )?;
+        let (h, r) = (self.host.clone(), res.to_string());
+        t.set(
+            "http_reply",
+            lua.create_function(move |_, (token, op, status, headers, data): (i64, String, i64, Option<mlua::Table>, Option<mlua::LuaString>)| {
+                let token = token as u64;
+                let data = data.map(|d| d.as_bytes().to_vec()).unwrap_or_default();
+                let reply = match op.as_str() {
+                    "head" => http::Reply::Head { token, status: http_status(status), headers: header_pairs(headers)? },
+                    "write" => http::Reply::Write { token, data },
+                    "end" => http::Reply::End { token, data },
+                    _ => return Ok(false),
+                };
+                let mut h = h.lock().unwrap();
+                if h.http_open.get(&token) != Some(&r) {
+                    return Ok(false);
+                }
+                if op == "end" {
+                    h.http_open.remove(&token);
+                }
+                h.http_out.push(reply);
+                Ok(true)
+            })?,
+        )?;
+        Ok(())
+    }
+
     fn db_functions(&self, lua: &Lua, t: &mlua::Table, res: &str) -> mlua::Result<()> {
         let (d, r, h) = (self.db.clone(), res.to_string(), self.host.clone());
         t.set(
@@ -1426,6 +1506,12 @@ impl Runtime {
         {
             let mut h = self.host.lock().unwrap();
             h.usage.remove(name);
+            h.http_handlers.remove(name);
+            let open: Vec<u64> = h.http_open.iter().filter(|(_, r)| r.as_str() == name).map(|(&t, _)| t).collect();
+            for token in open {
+                h.http_open.remove(&token);
+                h.http_out.push(http::Reply::Fail { token, status: 503 });
+            }
             h.commands.retain(|_, (r, _)| r != name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
@@ -1868,6 +1954,66 @@ impl Runtime {
         self.roll_usage(Instant::now());
     }
 
+    pub fn http_handlers(&self) -> Vec<String> {
+        self.host.lock().unwrap().http_handlers.iter().cloned().collect()
+    }
+
+    pub fn take_http_replies(&mut self) -> Vec<http::Reply> {
+        std::mem::take(&mut self.host.lock().unwrap().http_out)
+    }
+
+    pub fn http_request(&mut self, r: http::Incoming) -> bool {
+        if !self.host.lock().unwrap().http_handlers.contains(&r.resource) {
+            return false;
+        }
+        let Some(lua) = Self::lua_of(&self.vms, &r.resource) else { return false };
+        self.host.lock().unwrap().http_open.insert(r.token, r.resource.clone());
+        let t0 = Instant::now();
+        let out = (|| -> mlua::Result<bool> {
+            let f: Function = lua.globals().get("__vimp_http_in")?;
+            let headers = lua.create_table()?;
+            for (k, v) in &r.headers {
+                let value = match headers.raw_get::<Option<String>>(k.as_str())? {
+                    Some(before) => format!("{before}, {v}"),
+                    None => v.clone(),
+                };
+                headers.raw_set(k.as_str(), value)?;
+            }
+            f.call::<bool>((r.token as i64, r.method.as_str(), r.path.as_str(), headers, lua.create_string(&r.body)?, r.address.as_str()))
+        })();
+        charge(&self.host, &r.resource, t0.elapsed());
+        let mut h = self.host.lock().unwrap();
+        match out {
+            Ok(true) => true,
+            Ok(false) => {
+                h.http_open.remove(&r.token);
+                false
+            }
+            Err(e) => {
+                h.out.push(Out::Print(format!("[{}] error: {e}", r.resource)));
+                if h.http_open.remove(&r.token).is_some() {
+                    h.http_out.push(http::Reply::Fail { token: r.token, status: 500 });
+                }
+                true
+            }
+        }
+    }
+
+    pub fn http_cancel(&mut self, token: u64) {
+        let res = self.host.lock().unwrap().http_open.remove(&token);
+        let Some(res) = res else { return };
+        let Some(lua) = Self::lua_of(&self.vms, &res) else { return };
+        let t0 = Instant::now();
+        let r = (|| -> mlua::Result<()> {
+            let f: Function = lua.globals().get("__vimp_http_cancel")?;
+            f.call::<()>(token as i64)
+        })();
+        charge(&self.host, &res, t0.elapsed());
+        if let Err(e) = r {
+            self.host.lock().unwrap().out.push(Out::Print(format!("[{res}] error: {e}")));
+        }
+    }
+
     /// PerformHttpRequest's answers that came (fetch.rs): each to the resource that asked, if it still runs. A
     /// Discord pass (resource "") settles its connection.
     fn http_answers(&mut self) {
@@ -2176,6 +2322,140 @@ mod tests {
         assert!(seen.contains(&"[logs] refused 0 nil Failure handling HTTP request".to_string()), "{seen:?}");
         assert!(seen.contains(&r#"[logs] callback 200 {"content":"hola"} 18 nil"#.to_string()), "{seen:?}");
         assert!(seen.contains(&"[logs] await 200 second".to_string()), "{seen:?}");
+    }
+
+    fn web_request(token: u64, resource: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> http::Incoming {
+        http::Incoming {
+            token,
+            resource: resource.into(),
+            method: method.into(),
+            path: path.into(),
+            headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            body: body.as_bytes().to_vec(),
+            address: "127.0.0.1:5000".into(),
+        }
+    }
+
+    fn replies_until(rt: &mut Runtime, done: impl Fn(&[http::Reply]) -> bool) -> Vec<http::Reply> {
+        let mut got = rt.take_http_replies();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done(&got) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+            rt.tick();
+            got.extend(rt.take_http_replies());
+        }
+        got
+    }
+
+    #[test]
+    fn set_http_handler_answers_web_requests() {
+        let root = tmp("httpin");
+        let script = r#"
+            SetHttpHandler(function(req, res)
+                if req.path == '/ping' then
+                    res.writeHead(200, { ['Content-Type'] = 'text/plain', ['Set-Cookie'] = { 'a=1', 'b=2' } })
+                    res.send('pong ' .. req.method .. ' ' .. req.headers['x-token'] .. ' ' .. req.headers['X-TOKEN'] .. ' ' .. req.address)
+                elseif req.path == '/echo' then
+                    req.setDataHandler(function(body) res.send(body:upper()) end)
+                elseif req.path == '/later' then
+                    Wait(30)
+                    res.write('a')
+                    res.send('b')
+                elseif req.path == '/boom' then
+                    error('boom')
+                elseif req.path == '/late-boom' then
+                    req.setDataHandler(function(body) error('late boom ' .. body) end)
+                elseif req.path == '/hang' then
+                    req.setCancelHandler(function() print('canceled', req.path) end)
+                end
+            end)
+        "#;
+        let r = res(&root, "web", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"), ("s.lua", script)]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&r).unwrap();
+        assert_eq!(rt.http_handlers(), vec!["web".to_string()]);
+        assert!(!rt.http_request(web_request(1, "nope", "GET", "/ping", &[], "")));
+
+        assert!(rt.http_request(web_request(2, "web", "GET", "/ping", &[("X-Token", "t1")], "")));
+        let got = rt.take_http_replies();
+        assert_eq!(got.len(), 2, "{got:?}");
+        let http::Reply::Head { token: 2, status: 200, headers } = &got[0] else { panic!("{got:?}") };
+        assert!(headers.contains(&("Content-Type".into(), "text/plain".into())), "{headers:?}");
+        assert!(headers.contains(&("Set-Cookie".into(), "a=1".into())) && headers.contains(&("Set-Cookie".into(), "b=2".into())), "{headers:?}");
+        assert_eq!(got[1], http::Reply::End { token: 2, data: b"pong GET t1 t1 127.0.0.1:5000".to_vec() });
+
+        assert!(rt.http_request(web_request(3, "web", "POST", "/echo", &[], "hola")));
+        let got = replies_until(&mut rt, |g| !g.is_empty());
+        assert_eq!(got, vec![http::Reply::End { token: 3, data: b"HOLA".to_vec() }]);
+
+        assert!(rt.http_request(web_request(4, "web", "GET", "/later", &[], "")));
+        let got = replies_until(&mut rt, |g| g.len() >= 2);
+        assert_eq!(got, vec![http::Reply::Write { token: 4, data: b"a".to_vec() }, http::Reply::End { token: 4, data: b"b".to_vec() }]);
+
+        assert!(rt.http_request(web_request(5, "web", "GET", "/boom", &[], "")));
+        assert_eq!(rt.take_http_replies(), vec![
+            http::Reply::Head { token: 5, status: 500, headers: vec![] },
+            http::Reply::End { token: 5, data: vec![] }
+        ]);
+        assert!(prints(&mut rt).iter().any(|l| l.contains("boom")));
+
+        assert!(rt.http_request(web_request(8, "web", "POST", "/late-boom", &[], "x")));
+        let got = replies_until(&mut rt, |g| g.len() >= 2);
+        assert_eq!(got, vec![
+            http::Reply::Head { token: 8, status: 500, headers: vec![] },
+            http::Reply::End { token: 8, data: vec![] }
+        ]);
+        assert!(prints(&mut rt).iter().any(|l| l.contains("late boom x")));
+
+        for token in 100..130 {
+            assert!(rt.http_request(web_request(token, "web", "GET", "/boom", &[], "")));
+            assert_eq!(rt.take_http_replies().len(), 2);
+        }
+        let said = prints(&mut rt);
+        assert_eq!(said.len(), 9, "{said:#?}");
+        assert!(said[..8].iter().all(|l| l.contains("boom")), "{said:#?}");
+        assert_eq!(said[8], "[web] error: SetHttpHandler: 10 errors within a minute, the next ones are not shown until it is over");
+
+        assert!(rt.http_request(web_request(6, "web", "GET", "/hang", &[], "")));
+        assert!(rt.take_http_replies().is_empty());
+        rt.http_cancel(6);
+        rt.tick();
+        assert!(prints(&mut rt).contains(&"[web] canceled /hang".to_string()));
+
+        assert!(rt.http_request(web_request(7, "web", "GET", "/hang", &[], "")));
+        assert!(rt.stop("web"));
+        assert_eq!(rt.take_http_replies(), vec![http::Reply::Fail { token: 7, status: 503 }]);
+        assert!(rt.http_handlers().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_http_handler_in_javascript() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("httpjs");
+        let script = r#"
+            SetHttpHandler((req, res) => {
+                req.setDataHandler((body) => {
+                    res.writeHead(201, { 'Content-Type': 'application/json' });
+                    res.send(JSON.stringify({ path: req.path, method: req.method, body, sig: req.headers['X-Sig'] }));
+                });
+            });
+        "#;
+        let r = res(&root, "jsweb", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"), ("s.js", script)]);
+        let mut conv = HashMap::new();
+        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let mut rt = Runtime::new(conv);
+        rt.start(&r).unwrap();
+        assert_eq!(rt.http_handlers(), vec!["jsweb".to_string()]);
+        assert!(rt.http_request(web_request(1, "jsweb", "POST", "/hook", &[("X-Sig", "s1")], "hi")));
+        let got = replies_until(&mut rt, |g| g.iter().any(|r| matches!(r, http::Reply::End { .. })));
+        assert_eq!(got, vec![
+            http::Reply::Head { token: 1, status: 201, headers: vec![("Content-Type".into(), "application/json".into())] },
+            http::Reply::End { token: 1, data: br#"{"path":"/hook","method":"POST","body":"hi","sig":"s1"}"#.to_vec() }
+        ], "{:?}", prints(&mut rt));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn prints(rt: &mut Runtime) -> Vec<String> {
@@ -3823,6 +4103,12 @@ mod tests {
         assert!(has("[csdemo] net from 7 Ana: hello"), "{seen:#?}");
         assert!(has("[csdemo] cscmd 0 2 cscmd a b"), "{seen:#?}");
         assert!(has("[csdemo] cscmd2 0 c,d cscmd2 c d"), "{seen:#?}");
+        assert!(rt.http_request(web_request(9, "csdemo", "GET", "/hi", &[], "")));
+        let got = replies_until(&mut rt, |g| g.iter().any(|r| matches!(r, http::Reply::End { .. })));
+        assert_eq!(got, vec![
+            http::Reply::Head { token: 9, status: 200, headers: vec![("Content-Type".into(), "text/plain".into())] },
+            http::Reply::End { token: 9, data: b"cs GET /hi".to_vec() }
+        ], "{seen:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::ClientEvent { target: 7, name, .. } if name == "csdemo:reply")), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::State { bag, key, .. } if bag == "global" && key == "fromcs")), "{out:#?}");
 

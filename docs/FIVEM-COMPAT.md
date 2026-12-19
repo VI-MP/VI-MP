@@ -308,7 +308,7 @@ There are 388 that do not depend on GTA V, and VI:MP has 122. The missing ones f
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players (`GetPlayerIdentifierByType`, `GetPlayerToken`, `DoesPlayerExist`, `GetPlayerPing`, `SetPlayerName`, `TempBanPlayer`, `GetPlayerTimeOnline`) | Possible and clear |
 | Resources (`StartResource`, `StopResource`, `SaveResourceFile`, `ScheduleResourceTick`) | Possible and clear |
-| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
+| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | Done. `PerformHttpRequest` and `PerformHttpRequestAwait` use the system's `curl`, off the server's loop. `SetHttpHandler` answers `/<resource>/...` on the server's TCP port ([SERVER-API.md](SERVER-API.md)) |
 | Entities on the server (about 110: `GetEntityHealth`, `GetVehiclePedIsIn`, `GetAllVehicles`...) | Depends on what VI:MP syncs. Each fact the server knows gives a function |
 | Buckets and culling (`SetPlayerRoutingBucket`, `SetEntityRoutingBucket`, `SetPlayerCullingRadius`) | Possible and clear: it is filtering on the server |
 | Colshapes | Possible: pure geometry on the server |

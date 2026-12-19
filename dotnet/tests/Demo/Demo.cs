@@ -27,6 +27,11 @@ namespace CsDemo
             }));
             API.RegisterCommand("cscmd2", new Action<int, List<object>, string>((source, args, raw) =>
                 Debug.WriteLine($"cscmd2 {source} {string.Join(",", args)} {raw}")), false);
+            API.SetHttpHandler(new Action<dynamic, dynamic>((req, res) =>
+            {
+                res.writeHead(200, new Dictionary<string, object> { ["Content-Type"] = "text/plain" });
+                res.send($"cs {req.method} {req.path}");
+            }));
             API.SetResourceKvp("csk", "csv");
             Debug.WriteLine($"kvp {API.GetResourceKvpString("csk")}");
             GlobalState.Set("fromcs", "hello", true);

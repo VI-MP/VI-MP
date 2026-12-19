@@ -95,7 +95,7 @@ The server uses **one port number for two protocols**:
 | Protocol | Port | What for |
 |---|---|---|
 | UDP | 7788 | The game itself, voice chat, and the launcher's ping and player count |
-| TCP | 7788 (the same number) | FiveM-style `info.json`, `players.json` and `dynamic.json`, the resources' client files the launcher downloads before joining (`/vimp/files.json`, `/vimp/file/<sha256>`), the streamed files (`/vimp/stream.json`, `/vimp/stream/<sha256>`, docs/MAPS.md), and the masterlist's check that the server is reachable |
+| TCP | 7788 (the same number) | FiveM-style `info.json`, `players.json` and `dynamic.json`, the resources' client files the launcher downloads before joining (`/vimp/files.json`, `/vimp/file/<sha256>`), the streamed files (`/vimp/stream.json`, `/vimp/stream/<sha256>`, docs/MAPS.md), the resources' own pages (`/<resource>/...`, `SetHttpHandler`), and the masterlist's check that the server is reachable |
 
 Open **both**. With only UDP, players can still join, but the launcher cannot download the resources ahead (the
 game then gets them over the game connection, which is slower) and the server never appears in the Public tab.
