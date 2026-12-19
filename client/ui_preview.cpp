@@ -25,6 +25,7 @@ int createTexture(const char* utf8Path);
 void drawImage(int texture, float x, float y, float w, float h, float opacity);
 
 #include "ui_kit.h"
+#include "perfdraw.h"
 #include "personal.h"
 
 namespace {
@@ -278,6 +279,26 @@ int wmain(int argc, wchar_t** argv) {
             lv.frac = 0.12f;
             lv.dropped = scene == 16;
             kit::lostBox(lv);
+        } else if (scene == 17 || scene == 18) {
+            const bool on = scene == 17;  // no server: nothing of the network but what goes out
+            static perfstats::Series s[10];
+            if (s[0].v.empty())
+                for (int i = 0; i < 90; ++i) {
+                    const float t = static_cast<float>(i), wave = std::sin(t / 7), bump = i > 60 && i < 70 ? 1.0f : 0.0f;
+                    const float v[10] = {58 + 4 * wave - 22 * bump, 41 + 9 * wave, 93 + 4 * wave, 66 + t / 20, 13.1f + t / 100,
+                                         38 + 6 * wave + 90 * bump, 3 + 2 * wave + 20 * bump, 4 * bump, 24 + 6 * wave, 19 + 2 * wave};
+                    for (int k = 0; k < 10; ++k) s[k].push(on || k < 5 || k > 7 ? v[k] : -1);
+                }
+            const float y = perfStrip({{"FPS", "58"}, {"PING", on ? "41 ms" : "-"}, {"LOSS", on ? "2%" : "-", on ? kWarn : kMist2}, {"CPU", "46%"},
+                                       {"GPU", "96%"}, {"GPU TEMP", "70°C"}, {"VRAM", "13.9 / 24 GB"}}) + u(12);
+            graphPanel(u(16), y, "PERFORMANCE", {{"FPS", "58", &s[0], 100, kSun}, {"CPU", "46%", &s[1], 100, kAqua}, {"GPU", "96%", &s[2], 100, kAqua},
+                       {"GPU TEMPERATURE", "70°C", &s[3], 100, kSunset}, {"VRAM", "13.9 / 24 GB", &s[4], 24, kAqua}});
+            graphPanel(u(28) + graphPanelWidth(), y, "NETWORK",
+                       {{"PING", on ? "41 ms" : "-", &s[5], perfstats::ceiling(s[5].peak(), 50), kSun},
+                        {"JITTER", on ? "3.2 ms" : "-", &s[6], perfstats::ceiling(s[6].peak(), 10), kAqua},
+                        {"PACKET LOSS", on ? "2.0%" : "-", &s[7], perfstats::ceiling(s[7].peak(), 10), kDanger},
+                        {"IN", "24.1 KB/s · 131 packets/s", &s[8], perfstats::ceiling(s[8].peak(), 5), kAqua},
+                        {"OUT", "19.4 KB/s · 394 packets/s", &s[9], perfstats::ceiling(s[9].peak(), 5), kAqua}});
         } else if (scene == 8) {
             badge({0, "Leonida Roleplay", "Alex", "queue: You are number 3 of 12 in the queue.\nallowlist: Checking your account...", 0});
         } else if (scene == 9) {

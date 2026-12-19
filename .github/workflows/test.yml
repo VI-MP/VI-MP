@@ -75,6 +75,18 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/integrity_test" client/integrity_test.cpp
           "$RUNNER_TEMP/integrity_test"
 
+      - name: F8 console and toolbar
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread client/concore_test.cpp -o "$RUNNER_TEMP/f8-test"
+          "$RUNNER_TEMP/f8-test"
+
+      - name: NUI preview pixels and trace report
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -pedantic -O2 \
+            experiments/nui-cef/bgra.cpp experiments/nui-cef/bgra_test.cpp -o "$RUNNER_TEMP/nui-bgra-test"
+          "$RUNNER_TEMP/nui-bgra-test"
+          python3 -B -m unittest discover -s tools/nui-profile -v
+
       - name: The player's reliable first pose and lane timing
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/player_baseline_test" client/player_baseline_test.cpp

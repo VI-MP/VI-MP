@@ -347,6 +347,7 @@ Press **F8** (configurable via `console_key` in `vimp.ini`) to open the live log
 | `clear` | — | Clears the console log view. |
 | `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each client resource's scripts run, frame by frame ([profiler](CONSOLE.md#profiler)). |
 | `resmon [0 \| 1]` | optional toggle | Toggles the live resource profiler overlay (**ms/frame**, peak **ms**, memory for client resources; **ms/s** & memory for server resources if you hold ACE `command.resmon`). |
+| `cl_drawperf`, `perfgraph`, `netgraph` | optional `0 \| 1` | Performance strip, performance graphs and network graphs ([CONSOLE.md](CONSOLE.md#performance-and-network-overlays)). |
 | `nui_devtools` | — | Opens WebView2 DevTools for active NUI pages. |
 | `settings` | — | Lists all live-tunable client settings and their current values. |
 | `cmdlist` | — | Lists console, chat, client resource, and server commands. |

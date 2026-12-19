@@ -438,6 +438,34 @@ int main() {
         }
         check(ok && dispatched==100000, "100k mixed motion and button reports routed, game input suppressed only during UI");
     }
+    {
+        // The interface's picture: only the bands that changed are uploaded (nui_frame.h).
+        const int w = 200, h = 150;
+        std::vector<uint8_t> a(w * h * 4), b(w * h * 4);
+        nuiframe::Bands bands;
+        std::vector<nuisurf::Rect> out;
+        bands.reset(w, h, true);
+        bands.take(out);
+        check(out.size() == 1 && out[0].left == 0 && out[0].top == 0 && out[0].right == w && out[0].bottom == h, "a new picture is one rectangle");
+        bands.take(out);
+        check(out.empty(), "taken once");
+        const nuisurf::Rect all{0, 0, w, h};
+        nuiframe::copyChanged(a.data(), b.data(), all, bands);
+        bands.take(out);
+        check(out.empty(), "nothing differs: nothing to upload");
+        b[(10 * w + 5) * 4] = 9;       // top left
+        b[(140 * w + 199) * 4] = 7;    // bottom right
+        nuiframe::copyChanged(a.data(), b.data(), all, bands);
+        bands.take(out);
+        check(out.size() == 2 && out[0].left == 0 && out[0].right == 64 && out[0].top == 0 && out[0].bottom == 64 && out[1].left == 192 &&
+                  out[1].right == w && out[1].top == 128 && out[1].bottom == h, "two far corners are two small rectangles");
+        check(a == b, "and the copy has them");
+        b[(70 * w + 100) * 4] = 1;
+        b[(20 * w + 100) * 4] = 1;
+        nuiframe::copyChanged(a.data(), b.data(), nuisurf::Rect{90, 60, 110, 80}, bands);
+        bands.take(out);
+        check(out.size() == 1 && out[0].top == 64 && a[(20 * w + 100) * 4] == 0, "only inside the part said to have changed");
+    }
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

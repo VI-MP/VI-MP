@@ -92,7 +92,7 @@ the weapon, passenger and point keys). A key set by hand that the launcher does 
 ## Trying it without the game
 
 `build\client\Release\ui_preview.exe <background.jpg> <out.png>` draws every part with sample players over an image;
-scene 4 (`ui_preview <in> <out> 1920 1080 4`) draws the settings menu, scenes 15 and 16 the connection-lost box (counting
+scene 4 (`ui_preview <in> <out> 1920 1080 4`) draws the settings menu, scenes 17 and 18 the performance overlays (in a server, and with none), scenes 15 and 16 the connection-lost box (counting
 down, then disconnected).
 With `VIMP_PREVIEW_THEME=<theme.json>` it draws them in a player's theme (a `theme` resource), as the game would: the
 pictures of the official themes on resources.vimp.app are made this way.

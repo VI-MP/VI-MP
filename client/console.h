@@ -1,7 +1,7 @@
 // console.h: the F8 console, as in FiveM. console_key (F8) opens and closes it; console=0: none.
 //
-// - What vimp.log says shows as it is written (concore::Log, fed by logf), and what each command answers. Errors red,
-//   warnings amber, the lines typed aqua. PgUp/PgDn (or the wheel's keys) scroll, Ctrl+L empties it.
+// - The console shows commands and their responses. Debug > Show client log opts into the separate vimp.log feed.
+//   Errors are red, warnings amber and commands aqua. PgUp/PgDn scroll; Ctrl+L empties the F8 history.
 // - A line is a command: the console's own (help, clear, resmon, settings, cmdlist, say, quit), a setting of this game
 //   (debug, fps, tags...: the name alone says or turns it over, with a value sets it, until the game closes), a test
 //   command (ents, mark, clearworld, tasks, scripts, controls: with debug on; they were the chat's until 2026-12-14),
@@ -17,6 +17,7 @@
 // commands need the game's thread), console::onKey on ViceHook's input thread.
 #pragma once
 #include "concore.h"
+#include "contoolbar.h"
 
 namespace console {
 
@@ -31,12 +32,46 @@ std::string g_tabBase;
 int g_tabNext = -1;
 wchar_t g_dead = 0;
 std::atomic<int> g_scroll{0};   // lines back from the newest
+bool g_showClientLog = false;  // game thread: the full client log feed is opt-in each session
 uint64_t g_lastEdit = 0;
 DWORD g_closingKey = 0;         // the key that closed it, still held: the game must not get it
 int g_holdFrames = 0;
 std::mutex g_qMu;
 std::vector<std::string> g_queue;  // lines typed, run by step
 constexpr size_t kMaxChars = 400;
+contoolbar::State g_toolbar;      // protected by g_mu, like the entry line
+bool g_mouseDrain = false;        // game thread only, keeps a held console click from gameplay
+
+void enqueueToolbar(const char* command) {
+    if (!command) return;
+    std::lock_guard<std::mutex> q(g_qMu);
+    if (g_queue.size() >= 32) return;
+    g_queue.push_back(command);   // the same dispatch and ACLs as typing at the prompt
+    g_conLog.push(std::string("> ") + command, concore::TYPED);
+    g_scroll = 0;
+}
+
+contoolbar::Pointer g_pointer;    // protected by g_mu, like the toolbar
+
+// The left button as Windows has it. user32's GetAsyncKeyState answers "up" for every key while the console is open:
+// blockGameInput(VH_BLOCK_KEYBOARD) hooks the function itself, for us too. win32u's is what user32's calls.
+bool leftDown() {
+    using KeyFn = SHORT(WINAPI*)(int);
+    static const KeyFn direct = [] {
+        HMODULE m = GetModuleHandleW(L"win32u.dll");
+        return m ? reinterpret_cast<KeyFn>(GetProcAddress(m, "NtUserGetAsyncKeyState")) : nullptr;
+    }();
+    return ((direct ? direct(VK_LBUTTON) : GetAsyncKeyState(VK_LBUTTON)) & 0x8000) != 0;
+}
+
+bool ownsMouse() {
+    if (!gameInFront() || nui::cursorTaken()) { g_mouseDrain = false; return false; }
+    if (g_open) { g_mouseDrain = leftDown(); return true; }
+    const bool held = g_mouseDrain;
+    if (!leftDown()) g_mouseDrain = false;
+    return held;  // Blocks the mouse through the release frame if the console closed mid-click.
+}
+
 
 void reply(const std::string& s, concore::Level l = concore::REPLY) { g_conLog.push(s, l); }
 void warn(const std::string& s) { reply(s, concore::WARN); }
@@ -55,6 +90,9 @@ std::vector<Setting>& settingsList() {
         {"debug", "the F11 panel, the marks over remote players and the test commands", &g_cfg.debug},
         {"prompt_debug", "the game prompts' state and labels in vimp.log", &g_cfg.promptDebug},
         {"fps", "a frames-a-second counter", &ui::g_fpsShown},
+        {"cl_drawperf", "a strip with FPS, ping, packet loss, CPU, GPU, its temperature and memory", &perf::g_strip},
+        {"perfgraph", "graphs of the last minute: FPS, CPU, GPU, its temperature and memory", &perf::g_graph},
+        {"netgraph", "graphs of the last minute: ping, jitter, packet loss, data in and out", &perf::g_net},
         {"tag_range", "no name tag past this many metres", nullptr, &ui::s.tagRange, 10, 2000},
         {"ui_scale", "everything of VI:MP bigger or smaller", nullptr, &ui::s.scale, 0.5f, 3},
     };
@@ -280,6 +318,31 @@ void toServer(const std::string& line) {
     logf("console: sent to the server: %s", line.c_str());
 }
 
+// Open the local log as text in the Windows editor, never execute it or use a resource-provided path.
+void openLog() {
+    const std::wstring path = kit::wide(g_dir + g_logName);
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) || path.find(L'"') != path.npos) {
+        warn("open_log: no client log is available");
+        return;
+    }
+    wchar_t system[MAX_PATH] = {};
+    UINT n = GetSystemDirectoryW(system, MAX_PATH);
+    if (!n || n >= MAX_PATH) { warn("open_log: cannot find the Windows text editor"); return; }
+    const std::wstring editor = std::wstring(system, n) + L"\\notepad.exe";
+    std::wstring command = L"\"" + editor + L"\" \"" + path + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(editor.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        warn("open_log: could not start the Windows text editor");
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    reply("open_log: opened the local client log");
+}
+
 // A line typed, on the game's thread.
 void run(const std::string& raw, uint64_t now) {
     std::string line = raw;
@@ -299,7 +362,20 @@ void run(const std::string& raw, uint64_t now) {
         }
         if (cmd == "help") help(w);
         else if (cmd == "clear") { g_conLog.clear(); g_scroll = 0; }
+        else if (cmd == "console_log") {
+            if (w.size() == 2 && concore::lower(w[1]) == "toggle") {
+                g_showClientLog = !g_showClientLog;
+            } else if (w.size() > 1) {
+                const int enabled = concore::onOff(w[1]);
+                if (w.size() != 2 || enabled < 0) { warn("usage: console_log [0 | 1 | toggle]"); return; }
+                g_showClientLog = enabled != 0;
+            }
+            g_scroll = 0;
+            reply(g_showClientLog ? "F8: client log visible. Disable it in Debug > Show client log."
+                                  : "F8: client log hidden. vimp.log is still being written.");
+        }
         else if (cmd == "resmon") resmonCommand(w);
+        else if (cmd == "open_log") openLog();
         else if (cmd == "profiler") {
             for (const std::string& l : scripts::profiler(w)) reply(l);
         }
@@ -309,6 +385,10 @@ void run(const std::string& raw, uint64_t now) {
                 reply("nui_devtools: asking this server (vimp.nui_devtools)...");
             } else if (nui::openDevTools()) reply("opening NUI DevTools window...");
             else warn("no NUI window running yet (join a server with a resource page first)");
+        }
+        else if (cmd == "nui_profile") {
+            if (nuiDevtoolsOff()) warn("nui_profile: this server turns NUI diagnostics off");
+            else if (!nui::toggleProfile()) warn("no NUI window running yet (join a server with a resource page first)");
         }
         else if (cmd == "settings") {
             for (const Setting& st : settingsList()) reply(std::string(st.name) + " = " + valueText(st) + "  (" + st.what + ")");
@@ -340,6 +420,7 @@ void close(DWORD key) {
     ui::g_consoleOpen = false;
     g_closingKey = key;
     g_hist.reset();
+    g_toolbar.reset();
 }
 
 void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
@@ -351,12 +432,15 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
         return;
     }
     if (!g_enabled) return;
+    if (key <= VK_XBUTTON2 && key != VK_CANCEL && static_cast<int>(key) != g_key) return;  // a mouse button is no typing: it would close the open menu
     if (!g_open) {
         if (static_cast<int>(key) == g_key && !wasDown && !ui::g_typing && !ui::g_menuOpen && !g_closingKey) {
             std::lock_guard<std::mutex> lk(g_mu);
             g_open = true;
             ui::g_consoleOpen = true;
             g_tabNext = -1;
+            g_toolbar.reset();
+            g_pointer.reset();
             g_dead = 0;
             g_lastEdit = nowMs();
             blockGameInput(VH_BLOCK_KEYBOARD);
@@ -364,10 +448,35 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
         return;
     }
     std::lock_guard<std::mutex> lk(g_mu);
-    if ((static_cast<int>(key) == g_key && !wasDown) || key == VK_ESCAPE) { close(key); return; }
+    if (static_cast<int>(key) == g_key && !wasDown) { close(key); return; }
+    if (key == VK_ESCAPE) {
+        if (wasDown) return;
+        if (g_toolbar.menu >= 0) g_toolbar.hide();
+        else close(key);
+        return;
+    }
     const bool shift = ui::modHeld(VK_SHIFT) || ui::modHeld(VK_LSHIFT) || ui::modHeld(VK_RSHIFT);
     const bool ctrl = ui::modHeld(VK_CONTROL) || ui::modHeld(VK_LCONTROL) || ui::modHeld(VK_RCONTROL);
     const bool alt = ui::modHeld(VK_MENU) || ui::modHeld(VK_LMENU) || ui::modHeld(VK_RMENU);
+    if (ctrl && !alt && key == 'M') {
+        if (!wasDown) {
+            if (g_toolbar.menu < 0) g_toolbar.nextMenu(1);
+            else g_toolbar.hide();
+        }
+        return;
+    }
+    if (g_toolbar.menu >= 0) {
+        switch (key) {
+        case VK_LEFT: g_toolbar.nextMenu(-1); return;
+        case VK_RIGHT: g_toolbar.nextMenu(1); return;
+        case VK_UP: g_toolbar.nextRow(-1); return;
+        case VK_DOWN: g_toolbar.nextRow(1); return;
+        case VK_RETURN: case VK_SPACE:
+            if (!wasDown) enqueueToolbar(g_toolbar.activate());
+            return;
+        }
+        g_toolbar.hide();  // Ordinary typing returns focus to the prompt and keeps the character.
+    }
     g_lastEdit = nowMs();
     if (key != VK_TAB) g_tabNext = -1;
     switch (key) {
@@ -453,6 +562,53 @@ void step(uint64_t now) {
     for (const std::string& l : scripts::profilerSaid()) reply(l);
 }
 
+// Screen input is converted into the same client-sized coordinate space as the overlay.
+void drawToolbar(const contoolbar::Layout& layout) {
+    using namespace kit;
+    HWND window = GetForegroundWindow();
+    POINT pt{};
+    RECT r{};
+    bool at = gameInFront() && !nui::cursorTaken() && window && GetCursorPos(&pt) &&
+              ScreenToClient(window, &pt) && GetClientRect(window, &r) && r.right > 0 && r.bottom > 0;
+    int dx = 0, dy = 0;
+    mouseblock::takeMotion(dx, dy);
+    if (at) {
+        CURSORINFO ci{sizeof ci};
+        const bool visible = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
+        g_pointer.step(pt.x, pt.y, visible, dx, dy, static_cast<float>(r.right), static_cast<float>(r.bottom));
+    } else {
+        g_pointer.reset();
+    }
+    const float mx = at ? g_pointer.x * W / r.right : -1;
+    const float my = at ? g_pointer.y * H / r.bottom : -1;
+    at = at && mx >= 0 && my >= 0 && mx < W && my < H;
+    enqueueToolbar(g_toolbar.pointer(layout, mx, my, leftDown(), at));
+    const int hot = at ? g_toolbar.hit(layout, mx, my) : -1;
+    const auto button = [&](const contoolbar::Bounds& b, const std::string& label, bool active, bool hover) {
+        rect(b.x, b.y, b.w, b.h, active || hover ? kNight2 : kNight0, 0.98f);
+        if (active || hover) rect(b.x, b.y + b.h - u(2), b.w, u(2), kAqua, active ? 1 : .55f);
+        const float font = std::min(u(14), b.w / 6);
+        text(label, b.x + u(9), b.y + std::max(0.0f, (b.h - font * 1.3f) / 2),
+             font, SEMI, active || hover ? kSand : kMist, 1, 0, false, 100);
+    };
+    for (int i = 0; i < contoolbar::menuCount; ++i)
+        button(layout.header(i), contoolbar::menus[i].label, i == g_toolbar.menu, i == hot);
+    for (int i = 0; i < g_toolbar.count(); ++i) {
+        const auto& item = g_toolbar.item(i);
+        const std::string cmd = item.command ? item.command : "";
+        const bool checked = (cmd == "console_log toggle" && g_showClientLog) ||
+                             (cmd == "debug" && g_cfg.debug) || (cmd == "prompt_debug" && g_cfg.promptDebug) ||
+                             (cmd == "fps" && ui::g_fpsShown) || (cmd == "cl_drawperf" && perf::g_strip) ||
+                             (cmd == "perfgraph" && perf::g_graph) || (cmd == "netgraph" && perf::g_net) || (cmd == "resmon" && g_resmon);
+        button(layout.entry(g_toolbar.menu, i), std::string(checked ? "[x] " : "") + item.label,
+               i == g_toolbar.row, hot == contoolbar::menuCount + i);
+    }
+    if (at) {  // The game can hide the OS cursor; the toolbar still shows the hit point.
+        rect(mx, my, u(2), u(12), kSand);
+        rect(mx, my, u(9), u(2), kSand);
+    }
+}
+
 // ---- every frame, after settings::frame ------------------------------------------------------------------------
 void drawPanel(uint64_t now) {
     using namespace kit;
@@ -461,16 +617,18 @@ void drawPanel(uint64_t now) {
     rect(x, y, w, h, kNight0, 0.93f);
     // The head: the name, and what the keys do.
     text("CONSOLE", x + u(14), y + u(8), u(18), BLACK_IT, kSand, 1, 0, false, 40);
-    text("HELP COMMANDS · TAB COMPLETES · PGUP/PGDN SCROLL · F8 CLOSES", x + w - u(14), y + u(11), u(13), SEMI, kMist2, 1, 2,
+    text("CTRL+M MENUS · TAB COMPLETES · PGUP/PGDN SCROLL · F8 CLOSES", x + w - u(14), y + u(11), u(13), SEMI, kMist2, 1, 2,
          false, 100);
     stripe(x, y + headH, w * 0.25f, u(3), 1);
     // The lines, newest at the bottom.
-    const float top = y + headH + u(10), barY = y + h - barH - u(8);
+    const float menuRow = std::min(u(26), std::max(12.0f, (h - headH - u(12)) / 6));
+    const contoolbar::Layout toolbar(x + u(8), y + headH + u(5), w - u(16), menuRow, u(112), u(232));
+    const float top = toolbar.y + menuRow + u(8), barY = y + h - barH - u(8);
     const int rows = std::max(1, static_cast<int>((barY - top - u(6)) / rowH));
-    const int total = static_cast<int>(g_conLog.size());
+    const int total = static_cast<int>(g_conLog.size(g_showClientLog));
     int scroll = std::clamp(g_scroll.load(), 0, std::max(0, total - rows));
     g_scroll = scroll;
-    std::vector<concore::Line> lines = g_conLog.tail(static_cast<size_t>(rows), static_cast<size_t>(scroll));
+    std::vector<concore::Line> lines = g_conLog.tail(static_cast<size_t>(rows), static_cast<size_t>(scroll), g_showClientLog);
     // Long lines are cut: about how many characters fit, from the face's average width.
     static float avg = 0;
     static float avgPx = 0;
@@ -527,12 +685,14 @@ void drawPanel(uint64_t now) {
     while (!shown.empty() && plainMeasure(shown, px) > room) shown.resize(chatedit::prevChar(shown, shown.size()));
     plain(shown, ex, ty, px, kSand, 1);
     if (now - g_lastEdit < 600 || (now / 530) % 2 == 0) rect(std::round(at(g_line.cur)), barY + u(8), u(2), barH - u(16), kAqua, 1);
+    drawToolbar(toolbar);
 }
 
 void frame(uint64_t now) {
     static bool loaded = false;
     if (!loaded) { load(); loaded = true; }
     drawResmon(now);
+    perf::frame(now, g_open ? kit::u(16) + std::round(kit::H * 0.44f) : 0.0f);
     if (g_open) {
         {
             std::vector<std::string> names = allNames();  // on this thread: the resources' commands live here

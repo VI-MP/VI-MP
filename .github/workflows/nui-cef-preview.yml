@@ -1,0 +1,197 @@
+name: Chromium NUI preview
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'experiments/nui-cef/**'
+      - 'tools/nui-integration/**'
+      - 'cli/**'
+      - 'client/**'
+      - 'tools/fetch-vicehook.ps1'
+      - 'tools/fetch-opus.ps1'
+      - 'tools/fetch-v8.ps1'
+      - 'tools/fetch-node.ps1'
+      - 'tools/fetch-dotnet.ps1'
+      - 'dotnet/**'
+      - 'third_party/vicehook-patches/**'
+      - 'testdata/nui-lab/**'
+      - 'Cargo.lock'
+      - '.github/workflows/nui-cef-preview.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nui-cef-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-preview:
+    name: Sandboxed CEF preview (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configure pinned Windows SDK
+        run: cmake -S experiments/nui-cef -B build/nui-cef -G "Visual Studio 17 2022" -A x64
+
+      - name: Build and test pixel transport
+        run: |
+          cmake --build build/nui-cef --config Release --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build/nui-cef --build-config Release --output-on-failure
+
+      - name: Install preview to a clean directory
+        run: cmake --install build/nui-cef --config Release --prefix "$env:RUNNER_TEMP/VI-MP-NUI-CEF-Preview"
+
+      - name: Verify sandbox bootstrap, off-screen paint and clean shutdown
+        run: ./experiments/nui-cef/smoke.ps1 -PreviewDir "$env:RUNNER_TEMP/VI-MP-NUI-CEF-Preview" -Report "$env:RUNNER_TEMP/nui-cef-smoke.json"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nui-cef-smoke-report
+          path: ${{ runner.temp }}/nui-cef-smoke.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VI-MP-NUI-CEF-Preview
+          path: ${{ runner.temp }}/VI-MP-NUI-CEF-Preview/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+
+  windows-game-host:
+    name: Experimental CEF game host and NUI lab (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 65
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch the pinned server resources
+        run: git submodule update --init
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Build the experimental launcher, native Rust host and lab server
+        run: |
+          cargo build --release --locked -p vimp --lib --bin vimp
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked -p vimp-server
+
+      - name: Build and install the sandboxed game helper
+        run: |
+          $dll = (Resolve-Path 'target/release/vimp_nui_backend.dll').Path
+          cmake -S experiments/nui-cef -B build/nui-cef -G "Visual Studio 17 2022" -A x64 -DVIMP_NUI_CEF_GAME=ON "-DVIMP_NUI_BACKEND_DLL=$dll"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/nui-cef --config Release --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install build/nui-cef --config Release --prefix "$env:RUNNER_TEMP/VI-MP-NUI-CEF-Game/nui-cef"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/vimp.exe "$env:RUNNER_TEMP/VI-MP-NUI-CEF-Game/"
+
+      - name: Verify resource roundtrip, shared surface and input, profiling, and clean exit
+        run: |
+          $helper = "$env:RUNNER_TEMP/VI-MP-NUI-CEF-Game/nui-cef/vimp_nui_game.exe"
+          python tools/nui-integration/run.py --host "$helper" --surface --input --profile --timeout 45 | Tee-Object -FilePath "$env:RUNNER_TEMP/nui-cef-integration.json"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Fetch the same hook and script runtimes as the release build
+        run: |
+          ./tools/fetch-vicehook.ps1 -Dest "$env:RUNNER_TEMP/cef-vicehook"
+          ./tools/fetch-opus.ps1
+          ./tools/fetch-v8.ps1
+          ./tools/fetch-node.ps1
+          ./tools/fetch-dotnet.ps1
+
+      - name: Build the matching native client with release script hosts
+        env:
+          CL: /MP
+        run: |
+          $vh = Join-Path $env:RUNNER_TEMP 'cef-vicehook'
+          cmake -S client -B build/client -G "Visual Studio 17 2022" -A x64 "-DVICEHOOK_DIR=$vh" -DVIMP_JS=ON -DVIMP_CSHARP=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/client --config Release --parallel 2 --target vimp vimp_stream nui_surface_test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build/client/Release/nui_surface_test.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -o target/release/cs
+
+      - name: Stage matching VI:MP files and the private NUI lab
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'VI-MP-NUI-CEF-Game'
+          $vh = Join-Path $env:RUNNER_TEMP 'cef-vicehook'
+          New-Item -ItemType Directory -Force "$out/loader", "$out/licenses" | Out-Null
+          Copy-Item build/client/Release/vimp.asi, build/client/Release/vimp_stream.dll $out
+          Copy-Item "$vh/build/Release/ViceHook.dll" $out
+          Copy-Item "$vh/build/Release/xinput1_4.dll" "$out/loader/"
+          Copy-Item target/release/vimp-server.exe, client/vimp.ini.example, LICENSE, THIRD_PARTY.md $out
+          foreach ($need in 'build/client/Release/v8/v8.dll', 'build/client/Release/cs/CitizenFX.Core.Client.dll',
+                            'target/release/cs/CitizenFX.Core.Server.dll', 'third_party/node/node.exe', 'third_party/dotnet/dotnet.exe') {
+            if (-not (Test-Path -LiteralPath $need -PathType Leaf)) { throw "Missing script runtime: $need" }
+          }
+          New-Item -ItemType Directory -Force "$out/node" | Out-Null
+          Copy-Item build/client/Release/v8 "$out/v8" -Recurse
+          Copy-Item build/client/Release/cs "$out/cs" -Recurse
+          Copy-Item target/release/cs/CitizenFX.Core.Server.* "$out/cs/"
+          Copy-Item third_party/node/node.exe "$out/node/"
+          Copy-Item third_party/dotnet "$out/dotnet" -Recurse
+          Copy-Item testdata/nui-lab "$out/nui-lab" -Recurse
+          Copy-Item docs/NUI-CEF.md "$out/NUI-CEF.md"
+          Copy-Item "$vh/LICENSE" "$out/licenses/LICENSE-ViceHook.txt"
+          Copy-Item "$vh/NOTICE.md" "$out/licenses/NOTICE-ViceHook.md"
+          Copy-Item third_party/opus/COPYING "$out/licenses/LICENSE-opus.txt"
+          Copy-Item third_party/node/LICENSE "$out/licenses/LICENSE-Node.js.txt"
+          Copy-Item third_party/dotnet/LICENSE.txt "$out/licenses/LICENSE-dotnet.txt"
+          Copy-Item third_party/dotnet/ThirdPartyNotices.txt "$out/licenses/NOTICE-dotnet.txt"
+          Copy-Item packaging/NOTICE-V8.txt "$out/licenses/NOTICE-V8.txt"
+          $minhook = Get-ChildItem "$vh/build/_deps" -Recurse -Filter LICENSE.txt |
+            Where-Object { $_.FullName -match 'minhook' } | Select-Object -First 1
+          if (-not $minhook) { throw 'Missing MinHook license' }
+          Copy-Item $minhook.FullName "$out/licenses/LICENSE-MinHook.txt"
+          Copy-Item assets/fonts/OFL-*.txt, third_party/licenses/* "$out/licenses/"
+          $tracked = @('vimp.asi', 'ViceHook.dll', 'vimp_stream.dll', 'loader/xinput1_4.dll')
+          $tracked | ForEach-Object {
+            "$((Get-FileHash -LiteralPath (Join-Path $out $_) -Algorithm SHA256).Hash.ToLower())`t$_"
+          } | Set-Content "$out/client.sha256"
+          @("Commit: $(git rev-parse HEAD)", "ViceHook: $(git -C $vh rev-parse HEAD)", 'Release-equivalent scripting hosts; not a VI:MP release.') |
+            Set-Content "$out/BUILD-INFO.txt"
+          & "$out/node/node.exe" --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$out/dotnet/dotnet.exe" --list-runtimes
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VI-MP-NUI-CEF-Game
+          path: |
+            ${{ runner.temp }}/VI-MP-NUI-CEF-Game/
+            ${{ runner.temp }}/nui-cef-integration.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

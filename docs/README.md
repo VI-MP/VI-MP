@@ -40,6 +40,7 @@ Start with the row that describes you. Every document is listed once, under the 
 | [CLIENT-API.md](CLIENT-API.md) | Client functions, game helpers and client settings |
 | [NATIVES.md](NATIVES.md) | GTA VI natives and the VI:MP API. Searchable at [vimp.app/natives](https://vimp.app/natives) |
 | [NUI.md](NUI.md) | Resource pages (HTML menus and HUDs) |
+| [NUI-CEF.md](NUI-CEF.md) | CEF preview, browser profiling and in-game acceptance |
 | [MAPS.md](MAPS.md) | Custom maps: map files (`map` in `fxmanifest.lua`), `CreateObject`, and streamed game files (`stream/`) |
 | [JAVASCRIPT.md](JAVASCRIPT.md), [CSHARP.md](CSHARP.md) | JavaScript and C# resources (both off by default) |
 | [FIVEM-COMPAT.md](FIVEM-COMPAT.md), [FIVEM-NATIVES.md](FIVEM-NATIVES.md) | What of FiveM works today, counted from the code |

@@ -3,6 +3,7 @@
 // report rate), so they only read an atomic and add to counters; every log line is written by step(), on the game's
 // thread.
 #include "mouseblock.h"
+#include "importhook.h"
 
 #include <intrin.h>
 #include <psapi.h>
@@ -27,6 +28,7 @@ std::atomic<bool> g_on{false};  // the mouse is the page's: the hooks empty what
 // Held back since the mouse became the page's (the hooks add, step() reads and clears).
 std::atomic<uint64_t> g_reports[R_COUNT];
 std::atomic<uint64_t> g_motion{0}, g_buttons{0}, g_wheel{0};
+std::atomic<int> g_dx{0}, g_dy{0};  // the motion itself, for a cursor of ours (takeMotion)
 // The return address of the first read of the mouse through each route (0: none yet), for one log line each.
 std::atomic<uintptr_t> g_firstCaller[R_COUNT];
 bool g_said[R_COUNT] = {};
@@ -54,6 +56,8 @@ void add(const Held& h) {
     for (int r = 0; r < R_COUNT; ++r)
         if (h.reports[r]) g_reports[r].fetch_add(h.reports[r], std::memory_order_relaxed);
     if (h.motion) g_motion.fetch_add(h.motion, std::memory_order_relaxed);
+    if (h.dx) g_dx.fetch_add(h.dx, std::memory_order_relaxed);
+    if (h.dy) g_dy.fetch_add(h.dy, std::memory_order_relaxed);
     if (h.buttons) g_buttons.fetch_add(h.buttons, std::memory_order_relaxed);
     if (h.wheel) g_wheel.fetch_add(h.wheel, std::memory_order_relaxed);
 }
@@ -102,8 +106,9 @@ UINT WINAPI hookBuffer(PRAWINPUT data, PUINT size, UINT headerSize) {
     return got;
 }
 
-// The import table of a module, its entries that hold `from` set to `to`. Returns the entries changed.
-int repoint(HMODULE m, ULONG_PTR from, ULONG_PTR to) {
+// The import table of a module, its entries that hold `from` set to `to`. With `fn` (the function's name) also those an
+// older vimp.asi took (importhook.h). Returns the entries changed.
+int repoint(HMODULE m, ULONG_PTR from, ULONG_PTR to, const char* fn = nullptr, HMODULE self = nullptr) {
     __try {
         auto base = reinterpret_cast<uint8_t*>(m);
         auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -115,7 +120,7 @@ int repoint(HMODULE m, ULONG_PTR from, ULONG_PTR to) {
         int n = 0;
         for (auto d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
             for (auto t = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk); t->u1.Function; ++t) {
-                if (t->u1.Function != from) continue;
+                if (fn ? !importhook::takes(base, *d, t, from, fn, self) : t->u1.Function != from) continue;
                 DWORD old = 0;
                 if (!VirtualProtect(&t->u1.Function, sizeof(ULONG_PTR), PAGE_READWRITE, &old)) continue;
                 t->u1.Function = to;
@@ -170,8 +175,11 @@ void look() {
         wchar_t path[MAX_PATH] = {};
         GetModuleFileNameW(m, path, MAX_PATH);
         if (wl && _wcsnicmp(path, win, wl) == 0) continue;
-        const int d = repoint(m, reinterpret_cast<ULONG_PTR>(g_realData), reinterpret_cast<ULONG_PTR>(&hookData));
-        const int b = repoint(m, reinterpret_cast<ULONG_PTR>(g_realBuffer), reinterpret_cast<ULONG_PTR>(&hookBuffer));
+        if (importhook::isClientName(path)) continue;  // an older copy of ours
+        const int d = repoint(m, reinterpret_cast<ULONG_PTR>(g_realData), reinterpret_cast<ULONG_PTR>(&hookData),
+                              "GetRawInputData", self);
+        const int b = repoint(m, reinterpret_cast<ULONG_PTR>(g_realBuffer), reinterpret_cast<ULONG_PTR>(&hookBuffer),
+                              "GetRawInputBuffer", self);
         if (!d && !b) continue;
         g_entries += d + b;
         if (d) g_readerReady.store(true, std::memory_order_release);
@@ -185,6 +193,11 @@ void look() {
 
 bool filteringMouse() {
     return g_on.load(std::memory_order_acquire) && g_readerReady.load(std::memory_order_acquire);
+}
+
+void takeMotion(int& dx, int& dy) {
+    dx = g_dx.exchange(0, std::memory_order_relaxed);
+    dy = g_dy.exchange(0, std::memory_order_relaxed);
 }
 
 void init(void (*log)(const char*)) { g_log = log; }

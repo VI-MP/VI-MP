@@ -7,7 +7,7 @@
 //! So `vimp nui --surface` keeps its WebView2 window where nobody sees it (off every monitor) and never active,
 //! and this module:
 //!
-//! - captures that window with WGC, copies each new picture to a staging texture and from there into a shared
+//! - publishes premultiplied BGRA from either CEF off-screen paint or a WGC staging texture into a shared
 //!   memory section of three slots (a lock-free triple buffer: the game always reads a whole picture, never one
 //!   being written), with the rectangle that changed since the picture the game last took;
 //! - reads the game's input (keys, characters, mouse) from a second shared section, a ring vimp.asi fills from the
@@ -47,6 +47,50 @@ pub const OFF_DIRTY: usize = 32;
 /// Bytes a section for a `width` x `height` picture takes.
 pub fn surface_bytes(width: u32, height: u32) -> usize {
     HEADER_BYTES + SLOTS as usize * width as usize * 4 * height as usize
+}
+
+// Bound externally supplied CEF frames before making a mapping or allocating staging. Accept 8K UHD
+// and DCI, but not a full 16k-square allocation just because the device supports that texture size.
+const MAX_DIRECT_PIXELS: usize = 8192 * 4320;
+const MAX_TEXTURE_DIMENSION: u32 = 16384;
+
+struct FrameLayout {
+    stride: usize,
+    packed_bytes: usize,
+    input_bytes: usize,
+}
+
+impl FrameLayout {
+    // The last row does not need readable padding. Other rows may include padding, e.g. mapped WGC.
+    fn new(width: u32, height: u32, pitch: usize, max_pixels: usize) -> Result<Self, String> {
+        if width == 0 || height == 0 || width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION {
+            return Err("invalid BGRA surface dimensions".into());
+        }
+        let pixels = (width as usize).checked_mul(height as usize).filter(|&n| n <= max_pixels)
+            .ok_or("BGRA surface exceeds pixel budget")?;
+        let stride = width as usize * 4;
+        if pitch < stride {
+            return Err("BGRA pitch is smaller than a row".into());
+        }
+        let input_bytes = pitch.checked_mul(height as usize - 1).and_then(|n| n.checked_add(stride))
+            .filter(|&n| n <= isize::MAX as usize).ok_or("BGRA input span overflow")?;
+        Ok(Self { stride, packed_bytes: pixels * 4, input_bytes })
+    }
+
+    fn frame<'a>(&self, bytes: &'a [u8]) -> Result<&'a [u8], String> {
+        bytes.get(..self.input_bytes).ok_or_else(|| "truncated BGRA frame".into())
+    }
+
+    fn pack(&self, src: &[u8], pitch: usize, out: &mut Vec<u8>) {
+        out.resize(self.packed_bytes, 0);
+        if pitch == self.stride {
+            out.copy_from_slice(src);
+        } else {
+            for (dst, row) in out.chunks_exact_mut(self.stride).zip(src.chunks(pitch)) {
+                dst.copy_from_slice(&row[..self.stride]);
+            }
+        }
+    }
 }
 
 /// A rectangle in pixels, right and bottom excluded. Empty when `right <= left` or `bottom <= top`.
@@ -536,8 +580,10 @@ impl Translator {
 
 // ---- Windows: the sections, the capture, the ring -----------------------------------------------------------
 
+#[cfg(windows)]
 pub use platform::*;
 
+#[cfg(windows)]
 mod platform {
     use super::*;
     use std::ffi::c_void;
@@ -596,8 +642,11 @@ mod platform {
         pub fn bytes(&self) -> &[u8] {
             unsafe { std::slice::from_raw_parts(self.view, self.len) }
         }
-        pub fn bytes_mut(&mut self) -> &mut [u8] {
-            unsafe { std::slice::from_raw_parts_mut(self.view, self.len) }
+        fn write_owned_slot(&mut self, offset: usize, bytes: &[u8]) {
+            assert!(offset <= self.len && bytes.len() <= self.len - offset);
+            // Only the publisher's exclusive slot is written. Do not create a mutable slice
+            // covering other slots or the atomic header, which the game can access concurrently.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.view.add(offset), bytes.len()) }
         }
         pub fn u32_at(&self, off: usize) -> &AtomicU32 {
             assert!(off.is_multiple_of(4) && off + 4 <= self.len);
@@ -662,16 +711,12 @@ mod platform {
             Ok(Surface { shm, width, height, publisher: Publisher::new(), prev: vec![0; width as usize * 4 * height as usize], spare: Vec::new() })
         }
 
-        /// Writes a mapped picture (`pitch` bytes a row) into the back slot and publishes it. False when nothing
-        /// changed (nothing is published then).
-        fn put(&mut self, src: *const u8, pitch: usize) -> bool {
-            let stride = self.width as usize * 4;
-            let size = stride * self.height as usize;
+        /// Writes a validated picture into the back slot and publishes it. False if unchanged.
+        fn put(&mut self, src: &[u8], pitch: usize, layout: &FrameLayout) -> bool {
             let mut cur = std::mem::take(&mut self.spare);
-            cur.resize(size, 0);
-            for y in 0..self.height as usize {
-                unsafe { std::ptr::copy_nonoverlapping(src.add(y * pitch), cur.as_mut_ptr().add(y * stride), stride) };
-            }
+            layout.pack(src, pitch, &mut cur);
+            let stride = layout.stride;
+            let size = layout.packed_bytes;
             let changed = diff_rect(&self.prev, &cur, self.width, self.height, stride);
             if changed.is_empty() && self.shm.u32_at(OFF_PUBLISHED).load(Ordering::Relaxed) > 0 {
                 self.spare = cur;
@@ -684,7 +729,7 @@ mod platform {
                 changed
             };
             let at = HEADER_BYTES + self.publisher.back as usize * size;
-            self.shm.bytes_mut()[at..at + size].copy_from_slice(&cur);
+            self.shm.write_owned_slot(at, &cur);
             let shm = &self.shm;
             self.publisher.publish(shm.u32_at(OFF_MIDDLE), changed, |slot, r| {
                 let o = OFF_DIRTY + slot as usize * 16;
@@ -706,13 +751,73 @@ mod platform {
         pub height: u32,
     }
 
+    /// Single producer for the v1 VNUI mapping. Call on the browser/capture side, not Present.
+    /// Each publisher needs a unique name prefix within its helper process.
+    pub struct BgraPublisher {
+        prefix: String,
+        frame_event: Arc<Event>,
+        surface: Option<Surface>,
+        generation: u32,
+    }
+
+    impl BgraPublisher {
+        pub fn new(prefix: String, frame_event: Arc<Event>) -> Self {
+            Self { prefix, frame_event, surface: None, generation: 0 }
+        }
+
+        /// Publishes a top-down premultiplied BGRA frame. Padding in the last row is optional.
+        /// A resized mapping is announced by the caller's IPC closure before signaling the frame.
+        pub fn publish(
+            &mut self,
+            bytes: &[u8],
+            width: u32,
+            height: u32,
+            pitch: usize,
+            announce: impl FnOnce(Announce),
+        ) -> Result<bool, String> {
+            let layout = FrameLayout::new(width, height, pitch, MAX_DIRECT_PIXELS)?;
+            let bytes = layout.frame(bytes)?;
+            let (published, new_section) = self.stage_frame(bytes, width, height, pitch, &layout)?;
+            Ok(self.notify(published, new_section, announce))
+        }
+
+        fn stage_frame(
+            &mut self,
+            bytes: &[u8],
+            width: u32,
+            height: u32,
+            pitch: usize,
+            layout: &FrameLayout,
+        ) -> Result<(bool, Option<Announce>), String> {
+            if let Some(surface) = self.surface.as_mut().filter(|s| (s.width, s.height) == (width, height)) {
+                return Ok((surface.put(bytes, pitch, layout), None));
+            }
+            let generation = self.generation.checked_add(1).ok_or("BGRA surface generation overflow")?;
+            let section = format!("{}-{generation}", self.prefix);
+            let mut surface = Surface::create(&section, width, height)?;
+            let published = surface.put(bytes, pitch, layout);
+            self.surface = Some(surface);
+            self.generation = generation;
+            Ok((published, Some(Announce { section, width, height })))
+        }
+
+        fn notify(&self, published: bool, new_section: Option<Announce>, announce: impl FnOnce(Announce)) -> bool {
+            if let Some(section) = new_section {
+                announce(section);
+            }
+            if published {
+                self.frame_event.set();
+            }
+            published
+        }
+    }
+
     struct CaptureState {
         device: ID3D11Device,
         context: ID3D11DeviceContext,
         rt_device: IDirect3DDevice,
         staging: Option<(ID3D11Texture2D, u32, u32)>,
-        surface: Option<Surface>,
-        generation: u32,
+        publisher: BgraPublisher,
         pool_size: SizeInt32,
     }
     // The D3D11 device is free-threaded; the immediate context is not, and is only used under the Mutex around this.
@@ -787,15 +892,14 @@ mod platform {
                     context,
                     rt_device,
                     staging: None,
-                    surface: None,
-                    generation: 0,
+                    publisher: BgraPublisher::new(prefix, frame_event),
                     pool_size: size,
                 }));
                 let handler = windows::Foundation::TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(
                     move |pool, _| {
                         let Some(pool) = pool.as_ref() else { return Ok(()) };
                         let mut st = state.lock().unwrap();
-                        if let Err(e) = on_frame(&mut st, pool, &prefix, &frame_event, &announce) {
+                        if let Err(e) = on_frame(&mut st, pool, &announce) {
                             log(format!("capture: {e}"));
                         }
                         Ok(())
@@ -811,8 +915,6 @@ mod platform {
     fn on_frame(
         st: &mut CaptureState,
         pool: &Direct3D11CaptureFramePool,
-        prefix: &str,
-        frame_event: &Event,
         announce: &impl Fn(Announce),
     ) -> Result<(), String> {
         let e = |e: windows::core::Error| e.to_string();
@@ -850,22 +952,26 @@ mod platform {
             unsafe { st.device.CreateTexture2D(&sd, None, Some(&mut tex)) }.map_err(e)?;
             st.staging = Some((tex.ok_or("no staging texture")?, desc.Width, desc.Height));
         }
-        if st.surface.as_ref().map(|s| (s.width, s.height)) != Some((w, h)) {
-            st.generation += 1;
-            let name = format!("{prefix}-{}", st.generation);
-            st.surface = Some(Surface::create(&name, w, h)?);
-            announce(Announce { section: name, width: w, height: h });
-        }
         let staging = st.staging.as_ref().unwrap().0.clone();
         unsafe {
             st.context.CopyResource(&staging, &texture);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             st.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).map_err(e)?;
-            let published = st.surface.as_mut().unwrap().put(mapped.pData as *const u8, mapped.RowPitch as usize);
+            let pitch = mapped.RowPitch as usize;
+            // The trusted D3D11 resource is already bounded by its own hardware limits, so do not impose
+            // the direct producer's smaller pixel budget on existing WebView2/WGC sessions.
+            let staged = FrameLayout::new(w, h, pitch, usize::MAX).and_then(|layout| {
+                if mapped.pData.is_null() {
+                    return Err("D3D11 mapped a null frame".into());
+                }
+                // Map(READ) supplies this many readable bytes: h <= texture height, and every accessed
+                // row is <= RowPitch. v1 transport copies the bytes before the matching Unmap below.
+                let bytes = std::slice::from_raw_parts(mapped.pData as *const u8, layout.input_bytes);
+                st.publisher.stage_frame(bytes, w, h, pitch, &layout)
+            });
             st.context.Unmap(&staging, 0);
-            if published {
-                frame_event.set();
-            }
+            let (published, new_section) = staged?;
+            st.publisher.notify(published, new_section, announce);
         }
         Ok(())
     }
@@ -1150,6 +1256,53 @@ mod tests {
         assert!(has(&format!("MODS_ALT = {MOD_ALT}, MODS_CTRL = {MOD_CTRL}, MODS_META = {MOD_META}, MODS_SHIFT = {MOD_SHIFT}")));
         // The reader starts on slot 2 and the writer on 0, so middle must start at 1.
         assert!(has("`front` starts at 2") && Publisher::INITIAL_MIDDLE == 1 && Publisher::new().back == 0);
+    }
+
+    #[test]
+    fn direct_frame_rejects_invalid_dimensions_stride_and_span() {
+        assert!(FrameLayout::new(0, 2, 8, MAX_DIRECT_PIXELS).is_err());
+        assert!(FrameLayout::new(MAX_TEXTURE_DIMENSION + 1, 1, usize::MAX, MAX_DIRECT_PIXELS).is_err());
+        assert!(FrameLayout::new(8192, 4321, 8192 * 4, MAX_DIRECT_PIXELS).is_err());
+        assert!(FrameLayout::new(8192, 4320, 8192 * 4, MAX_DIRECT_PIXELS).is_ok());
+        assert!(FrameLayout::new(2, 2, 7, MAX_DIRECT_PIXELS).is_err());
+        assert!(FrameLayout::new(2, 2, usize::MAX, MAX_DIRECT_PIXELS).is_err());
+        assert!(FrameLayout::new(2, 2, isize::MAX as usize, MAX_DIRECT_PIXELS).is_err());
+        assert!(FrameLayout::new(2, 2, 8, MAX_DIRECT_PIXELS).unwrap().frame(&[0; 15]).is_err());
+    }
+
+    #[test]
+    fn direct_frame_packs_rows_without_needing_final_padding() {
+        let src = [1, 2, 3, 4, 90, 91, 5, 6, 7, 8];
+        let mut packed = Vec::new();
+        let padded = FrameLayout::new(1, 2, 6, MAX_DIRECT_PIXELS).unwrap();
+        padded.pack(padded.frame(&src).unwrap(), 6, &mut packed);
+        assert_eq!(packed, [1, 2, 3, 4, 5, 6, 7, 8]);
+        let tightly_packed = FrameLayout::new(1, 2, 4, MAX_DIRECT_PIXELS).unwrap();
+        tightly_packed.pack(tightly_packed.frame(&src).unwrap(), 4, &mut packed);
+        assert_eq!(packed, [1, 2, 3, 4, 90, 91, 5, 6]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bgra_publisher_signals_only_frames_and_reannounces_resize() {
+        let prefix = format!("Local\\vimp-bgra-test-{}", std::process::id());
+        let event = std::sync::Arc::new(Event::create(&format!("{prefix}-event")).unwrap());
+        let mut producer = BgraPublisher::new(prefix.clone(), event.clone());
+        let first = [0u8; 4];
+        assert!(producer.publish(&first, 1, 1, 4, |a| {
+            assert_eq!(a.section, format!("{prefix}-1"));
+            assert_eq!((a.width, a.height), (1, 1));
+        }).unwrap());
+        assert!(event.wait(0));
+        assert!(!producer.publish(&first, 1, 1, 4, |_| panic!("duplicate announcement")).unwrap());
+        assert!(!event.wait(0));
+        assert!(producer.publish(&[0; 7], 2, 1, 8, |_| panic!("should reject before announcement")).is_err());
+        assert!(!event.wait(0));
+        assert!(producer.publish(&[0; 8], 2, 1, 8, |a| {
+            assert_eq!(a.section, format!("{prefix}-2"));
+            assert_eq!((a.width, a.height), (2, 1));
+        }).unwrap());
+        assert!(event.wait(0));
     }
 
     #[test]

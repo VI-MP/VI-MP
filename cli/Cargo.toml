@@ -32,3 +32,9 @@ windows = { version = "0.62", features = [
 
 [build-dependencies]
 embed-resource = "3"
+
+# Windows sandboxed CEF bootstrap loads this companion from its own directory.
+[lib]
+name = "vimp_nui_backend"
+path = "src/nui_backend.rs"
+crate-type = ["cdylib"]

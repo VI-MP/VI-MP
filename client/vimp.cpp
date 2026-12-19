@@ -54,11 +54,15 @@
 #include "jitter.h"
 #include "gamewindow.h"
 #include "ui_kit.h"
+#include "perfdraw.h"
 #include "concore.h"
 #include "native_prompts.h"
 #include "scripts.h"
 #include "mapper.h"
 #include "nui.h"
+#include "nui_surface.h"
+#include "perfstats.h"
+#include "sysperf.h"
 #include "mouseblock.h"
 #include "personal.h"
 #include "voice.h"
@@ -584,7 +588,7 @@ void logf(const char* fmt, ...) {
     va_start(a, fmt);
     vsnprintf(line, sizeof line, fmt, a);
     va_end(a);
-    g_conLog.push(line);
+    g_conLog.pushClientLog(line);
     logToFile(line);
 }
 // C2 test only: process-local opt-in, never transmits a record, and stops after one overflow marker.
@@ -1297,6 +1301,15 @@ bool openSocket() {
 
 // Per second, for the "net:" line: datagrams and bytes each way.
 struct NetCount { uint32_t sent = 0, got = 0; uint64_t sentBytes = 0, gotBytes = 0; } g_net;
+// Since the start, for the overlays (perf.h): every datagram, the voice's and the ping thread's too.
+struct Traffic {
+    std::atomic<uint64_t> in{0}, inN{0}, out{0}, outN{0};
+    void sent(size_t n) { out.fetch_add(n, std::memory_order_relaxed); outN.fetch_add(1, std::memory_order_relaxed); }
+    void got(size_t n) { in.fetch_add(n, std::memory_order_relaxed); inN.fetch_add(1, std::memory_order_relaxed); }
+} g_traffic;
+std::mutex g_pingMu;                   // the ping thread sends, the game's thread reads the answers
+perfstats::Pings g_pings;              // under g_pingMu
+std::atomic<bool> g_morePings{false};  // an overlay shows the network: pings five times a second
 
 // Phase 0 negotiated transport state (N1/N3/N4/N12).
 uint8_t g_netWant = 0, g_netCaps = 0;
@@ -1310,12 +1323,14 @@ void sendMsg(const Writer& w) {
         std::vector<uint8_t> wrapped = wire::wrapToken(tok, w.b);
         ++g_net.sent;
         g_net.sentBytes += wrapped.size();
+        g_traffic.sent(wrapped.size());
         sendto(g_sock, reinterpret_cast<const char*>(wrapped.data()), static_cast<int>(wrapped.size()), 0,
                reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
         return;
     }
     ++g_net.sent;
     g_net.sentBytes += w.b.size();
+    g_traffic.sent(w.b.size());
     sendto(g_sock, reinterpret_cast<const char*>(w.b.data()), static_cast<int>(w.b.size()), 0,
            reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
 }
@@ -2991,10 +3006,12 @@ void voiceStart() {
         uint32_t tok = g_sessionToken.load(std::memory_order_relaxed);
         if (tok != 0) {
             std::vector<uint8_t> wrapped = wire::wrapToken(tok, d);
+            g_traffic.sent(wrapped.size());
             sendto(g_sock, reinterpret_cast<const char*>(wrapped.data()), static_cast<int>(wrapped.size()), 0,
                    reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
             return;
         }
+        g_traffic.sent(d.size());
         sendto(g_sock, reinterpret_cast<const char*>(d.data()), static_cast<int>(d.size()), 0,
                reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
     };
@@ -3399,7 +3416,12 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
     }
     case PONG: {
         uint64_t t = r.get<uint64_t>(), serverMs = r.get<uint64_t>();
-        if (r.ok) g_clock.onPong(t, serverMs, now);
+        bool forClock = true;
+        if (r.ok) {
+            std::lock_guard<std::mutex> l(g_pingMu);
+            forClock = g_pings.answered(t, now);
+        }
+        if (r.ok && forClock) g_clock.onPong(t, serverMs, now);
         g_lastPong = now;
         break;
     }
@@ -3487,6 +3509,7 @@ void receiveAll(uint64_t now) {
         if (n <= 0) break;
         ++g_net.got;
         g_net.gotBytes += static_cast<uint64_t>(n);
+        g_traffic.got(static_cast<size_t>(n));
         onDatagram(buf, static_cast<size_t>(n), now);
     }
 }
@@ -8871,6 +8894,7 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
+#include "perf.h"
 #include "console.h"
 
 // conn_lost: the countdown ran out. A BYE (the server would drop us anyway), the other players' copies taken away, our
@@ -9291,7 +9315,9 @@ void tickBody() {
     gameHudStep();
     phone::step(me, now);
     g_step = "mouse";
-    mouseblock::step(nui::cursorTaken(), scripts::gameMouseBlockedBy(), now);  // the mouse under a page
+    const bool consoleMouse = console::ownsMouse();
+    const std::string mouseBlockedBy = consoleMouse ? "F8 console" : scripts::gameMouseBlockedBy();
+    mouseblock::step(nui::cursorTaken(), mouseBlockedBy, now);
     playerModelKeep(me, now);
     population::step(me, now);
     clearworld::step(me, now);
@@ -9884,6 +9910,7 @@ void scriptMain() {
         env.csDir = runtimeDir("cs");
         env.dotnetDir = runtimeDir("dotnet");
         scripts::init(env, g_dir);
+        nuisurf::start();  // the interface goes into the game's frame from now on, with or without pages
     }
     // Voice starts when a resource uses it (voiceFollowResources).
     crashwatch::start(g_cfg.crashLog, g_cfg.hangLogMs);
@@ -9911,10 +9938,18 @@ void scriptMain() {
     // Pings from a thread of our own: a frame that stalls the script (spawnPed waits up to 300 frames)
     // must not make the server drop us. A ping from a player it does not know only gets a pong.
     std::thread([] {
-        while (g_keepAlive) {
-            Sleep(1000);
+        for (int n = 0; g_keepAlive; ++n) {
+            Sleep(200);
+            const bool extra = n % 5 != 4;  // the usual one each second; the others only for the overlays (perf.h)
+            if (extra && !(g_morePings && g_myId >= 0)) continue;
+            const uint64_t at = nowMs();
+            {
+                std::lock_guard<std::mutex> l(g_pingMu);
+                if (g_myId < 0) g_pings.reset();
+                else g_pings.sent(at, extra);
+            }
             Writer w(PING);
-            w.put<uint64_t>(nowMs());
+            w.put<uint64_t>(at);
             sendMsg(w);
         }
     }).detach();
@@ -9949,6 +9984,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
                 sendto(g_sock, bye, sizeof bye, 0, reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
             }
         }
+        nuisurf::ending();
         scriptUnregister(module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
         if (!reserved) gameHudRestore();
@@ -9956,6 +9992,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's
+        if (!reserved) sysperf::stop();
         if (!reserved) nui::shutdown();  // and the page window goes (ViceHook's reload: else two of each page)
         if (g_log) fclose(g_log);
         if (!g_sessionMark.empty()) DeleteFileA(g_sessionMark.c_str());  // closed cleanly (keepPreviousLog)

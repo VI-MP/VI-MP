@@ -135,6 +135,10 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    right above the game in the window order (as ViceHook's overlay keeps itself), straight from the slot (a DIB
    section on the shared section: no copy) and only the changed rectangle, from a thread of its own woken by the
    helper's frame event.
+   VI:MP's own interface (F8, the HUD, the chat, the status bar) goes the same way, over the pages, also when no page
+   is open. ViceHook still draws it, but hands each picture to vimp.asi (`overlaySink`, added by
+   `third_party/vicehook-patches/0002`) instead of showing it in its window. When the frame is not drawn on, or the
+   game presents nothing for a while, ViceHook's window comes back by itself; an older ViceHook keeps its window.
 4. Input: a `WH_GETMESSAGE` hook on the game window's thread takes the messages a page with the focus should get
    out of the game's queue: keys and characters while it has the keyboard (the hook runs `TranslateMessage`, so dead
    keys and the keyboard layout work), mouse messages while it has the cursor. They go into a second shared section
@@ -152,7 +156,8 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    game reads instead (`client/mouseblock.h`): every import of user32's `GetRawInputData` and `GetRawInputBuffer` in
    the game's and the layer's modules (not Windows', ViceHook's or ours) points at a filter that takes a mouse
    report's motion, buttons and wheel out, and the mouse buttons' `GetAsyncKeyState` reads "up" through the same
-   filter as `phone_key` (`client/phone.h`). VI:MP never registers raw input itself (VODKA's thread gives the mouse
+   filter as `phone_key` (`client/phone.h`). ViceHook can reload its plugins, and the old vimp.asi may stay loaded with
+   those imports still pointing at it: the new copy takes them over (`client/importhook.h`). VI:MP never registers raw input itself (VODKA's thread gives the mouse
    back to the game window when another component does). `vimp.log` says which modules were pointed at the filter
    (`mouse: a page with the cursor keeps the raw mouse from vodka.exe ...`), which route the game first read the mouse
    through (`mouse: the game reads the mouse through GetRawInputData (vodka.exe)`), and, each time the mouse goes back
@@ -187,7 +192,7 @@ saying why. The frame drawing gives way to the overlay window when:
 - the device is removed, or anything of ours throws (an access violation included) while drawing: caught on the
   render thread, the hooks then pass everything through;
 - the last session that tried it never confirmed it: before hooking, vimp.asi leaves `vimp-nui-frame-trial.txt`
-  beside itself and deletes it after 600 frames drawn with a page (or when it gives up cleanly). If the game crashed,
+  beside itself and deletes it after 600 frames drawn (or when it gives up or the game closes cleanly). If the game crashed,
   froze or was killed before that, the file is still there at the next start and the pages go to the overlay
   window until it is deleted (vimp.log says so).
 
@@ -209,8 +214,8 @@ Where it shows:
   is, following it when it moves or changes size, at that monitor's scale.
 - **Exclusive fullscreen: yes in the frame drawing**: the pages are part of the game's own picture. Larp and
   VIctory present borderless anyway, so this matters for a layer or a setting that does not.
-- **Recordings, OBS Game Capture, Discord / NVIDIA capture: they see the pages in the frame drawing** (the overlay
-  window is only seen by a display or window capture).
+- **Recordings, OBS Game Capture, Discord / NVIDIA capture: they see the pages and VI:MP's interface in the frame drawing**
+  (the overlay window is only seen by a display capture).
 - In the overlay (the fallback): exclusive fullscreen shows nothing (a layered window over a
   game in exclusive fullscreen is not drawn), while a page with the focus still takes its input; the window mode
   has the same limit. Play borderless then.
@@ -254,3 +259,17 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `SetPlayerOutfit(items)`, `GetPlayerOutfit()` | What the player's own ped wears, as items of the game's item database (clothes, hair, beards). `SetPlayerOutfit({0x..., ...})` puts the whole list on (at most 64 item hashes; the rest comes off) and returns true, or false and why. `GetPlayerOutfit()` returns `{ { hash, variant, category }, ... }` as last read. The others see the change as any change of clothes. Compile-checked, not yet tried in a game. |
 
 Natives GTA VI does not have, so resources must do without: `SetPedArmour` (no armour), ammo by weapon, `NetworkOverrideClockTime` (keep the clock on the server and set it in each game).
+
+## Inspect and profile resource pages
+
+With the CEF backend, DevTools' "Select an element to inspect it" works over the game: while DevTools is open and the
+game is not the program in front, the pages follow the mouse over the game's window, and a click there picks the
+element (and reaches the page). Where pages lie over each other, the one with the smallest visible element under the
+mouse is picked from. Once the game is in front, the mouse is the game's again
+(`experiments/nui-cef/inspect_pointer.h`).
+
+See the [NUI profiling guide and CEF evaluation](NUI-CEF.md) for a private test resource and
+the Windows workflow for recording a DevTools Performance trace. The
+standalone CEF preview does not run GTA. A separate sandboxed candidate integrates CEF with the
+existing resource bridge and game compositor; the stable build remains WebView2 until Windows
+acceptance passes.

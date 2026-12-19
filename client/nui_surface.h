@@ -343,6 +343,8 @@ void setDrawInFrame(bool frame);
 // that shows it and the hook that takes the game's input.
 void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, const char* inputSection,
           const char* inputEvent);
+// The same thread without a page yet: the interface is drawn in the game's frame by it too (nui_frame.h). Once.
+void start();
 void setFocus(const Focus& f, const std::string& page = {});
 // The cursor: 0 auto (Windows' cursor while the game shows it, else ours on the raw mouse), 1 always
 // Windows' cursor, 2 always ours.
@@ -358,6 +360,8 @@ void takeLog(void (*log)(const char*));
 // Something the in-game mode needs failed (a section, the window, the bitmaps, the hook, the thread): the thread
 // has ended (hook removed, windows gone) and `why` says what. nui.cpp then goes back to the window mode.
 bool failed(std::string& why);
+// The game ends or vimp.asi is unloaded (DllMain), cleanly: a trial of the frame drawing going on was no crash.
+void ending();
 // vimp.asi is being unloaded (DllMain): the hook goes and the thread ends. No lock, no allocation.
 void stop();
 

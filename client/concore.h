@@ -35,6 +35,10 @@ inline Level levelOf(const std::string& s) {
     return INFO;
 }
 
+// Only explicit console output is visible by default. Everything written by the
+// client's file logger is opt-in, regardless of its text or guessed severity.
+enum class Source { Console, ClientLog };
+
 struct Line {
     uint64_t seq = 0;
     std::string text;
@@ -46,25 +50,33 @@ class Log {
 public:
     explicit Log(size_t max = 2000) : max_(max) {}
 
-    void push(const std::string& text, Level level) {
+    void push(const std::string& text, Level level, Source source = Source::Console) {
         std::lock_guard<std::mutex> lk(mu_);
-        lines_.push_back({next_++, text, level});
-        while (lines_.size() > max_) lines_.pop_front();
+        const Line line{next_++, text, level};
+        lines_.push_back(line);
+        if (lines_.size() > max_) lines_.pop_front();
+        // Raw client output must not evict typed commands or their replies.
+        if (source == Source::Console) {
+            normal_.push_back(line);
+            if (normal_.size() > max_) normal_.pop_front();
+        }
     }
     void push(const std::string& text) { push(text, levelOf(text)); }
+    void pushClientLog(const std::string& text) { push(text, levelOf(text), Source::ClientLog); }
 
     // Up to `n` lines that end `skip` lines before the newest, oldest first.
-    std::vector<Line> tail(size_t n, size_t skip = 0) const {
+    std::vector<Line> tail(size_t n, size_t skip = 0, bool includeClientLog = false) const {
         std::lock_guard<std::mutex> lk(mu_);
+        const auto& visible = includeClientLog ? lines_ : normal_;
         std::vector<Line> out;
-        if (skip >= lines_.size()) return out;
-        size_t end = lines_.size() - skip, begin = end > n ? end - n : 0;
-        out.assign(lines_.begin() + static_cast<std::ptrdiff_t>(begin), lines_.begin() + static_cast<std::ptrdiff_t>(end));
+        if (skip >= visible.size()) return out;
+        size_t end = visible.size() - skip, begin = end > n ? end - n : 0;
+        out.assign(visible.begin() + static_cast<std::ptrdiff_t>(begin), visible.begin() + static_cast<std::ptrdiff_t>(end));
         return out;
     }
-    size_t size() const {
+    size_t size(bool includeClientLog = false) const {
         std::lock_guard<std::mutex> lk(mu_);
-        return lines_.size();
+        return includeClientLog ? lines_.size() : normal_.size();
     }
     // The newest line's number (0: none yet): the console scrolls to the end when it grows.
     uint64_t last() const {
@@ -74,11 +86,12 @@ public:
     void clear() {
         std::lock_guard<std::mutex> lk(mu_);
         lines_.clear();
+        normal_.clear();
     }
 
 private:
     mutable std::mutex mu_;
-    std::deque<Line> lines_;
+    std::deque<Line> lines_, normal_;
     size_t max_;
     uint64_t next_ = 1;
 };
@@ -106,7 +119,10 @@ inline const std::vector<Spec>& specs() {
         {"clear", "", "empties the console", BUILTIN},
         {"resmon", "[0 | 1]", "what each resource takes: this game's, and the server's for its admins", BUILTIN},
         {"profiler", "record <frames> | view | help", "records what each resource's scripts run here, frame by frame", BUILTIN},
-        {"nui_devtools", "", "opens WebView2 DevTools for active resource pages (NUI)", BUILTIN},
+        {"nui_devtools", "", "opens Chromium DevTools for active resource pages (NUI)", BUILTIN},
+        {"console_log", "[0 | 1 | toggle]", "shows or hides the client log feed in F8; does not change vimp.log", BUILTIN},
+        {"open_log", "", "opens the local client log in the Windows text editor", BUILTIN},
+        {"nui_profile", "", "records or stops a 15-second native NUI timing trace", BUILTIN},
         {"settings", "", "the settings you can change here and their values", BUILTIN},
         {"cmdlist", "", "every command: the console's, the chat's, the resources' and the server's", BUILTIN},
         {"say", "<text>", "a chat line, or a server command with /", BUILTIN},
