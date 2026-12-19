@@ -1390,7 +1390,7 @@ mod resource_lifecycle_tests {
         resource(&root, "other", "", "SetConvar('other_ran', 'yes')");
         let file = root.join("server.cfg");
         fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
-        let opts = Opts { cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, master: None };
+        let opts = Opts { json: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, master: None };
         let mut core = Core::new(Config::default());
         let mut s = load_resources(&opts, &mut core, &mut Vec::new()).unwrap();
         assert_eq!(s.mgr.started(), ["guard", "other"]);

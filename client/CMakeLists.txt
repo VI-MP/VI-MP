@@ -149,10 +149,21 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp ui_fonts.rc
+# MinHook 1.3.4 (BSD-2-Clause, third_party/minhook): the detours of the pause menu's VI:MP entry (pausemenu.cpp).
+set(MINHOOK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook")
+add_library(minhook STATIC "${MINHOOK_DIR}/src/buffer.c" "${MINHOOK_DIR}/src/hook.c" "${MINHOOK_DIR}/src/trampoline.c"
+            "${MINHOOK_DIR}/src/hde/hde64.c")
+target_include_directories(minhook PUBLIC "${MINHOOK_DIR}/include")
+target_compile_options(minhook PRIVATE /W0)
+
+# The pause menu's layout builder, from modsdk (MIT, third_party/modsdk).
+set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
+set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
+
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
-target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
+target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32 minhook)
 target_compile_options(vimp PRIVATE /W4 /EHsc /utf-8)
 target_compile_definitions(vimp PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 set_target_properties(vimp PROPERTIES SUFFIX ".asi")
@@ -224,6 +235,13 @@ target_compile_options(personal_test PRIVATE /W4 /EHsc /utf-8)
 # serverlist_test: serverlist.h (the in-game server list as text), no game.
 add_executable(serverlist_test serverlist_test.cpp)
 target_compile_options(serverlist_test PRIVATE /W4 /EHsc /utf-8)
+
+# rbf_test, pause_menu_test: the pause menu's layout builder (third_party/modsdk), no game. VIMP_SAMPLE_PAUSE_MENU
+# may name the game's pause_menu_main layout, extracted from your own copy, for the full build test.
+add_executable(rbf_test "${MODSDK_DIR}/rbf_test.cpp" "${MODSDK_DIR}/rbf.cpp")
+target_compile_options(rbf_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(pause_menu_test "${MODSDK_DIR}/pause_menu_test.cpp" ${MODSDK_MENU})
+target_compile_options(pause_menu_test PRIVATE /W4 /EHsc /utf-8)
 
 # serverui_test: serverui.h (the parts of the built-in interface a server turns off), no game.
 add_executable(serverui_test serverui_test.cpp)

@@ -81,6 +81,15 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/integrity_test" client/integrity_test.cpp
           "$RUNNER_TEMP/integrity_test"
 
+      # client/third_party/modsdk: the layout builder of the pause menu's VI:MP entry (pausemenu.h), plain C++.
+      - name: The pause menu's layout builder
+        run: |
+          M=client/third_party/modsdk
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/rbf_test" $M/rbf_test.cpp $M/rbf.cpp
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/pause_menu_test" $M/pause_menu_test.cpp $M/pause_menu.cpp $M/rbf.cpp
+          "$RUNNER_TEMP/rbf_test"
+          "$RUNNER_TEMP/pause_menu_test"
+
       - name: Server endpoint formatting (offline)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_endpoint_test" client/server_endpoint_test.cpp

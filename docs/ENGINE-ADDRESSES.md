@@ -232,6 +232,28 @@ check (`mapreveal::badSite`), inside an SEH guard that turns it off on a fault:
 | `pause_menu` | `0x01C46AD2` | any menu but the two below |
 | `settings_menu` | `0x72417E17` | `FE_MENU_VERSION_LANDING_MENU`, `FE_MENU_VERSION_LANDING_KEYMAPPING_MENU` |
 
+## The VI:MP entry in the game's pause menu (`client/pausemenu.cpp`)
+
+Escape > VI:MP (servers and settings, `client/pausemenu_rows.h`). The game rebuilds its pause menu from a layout
+document (`pause_menu/screens/root/pause_menu_main`, RBF0) each time it opens; we hand it that layout with our entry
+built in (`client/third_party/modsdk/pause_menu.cpp`), and take the events of our entries. Two inline hooks
+(MinHook), after the build check and the first bytes below; either check failing, or `modsdk.dll` in the game (its
+loader hooks the same two for its own Mods entry), leaves both unhooked with one `pause menu:` line in `vimp.log`.
+Removed again when `vimp.asi` unloads while the game goes on. The hooks call through a small table the game shares
+(a named mapping of the process): ViceHook's reload once the world is up can leave the first `vimp.asi` in memory with
+its hooks, and the next copy then puts its own functions in that table instead of hooking again.
+
+Source: [modsdk](https://git.gtahub.st/jack/mod-sdk) (MIT), `game/gta6/mods_menu_hooks.cpp` and
+`core/pause_menu.cpp`, commit f969a7de; modsdk ships this path on 1.0.2.1. Status: *source*.
+
+| Name | RVA | Signature and notes | First bytes |
+|---|---|---|---|
+| `READ_MEMORY_DOCUMENT` | `0x009DF920` | `void (ctx, out, const u8* data, i32 size, const char* ext, x)`; reads a document the game holds in memory, the pause menu's layout among them | `41 56 56 57 53 48 81 EC 38 01 00 00 41 81 38 50 53 49 4E` |
+| `POST_UI_EVENT` | `0x01B96760` | `u8 (manager, u32 channel, const u32* payload)`; posts an interface script event, `payload = {kind, direction or index, event hash}`; channel `PAUSE_MENU` = `0x01C46AD2`; kind `0xB841988C` a select, `0xBB5C7348` a left/right step. Returning 1 keeps it from the game | `41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 78 01 00 00` |
+
+Event names are hashed with the game's one-at-a-time hash over the lowercased name (`pause_menu::name_hash`); our
+entries send `VIMP_<page>_<entry>`.
+
 ## Body shape and size (`client/pedbody.h`)
 
 For `SetPedBodyShape` and the functions beside it (`docs/CLIENT-API.md`): the values of a ped's body controls

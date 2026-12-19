@@ -565,6 +565,8 @@ void close(DWORD key) {
     g_voice.monitor = false;  // hearing yourself is a test: it ends with the menu
 }
 
+void stepOpt(Opt& o, int dir);
+
 void change(int dir) {
     if (g_page == kServers) {
         if (dir < 0) return;
@@ -579,7 +581,11 @@ void change(int dir) {
     }
     std::vector<int> r = rows(g_page);
     if (r.empty()) return;
-    Opt& o = opts()[r[std::clamp(g_sels[g_page], 0, static_cast<int>(r.size()) - 1)]];
+    stepOpt(opts()[r[std::clamp(g_sels[g_page], 0, static_cast<int>(r.size()) - 1)]], dir);
+}
+
+// One row stepped (dir -1 or +1), or its button pressed: here, and from the game's pause menu (pausemenu_rows.h).
+void stepOpt(Opt& o, int dir) {
     if (o.button) {
         o.set(o.choices[0].value);
         logf("settings: %s", o.key);

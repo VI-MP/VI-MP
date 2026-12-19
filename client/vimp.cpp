@@ -58,6 +58,7 @@
 #include "ui_kit.h"
 #include "concore.h"
 #include "native_prompts.h"
+#include "pausemenu.h"
 #include "scripts.h"
 #include "mapper.h"
 #include "nui.h"
@@ -6501,6 +6502,7 @@ void step(uint64_t now) {
 #include "crashwatch.h"
 #include "lobby.h"
 #include "settings.h"
+#include "pausemenu_rows.h"
 
 // A car in front of us, with us at the wheel: only for the autotest (autotest_enter). The chat's /car is gone
 // (0.3.0): a server that wants players to make cars gives them a resource for it (vimp-trainer, or its own).
@@ -9352,6 +9354,8 @@ void tickBody() {
         g_step = "lobby";
         console::step(now);
         lobby::draw(pausekeep::menuUp());
+        pausemenu_rows::step(pausekeep::menuUp());
+        pausemenu_rows::frame(now);
         settings::frame(now);
         console::frame(now);
         return;
@@ -9803,6 +9807,8 @@ void tickBody() {
     }
     // The settings menu (menu_key, F2) on top, and vimp.ini changes while playing (settings.h).
     g_step = "settings";
+    pausemenu_rows::step(pausekeep::menuUp());
+    pausemenu_rows::frame(now);  // the VI:MP entry of the game's pause menu (pausemenu_rows.h)
     settings::frame(now);
     // The F8 console and resmon on top of everything (console.h).
     g_step = "console";
@@ -9984,6 +9990,8 @@ void scriptMain() {
     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
+    // Escape > VI:MP: servers and settings in the game's own pause menu (pausemenu.h).
+    pausemenu_rows::start();
     // A game opened from the layer's own launcher, not by `vimp play`: offline until a server is picked (lobby.h).
     lobby::g_on = GetEnvironmentVariableA("VIMP_SERVER", nullptr, 0) == 0;
     if (lobby::g_on) {
@@ -10048,6 +10056,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's
+        if (!reserved) pausemenu::stop();  // the pause menu's two functions back (ViceHook's reload)
         if (!reserved) nui::shutdown();  // and the page window goes (ViceHook's reload: else two of each page)
         if (!reserved) syscursor::restore();  // after the pages: the cursor's functions at user32
         // Delete only this writer's marker, while it still owns the log file.
