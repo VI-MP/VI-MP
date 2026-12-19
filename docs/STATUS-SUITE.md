@@ -68,6 +68,8 @@ shots with animation, flashes and sounds separately; give clip times and note un
 If log boundaries, actual shot count, picture or audio are insufficient, record **inconclusive**. The same rule
 applies to other cases: an injected stimulus is not proof that a receiving game behaved correctly.
 
+For all selectable lanes, see the [visual capture runbook](SYNCTEST-VISUAL-RUNBOOK.md).
+
 ## Maintenance and local testing
 
 - Review the row-specific plan before using a bot. Partial stimuli are labeled as such. Planned rows need a
