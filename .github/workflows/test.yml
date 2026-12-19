@@ -142,10 +142,16 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Check for native client changes
+      - name: Check for native client and script runtime changes
         id: scope
         run: |
-          $files = @(git diff --name-only HEAD^1 HEAD -- client/ proto/ third_party/vicehook-patches/ .github/workflows/test.yml)
+          $paths = @(
+            'client/', 'proto/', 'dotnet/', 'third_party/cfxlua/', 'third_party/vicehook-patches/',
+            'server/src/script.rs', 'server/src/prelude.lua', 'server/src/prelude_compat.lua',
+            'server/src/prelude_runtimes.lua', 'server/src/js_api.js', 'server/src/js_host.js',
+            'tools/fetch-opus.ps1', 'tools/fetch-v8.ps1', '.github/workflows/test.yml', '.github/workflows/release.yml'
+          )
+          $files = @(git diff --name-only HEAD^1 HEAD -- @paths)
           if ($LASTEXITCODE) { throw 'Cannot compare the pull request to its base' }
           $changed = if ($files.Count) { 'true' } else { 'false' }
           "changed=$changed" >> $env:GITHUB_OUTPUT
@@ -153,6 +159,26 @@ jobs:
       - name: Fetch libopus
         if: steps.scope.outputs.changed == 'true'
         run: ./tools/fetch-opus.ps1
+
+      # Match the release build, so the optional scripting runtimes cannot break a release unnoticed.
+      - name: Set up the .NET SDK
+        if: steps.scope.outputs.changed == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Fetch V8
+        if: steps.scope.outputs.changed == 'true'
+        run: ./tools/fetch-v8.ps1
+
+      - name: Build the server C# host
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -v q -o build/server-cs
+          if ($LASTEXITCODE) { throw 'The server C# host build failed' }
+          if (-not (Test-Path build/server-cs/CitizenFX.Core.Server.dll -PathType Leaf)) {
+            throw 'The server C# host was not built'
+          }
 
       - name: Build the pinned ViceHook SDK
         if: steps.scope.outputs.changed == 'true'
@@ -177,16 +203,23 @@ jobs:
           if ($LASTEXITCODE) { throw 'ViceHook build failed' }
           "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
 
-      - name: Compile the client and run portable sync tests
+      - name: Compile the client with JavaScript and C# and run portable sync tests
         if: steps.scope.outputs.changed == 'true'
         env:
           CL: /MP
         run: |
-          cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR"
+          cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
           $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'profiler_test', 'syscursor_test')
           cmake --build build/client --config Release --parallel --target vimp @tests
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
+          # The client's C# assembly is built by vimp's CMake post-build step, as in release.yml.
+          if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll -PathType Leaf)) {
+            throw 'The client C# API was not built'
+          }
+          if (-not (Test-Path build/client/Release/v8/v8.dll -PathType Leaf)) {
+            throw 'The V8 runtime was not staged'
+          }
           foreach ($test in $tests) {
             & "build/client/Release/${test}.exe"
             if ($LASTEXITCODE) { throw "$test failed" }
