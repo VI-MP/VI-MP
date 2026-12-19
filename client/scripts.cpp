@@ -21,6 +21,7 @@
 #include "native_prompts.h"
 #include "voice.h"
 #include "filecache.h"
+#include "sessionseal.h"
 #include "cs.h"
 #include "js.h"
 
@@ -57,12 +58,17 @@ extern "C" {
 #include "mapper.h"
 #include "keyheld.h"
 
+// RtlGenRandom (advapi32): the secret half of each session key.
+extern "C" BOOLEAN NTAPI SystemFunction036(PVOID buf, ULONG len);
+#pragma comment(lib, "advapi32.lib")
+
 namespace scripts {
 namespace {
 
 // proto/src/blob.rs
 enum : uint8_t { KIND_HELLO_SCRIPTS = 1, KIND_EVENT = 2, KIND_FILE = 3, KIND_START = 4, KIND_STOP = 5, KIND_STATE = 6, KIND_CONVAR = 7,
-                 KIND_HELLO_LATENT = 14, KIND_LATENT = 15, KIND_FILE_REF = 33, KIND_FILE_WANT = 34, KIND_FILE_KEY = 35 };
+                 KIND_HELLO_LATENT = 14, KIND_LATENT = 15, KIND_FILE_REF = 33, KIND_FILE_WANT = 34, KIND_FILE_KEY = 35,
+                 KIND_HELLO_SEAL = 61, KIND_FILE_KEY_SEALED = 62, KIND_FILE_SEALED = 63 };
 constexpr int kFromServer = 65535;
 // The file that holds a resource's ui_page path (server/src/manager.rs, UI_PAGE_FILE).
 const char* const kUiPageFile = "__vimp_ui_page";  // `source` of an event from the server, as in FiveM
@@ -185,6 +191,10 @@ std::map<std::string, Waiting> g_waiting;
 // The key this server seals its cached files with (KIND_FILE_KEY); none: they are plain.
 bool g_hasFileKey = false;
 filecache::Key g_fileKey{};
+// This session's X25519 halves and key (KIND_HELLO_SEAL, sessionseal.h): the file key comes wrapped under it.
+bool g_sealAsked = false;
+bool g_hasSession = false;
+sessionseal::Bytes32 g_sealSecret{}, g_sealPub{}, g_sessionKey{};
 
 void joinLog(const std::string& line) {
     if (line.empty()) return;
@@ -2660,6 +2670,14 @@ void init(const Env& env, const std::string& dataDir) {
 
 bool caching() { return g_enabled && !g_cacheDir.empty(); }
 
+std::vector<uint8_t> sealHello() {
+    g_sealAsked = g_hasSession = false;
+    if (!SystemFunction036(g_sealSecret.data(), static_cast<ULONG>(g_sealSecret.size()))) return {};
+    g_sealPub = sessionseal::publicKey(g_sealSecret);
+    g_sealAsked = true;
+    return std::vector<uint8_t>(g_sealPub.begin(), g_sealPub.end());
+}
+
 bool javascript() { return g_enabled && js::ready(); }
 
 bool csharp() { return g_enabled && cs::ready(); }
@@ -2677,6 +2695,36 @@ void onBlob(uint8_t kind, const std::vector<uint8_t>& body) {
         const bool asked = wanted(res, path);
         if (keepFile(res, path, std::string(reinterpret_cast<const char*>(p), n), "Downloading ") && asked && !g_cacheDir.empty() &&
             !filecache::write(g_cacheDir, g_hasFileKey ? filecache::seal(g_fileKey, g_files[res][path]) : g_files[res][path])) {
+            static int said = 0;
+            if (said++ < 2) logLine("scripts: cannot write the resource cache (" + g_cacheDir.u8string() + ")");
+        }
+        if (asked) arrived(res, path);
+        break;
+    }
+    case KIND_HELLO_SEAL: {
+        // The server's half: this session's key, and the secret half is not needed again.
+        if (!g_sealAsked || g_hasSession || n != 32) break;
+        sessionseal::Bytes32 serverPub;
+        std::memcpy(serverPub.data(), p, 32);
+        g_hasSession = sessionseal::agree(g_sealSecret, serverPub, g_sealPub, serverPub, g_sessionKey);
+        SecureZeroMemory(g_sealSecret.data(), g_sealSecret.size());
+        if (!g_hasSession) logLine("scripts: the server's session key is not good; its files will not open");
+        break;
+    }
+    case KIND_FILE_KEY_SEALED:
+        if (g_hasSession && sessionseal::unwrapKey(g_sessionKey, p, n, g_fileKey)) g_hasFileKey = true;
+        else logLine("scripts: the server's file key did not open under this session's key");
+        break;
+    case KIND_FILE_SEALED: {
+        // A file we asked for, sealed under the file key: the bytes its hash is of, kept as they came.
+        if (!g_scriptsHelloAt) g_scriptsHelloAt = GetTickCount64();
+        std::string res, path, plain;
+        if (!takeStr(p, n, res) || !takeStr(p, n, path)) break;
+        if (!fileAllowed(res, path)) break;
+        const bool asked = wanted(res, path);
+        std::string sealed(reinterpret_cast<const char*>(p), n);
+        if (asked && g_hasFileKey && filecache::open(g_fileKey, sealed, plain) &&
+            keepFile(res, path, std::move(plain), "Downloading ") && !g_cacheDir.empty() && !filecache::write(g_cacheDir, sealed)) {
             static int said = 0;
             if (said++ < 2) logLine("scripts: cannot write the resource cache (" + g_cacheDir.u8string() + ")");
         }
@@ -2927,6 +2975,10 @@ void reset() {
     g_waiting.clear();
     g_errorGate.clear();
     g_hasFileKey = false;
+    SecureZeroMemory(g_fileKey.data(), g_fileKey.size());
+    g_sealAsked = g_hasSession = false;
+    SecureZeroMemory(g_sealSecret.data(), g_sealSecret.size());
+    SecureZeroMemory(g_sessionKey.data(), g_sessionKey.size());
     g_resourcesStarted = 0;
     g_currentFile.clear();
     g_lastFileAt = 0;

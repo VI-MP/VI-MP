@@ -3320,7 +3320,12 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             sendBlob(56, {});                    // KIND_HELLO_STREAM_LIVE: tell us when they change (STREAM_CHANGED)
             if (g_cfg.scripts) {
                 sendBlob(14, {});                 // KIND_HELLO_LATENT: before the scripts, so none is sent whole
-                if (scripts::caching()) sendBlob(32, {});  // KIND_HELLO_CACHE: the files' hashes, not the files
+                if (scripts::caching()) {
+                    // KIND_HELLO_SEAL: a key of this session, so the file key does not come in the clear
+                    auto seal = scripts::sealHello();
+                    if (!seal.empty()) sendBlob(61, seal);
+                    sendBlob(32, {});             // KIND_HELLO_CACHE: the files' hashes, not the files
+                }
                 if (scripts::javascript()) sendBlob(50, {});
                 if (scripts::csharp() && csharpFor(g_cfg.cs, g_cfg.server)) sendBlob(51, {});
                 sendBlob(1, {});                  // KIND_HELLO_SCRIPTS

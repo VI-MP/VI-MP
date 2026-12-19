@@ -419,6 +419,20 @@ pub const KIND_DEVTOOLS: u8 = 59;
 /// server never says VEHICLES_PUSH, so it is never sent one.
 pub const KIND_PUSH: u8 = 60;
 
+/// Both ways, after WELCOME (body: a 32-byte X25519 public key, session.rs). A caching client says it before
+/// KIND_HELLO_CACHE; the server answers at once with its own. Then the server sends KIND_FILE_KEY_SEALED in place of
+/// KIND_FILE_KEY and KIND_FILE_SEALED in place of the KIND_FILE it asks for, so neither the key nor a file goes over
+/// the network in the clear. An older server ignores it and sends KIND_FILE_KEY as before; an older client never
+/// says it and is sent KIND_FILE_KEY.
+pub const KIND_HELLO_SEAL: u8 = 61;
+/// Server to client, in place of KIND_FILE_KEY to a client whose KIND_HELLO_SEAL it answered: the file key wrapped
+/// under the session key (`session::wrap_key`, 48 bytes).
+pub const KIND_FILE_KEY_SEALED: u8 = 62;
+/// Server to client, in place of KIND_FILE to a client whose KIND_HELLO_SEAL it answered: a file it asked for with
+/// KIND_FILE_WANT, sealed under the file key (`seal`). The layout of KIND_FILE (`file`); the bytes are those the
+/// KIND_FILE_REF hash is of, so the client keeps them as they are.
+pub const KIND_FILE_SEALED: u8 = 63;
+
 /// One resource in a KIND_RESMON.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResUsage {

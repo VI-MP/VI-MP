@@ -80,6 +80,12 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/player_baseline_test" client/player_baseline_test.cpp
           "$RUNNER_TEMP/player_baseline_test"
 
+      # client/sessionseal.h is plain C++: the session key that keeps the file key off the wire (proto/src/session.rs).
+      - name: The client's session key
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/sessionseal_test" client/sessionseal_test.cpp
+          "$RUNNER_TEMP/sessionseal_test"
+
   # The release also builds the server for arm64 (release.yml, linux-server): built and tested here too, so a change
   # that only breaks there (x86-only code, as GLM's SSE2 was in 0.3.5-beta.1) shows up before a release.
   linux-arm64:

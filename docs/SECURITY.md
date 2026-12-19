@@ -193,6 +193,22 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
   `tools\fetch-dotnet.ps1` and `tools\fetch-v8.ps1` download them when VI:MP is built, and check each against the
   SHA-256 or SHA-512 that nodejs.org, Microsoft and nuget.org publish for it.
 
+What a server's client files look like on the way and in the cache (`proto/src/seal.rs`, `proto/src/session.rs`):
+
+- The files are sealed (ChaCha20) under the server's own key, `resources.key` beside its `server.cfg`, in the
+  launcher's download (`/vimp/file/<sha256>`) and in the players' cache. They open only in the game's memory.
+- That key never crosses the network in the clear: at every join the game and the server make fresh X25519 keys and
+  agree on a key of that session, and the server sends its file key wrapped under it (`HELLO_SEAL`, docs/PROTOCOL.md).
+  A file the game asks for comes sealed too. Someone who records a player's traffic gets neither the key nor a
+  script, and a session key copied off one player opens nothing in another player's session.
+- The file key itself is the same for every player of a server, so the cache keeps its files from one join to the
+  next and nothing is downloaded again.
+- What this does not stop: someone who rewrites the traffic between a player and the server (the server's half is
+  not signed by anything the game knows beforehand), and a player who joined and reads the scripts out of their own
+  game's memory, where they have to be in the clear to run. Nothing that runs on a player's PC can be kept from
+  that player, in VI:MP or in FiveM. What must stay secret belongs in server scripts, which are never sent.
+- A client older than `HELLO_SEAL` is still sent the file key in the clear, as before.
+
 Pages run in WebView2 (`cli/src/nui.rs`), which also checks resource names and page paths. Even so, only join
 servers you trust, as with any game that runs server-provided scripts. Server-side resources are code the server's
 owner chose to run, with the server's rights.

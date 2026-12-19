@@ -41,7 +41,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use vimp_proto::{blob, latent, seal, sha256};
+use vimp_proto::{blob, latent, seal, session, sha256};
 use vimp_proto::{
     newer16, read_info_request, read_shot, read_vehicle, Item, Moved, Msg, Pose, RelRecv, RelSend, ServerInfo, DEFAULT_RANGE,
     DEFAULT_TICK_HZ, ENTITY_PED, ENTITY_PLAYER, ENTITY_VEHICLE, EVENT_SHOOT, MAX_RANGE, MAX_TICK_HZ, MIN_RANGE, MIN_TICK_HZ, NODE_IDENTITY,
@@ -389,8 +389,11 @@ struct Player {
     cache: bool,
     js: bool,
     cs: bool,
-    /// It was sent the key the cached files are sealed with (KIND_FILE_KEY).
+    /// It was sent the key the cached files are sealed with (KIND_FILE_KEY, or KIND_FILE_KEY_SEALED).
     key_sent: bool,
+    /// The key of its session (KIND_HELLO_SEAL, session.rs): it is sent the file key wrapped under it and the files
+    /// it asks for sealed. None: it never said HELLO_SEAL (an older client), and gets them as before.
+    session_key: Option<[u8; 32]>,
     /// The hashes it was offered (KIND_FILE_REF) and has not asked for yet: it is sent only those, each once.
     offered: HashSet<[u8; 32]>,
     /// It said it shows chat (HELLO_CHAT): it is sent chat lines.
@@ -589,6 +592,51 @@ impl ClientResource {
     }
 }
 
+/// 32 bytes from the system's random source (RtlGenRandom, /dev/urandom); None when it cannot be read.
+pub fn os_random() -> Option<[u8; 32]> {
+    let mut k = [0u8; 32];
+    #[cfg(windows)]
+    {
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn SystemFunction036(buf: *mut u8, len: u32) -> u8; // RtlGenRandom
+        }
+        // SAFETY: the buffer is 32 writable bytes.
+        if unsafe { SystemFunction036(k.as_mut_ptr(), 32) } == 0 {
+            return None;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut k).ok()?;
+    }
+    Some(k)
+}
+
+/// Secret keys for the players' sessions: the ChaCha20 stream of a seed from the system's random source, 32 bytes
+/// at a time, so a join costs no system call.
+#[derive(Debug)]
+struct SealRng {
+    seed: [u8; 32],
+    counter: u64,
+}
+
+impl SealRng {
+    fn new(seed: [u8; 32]) -> SealRng {
+        SealRng { seed, counter: 0 }
+    }
+
+    fn next(&mut self) -> [u8; 32] {
+        let mut nonce = [0u8; 12];
+        nonce[..8].copy_from_slice(&self.counter.to_le_bytes());
+        self.counter += 1;
+        let mut out = [0u8; 32];
+        seal::chacha20(&self.seed, &nonce, 0, &mut out);
+        out
+    }
+}
+
 /// Every client file of the started resources by its SHA-256, for the launcher to fetch over HTTP before the game
 /// starts (`http`: `/vimp/files.json` and `/vimp/file/<sha256>`). Rebuilt whenever a resource starts or stops.
 #[derive(Debug, Default)]
@@ -639,7 +687,11 @@ fn push_blob(tx: &mut RelSend, kind: u8, body: &[u8]) {
 fn push_resource(p: &mut Player, cr: &ClientResource, key: Option<&[u8; 32]>) {
     if p.cache && !p.key_sent {
         if let Some(k) = key {
-            for it in blob::split(blob::KIND_FILE_KEY, k) {
+            let items = match &p.session_key {
+                Some(s) => blob::split(blob::KIND_FILE_KEY_SEALED, &session::wrap_key(s, k)),
+                None => blob::split(blob::KIND_FILE_KEY, k),
+            };
+            for it in items {
                 p.tx.push(it);
             }
         }
@@ -783,6 +835,9 @@ pub struct Core {
     stream_hashes: stream::HashCache,
     /// The key the client files are sealed with for the cache and HTTP (`set_file_key`); None: they go plain.
     file_key: Option<[u8; 32]>,
+    /// The secret halves of the players' session keys come from here (KIND_HELLO_SEAL); None: no random source, and
+    /// HELLO_SEAL goes unanswered (the client takes KIND_FILE_KEY as from an older server).
+    seal_rng: Option<SealRng>,
     script_in: Vec<ScriptIn>,
     /// The Discord pass of the HELLO being handled, for `hold` (docs/DISCORD.md).
     hello_pass: Option<String>,
@@ -922,6 +977,7 @@ impl Core {
             stream: Arc::new(stream::StreamIndex::default()),
             stream_hashes: stream::HashCache::default(),
             file_key: None,
+            seal_rng: os_random().map(SealRng::new),
             script_in: Vec::new(),
             hello_pass: None,
             now: 0,
@@ -2324,6 +2380,7 @@ impl Core {
                 js: false,
                 cs: false,
                 key_sent: false,
+                session_key: None,
                 offered: HashSet::new(),
                 chat: false,
                 roster: false,
@@ -2554,6 +2611,17 @@ impl Core {
                         self.script_in.push(ScriptIn::ScriptsReady { id });
                     }
                     blob::KIND_HELLO_CACHE if !p.scripts => p.cache = true,
+                    blob::KIND_HELLO_SEAL if !p.scripts && !p.key_sent && p.session_key.is_none() => {
+                        // A fresh secret half for this player and this session; its public half answers.
+                        let (Ok(client_pub), Some(rng)) = (<[u8; 32]>::try_from(&body[..]), self.seal_rng.as_mut()) else { return };
+                        let secret = rng.next();
+                        let server_pub = session::public_key(&secret);
+                        let Some(k) = session::agree(&secret, &client_pub, &client_pub, &server_pub) else { return };
+                        p.session_key = Some(k);
+                        for it in blob::split(blob::KIND_HELLO_SEAL, &server_pub) {
+                            p.tx.push(it);
+                        }
+                    }
                     blob::KIND_HELLO_JS if !p.scripts => p.js = true,
                     blob::KIND_HELLO_CS if !p.scripts => p.cs = true,
                     blob::KIND_FILE_WANT => {
@@ -2568,10 +2636,16 @@ impl Core {
                                 .iter()
                                 .zip(&c.cached)
                                 .find(|((_, fp, _), (h, _))| *fp == path && *h == sha)
-                                .map(|(f, _)| f.2.clone())
+                                .map(|(f, (_, sealed))| (f.2.clone(), sealed.clone()))
                         });
-                        if let Some(bytes) = found {
-                            push_blob(&mut p.tx, blob::KIND_FILE, &blob::file(&r, &path, &bytes));
+                        // A client with a session key holds the file key only under it: the file goes sealed, as
+                        // the cache keeps it. Without a file key, `cached` is the plain file and it goes whole.
+                        if let Some((bytes, sealed)) = found {
+                            if p.session_key.is_some() && self.file_key.is_some() {
+                                push_blob(&mut p.tx, blob::KIND_FILE_SEALED, &blob::file(&r, &path, &sealed));
+                            } else {
+                                push_blob(&mut p.tx, blob::KIND_FILE, &blob::file(&r, &path, &bytes));
+                            }
                         }
                     }
                     blob::KIND_EVENT => {

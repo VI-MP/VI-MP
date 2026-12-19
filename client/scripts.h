@@ -119,6 +119,10 @@ void init(const Env& env, const std::string& dataDir);
 // Whether we keep the server's files on disk (VIMP_CACHE_DIR): then we say KIND_HELLO_CACHE before HELLO_SCRIPTS,
 // and the server sends the files' hashes (KIND_FILE_REF) for us to take from the cache or ask for.
 bool caching();
+// The body of our KIND_HELLO_SEAL, said before KIND_HELLO_CACHE: the public half of a fresh key for this session
+// (sessionseal.h), so the server's file key comes wrapped under the session's key. Empty: no random source, and
+// nothing is said (the server sends KIND_FILE_KEY, as to an older client).
+std::vector<uint8_t> sealHello();
 bool javascript();
 bool csharp();
 // A whole blob from the server (KIND_FILE, KIND_START, KIND_STOP, KIND_EVENT, KIND_STATE, KIND_CONVAR,
