@@ -269,7 +269,7 @@ What the server's has ([above](#what-a-script-has)), and the game's side of it:
   - `Function.Call(Hash.NAME, ...)` calls a native by its NativeDB name.
 - **Classes**: `Game` (`PlayerPed`, `Player`, `GameTime`), `World.CreateVehicle` (a task: the game makes a vehicle
   over a few frames), `World.GetGroundHeight`, `Player` (`ServerId`, `Name`, `Character`, `State`), `Entity`
-  (`Position`, `Rotation`, `Heading`, `Health`, `Model`, `IsDead`, `Delete`...), `Ped`, `Vehicle`, `Prop`, `Model`
+  (`Position`, `Rotation`, `Heading`, `Health`, `Model`, `IsDead`, `NetworkId`, `Owner`, `Delete`...), `Ped`, `Vehicle`, `Prop`, `Model`
   (`Request`, `IsLoaded`).
 - **Console**: `Debug.WriteLine` writes to the client's log and F8 console as `[resource] ...`; `Console.WriteLine`
   as `[cs] ...`.

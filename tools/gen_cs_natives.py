@@ -8,7 +8,8 @@ OUT = os.path.join(ROOT, "dotnet", "CitizenFX.Core.Client", "Native")
 
 IN_LUA = {
     "DeleteEntity", "DeleteObject", "DeletePed", "DeleteVehicle", "DisableControlAction", "GetEntityModel",
-    "GetGameTimer", "GetHashKey", "GetPlayerPed", "IsPlayerDead", "NetworkIsPlayerActive", "SetPlayerModel",
+    "GetGameTimer", "GetHashKey", "GetPlayerPed", "IsPlayerDead", "NetworkGetEntityIsNetworked",
+    "NetworkHasControlOfNetworkId", "NetworkIsPlayerActive", "NetworkRequestControlOfNetworkId", "SetPlayerModel",
 }
 
 PARAM = {"i": "int", "h": "InputArgument", "f": "float", "b": "bool", "a": "InputArgument", "e": "int", "v": "Vector3"}

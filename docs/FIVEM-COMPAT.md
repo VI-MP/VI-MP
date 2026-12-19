@@ -264,9 +264,11 @@ VI:MP) and 104 do not exist under that name. The full list is in FIVEM-NATIVES.m
 
 **Possible and clear: emulate with other natives or with VI:MP's own data.**
 
-- Network: `NetworkGetNetworkIdFromEntity`, `NetworkGetEntityFromNetworkId`, `NetworkDoesNetworkIdExist`,
-  `NetworkHasControlOfEntity`, `NetworkGetEntityOwner`, `NetworkIsSessionStarted`. They come from VI:MP's entity
-  registry, not from the game.
+- Network (done, docs/CLIENT-API.md): `NetworkGetNetworkIdFromEntity`, `NetworkGetEntityFromNetworkId`,
+  `NetworkDoesNetworkIdExist`, `NetworkHasControlOfEntity`, `NetworkRequestControlOfEntity`, `NetworkGetEntityOwner`,
+  `NetworkIsSessionStarted`. They come from VI:MP's entity registry, not from the game.
+- Entity lists (done, docs/CLIENT-API.md): `GetGamePool` and `FindFirstPed`, `FindFirstVehicle` and `FindFirstObject`, from
+  the game's own pools. Pickups are not read yet.
 - Maths: `GetDistanceBetweenCoords`, and `GetEntityVelocity` if there is another way to read it.
 - The "disabled" variants of the controls (`IsDisabledControlPressed`): the game has the normal ones.
 - Creation: GTA VI creates asynchronously (`VI_CREATE_PED_ASYNC`, `VI_CREATE_VEHICLE_ASYNC`,

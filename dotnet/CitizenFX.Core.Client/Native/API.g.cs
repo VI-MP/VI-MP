@@ -6160,7 +6160,6 @@ namespace CitizenFX.Core.Native
         public static bool NetworkAreHandlesTheSame(InputArgument p0, InputArgument p1) => Get<bool>("NetworkAreHandlesTheSame", p0, p1);
         public static int NetworkCanBail() => Get<int>("NetworkCanBail");
         public static int NetworkCheckAccessAndAlertIfFail() => Get<int>("NetworkCheckAccessAndAlertIfFail");
-        public static int NetworkGetEntityIsNetworked(int p0) => Get<int>("NetworkGetEntityIsNetworked", p0);
         public static void NetworkGetLocalHandle(InputArgument p0) => Run("NetworkGetLocalHandle", p0);
         public static int NetworkGetPlayerFromGamerHandle(InputArgument p0) => Get<int>("NetworkGetPlayerFromGamerHandle", p0);
         public static bool NetworkGetPlayerIndexFromPed(int p0) => Get<bool>("NetworkGetPlayerIndexFromPed", p0);
@@ -6171,13 +6170,11 @@ namespace CitizenFX.Core.Native
         public static void NetworkHandleFromPlayer(InputArgument p0, InputArgument p1) => Run("NetworkHandleFromPlayer", p0, p1);
         public static void NetworkHandleFromUserId(InputArgument p0, int p1) => Run("NetworkHandleFromUserId", p0, p1);
         public static bool NetworkHasAgeRestrictions() => Get<bool>("NetworkHasAgeRestrictions");
-        public static int NetworkHasControlOfNetworkId(int p0) => Get<int>("NetworkHasControlOfNetworkId", p0);
         public static uint NetworkHashFromGamerHandle(InputArgument p0) => Get<uint>("NetworkHashFromGamerHandle", p0);
         public static bool NetworkIsHandleValid(InputArgument p0) => Get<bool>("NetworkIsHandleValid", p0);
         public static int NetworkIsHostOfThisScript() => Get<int>("NetworkIsHostOfThisScript");
         public static bool NetworkIsPlayerAParticipant(int p0) => Get<bool>("NetworkIsPlayerAParticipant", p0);
         public static bool NetworkIsPlayerIndexValid(int p0) => Get<bool>("NetworkIsPlayerIndexValid", p0);
-        public static void NetworkRequestControlOfNetworkId(int p0) => Run("NetworkRequestControlOfNetworkId", p0);
         public static void NetworkResurrectLocalPlayer(Vector3 p0, float p1, int p2, bool p3, int p4, bool p5) => Run("NetworkResurrectLocalPlayer", p0, p1, p2, p3, p4, p5);
         public static void NetworkResurrectLocalPlayer(float p0X, float p0Y, float p0Z, float p1, int p2, bool p3, int p4, bool p5) => NetworkResurrectLocalPlayer(new Vector3(p0X, p0Y, p0Z), p1, p2, p3, p4, p5);
         public static void NetworkResurrectLocalPlayer2(InputArgument p0, InputArgument p1, InputArgument p2, InputArgument p3, InputArgument p4, InputArgument p5, InputArgument p6, InputArgument p7, InputArgument p8, InputArgument p9, InputArgument p10, InputArgument p11) => Run("NetworkResurrectLocalPlayer2", p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11);

@@ -148,6 +148,46 @@ end
   `bad value`, `bad control id`, `too many controls`, `too many peds` (128 held at once), `unsupported` (not the game
   build VI:MP knows: nothing is read or written).
 
+### Network ids and entity lists
+
+An entity's handle is this game's own number: another player's game has another one for the same car. Its **network id** is
+the same in every game and on the server, so that is what goes in an event. In Lua, JavaScript and C#:
+
+```lua
+-- client
+TriggerServerEvent('garage:lock', NetworkGetNetworkIdFromEntity(car))
+
+-- server
+RegisterNetEvent('garage:lock', function(net)
+    local car = NetworkGetEntityFromNetworkId(net)
+    if GetEntityType(car) ~= 2 then return end
+    print(GetPlayerName(source) .. ' locks vehicle ' .. car)
+end)
+```
+
+| Function | Arguments & units | Returns | Notes |
+|---|---|---|---|
+| `NetworkGetNetworkIdFromEntity(entity)`, `VehToNet`, `PedToNet`, `ObjToNet` | `entity` | `integer` | `0` when VI:MP does not share the entity. A player's ped has its player's server id. |
+| `NetworkGetEntityFromNetworkId(net)`, `NetToVeh`, `NetToPed`, `NetToObj`, `NetToEnt` | `net: integer` | `entity` | `0` when this game does not have it: out of range, not made yet, or no such id. |
+| `NetworkDoesNetworkIdExist(net)`, `NetworkDoesEntityExistWithNetworkId(net)` | `net: integer` | `boolean` | Whether this game has the entity now. |
+| `NetworkGetEntityIsNetworked(entity)` | `entity` | `boolean` | Whether it has a network id. |
+| `NetworkGetEntityOwner(entity)` | `entity` | `integer` (player index) | Whose game moves it: give it to `GetPlayerServerId`. This player for what is only in this game, `-1` when the server keeps it or there is no such entity. |
+| `NetworkHasControlOfEntity(entity)`, `NetworkHasControlOfNetworkId(net)` | `entity` or `net` | `boolean` | Whether this game moves it. Also `true` for what is only in this game. |
+| `NetworkRequestControlOfEntity(entity)`, `NetworkRequestControlOfNetworkId(net)` | `entity` or `net` | `boolean` | `true` when it is ours already. Else `false`, and for a vehicle no one drives within 10 m the server is asked for it (once a second at most): look at `NetworkHasControlOfEntity` in the next frames. The server may say no, and players and NPCs are never handed over this way, so give up after a while. |
+| `GetGamePool(name)` | `'CPed'`, `'CVehicle'` or `'CObject'` | `entity[]` | Everything of that kind in this game now, shared or not: people (players and this player too), vehicles, objects. `'CPickup'`, `'CNetObject'` and any other name give an empty list. |
+| `FindFirstPed()`, `FindFirstVehicle()`, `FindFirstObject()`, `FindFirstPickup()` | — | `find, entity` | The same lists, one entity at a time. `entity` is `0` when the list is empty. |
+| `FindNextPed(find)`, `...Vehicle`, `...Object`, `...Pickup` | `find: integer` | `found: boolean, entity` | |
+| `EndFindPed(find)`, `...Vehicle`, `...Object`, `...Pickup` | `find: integer` | — | A resource has 32 open at most: the oldest one ends. |
+
+- Shared entities are the players, the vehicles someone drives or drove, and the traffic, parked cars and NPCs that VI:MP
+  shares. A vehicle from `CreateVehicle` has no id until someone drives it. Objects never have one.
+- The lists are read once for each frame and kept for every resource. Reading one is cheap, going through it 60 times a
+  second is not: ask when it is needed, or a few times a second.
+- On a game build other than 1.0.2.1 `GetGamePool` gives only the shared entities.
+- An id in an event is what that player's game says. On the server, check it before acting: that it is a vehicle, and that
+  the player is near it.
+- `Entity(id).state` takes the network id on both sides, not the handle.
+
 ### Resource drawing
 
 Client Lua can draw text and rectangles over the game (the `voice` resource's HUD uses it). Always on; it does

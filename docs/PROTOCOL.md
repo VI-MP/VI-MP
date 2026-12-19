@@ -236,13 +236,14 @@ blob, takes part; an older client or server ignores the blob and everything stay
   keeps 256 at most (past that the one kept longest goes).
 - Pushing (after 0.3.5-beta.7, V14): the copy of someone else's car is drawn where its owner's game has it, so it does
   not give way when we push it. To a server whose HELLO_VEHICLES answer has bit 1, a client sends PUSH (60) when its
-  ped on foot, or the car it drives, touches (`IS_ENTITY_TOUCHING_ENTITY`) the copy of a vehicle that is not its own and
-  that no one drives, within 10 m, at most once a second for each vehicle. The server hands it over (reason 7) when no
-  one sits at its wheel, the pusher is within 12 m of its last pose and in its routing bucket (and shares traffic, for
-  shared traffic and parked cars), it is not waiting for a new owner's first pose, and it last changed hands 3 s ago or
-  more (two players pushing the same car do not pass it back and forth on every touch). Else the PUSH is ignored. Our
-  copy becomes our car, simulated by our game, so it moves as we push it. An older server never sets bit 1 and is sent
-  no PUSH; an older client never sends one, and pushes the copy as before.
+  ped on foot, or the car it drives, touches (`IS_ENTITY_TOUCHING_ENTITY`) the copy of a vehicle that is not its own
+  and that no one drives, within 10 m, at most once a second for each vehicle. A resource that calls
+  `NetworkRequestControlOfEntity` on such a copy sends the same PUSH, without the touch. The server hands it over
+  (reason 7) when no one sits at its wheel, the pusher is within 12 m of its last pose and in its routing bucket (and
+  shares traffic, for shared traffic and parked cars), it is not waiting for a new owner's first pose, and it last
+  changed hands 3 s ago or more (two players pushing the same car do not pass it back and forth on every touch). Else
+  the PUSH is ignored. Our copy becomes our car, simulated by our game, so it moves as we push it. An older server
+  never sets bit 1 and is sent no PUSH; an older client never sends one, and pushes the copy as before.
 
 Blobs (`proto/src/blob.rs`) carry what does not fit in one item: resource files and script events.
 The lane is in order, so the receiver appends pieces until one has `more` 0. Strings inside a blob are a

@@ -440,12 +440,107 @@ int profilerTest() {
     return g_errors ? 1 : 0;
 }
 
+std::vector<scripts::Env::Networked> g_net;
+std::vector<Entity> g_pools[5];
+std::vector<int> g_asked;
+int g_netReads = 0, g_poolReads = 0;
+
+int networkTest() {
+    const auto thing = [](uint64_t n) {
+        Entity e;
+        e.a = n;
+        e.b = 1;
+        return e;
+    };
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.myServerId = []() { return 5; };
+    env.myName = []() { return std::string("me"); };
+    env.remotes = []() { return std::vector<scripts::Env::Remote>{{9, "Other", Entity{}}}; };
+    env.networked = []() { ++g_netReads; return g_net; };
+    env.pool = [](int type) { ++g_poolReads; return g_pools[type]; };
+    env.askControl = [](int net) { g_asked.push_back(net); };
+    scripts::init(env, ".");
+    g_net = {{thing(0x10), 5, 5, false}, {thing(0x20), 9, 9, false}, {thing(0x30), 300, 5, true}, {thing(0x40), 301, 9, true},
+             {thing(0x50), 302, 0, true}, {thing(0x70), 303, 77, true}};
+    g_pools[2] = {thing(0x30), thing(0x40), thing(0x50), thing(0x60)};
+    g_pools[3] = {thing(0x10), thing(0x20)};
+    startTestResource("net", R"lua(
+        local mine, theirs, kept = NetToVeh(300), NetworkGetEntityFromNetworkId(301), NetworkGetEntityFromNetworkId('302')
+        local cars = GetGamePool('CVehicle')
+        local alone = cars[4]
+        print('ids', VehToNet(mine), NetworkGetNetworkIdFromEntity(theirs), PedToNet(NetToPed(5)), PedToNet(NetToPed(9)), VehToNet(alone))
+        print('exist', NetworkDoesNetworkIdExist(300), NetworkDoesEntityExistWithNetworkId(400), NetworkGetEntityIsNetworked(kept),
+            NetworkGetEntityIsNetworked(alone))
+        print('owners', GetPlayerServerId(NetworkGetEntityOwner(mine)), GetPlayerServerId(NetworkGetEntityOwner(theirs)), NetworkGetEntityOwner(kept),
+            GetPlayerServerId(NetworkGetEntityOwner(alone)), NetworkGetEntityOwner(0), GetPlayerServerId(NetworkGetEntityOwner(NetToVeh(303))))
+        print('control', NetworkHasControlOfEntity(mine), NetworkHasControlOfEntity(theirs), NetworkHasControlOfEntity(kept),
+            NetworkHasControlOfEntity(alone), NetworkHasControlOfNetworkId(300), NetworkHasControlOfNetworkId(301), NetworkHasControlOfNetworkId(400))
+        print('request', NetworkRequestControlOfEntity(mine), NetworkRequestControlOfEntity(theirs), NetworkRequestControlOfNetworkId(302),
+            NetworkRequestControlOfEntity(alone), NetworkRequestControlOfNetworkId(400))
+        print('pools', #cars, #GetGamePool('CPed'), #GetGamePool('CObject'), #GetGamePool('CPickup'), #GetGamePool('nothing'), #GetGamePool())
+        for _, bad in ipairs({ 0, -1, 1.5, 70000, 2 ^ 40, 0 / 0, 'x', {}, false }) do
+            assert(NetworkGetEntityFromNetworkId(bad) == 0 and NetworkGetNetworkIdFromEntity(bad) == 0)
+            assert(not NetworkDoesNetworkIdExist(bad) and not FindNextPed(bad))
+            EndFindPed(bad)
+        end
+        assert(NetworkGetEntityFromNetworkId() == 0 and VehToNet() == 0 and not NetworkHasControlOfEntity())
+        local seen = {}
+        local find, car = FindFirstVehicle()
+        repeat
+            seen[#seen + 1] = car == cars[#seen + 1]
+            local more
+            more, car = FindNextVehicle(find)
+        until not more
+        EndFindVehicle(find)
+        print('find', table.concat({ tostring(seen[1]), tostring(seen[4]), #seen }, ' '), FindNextVehicle(find))
+        local none, object = FindFirstObject()
+        print('empty', object, FindNextObject(none))
+        for i = 1, 40 do FindFirstPed() end
+        print('old find', (FindNextObject(none)))
+        CreateThread(function()
+            while true do
+                Wait(0)
+                if NetworkHasControlOfEntity(theirs) and #GetGamePool('CVehicle') == 1 then return print('handed over', VehToNet(theirs)) end
+            end
+        end)
+    )lua");
+    expectLines(g_shownLines, "ids 300 301 5 9 0", 1);
+    expectLines(g_shownLines, "exist true false true false", 1);
+    expectLines(g_shownLines, "owners 5 9 -1 5 -1 77", 1);
+    expectLines(g_shownLines, "control true false false true true false false", 1);
+    expectLines(g_shownLines, "request true false false true false", 1);
+    expectLines(g_shownLines, "pools 4 2 0 0 0 0", 1);
+    expectLines(g_shownLines, "find true true 4 false 0", 1);
+    expectLines(g_shownLines, "empty 0 false 0", 1);
+    expectLines(g_shownLines, "old find false", 1);
+    if (g_asked != std::vector<int>{301, 302} || g_netReads != 1 || g_poolReads != 3) {
+        std::printf("asked %zu, read the ids %d times and the pools %d times\n", g_asked.size(), g_netReads, g_poolReads);
+        ++g_errors;
+    }
+    scripts::tick();
+    expectLines(g_shownLines, "handed over", 0);
+    g_net[3].owner = 5;
+    g_pools[2].resize(1);
+    Sleep(2);
+    scripts::tick();
+    expectLines(g_shownLines, "handed over 301", 1);
+    scripts::reset();
+    std::printf(g_errors ? "network test failed: %d\n" : "network test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
+    if (argc > 1 && std::strcmp(argv[1], "--network-test") == 0) return networkTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
@@ -488,6 +583,15 @@ int main(int argc, char** argv) {
         }
         return out;
     };
+    static Entity ownPed;
+    ownPed.a = 0x1111;
+    ownPed.b = 0x2222;
+    env.networked = []() {
+        std::vector<scripts::Env::Networked> out;
+        if (g_id >= 0) out.push_back({ownPed, g_id, g_id, false});
+        return out;
+    };
+    env.pool = [](int type) { return type == 3 ? std::vector<Entity>{ownPed} : std::vector<Entity>{}; };
     char tmp[MAX_PATH];
     GetTempPathA(MAX_PATH, tmp);
     if (getenv("VIMP_TEST_JS")) {

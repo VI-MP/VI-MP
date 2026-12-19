@@ -36,6 +36,7 @@
 #include <memory>
 #include <set>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 #include <math.h>
@@ -2080,6 +2081,45 @@ int h_set_ped_body_scale(lua_State* L) {
     return bodyResult(L, g_env.setBodyScale ? g_env.setBodyScale(bodyPed(L), scale, vmOf(L)->name) : "unsupported");
 }
 int h_reset_ped_body(lua_State* L) { return bodyResult(L, g_env.resetBody ? g_env.resetBody(bodyPed(L)) : "unsupported"); }
+struct EntityLists {
+    bool known = false;
+    std::vector<Env::Networked> list;
+    std::unordered_map<int, size_t> byHandle, byNet;
+    std::unordered_map<int, std::vector<int>> pools;
+} g_lists;
+
+void forgetLists() {
+    if (g_lists.known || !g_lists.pools.empty()) g_lists = {};
+}
+
+const EntityLists& networked() {
+    if (!g_lists.known) {
+        g_lists.known = true;
+        if (g_env.networked) g_lists.list = g_env.networked();
+        for (size_t i = 0; i < g_lists.list.size(); ++i) {
+            g_lists.byHandle.emplace(handleOf(g_lists.list[i].entity), i);
+            g_lists.byNet.emplace(g_lists.list[i].net, i);
+        }
+    }
+    return g_lists;
+}
+
+const Env::Networked* networkedBy(const std::unordered_map<int, size_t>& by, lua_Integer key) {
+    if (key <= 0 || key > INT32_MAX) return nullptr;
+    auto f = by.find(static_cast<int>(key));
+    return f == by.end() ? nullptr : &g_lists.list[f->second];
+}
+
+const std::vector<int>& poolHandles(int type) {
+    auto f = g_lists.pools.find(type);
+    if (f != g_lists.pools.end()) return f->second;
+    std::vector<int> out;
+    if (g_env.pool)
+        for (const Entity& e : g_env.pool(type))
+            if (int h = handleOf(e)) out.push_back(h);
+    return g_lists.pools.emplace(type, std::move(out)).first->second;
+}
+
 // DELETE_ENTITY takes the reference by pointer (FiveM's Lua hides that).
 int h_delete_entity(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
@@ -2093,7 +2133,39 @@ int h_delete_entity(lua_State* L) {
     nativeInit(0x42E65B68B32C7387ull);  // DELETE_ENTITY
     nativePush64(reinterpret_cast<uint64_t>(&e));
     nativeCall();
+    forgetLists();
     return 0;
+}
+int h_net_of(lua_State* L) {
+    const auto* n = networkedBy(networked().byHandle, luaL_checkinteger(L, 1));
+    lua_pushinteger(L, n ? n->net : 0);
+    return 1;
+}
+int h_net_entity(lua_State* L) {
+    const auto* n = networkedBy(networked().byNet, luaL_checkinteger(L, 1));
+    lua_pushinteger(L, n ? handleOf(n->entity) : 0);
+    return 1;
+}
+int h_net_owner(lua_State* L) {
+    const auto* n = networkedBy(networked().byHandle, luaL_checkinteger(L, 1));
+    if (n) lua_pushinteger(L, n->owner);
+    else lua_pushnil(L);
+    return 1;
+}
+int h_net_ask(lua_State* L) {
+    const auto* n = networkedBy(networked().byHandle, luaL_checkinteger(L, 1));
+    if (n && g_env.askControl) g_env.askControl(n->net);
+    return 0;
+}
+int h_entity_pool(lua_State* L) {
+    const std::vector<int>& handles = poolHandles(static_cast<int>(luaL_checkinteger(L, 1)));
+    lua_createtable(L, static_cast<int>(handles.size()), 0);
+    lua_Integer i = 0;
+    for (int h : handles) {
+        lua_pushinteger(L, h);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
 }
 // GET_ENTITY_MODEL with the whole 64-bit key (the 'h' result keeps only 32 bits, as GTA V's hashes had).
 int h_entity_model(lua_State* L) {
@@ -2337,6 +2409,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"execute", h_execute}, {"get_convar", h_get_convar}, {"set_convar", h_set_convar},
         {"state_get", h_state_get}, {"state_set", h_state_set}, {"players", h_players},
         {"player_name", h_player_name}, {"player_ped", h_player_ped}, {"native", h_native},
+        {"net_of", h_net_of}, {"net_entity", h_net_entity}, {"net_owner", h_net_owner}, {"net_ask", h_net_ask},
+        {"entity_pool", h_entity_pool},
         {"load_file", h_load_file}, {"resource_state", h_resource_state}, {"resource_path", h_resource_path},
         {"resources", h_resources}, {"joaat", h_joaat}, {"my_server_id", h_my_server_id},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
@@ -2666,6 +2740,7 @@ bool csharp() { return g_enabled && cs::ready(); }
 
 void onBlob(uint8_t kind, const std::vector<uint8_t>& body) {
     if (!script_guard::acceptBlob(kind, g_enabled)) return;
+    forgetLists();
     const uint8_t* p = body.data();
     size_t n = body.size();
     switch (kind) {
@@ -2797,6 +2872,7 @@ void rollUsage(uint64_t now) {
 
 void tick() {
     g_tellingError = false;
+    forgetLists();
     if (g_prof.on() && g_prof.frame(profNow()))
         g_profSaid.push_back("Stopped the recording after " + std::to_string(g_prof.frames()) + " frames" +
                              (g_prof.full() ? " (it is full)" : "") + ": profiler view, or profiler save <name>");
@@ -3016,6 +3092,7 @@ bool command(const std::string& line) {
     std::string cmd = l.substr(0, l.find(' '));
     std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
     if (cmd.empty() || !g_commands.count(cmd)) return false;
+    forgetLists();
     runCommand(l);
     return true;
 }

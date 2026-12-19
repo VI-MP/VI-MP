@@ -13,6 +13,8 @@ const ped = PlayerPedId();
 const coords = GetEntityCoords(ped, false);
 console.log('natives: ped', ped, 'at', coords.map((c) => Math.round(c)).join(', '));
 console.log('my server id', GetPlayerServerId(PlayerId()));
+const [find, first] = FindFirstPed();
+console.log('network:', PedToNet(ped) === GetPlayerServerId(PlayerId()), NetToPed(PedToNet(ped)) === ped, NetworkHasControlOfEntity(ped), GetGamePool('CPed').length, first === ped, FindNextPed(find));
 
 let ticks = 0;
 const tick = setTick(() => {

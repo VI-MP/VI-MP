@@ -223,6 +223,80 @@ if host.ace_check then
 	end
 end
 
+-- ---- network ids and entity lists (client) -----------------------------------------------------------
+if not IS_SERVER and host.net_of then
+	local POOLS = { CVehicle = 2, CPed = 3, CObject = 4 }
+	local REMOTE_PLAYER = 1000
+	local OPEN_FINDS = 32
+	local finds, lastFind = {}, 0
+
+	local function int(v)
+		v = tonumber(v)
+		return v and math.tointeger(v) or 0
+	end
+
+	function NetworkGetNetworkIdFromEntity(entity) return host.net_of(int(entity)) end
+	function NetworkGetEntityFromNetworkId(net) return host.net_entity(int(net)) end
+	function NetworkDoesNetworkIdExist(net) return host.net_entity(int(net)) ~= 0 end
+	function NetworkGetEntityIsNetworked(entity) return host.net_of(int(entity)) ~= 0 end
+	NetworkDoesEntityExistWithNetworkId = NetworkDoesNetworkIdExist
+	VehToNet, PedToNet, ObjToNet = NetworkGetNetworkIdFromEntity, NetworkGetNetworkIdFromEntity, NetworkGetNetworkIdFromEntity
+	NetToVeh, NetToPed = NetworkGetEntityFromNetworkId, NetworkGetEntityFromNetworkId
+	NetToObj, NetToEnt = NetworkGetEntityFromNetworkId, NetworkGetEntityFromNetworkId
+
+	function NetworkGetEntityOwner(entity)
+		entity = int(entity)
+		local owner = host.net_owner(entity)
+		if owner == 0 or not owner and not (entity > 0 and DoesEntityExist(entity)) then return -1 end
+		if not owner or owner == host.my_server_id() then return PlayerId() end
+		return REMOTE_PLAYER + owner
+	end
+	function NetworkHasControlOfEntity(entity)
+		entity = int(entity)
+		local owner = host.net_owner(entity)
+		if owner then return owner == host.my_server_id() end
+		return entity > 0 and DoesEntityExist(entity) and true or false
+	end
+	function NetworkRequestControlOfEntity(entity)
+		if NetworkHasControlOfEntity(entity) then return true end
+		host.net_ask(int(entity))
+		return false
+	end
+	function NetworkHasControlOfNetworkId(net) return NetworkHasControlOfEntity(host.net_entity(int(net))) end
+	function NetworkRequestControlOfNetworkId(net) return NetworkRequestControlOfEntity(host.net_entity(int(net))) end
+
+	function GetGamePool(name)
+		local pool = POOLS[name]
+		return pool and host.entity_pool(pool) or {}
+	end
+
+	local function find_first(pool)
+		return function()
+			lastFind = lastFind + 1
+			local list = GetGamePool(pool)
+			finds[lastFind % OPEN_FINDS] = { id = lastFind, list = list, at = 1 }
+			return lastFind, list[1] or 0
+		end
+	end
+	local function find_next(id)
+		id = int(id)
+		local find = finds[id % OPEN_FINDS]
+		if not find or find.id ~= id then return false, 0 end
+		find.at = find.at + 1
+		local entity = find.list[find.at]
+		return entity ~= nil, entity or 0
+	end
+	local function find_end(id)
+		id = int(id)
+		local find = finds[id % OPEN_FINDS]
+		if find and find.id == id then finds[id % OPEN_FINDS] = nil end
+	end
+	FindFirstPed, FindNextPed, EndFindPed = find_first('CPed'), find_next, find_end
+	FindFirstVehicle, FindNextVehicle, EndFindVehicle = find_first('CVehicle'), find_next, find_end
+	FindFirstObject, FindNextObject, EndFindObject = find_first('CObject'), find_next, find_end
+	FindFirstPickup, FindNextPickup, EndFindPickup = find_first('CPickup'), find_next, find_end
+end
+
 -- ---- players (server) --------------------------------------------------------------------------------
 if IS_SERVER then
 	function DoesPlayerExist(id) return GetPlayerName(id) ~= nil end

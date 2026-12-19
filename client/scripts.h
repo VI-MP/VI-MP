@@ -83,6 +83,15 @@ struct Env {
     const char* (*setBodyScale)(Entity ped, float scale, const std::string& resource) = nullptr;
     const char* (*resetBody)(Entity ped) = nullptr;
     void (*bodyResourceStopped)(const std::string& resource) = nullptr;
+    struct Networked {
+        Entity entity;
+        int net = 0;
+        int owner = 0;
+        bool vehicle = false;
+    };
+    std::vector<Networked> (*networked)() = nullptr;
+    std::vector<Entity> (*pool)(int type) = nullptr;
+    void (*askControl)(int net) = nullptr;
     // The vimp.exe that shows resource pages (nui.h); empty: none.
     std::string nuiHost;
     // In-game pages: drawn in the game's window (nui_surface.h). On; false only in tests.

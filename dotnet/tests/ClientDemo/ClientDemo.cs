@@ -30,6 +30,12 @@ public class ClientDemo : BaseScript
         Debug.WriteLine($"Game.PlayerPed {Game.PlayerPed.Handle}, by hash {Function.Call<int>(Hash.PLAYER_PED_ID)}");
         Debug.WriteLine($"my server id {GetPlayerServerId(PlayerId())}, players {Players.Count()}");
 
+        int found = 0, find = FindFirstPed(ref found);
+        bool more = FindNextPed(find, ref found);
+        EndFindPed(find);
+        Debug.WriteLine($"network: {Game.PlayerPed.NetworkId == GetPlayerServerId(PlayerId())} {NetToPed(PedToNet(ped)) == ped} {NetworkHasControlOfEntity(ped)} " +
+            $"{Game.PlayerPed.Owner.ServerId == GetPlayerServerId(PlayerId())} {((List<object>)GetGamePool("CPed")).Count} {more} {Entity.FromNetworkId(60000) == null}");
+
         LocalPlayer.State.Set("mood", "happy", false);
         Debug.WriteLine($"state bag: {LocalPlayer.State["mood"]}");
 

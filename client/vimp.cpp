@@ -2121,6 +2121,7 @@ struct VehInfo {
     std::map<int8_t, uint16_t> seats;  // seat -> player
 };
 std::map<uint16_t, VehInfo> g_vehInfo;
+std::unordered_map<uint16_t, uint16_t> g_netOwner;
 struct SeatAsk {
     uint16_t net = 0;
     int8_t seat = 0;
@@ -2458,6 +2459,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     if (kind == 11) {
         if (b.size() >= 7) {
             uint16_t net = rd16(b, 0), owner = rd16(b, 2), epoch = rd16(b, 4);
+            g_netOwner[net] = owner;
             // S10 / S16: check NPC and shared-traffic ownership handover first.
             if (npcsync::onOwner(net, owner)) return true;
             if (trafficsync::onOwner(net, owner)) return true;
@@ -2695,6 +2697,7 @@ void seatStep(Ped me, uint64_t now) {
 void onItem(const Item& it, uint64_t now) {
     switch (it.kind) {
     case ITEM_ENTITY: {
+        g_netOwner[it.net] = it.owner;
         vsync::forget(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
@@ -2753,6 +2756,7 @@ void onItem(const Item& it, uint64_t now) {
         break;
     }
     case ITEM_GONE: {
+        g_netOwner.erase(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
@@ -3330,6 +3334,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_srvParks = false;
             g_srvPushes = false;
             g_vehInfo.clear();
+            g_netOwner.clear();
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
@@ -4092,6 +4097,19 @@ Vehicle vehicleFor(uint16_t net) {
     return Vehicle{};
 }
 
+pushask::In pushRead(uint16_t net, const Remote& rm, const Vector3& at) {
+    pushask::In in;
+    in.serverTakes = g_srvPushes;
+    const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+    in.dist = std::sqrt((c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y) + (c.z - at.z) * (c.z - at.z));
+    auto vi = g_vehInfo.find(net);
+    if (vi != g_vehInfo.end()) {
+        in.ours = vi->second.owner == static_cast<uint16_t>(g_myId);
+        in.driven = vi->second.seats.count(-1) != 0;
+    }
+    return in;
+}
+
 // V14: our ped, or the car we drive, pushes the copy of a vehicle no one drives that is someone else's (or the
 // server's): we ask the server for it, so our game moves it (pushask.h). Ten times a second.
 void pushStep(Ped me, uint64_t now) {
@@ -4111,16 +4129,8 @@ void pushStep(Ped me, uint64_t now) {
     const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     for (auto& [net, rm] : g_remotes) {
         if (rm.kind != ENTITY_VEHICLE || !rm.spawned || net >= 0xFF00 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
-        pushask::In in;
-        in.serverTakes = true;
+        pushask::In in = pushRead(net, rm, at);
         in.weSit = weSit;
-        const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-        in.dist = std::sqrt((c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y) + (c.z - at.z) * (c.z - at.z));
-        auto vi = g_vehInfo.find(net);
-        if (vi != g_vehInfo.end()) {
-            in.ours = vi->second.owner == static_cast<uint16_t>(g_myId);
-            in.driven = vi->second.seats.count(-1) != 0;
-        }
         if (!pushask::worthTouch(k, in)) continue;
         if (pedInSeat(rm.ped, -1).valid()) continue;  // someone at its wheel here
         in.touching = vh::invoke<BOOL>(0xB3C37BDC65DCFB59ull, pusher, rm.ped) != 0;  // IS_ENTITY_TOUCHING_ENTITY
@@ -4130,6 +4140,22 @@ void pushStep(Ped me, uint64_t now) {
             logf("push: %s touches vehicle %u (%s), no one at its wheel: asked the server for it (%d so far)",
                  pusher == me ? "our ped" : "our car", net, vehInfoText(net).c_str(), asker.asks);
     }
+}
+
+void askControl(int net) {
+    static const pushask::Params k;
+    static pushask::Asker asker;
+    const uint64_t now = nowMs();
+    asker.forget(now);
+    auto f = g_remotes.find(static_cast<uint16_t>(net));
+    if (!g_srvPushes || g_myId < 0 || net <= 0 || net >= 0xFF00 || f == g_remotes.end()) return;
+    const Remote& rm = f->second;
+    if (rm.kind != ENTITY_VEHICLE || !rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    pushask::In in = pushRead(f->first, rm, ENTITY::GET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), FALSE));
+    in.touching = true;
+    if (!pushask::worthTouch(k, in) || pedInSeat(rm.ped, -1).valid() || !asker.step(k, f->first, in, now)) return;
+    sendBlob(60, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8)});
+    if (asker.asks <= 30) logf("push: a script asked for vehicle %d (%s): asked the server for it (%d so far)", net, vehInfoText(f->first).c_str(), asker.asks);
 }
 
 // CLEAR_AREA (VI: position, radius, flags), guarded: the flags are a guess.
@@ -8861,6 +8887,37 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
         }
     return 0;
 }
+std::vector<scripts::Env::Networked> networkedEntities() {
+    std::vector<scripts::Env::Networked> out;
+    if (g_myId < 0) return out;
+    const auto add = [&](Entity e, uint16_t net, uint8_t kind) {
+        if (!net || net >= 0xFF00 || !e.valid() || !ENTITY::DOES_ENTITY_EXIST(e)) return;
+        auto owner = g_netOwner.find(net);
+        out.push_back({e, net, kind == ENTITY_PLAYER ? net : owner == g_netOwner.end() ? 0 : owner->second, kind == ENTITY_VEHICLE});
+    };
+    add(PLAYER::PLAYER_PED_ID(), static_cast<uint16_t>(g_myId), ENTITY_PLAYER);
+    for (auto& [net, rm] : g_remotes)
+        if (rm.spawned && !rm.left) add(rm.ped, net, rm.kind);
+    for (auto& [local, mv] : g_myVehicles) add(mv.veh, mv.net, ENTITY_VEHICLE);
+    for (auto& [local, car] : trafficsync::g.mine) add(car.ref, car.net, ENTITY_VEHICLE);
+    for (auto& [local, person] : npcsync::g.mine) add(person.ref, person.net, ENTITY_PED);
+    return out;
+}
+
+std::vector<Entity> entityPool(int type) {
+    std::vector<Entity> out;
+    if (getGameVersion() != 1794606036u || clearworld::g_refBroken) {
+        for (const auto& n : networkedEntities())
+            if (type == (n.vehicle ? 2 : 3)) out.push_back(n.entity);
+        return out;
+    }
+    for (uintptr_t p : poolEntries(type, 8192)) {
+        Entity e;
+        if (clearworld::refOf(p, e)) out.push_back(e);
+    }
+    return out;
+}
+
 #include "crimesync.h"
 #include "polishsync.h"
 #include "passenger.h"
@@ -9765,6 +9822,9 @@ void scriptMain() {
         env.mapLoad = loadMap;
         env.mapUnload = [](const std::string& res) { g_maps.unload(res); };
         env.modelNameHash = [](Entity e) { return modelNameHashOf(e); };
+        env.networked = networkedEntities;
+        env.pool = entityPool;
+        env.askControl = askControl;
         env.loadedVehicleModels = []() {
             int used = 0, valid = 0;
             std::vector<scripts::Env::LoadedModel> v;

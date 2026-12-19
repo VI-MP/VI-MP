@@ -152,6 +152,10 @@ namespace CitizenFX.Core
 
         public Model Model => new Model(Natives.Get<uint>("GetEntityModel", Handle));
 
+        public int NetworkId => Natives.Get<int>("NetworkGetNetworkIdFromEntity", Handle);
+
+        public Player Owner => new Player(Natives.Get<int>("NetworkGetEntityOwner", Handle));
+
         public bool IsVisible
         {
             get => Natives.Get<bool>("IsEntityVisible", Handle);
@@ -178,6 +182,8 @@ namespace CitizenFX.Core
             if (Natives.Get<bool>("IsEntityAVehicle", handle)) return new Vehicle(handle);
             return new Prop(handle);
         }
+
+        public static Entity FromNetworkId(int networkId) => FromHandle(Natives.Get<int>("NetworkGetEntityFromNetworkId", networkId));
 
         public bool Equals(Entity other) => other is not null && other.Handle == Handle;
 
