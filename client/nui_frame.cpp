@@ -263,6 +263,7 @@ struct Renderer {
     uint8_t* view = nullptr;
     uint32_t gen = 0, w = 0, h = 0, front = 2;
     bool taken = false;  // a picture was taken from this section (front holds it)
+    nuisurf::MissingSurface missing;
 
     nuisurf::FrameView fv;
 };
@@ -577,12 +578,18 @@ void copyRect(ID3D12GraphicsCommandList* l, ID3D12Resource* tex, ID3D12Resource*
 }
 
 // The picture's section of the generation the pages' thread announced.
-bool openSection(Renderer& r, const nuisurf::FrameView& v) {
+bool openSection(Renderer& r, const nuisurf::FrameView& v, uint64_t now) {
+    const std::wstring name(v.section.begin(), v.section.end());
+    const HANDLE fresh = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, name.c_str());
+    if (!fresh) {
+        const DWORD error = GetLastError();
+        if (!r.missing.retry(error == ERROR_FILE_NOT_FOUND, now))
+            failNow("cannot open " + v.section + " (error " + std::to_string(error) + ")");
+        return false;
+    }
     closeSection(r);
     r.texNeedFull = true;
-    const std::wstring name(v.section.begin(), v.section.end());
-    r.map = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, name.c_str());
-    if (!r.map) return failNow("cannot open " + v.section + " (error " + std::to_string(GetLastError()) + ")"), false;
+    r.map = fresh;
     r.view = static_cast<uint8_t*>(MapViewOfFile(r.map, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0));
     MEMORY_BASIC_INFORMATION mi{};
     uint32_t magic = 0, ww = 0, hh = 0;
@@ -598,6 +605,7 @@ bool openSection(Renderer& r, const nuisurf::FrameView& v) {
     r.gen = v.gen;
     r.w = ww;
     r.h = hh;
+    r.missing.mapped();
     return true;
 }
 
@@ -867,7 +875,7 @@ void drawFrame(IDXGISwapChain* sc) {
     if (!v.shown || !v.gen) return;
 
     // The picture.
-    if (v.gen != r.gen && !openSection(r, v)) return;
+    if (!nuisurf::currentSurface(v.gen, r.gen) && !openSection(r, v, GetTickCount64())) return;
     auto* middle = reinterpret_cast<std::atomic<uint32_t>*>(r.view + nuisurf::kOffMiddle);
     const int slot = nuisurf::take(*middle, r.front);
     if (slot >= 0) {

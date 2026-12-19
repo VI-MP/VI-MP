@@ -75,6 +75,11 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/integrity_test" client/integrity_test.cpp
           "$RUNNER_TEMP/integrity_test"
 
+      - name: NUI resizing (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/nui_surface_generation_test" client/nui_surface_generation_test.cpp
+          "$RUNNER_TEMP/nui_surface_generation_test"
+
       - name: The player's reliable first pose and lane timing
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/player_baseline_test" client/player_baseline_test.cpp
@@ -184,7 +189,7 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR"
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'profiler_test', 'syscursor_test')
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'nui_surface_generation_test', 'profiler_test', 'syscursor_test')
           cmake --build build/client --config Release --parallel --target vimp @tests
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
           foreach ($test in $tests) {

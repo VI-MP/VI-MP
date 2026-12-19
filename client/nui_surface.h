@@ -25,6 +25,8 @@
 #include <cstring>
 #include <string>
 
+#include "nui_surface_generation.h"
+
 namespace nuisurf {
 
 // ---- the picture's section ----------------------------------------------------------------------------------

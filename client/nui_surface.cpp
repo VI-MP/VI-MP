@@ -453,6 +453,7 @@ struct Shown {
     HGDIOBJ old[3] = {};
     uint32_t w = 0, h = 0, gen = 0, front = 2;
     bool needFull = true;
+    MissingSurface missing;
 
     void close() {
         for (int i = 0; i < 3; ++i) {
@@ -472,12 +473,17 @@ struct Shown {
         w = h = 0;
     }
 
-    bool open(const Pending& p) {
-        close();
-        gen = p.gen;
+    bool open(const Pending& p, uint64_t now) {
         std::wstring name(p.section.begin(), p.section.end()), ev(p.frameEvent.begin(), p.frameEvent.end());
-        map = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name.c_str());
-        if (!map) return fail("cannot open " + p.section + " (error " + std::to_string(GetLastError()) + ")"), false;
+        const HANDLE fresh = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name.c_str());
+        if (!fresh) {
+            const DWORD error = GetLastError();
+            if (!missing.retry(error == ERROR_FILE_NOT_FOUND, now))
+                fail("cannot open " + p.section + " (error " + std::to_string(error) + ")");
+            return false;
+        }
+        close();
+        map = fresh;
         header = static_cast<uint8_t*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, kHeaderBytes));
         uint32_t magic = 0, ww = 0, hh = 0;
         if (header) {
@@ -513,6 +519,8 @@ struct Shown {
         }
         front = 2;
         needFull = true;
+        gen = p.gen;
+        missing.mapped();
         return true;
     }
 
@@ -657,7 +665,7 @@ DWORD WINAPI surfaceMain(void*) {
             if (!frameMode && g_pending.gen != s.gen) p = g_pending;
         }
         if (p.gen && p.gen != s.gen) {
-            if (s.open(p)) {
+            if (s.open(p, now)) {
                 {
                     Locked l;
                     if (g_reader.gen == p.gen) s.front = g_reader.front;  // carry on from the frame drawing's slot
@@ -764,7 +772,7 @@ DWORD WINAPI surfaceMain(void*) {
                 DeleteFileW(mark.c_str());
                 say("in-game pages: drawing in the game's frame works (" + std::to_string(nuiframe::kConfirmDraws) + " frames with a page)");
             }
-        } else if (!want || !s.header) {
+        } else if (!want || !s.header || !currentSurface(announced, s.gen)) {
             if (visible) ShowWindow(me, SW_HIDE), visible = false, s.needFull = true;
             if (curVisible) ShowWindow(cur, SW_HIDE), curVisible = false;
         } else {

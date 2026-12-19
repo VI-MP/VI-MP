@@ -198,6 +198,10 @@ saying why. The frame drawing gives way to the overlay window when:
   froze or was killed before that, the file is still there at the next start and the pages go to the overlay
   window until it is deleted (vimp.log says so).
 
+A capture resize can retire a shared section before the game opens its announcement. Both readers skip obsolete
+pictures and wait up to 750 ms for a usable section if the name is missing. A persistent miss or any other mapping
+failure still falls back.
+
 The vtables are put back when it gives way and when vimp.asi unloads. The in-game mode gives way to the window mode
 for the rest of the session whenever a step of its own fails:
 

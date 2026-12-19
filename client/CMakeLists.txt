@@ -323,6 +323,8 @@ target_compile_options(pausecalc_test PRIVATE /W4 /EHsc /utf-8)
 # back buffer formats, finding the game's queue, falling back frame -> overlay -> window), no game, no helper.
 add_executable(nui_surface_test nui_surface_test.cpp)
 target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(nui_surface_generation_test nui_surface_generation_test.cpp)
+target_compile_options(nui_surface_generation_test PRIVATE /W4 /EHsc /utf-8)
 
 # mouseblock_test: the mouse kept from the game under a page (mouseblock.h: a raw report emptied, GetRawInputBuffer's
 # array walked within its bounds, the buttons polled, the log line), no game.
