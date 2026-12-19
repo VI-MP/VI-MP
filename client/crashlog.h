@@ -94,9 +94,8 @@ inline std::string originPrefix(const std::string& scope) {
     return scope.empty() ? std::string() : "VI:MP crash origin 1 " + scope + " ";
 }
 
-inline std::string originLine(const std::string& scope, LogIdentity file) {
-    const auto prefix = originPrefix(scope);
-    if (prefix.empty() || !file.created) return {};
+inline std::string logIdentityLine(LogIdentity file) {
+    if (!file.created) return {};
     std::string index;
     bool present = false;
     constexpr char hex[] = "0123456789abcdef";
@@ -106,7 +105,36 @@ inline std::string originLine(const std::string& scope, LogIdentity file) {
         index += hex[b & 15];
     }
     if (!present) return {};
-    return prefix + std::to_string(file.volume) + ":" + index + ":" + std::to_string(file.created) + "\n";
+    return std::to_string(file.volume) + ":" + index + ":" + std::to_string(file.created) + "\n";
+}
+
+inline std::string originLine(const std::string& scope, LogIdentity file) {
+    const auto prefix = originPrefix(scope);
+    const auto id = logIdentityLine(file);
+    return prefix.empty() || id.empty() ? std::string() : prefix + id;
+}
+
+// A second, local-only marker line. Intent is not proof of clean shutdown or of joining the new server.
+inline std::string switchIntentLine(LogIdentity file) {
+    const auto id = logIdentityLine(file);
+    return id.empty() ? std::string() : "VI:MP switch intent 1 " + id;
+}
+inline constexpr char switchCloseMessage[] = "lobby: the game closes for the server picked";
+
+template <typename Read>
+inline bool switchWasLast(const std::string& marker, LogIdentity file, Read read) {
+    const auto expected = switchIntentLine(file);
+    if (expected.empty() || marker != expected) return false;
+    const auto tail = read(1024);
+    if (tail.empty() || tail.back() != '\n') return false;
+    const auto end = tail.size() - 1;
+    const auto nl = end > 0 ? tail.rfind('\n', end - 1) : std::string::npos;
+    const auto start = nl == std::string::npos ? 0 : nl + 1;
+    std::string line = tail.substr(start, end - start);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const auto stamp = line.find("] ");
+    return !line.empty() && line.front() == '[' && stamp != std::string::npos &&
+           line.compare(stamp + 2, std::string::npos, switchCloseMessage) == 0;
 }
 
 inline bool originHasScope(const std::string& marker, const std::string& scope) {

@@ -97,11 +97,38 @@ static void originTests() {
           "a same-server crash still provides its bounded tail");
 }
 
+static void switchIntentTests() {
+    const crashlog::LogIdentity file{11, {22}, 33};
+    const std::string marker = crashlog::switchIntentLine(file);
+    const std::string closing = std::string("[22:11:10.003] ") + crashlog::switchCloseMessage;
+    std::string tail = "[22:11:09.001] launcher started\r\n" + closing + "\r\n";
+    int reads = 0;
+    auto read = [&](size_t limit) {
+        check(limit == 1024, "switch diagnostics read a bounded tail");
+        ++reads;
+        return tail;
+    };
+    check(!crashlog::switchWasLast("", file, read) && reads == 0, "no marker, no archive read");
+    check(!crashlog::switchWasLast(marker, {11, {44}, 33}, read) && reads == 0, "do not read a replaced log");
+    check(!crashlog::switchWasLast(marker, {11, {22}, 44}, read) && reads == 0, "do not read a reused file identity");
+    check(!crashlog::switchWasLast(marker, {}, read) && reads == 0, "refuse missing file identity");
+    check(crashlog::switchWasLast(marker, file, read), "matching log with the full close line as its last line");
+    tail += "[22:11:10.170] crash: test\r\n";
+    check(!crashlog::switchWasLast(marker, file, read), "later crash is not relabeled as a switch");
+    tail = closing;
+    check(!crashlog::switchWasLast(marker, file, read), "missing newline is a partial write");
+    tail = "[22:11:10.003] launcher started\n";
+    check(!crashlog::switchWasLast(marker, file, read), "a child starting is not an exit request");
+    tail = closing + " (later error)\n";
+    check(!crashlog::switchWasLast(marker, file, read), "the terminal message must be exact");
+}
+
 int main() {
     watchTests();
     nameTests();
     excerptTests();
     originTests();
+    switchIntentTests();
     std::printf("crashlog_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

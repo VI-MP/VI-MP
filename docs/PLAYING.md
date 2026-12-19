@@ -47,8 +47,10 @@ The client stays in the layer's `mods` after that (install once). Next time you 
 always do (VODKA's launcher, AmericasLauncher, larp): VI:MP loads offline, says "Offline · F2 servers" bottom left,
 and changes nothing in your game. Once the world is up the F2 menu opens on its Servers page by itself: your saved
 servers and the public ones, with players and ping. Press Enter twice on one and the game restarts on that server,
-in freeroam, as Connect does (your story save is not played on). What `vimp.exe` said while restarting is in
-`vimp-switch.log` beside `vimp.asi`. Esc closes the menu and you keep playing your story.
+in freeroam, as Connect does (your story save is not played on). If the launcher exits before the switch, the
+current game stays open. A server-switch close request is not a crash or proof that the next game reached the
+server: see `vimp-switch.log` beside `vimp.asi` for the launcher's next steps. For a direct Connect from the launcher,
+use the `vimp-play-<profile>.log` from that attempt instead. Esc closes the menu and you keep playing your story.
 A server with a password is joined from the VI:MP window. `vimp remove` (or uninstalling VI:MP) takes the client out.
 If another mod's `ViceHook.dll` or another multiplayer's client is in `mods`, VI:MP is there only while its own game
 runs, as before, and puts theirs back after.

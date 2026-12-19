@@ -844,6 +844,7 @@ std::string g_prevLog;         // the kept log's name, beside ours ("" when ther
 bool g_prevUnclean = false;    // the last session left a marker
 std::string g_sessionMark;     // vimp-<name>-sesion.txt, full path
 std::string g_prevLogOrigin;
+std::string g_prevSwitchIntent;
 std::string g_crashLogScope;
 bool g_ownLogMarker = false;
 
@@ -880,6 +881,38 @@ void writeLogOriginMarker(FILE* log) {
     }
 }
 
+// Only the game that wrote this marker and log may add a switch intent. Do not replace the origin.
+void markServerSwitchIntent() {
+    if (!g_log || !g_ownLogMarker) return;
+    const auto line = crashlog::switchIntentLine(logIdentity(g_log));
+    if (line.empty()) return;
+    if (FILE* f = _fsopen(g_sessionMark.c_str(), "ab", _SH_DENYWR)) {
+        std::fwrite(line.data(), 1, line.size(), f);
+        std::fclose(f);
+    }
+}
+
+std::string readLogTail(FILE* f, size_t limit) {
+    if (_fseeki64(f, 0, SEEK_END) != 0) return {};
+    const int64_t size = _ftelli64(f);
+    const int64_t bytes = std::min(size, static_cast<int64_t>(limit));
+    if (bytes <= 0 || _fseeki64(f, size - bytes, SEEK_SET) != 0) return {};
+    std::string text(static_cast<size_t>(bytes), '\0');
+    if (std::fread(text.data(), 1, text.size(), f) != text.size()) return {};
+    return text;
+}
+
+bool previousLogEndedWithSwitchRequest() {
+    if (!g_prevUnclean || g_prevLog.empty() || g_prevSwitchIntent.empty()) return false;
+    FILE* f = _fsopen((g_dir + g_prevLog).c_str(), "rb", _SH_DENYWR);
+    if (!f) return false;
+    const bool yes = crashlog::switchWasLast(g_prevSwitchIntent, logIdentity(f), [&](size_t limit) {
+        return readLogTail(f, limit);
+    });
+    std::fclose(f);
+    return yes;
+}
+
 void keepPreviousLog() {
     static bool done = false;  // once a game: the log in use is never moved
     if (done) return;
@@ -893,6 +926,7 @@ void keepPreviousLog() {
         if (FILE* f = _fsopen(g_sessionMark.c_str(), "rb", _SH_DENYNO)) {
             char line[192];
             if (std::fgets(line, static_cast<int>(sizeof line), f)) g_prevLogOrigin = line;
+            if (std::fgets(line, static_cast<int>(sizeof line), f)) g_prevSwitchIntent = line;
             std::fclose(f);
         }
     }
@@ -6427,14 +6461,8 @@ std::string previous() {
     if (!f) return {};
     const size_t cap = static_cast<size_t>(g_cfg.logPreviousKb) * 1024;
     auto cut = crashlog::readAttributedTail(g_prevLogOrigin, g_crashLogScope, logIdentity(f), cap, [&](size_t limit) {
-        if (_fseeki64(f, 0, SEEK_END) != 0) return std::string();
-        const int64_t size = _ftelli64(f);
-        // Read one byte before the limit too, so previousExcerpt can tell whether the first line is cut.
-        const int64_t bytes = std::min(size, static_cast<int64_t>(limit) + 1);
-        if (bytes <= 0 || _fseeki64(f, size - bytes, SEEK_SET) != 0) return std::string();
-        std::string text(static_cast<size_t>(bytes), '\0');
-        if (std::fread(text.data(), 1, text.size(), f) != text.size()) return std::string();
-        return text;
+        // One lookback byte lets previousExcerpt tell whether the first line is cut.
+        return readLogTail(f, limit + 1);
     });
     std::fclose(f);
     if (cut.empty()) return {};
@@ -9974,7 +10002,9 @@ void scriptMain() {
     }
     // Voice starts when a resource uses it (voiceFollowResources).
     crashwatch::start(g_cfg.crashLog, g_cfg.hangLogMs);
-    if (!g_prevLog.empty()) {
+    if (previousLogEndedWithSwitchRequest()) {
+        logf("log: the last recorded action was a server-switch close request; see vimp-switch.log for the next launch");
+    } else if (!g_prevLog.empty()) {
         logf("log: the last session's log is kept locally as %s; it %s", g_prevLog.c_str(),
              g_prevUnclean ? "did not close cleanly" : "closed cleanly");
     } else if (g_prevUnclean) {

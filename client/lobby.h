@@ -30,7 +30,8 @@ uint64_t g_readAt = 0;  // when the last read ended (0: never)
 
 bool g_wantMenu = false;  // the menu opens on Servers at the next frame (settings.h)
 bool g_autoOpened = false;
-std::atomic<uint64_t> g_quitAt{0};  // the game closes then: vimp.exe starts it again on the server picked
+std::atomic<uint64_t> g_quitAt{0};  // keep this game if the launcher has already exited
+std::atomic<HANDLE> g_switchProcess{nullptr};  // worker transfers this handle to the game thread
 std::atomic<bool> g_starting{false};  // vimp.exe is checking that it can start the game on the server picked
 std::mutex g_failMu;
 std::string g_fail;  // why it could not (shown as a notice at the next frame)
@@ -143,13 +144,14 @@ void refresh() {
 
 // Starts a process that outlives this game (vimp play), with no window. What it prints goes to `logPath`
 // (vimp-switch.log beside vimp.asi): once this game has closed, nobody else sees why a start failed.
-bool startDetached(const std::wstring& cmd, const std::string& logPath) {
+HANDLE startDetached(const std::wstring& cmd, const std::string& logPath, DWORD& error) {
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE log = CreateFileA(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
                              FILE_ATTRIBUTE_NORMAL, nullptr);
     // Only the log is handed over (PROC_THREAD_ATTRIBUTE_HANDLE_LIST), never the game's other inheritable handles.
     STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.cb = sizeof si.StartupInfo;
+    LPPROC_THREAD_ATTRIBUTE_LIST initialized = nullptr;
     std::vector<uint8_t> attrs;
     DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
     BOOL inherit = FALSE;
@@ -158,8 +160,9 @@ bool startDetached(const std::wstring& cmd, const std::string& logPath) {
         InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
         attrs.resize(size);
         auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrs.data());
-        if (InitializeProcThreadAttributeList(list, 1, 0, &size) &&
-            UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &log, sizeof log, nullptr, nullptr)) {
+        if (InitializeProcThreadAttributeList(list, 1, 0, &size)) initialized = list;
+        if (initialized && UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &log, sizeof log, nullptr, nullptr)) {
+            si.StartupInfo.cb = sizeof si;
             si.lpAttributeList = list;
             si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
             si.StartupInfo.hStdOutput = log;
@@ -176,12 +179,12 @@ bool startDetached(const std::wstring& cmd, const std::string& logPath) {
         line = cmd;
         ok = CreateProcessW(nullptr, line.data(), nullptr, nullptr, inherit, flags, nullptr, nullptr, startup, &pi);
     }
-    if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
+    error = ok ? ERROR_SUCCESS : GetLastError();
+    if (initialized) DeleteProcThreadAttributeList(initialized);
     if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
-    if (!ok) return false;
-    CloseHandle(pi.hProcess);
+    if (!ok) return nullptr;
     CloseHandle(pi.hThread);
-    return true;
+    return pi.hProcess;
 }
 
 // What the menu shows under the title: the pick to confirm, a read in progress, or why there is nothing.
@@ -226,6 +229,8 @@ void press(const serverlist::Server& s, uint64_t now) {
     std::thread([cmd, addr] {
         std::string out, why;
         int code = -1;
+        DWORD error = ERROR_SUCCESS;
+        HANDLE process = nullptr;
         if (!capture(cmd + L" --dry-run", out, &code))
             why = "vimp.exe did not start";
         else if (code != 0) {
@@ -234,10 +239,12 @@ void press(const serverlist::Server& s, uint64_t now) {
                 if (l.rfind("vimp: ", 0) == 0) why = l.substr(6);
             if (!why.empty() && why.back() == '\r') why.pop_back();
             if (why.empty()) why = "vimp.exe cannot start the game (code " + std::to_string(code) + ")";
-        } else if (!startDetached(cmd, g_dir + "vimp-switch.log"))
-            why = "vimp.exe did not start";
-        if (why.empty()) {
-            logf("lobby: %s picked: vimp.exe starts the game again on it, this one closes", addr.c_str());
+        } else if (!(process = startDetached(cmd, g_dir + "vimp-switch.log", error))) {
+            why = "Could not start vimp.exe (Windows error " + std::to_string(error) + ")";
+        }
+        if (process) {
+            logf("lobby: %s picked: launcher started; check vimp-switch.log for its next steps", addr.c_str());
+            g_switchProcess.store(process);
             g_quitAt = GetTickCount64() + 1500;
         } else {
             logf("lobby: cannot start the game on %s: %s", addr.c_str(), why.c_str());
@@ -259,8 +266,27 @@ void step(bool worldUp, uint64_t now) {
     }
     const uint64_t quitAt = g_quitAt;
     if (quitAt && now >= quitAt) {
-        logf("lobby: the game closes for the server picked");
-        TerminateProcess(GetCurrentProcess(), 0);
+        HANDLE process = g_switchProcess.exchange(nullptr);
+        g_quitAt = 0;
+        const DWORD state = process ? WaitForSingleObject(process, 0) : WAIT_FAILED;
+        if (state == WAIT_TIMEOUT) {
+            CloseHandle(process);
+            logf("%s", crashlog::switchCloseMessage);
+            markServerSwitchIntent();
+            if (!TerminateProcess(GetCurrentProcess(), 0)) {
+                const DWORD error = GetLastError();
+                logf("lobby: server-switch close failed (Windows error %lu); see vimp-switch.log", error);
+                ui::notice("Servers", "Could not close this game. See vimp-switch.log.", kit::kDanger);
+            }
+        } else {
+            DWORD code = 0;
+            if (state == WAIT_OBJECT_0 && GetExitCodeProcess(process, &code))
+                logf("lobby: launcher exited before the switch (code %lu); see vimp-switch.log", code);
+            else
+                logf("lobby: could not confirm the launcher was still running; see vimp-switch.log");
+            if (process) CloseHandle(process);
+            ui::notice("Servers", "The restart did not start. See vimp-switch.log beside vimp.asi.", kit::kDanger);
+        }
     }
     if (!g_on) return;
     if (!g_readAt && !g_reading) refresh();
