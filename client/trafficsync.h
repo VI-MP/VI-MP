@@ -25,6 +25,9 @@ struct SharedVeh {
     bool metaSent = false;
     uint64_t lastMove = 0, claimedAt = 0;
     double nextMove = 0;  // when its next pose goes (syncrates::due)
+    // Its last pose sent, for its velocity (as a player's car is sent).
+    float prev[3] = {};
+    uint64_t prevT = 0;
     uint16_t version = 0;
 };
 
@@ -36,7 +39,7 @@ struct State {
     std::unordered_map<uint16_t, uint8_t> remoteKind;  // net -> TRAFFIC_DRIVEN / TRAFFIC_PARKED (from NODE_TRAFFIC)
     uint16_t nextLocal = 0;
     uint64_t scanAt = 0, sumAt = 0;
-    uint32_t claimed = 0, released = 0, handoversIn = 0, matchedOnEntry = 0;
+    uint32_t claimed = 0, released = 0, handoversIn = 0, matchedOnEntry = 0, parkedDriven = 0;
     // Where another game makes the cars (npcowner.h).
     npcowner::Sharers sharers;
     std::vector<npcowner::Sharer> others;
@@ -281,8 +284,9 @@ inline void step(Ped me, uint64_t now) {
         int driven = 0, parked = 0;
         for (auto& [_, sv] : g.mine) ++(sv.kind == TRAFFIC_PARKED ? parked : driven);
         if (g.sumAt && (driven || parked || g.claimed || g.released || g.handoversIn || g.matchedOnEntry))
-            logf("traffic: sharing %d driven, %d parked (claimed %u, released %u, handoverIn %u, matched %u)",
-                 driven, parked, g.claimed, g.released, g.handoversIn, g.matchedOnEntry);
+            logf("traffic: sharing %d driven, %d parked (claimed %u, released %u, handoverIn %u, matched %u, parked then "
+                 "driven %u)",
+                 driven, parked, g.claimed, g.released, g.handoversIn, g.matchedOnEntry, g.parkedDriven);
         if (g.yieldedOut || g.yieldedDeleted || g.yieldFailed)
             logf("traffic: where a lower id makes the cars: %u of ours dropped, %u of the game's own removed, %u kept (a "
                  "player or a script's person in it) (%zu sharing players near)", g.yieldedOut, g.yieldedDeleted,
@@ -400,6 +404,26 @@ inline void step(Ped me, uint64_t now) {
     // Emit poses (driven at 10 Hz or the server's vimp_traffic_hz, parked at 1 Hz).
     for (auto& [local, sv] : g.mine) {
         if (!sv.net || !ENTITY::DOES_ENTITY_EXIST(sv.ref)) continue;
+        if (sv.kind == TRAFFIC_PARKED && sv.metaSent) {
+            // Driven away (anim.h parkedCarDriven): driven traffic from now on, its poses at that rate.
+            Entity driver = pedInSeat(sv.ref, -1);
+            bool hasDriver = driver.valid() && ENTITY::DOES_ENTITY_EXIST(driver);
+            float speed = ENTITY::GET_ENTITY_SPEED(sv.ref);
+            if (anim::parkedCarDriven(hasDriver, speed)) {
+                sv.kind = TRAFFIC_DRIVEN;
+                sv.nextMove = 0;
+                Item tm;
+                tm.kind = ITEM_NODE;
+                tm.net = sv.net;
+                tm.node = NODE_TRAFFIC;
+                tm.version = ++sv.version;
+                tm.data = {sv.kind, 0, 0};
+                g_relSend.push(tm);
+                ++g.parkedDriven;
+                logf("traffic: parked car %u is driven now (%s, %.1f m/s): its poses go at the driven rate", sv.net,
+                     hasDriver ? "a driver in it" : "no driver", speed);
+            }
+        }
         double every = sv.kind == TRAFFIC_PARKED ? 1000.0 : g_rates.everyMs(syncrates::kTraffic);
         if (!syncrates::due(sv.nextMove, now, every)) continue;
         sv.lastMove = now;
@@ -425,6 +449,18 @@ inline void step(Ped me, uint64_t now) {
         Pose p;
         p.pos[0] = c.x; p.pos[1] = c.y; p.pos[2] = c.z;
         p.heading = ENTITY::GET_ENTITY_HEADING(sv.ref);
+        // Its pitch, roll and velocity, as a player's car is sent (vimp.cpp): sent as 0 before, its copies were
+        // steered to it at 0 m/s, left alone between poses and pulled after them.
+        Vector3 r = vh::invoke<Vector3>(0x3CD34B701F635079ull, sv.ref, 2);  // GET_ENTITY_ROTATION
+        p.rot[0] = r.x;
+        p.rot[1] = r.y;
+        if (sv.prevT && now > sv.prevT) {
+            float dt = static_cast<float>(now - sv.prevT) / 1000.0f;
+            for (int k = 0; k < 3; ++k) p.vel[k] = (p.pos[k] - sv.prev[k]) / dt;
+            if (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] > 200.f * 200.f) p.vel[0] = p.vel[1] = p.vel[2] = 0;
+        }
+        std::memcpy(sv.prev, p.pos, sizeof sv.prev);
+        sv.prevT = now;
         p.flags = 1 << 5;
         Writer w(MOVE);
         w.put<uint16_t>(sv.net);

@@ -402,7 +402,15 @@ void downTests() {
     CHECK(!d.place && !d.thrown);
 }
 
+// A car shared as parked becomes driven traffic once someone drives it or it moves.
+void parkedCarTests() {
+    CHECK(!parkedCarDriven(false, 0.0f));
+    CHECK(!parkedCarDriven(false, 0.9f));  // rocked by a bump
+    CHECK(parkedCarDriven(false, 1.0f));
+    CHECK(parkedCarDriven(true, 0.0f));    // its driver just got in
+}
 int main() {
+    parkedCarTests();
     downTests();
     leaveFlagTests();
     leaveSignalTests();

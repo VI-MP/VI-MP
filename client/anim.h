@@ -147,6 +147,13 @@ enum Act : uint8_t {
 // did (TASK_LEAVE_VEHICLE 4160: 4096 jump out and 64 door left open, GTA V's values; the game copies the script flags
 // into the task's flags bit by bit, game+0x5803C00 and +0x19F3820, so the values carry over). Slower: `usual`
 // (leave_flags), as before. paxleave.h jumps our own passenger out at the same speed.
+// A car shared as parked traffic is sent once a second. The game puts a traffic car's driver in a moment after the
+// car, and a person may take a parked car: it then drove off still sent once a second and at 0 m/s, and its copies
+// were put back in place every second, 7 to 16 m on (seen on 2026-12-18 in two players' logs). With a driver in it or
+// moving, it is driven traffic from then on.
+constexpr float kParkedMovesMps = 1.0f;
+inline bool parkedCarDriven(bool hasDriver, float speedMps) { return hasDriver || speedMps >= kParkedMovesMps; }
+
 constexpr float kBailMps = 4.0f;
 constexpr int kLeaveBailFlags = 4160;
 inline int leaveFlags(float carSpeedMps, int usual) { return carSpeedMps > kBailMps ? kLeaveBailFlags : usual; }
