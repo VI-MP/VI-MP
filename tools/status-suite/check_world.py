@@ -35,15 +35,16 @@ def evaluate(server, client):
         agreement = set()
         for seq in ss.keys() & cs.keys():
             r = cs[seq]
-            observed_weather = r.get("weather_hash")
+            observed_weather, next_weather = r.get("weather_hash"), r.get("next_weather_hash")
             if (r.get("clock_probed") is True and r.get("weather_probed") is True and
                     type(r.get("hour")) is int and r["hour"] == hour and type(r.get("minute")) is int
                     and r["minute"] == minute and type(observed_weather) is int
-                    and observed_weather & 0xFFFFFFFF == weather & 0xFFFFFFFF):
+                    and type(next_weather) is int and (observed_weather & 0xFFFFFFFF) == (weather & 0xFFFFFFFF)
+                    and (next_weather & 0xFFFFFFFF) == (weather & 0xFFFFFFFF)):
                 agreement.add(seq)
         pair = next((seq for seq in sorted(agreement) if seq + 1 in agreement), None)
         if pair is None:
-            return False, f"{phase}: need two consecutive paired native readbacks at the target."
+            return False, f"{phase}: need two consecutive paired native readbacks with the target time and both weather endpoints settled."
         observations_by_phase.append(f"{phase} {hour:02}:{minute:02} at seq {pair}–{pair+1}")
     if (targets[0]["hour"], targets[0]["minute"]) == (targets[1]["hour"], targets[1]["minute"]):
         return False, "Day and night clock targets never change."

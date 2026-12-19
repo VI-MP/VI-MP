@@ -10,7 +10,7 @@ def fixture():
             label = {"stage":"world_sample","phase":phase,"seq":seq}
             server.append(label)
             signed = weather if weather <= 2**31-1 else weather-2**32
-            client.append({**label,"hour":hour,"minute":minute,"weather_hash":signed,
+            client.append({**label,"hour":hour,"minute":minute,"weather_hash":signed,"next_weather_hash":signed,
                            "clock_probed":True,"weather_probed":True})
     server.append({"stage":"world_restore","status_id":"W9"})
     for rows in (client,server):
@@ -31,6 +31,17 @@ class WorldChecklist(unittest.TestCase):
         client[2]["weather_match"] = True
         client[2]["weather_hash"] = 101
         self.assertFalse(evaluate(server,client)[0])
+
+    def test_previous_only_is_not_a_settled_night(self):
+        server, client = fixture()
+        client[3]["next_weather_hash"] = 0xFFC32DA9
+        self.assertFalse(evaluate(server, client)[0])
+
+    def test_legacy_single_endpoint_is_inconclusive(self):
+        server, client = fixture()
+        for row in client:
+            row.pop("next_weather_hash", None)
+        self.assertFalse(evaluate(server, client)[0])
 
     def test_requires_world_restore(self):
         server, client = fixture()

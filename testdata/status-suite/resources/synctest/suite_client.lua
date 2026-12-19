@@ -80,16 +80,19 @@ RegisterNetEvent(event .. 'world_sample', function(id, index, seq)
     -- Use only non-mutating getters. Client clock/weather setters would invalidate this sync test.
     local hour, minute = readInteger(GetClockHours), readInteger(GetClockMinutes)
     local weather = readInteger(GetPrevWeatherTypeHashName)
+    local nextWeather = readInteger(GetNextWeatherTypeHashName)
     if hour and (hour < 0 or hour >= 24) then hour = nil end
     if minute and (minute < 0 or minute >= 60) then minute = nil end
     if weather then weather = weather & 0xffffffff end
-    local canClock, canWeather = hour ~= nil and minute ~= nil, weather ~= nil and target.weatherHash ~= nil
+    if nextWeather then nextWeather = nextWeather & 0xffffffff end
+    local canClock = hour ~= nil and minute ~= nil
+    local canWeather = weather ~= nil and nextWeather ~= nil and target.weatherHash ~= nil
     -- An unavailable native is not a mismatch. Inspect clock_probed / weather_probed with each verdict.
     evidence(run, 'world_sample', { seq = seq, phase = target.phase, status_id = 'W9',
-        hour = hour, minute = minute, weather_hash = weather, expected_weather_hash = target.weatherHash,
+        hour = hour, minute = minute, weather_hash = weather, next_weather_hash = nextWeather, expected_weather_hash = target.weatherHash,
         clock_probed = canClock, weather_probed = canWeather,
         clock_match = canClock and hour == target.hour and minute == target.minute,
-        weather_match = canWeather and weather == target.weatherHash })
+        weather_match = canWeather and weather == target.weatherHash and nextWeather == target.weatherHash })
     run.seq = seq
 end)
 

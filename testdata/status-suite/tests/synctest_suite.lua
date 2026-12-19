@@ -35,11 +35,13 @@ local function runCase(suite)
     view.GetClockHours = function() return liveWorld.hour end
     view.GetClockMinutes = function() return liveWorld.minute end
     view.GetPrevWeatherTypeHashName = function() return liveWorld.weather end
+    view.GetNextWeatherTypeHashName = function() return liveWorld.nextWeather end
     host.RegisterCommand = function(name, fn, restricted) cmd[name] = { fn, restricted } end
     host.AddEventHandler = function(name, fn) hooks[name] = fn end
     host.RegisterNetEvent = host.AddEventHandler
     host.TriggerClientEvent = function(name, target, ...)
         sent[#sent + 1] = { name = name, target = target, args = { ... } }
+        if target == 9 and name == 'chat:addMessage' then view.TriggerEvent(name, ...) end
         if target == 9 and cevents[name] then cevents[name](...) end
     end
     host.CreateThread = function(fn)
@@ -210,7 +212,7 @@ local function runCase(suite)
     tick(500)
     assert(last('begin', 'server').status_id == 'W9' and #writes == 0)
     -- First observed state disagrees with target: expected world values do not leak into the getter.
-    liveWorld.hour, liveWorld.minute, liveWorld.weather = 19, 59, 111
+    liveWorld.hour, liveWorld.minute, liveWorld.weather, liveWorld.nextWeather = 19, 59, 111, 321
     tick(1500)
     assert(#writes == 4 and writes[1][1] == 'vimp_time_scale' and writes[2][2] == '10:12')
     local phase = last('world_target', 'server')
@@ -230,10 +232,14 @@ local function runCase(suite)
     assert(sample.phase == 'night' and not sample.weather_probed and not sample.weather_match)
     assert(last('world_target', 'server').expected_weather_hash == 4294967294)
     view.GetPrevWeatherTypeHashName = weatherProbe
-    liveWorld.hour, liveWorld.minute, liveWorld.weather = 21, 47, -2
+    liveWorld.hour, liveWorld.minute, liveWorld.weather, liveWorld.nextWeather = 21, 47, -2, 321
     tick(500)
     sample = last('world_sample', 'client')
-    assert(sample.clock_match and sample.weather_match and sample.weather_hash == 4294967294)
+    assert(sample.clock_match and sample.weather_probed and not sample.weather_match and sample.next_weather_hash == 321)
+    liveWorld.nextWeather = -2
+    tick(500)
+    sample = last('world_sample', 'client')
+    assert(sample.clock_match and sample.weather_match and sample.weather_hash == 4294967294 and sample.next_weather_hash == 4294967294)
     cevents['synctest:suite:world_sample']('world-check', 1, sample.seq + 1)
     assert(last('world_sample', 'client').seq == sample.seq)
     tick(6000)

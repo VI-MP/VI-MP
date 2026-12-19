@@ -109,7 +109,7 @@ results and the packet-silence branch of R7 remain separate.
 For W9, use a loopback staging server with only the Windows observer connected. Configure
 `Config.suiteWorld` with the fixture's explicit restore values first (see the [fixture guide](../testdata/status-suite/README.md)). `synctest_suite world W9-001 9` runs two instant clock/weather phases and then restores
 the staging values. It needs no bot. The resource changes server settings; the observer only reads
-clock and the previous weather hash. Pack both logs and run `check_world.py --matrix <matrix>
+clock and both previous/next weather hashes. The instant transition is settled only when both equal the target; older single-endpoint logs remain inconclusive. Pack both logs and run `check_world.py --matrix <matrix>
 --run <run.json>`. The verifier compares both phase targets with two consecutive matching paired
 native samples. This does not cover weather blending, visual transitions, or a late joiner.
 
