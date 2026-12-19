@@ -2,6 +2,7 @@
 //! `--cfg`. The window's Host server screen edits it; the file can also be edited by hand (lines this
 //! does not know, such as `add_ace` or `setr`, are kept as they are).
 
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use vimp_proto::{DEFAULT_PORT, DEFAULT_RANGE, DEFAULT_TICK_HZ, MAX_RANGE, MAX_TICK_HZ, MIN_RANGE, MIN_TICK_HZ};
@@ -240,19 +241,49 @@ pub fn words(line: &str) -> Vec<String> {
 pub const MOVED_TO_RESOURCES: &[(&str, &str, &[&str])] =
     &[("voice", "voice chat", &["pma-voice", "mumble-voip", "tokovoip", "toko-voip"])];
 
-/// `text` with an `ensure <name>` line added for each `(name, what, alternatives)` it never mentions, or None
-/// when nothing was added. Mentioned: `ensure`, `start` or `stop` of the name or of an alternative, also behind
-/// a `#` (whoever wrote `#ensure voice` chose to have it off).
-pub fn add_moved(text: &str, moved: &[(&str, &str, &[&str])]) -> Option<String> {
-    let mentioned = |name: &str| {
-        text.lines().any(|raw| {
-            let line = raw.trim().trim_start_matches(['#', '/']).trim();
-            let w = words(line);
-            w.len() >= 2
-                && ["ensure", "start", "stop"].contains(&w[0].to_ascii_lowercase().as_str())
-                && w[1].eq_ignore_ascii_case(name)
-        })
-    };
+/// Inspect resource choices in the hosted config, including the same nested, relative `exec`
+/// statements as the server. Like the top-level check, remember commented-out resource choices,
+/// but don't follow a commented-out `exec`. Migration only reads regular files within this config
+/// directory. If the choices can't be determined, leave both the config and migration marker alone.
+fn moved_mentions(
+    path: &Path, text: &str, root: &Path, depth: u32, limits: &mut (usize, usize),
+    mentioned: &mut std::collections::HashSet<String>,
+) -> io::Result<()> {
+    let base = path.parent().unwrap_or(Path::new("."));
+    for raw in text.lines() {
+        let line = raw.trim();
+        let commented = line.starts_with(['#', '/']);
+        let words = words(line.trim_start_matches(['#', '/']).trim());
+        let [command, name, ..] = words.as_slice() else { continue };
+        match command.to_ascii_lowercase().as_str() {
+            "ensure" | "start" | "stop" | "restart" => { mentioned.insert(name.to_ascii_lowercase()); }
+            "exec" if !commented && depth < 8 => {
+                let include = base.join(name);
+                let real = include.canonicalize()?;
+                if !real.starts_with(root) || !real.metadata()?.is_file() {
+                    return Err(io::Error::other("exec points outside the hosted config directory or is not a file"));
+                }
+                if limits.0 == 0 { return Err(io::Error::other("too many hosted config includes")); }
+                limits.0 -= 1;
+                let mut child = String::new();
+                std::fs::File::open(real)?.take(limits.1 as u64 + 1).read_to_string(&mut child)?;
+                limits.1 = limits.1.checked_sub(child.len()).ok_or_else(|| io::Error::other("hosted config includes are too large"))?;
+                // Resolve the next exec from the containing cfg's named path, just as ServerCfg does.
+                moved_mentions(&include, &child, root, depth + 1, limits, mentioned)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Add `ensure <name>` for each migrated resource not already mentioned; leave the original text
+/// intact and return None when there is nothing to add. No included file is ever changed.
+pub fn add_moved(path: &Path, text: &str, moved: &[(&str, &str, &[&str])]) -> io::Result<Option<String>> {
+    let root = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).canonicalize()?;
+    let mut names = std::collections::HashSet::new();
+    moved_mentions(path, text, &root, 0, &mut (64, 1024 * 1024), &mut names)?;
+    let mentioned = |name: &str| names.contains(&name.to_ascii_lowercase());
     let mut out = text.to_string();
     let mut added = false;
     for (name, what, others) in moved {
@@ -268,7 +299,7 @@ pub fn add_moved(text: &str, moved: &[(&str, &str, &[&str])]) -> Option<String> 
         ));
         added = true;
     }
-    added.then_some(out)
+    Ok(added.then_some(out))
 }
 
 /// The resources in a folder: folders with an fxmanifest.lua (or __resource.lua), also inside
@@ -304,19 +335,21 @@ mod tests {
 
     #[test]
     fn an_old_server_cfg_gets_the_parts_that_became_resources_once() {
+        let migrate = |text| add_moved(Path::new("server.cfg"), text, MOVED_TO_RESOURCES).unwrap();
         let old = "sv_hostname \"Mine\"\nensure chat\nensure pvp";
-        let new = add_moved(old, MOVED_TO_RESOURCES).unwrap();
+        let new = migrate(old).unwrap();
         assert!(new.starts_with("sv_hostname \"Mine\"\nensure chat\nensure pvp\n\n# Added by VI:MP"), "{new}");
         assert!(new.ends_with("ensure voice\n"), "{new}");
         assert_eq!(HostCfg::parse(&new, HostCfg::new("x")).ensure, vec!["chat", "pvp", "voice"]);
         // Once: it is there now.
-        assert_eq!(add_moved(&new, MOVED_TO_RESOURCES), None);
+        assert_eq!(migrate(&new), None);
         // Off on purpose, or another voice resource: left alone.
-        assert_eq!(add_moved("ensure chat\n#ensure voice\n", MOVED_TO_RESOURCES), None);
-        assert_eq!(add_moved("ensure chat\n# ensure voice\n", MOVED_TO_RESOURCES), None);
-        assert_eq!(add_moved("stop voice\n", MOVED_TO_RESOURCES), None);
-        assert_eq!(add_moved("ensure pma-voice\n", MOVED_TO_RESOURCES), None);
-        assert_eq!(add_moved("ensure voice-extra\n", MOVED_TO_RESOURCES).map(|t| t.ends_with("ensure voice\n")), Some(true));
+        assert_eq!(migrate("ensure chat\n#ensure voice\n"), None);
+        assert_eq!(migrate("ensure chat\n# ensure voice\n"), None);
+        assert_eq!(migrate("stop voice\n"), None);
+        assert_eq!(migrate("restart voice\n"), None);
+        assert_eq!(migrate("ensure pma-voice\n"), None);
+        assert_eq!(migrate("ensure voice-extra\n").map(|t| t.ends_with("ensure voice\n")), Some(true));
     }
 
     #[test]

@@ -2124,7 +2124,8 @@ fn open_window(_: bool) -> ExitCode {
 /// Once per part that moved from the core into a resource (hostcfg::MOVED_TO_RESOURCES): the server\server.cfg
 /// that the installer or an older release put there gets its `ensure` line, so hosting keeps that part after the
 /// update. config.ini's `server_cfg_moved` lists the ones done; a part whose resource folder is not there yet is
-/// tried again next time. The user's own edits stay: a cfg that names it (even `#ensure voice`) is left alone.
+/// tried again next time. The user's own edits stay: a cfg that names it (even `#ensure voice`, including in a
+/// nested `exec` file) is left alone. If an included cfg cannot be checked, defer without marking it done.
 fn migrate_server_cfg() {
     let mut ctx = Ctx::load();
     let done: Vec<String> = ctx.get("server_cfg_moved").unwrap_or_default().split(',').map(|s| s.trim().to_string()).collect();
@@ -2140,7 +2141,8 @@ fn migrate_server_cfg() {
     if todo.is_empty() {
         return;
     }
-    if let Some(new) = hostcfg::add_moved(&text, &todo) {
+    let Ok(migration) = hostcfg::add_moved(&path, &text, &todo) else { return };
+    if let Some(new) = migration {
         if std::fs::write(&path, new).is_err() {
             return;
         }

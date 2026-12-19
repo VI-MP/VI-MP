@@ -39,7 +39,9 @@ Voice was built in until VI:MP 0.3.3-beta.10. A `server.cfg` from then has no `e
 players would have no voice: add `ensure voice`, and copy `resources/voice` from server-data (or the release zip's
 `server\resources`) if your resources folder lacks it. VI:MP's window does it once by itself for the `server\server.cfg`
 it hosts (the Host server screen, the installer's example server): it adds the line unless the file already names
-`voice` (even as `#ensure voice`, which is how you keep it off) or `pma-voice`.
+`voice` (even as `#ensure voice`, which is how you keep it off) or a supported alternative such as `pma-voice`.
+It checks nested `exec` configs too, and leaves everything unchanged if an include cannot be read or is outside
+the hosted config directory. In that case, add the resource yourself only if your server still needs it.
 
 ## The player's settings
 
