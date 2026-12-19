@@ -213,8 +213,17 @@ Entity entityOf(lua_Integer h) {
     return g_ents[static_cast<size_t>(h)];
 }
 
+Vm* findVm(const std::string& name);
+
+concore::Level levelOf(const std::string& s) {
+    const size_t end = s.find("] ");
+    if (s.empty() || s[0] != '[' || end == std::string::npos || !findVm(s.substr(1, end - 1))) return concore::levelOf(s);
+    return concore::saidLevel(s.substr(end + 2));
+}
+
 void logLine(const std::string& s) {
-    if (g_env.log) g_env.log(s.c_str());
+    if (g_env.say) g_env.say(s, levelOf(s));
+    else if (g_env.log) g_env.log(s.c_str());
 }
 
 void putStr(std::vector<uint8_t>& out, const std::string& s) {
@@ -2646,6 +2655,11 @@ void init(const Env& env, const std::string& dataDir) {
     g_dataDir = dataDir;
     g_enabled = env.enabled;
     nui::init(env.nuiHost, env.log, env.nuiIngame, env.nuiCursor, env.nuiFrame, env.devtoolsOff);
+    nui::onConsole([](const std::string& res, int level, const std::string& text) {
+        const std::string line = "nui: [" + res + "] " + text;
+        if (g_env.say) g_env.say(line, level == 2 ? concore::ERR : level == 1 ? concore::WARN : concore::INFO);
+        else if (g_env.log) g_env.log(line.c_str());
+    });
     if (g_enabled && env.js) {
         js::Env je;
         je.lua = runtimeLua;

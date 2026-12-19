@@ -44,6 +44,7 @@ void focus(const std::string& res, bool keyboard, bool cursor);
 void keepInput(const std::string& res, bool keep);
 bool focused();
 bool keepingInput();
+void onConsole(void (*said)(const std::string& res, int level, const std::string& text));
 // True when the foreground window belongs to the NUI helper process (`vimp.exe nui`).
 bool helperFocused();
 // GetNuiCursorPosition: cursor position in pixels relative to the game's client area.

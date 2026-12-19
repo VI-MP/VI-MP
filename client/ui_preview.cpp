@@ -7,7 +7,8 @@
 // 5 voice (we talk, two others talk), 6 the menu's voice rows, 7 voice problems (no reply, silent microphone),
 // 8 waiting on playerConnecting, 9 refused with a long reason, 10 the menu's debug page (more rows than fit: scrolled),
 // 11 voice as the corner loudspeaker (we talk, two others talk), 12 the loudspeaker quiet, 15 the connection-lost box
-// (counting down), 16 the same once disconnected.
+// (counting down), 16 the same once disconnected, 17 the F8 console, 18 the same with a filter, 19 with a line picked,
+// 20 with an object open.
 //
 // VIMP_PREVIEW_THEME=<theme.json> draws it in a player's theme (personal.h), as the game would.
 #include <windows.h>
@@ -25,6 +26,7 @@ int createTexture(const char* utf8Path);
 void drawImage(int texture, float x, float y, float w, float h, float opacity);
 
 #include "ui_kit.h"
+#include "consoleview.h"
 #include "personal.h"
 
 namespace {
@@ -278,6 +280,53 @@ int wmain(int argc, wchar_t** argv) {
             lv.frac = 0.12f;
             lv.dropped = scene == 16;
             kit::lostBox(lv);
+        } else if (scene >= 17 && scene <= 20) {
+            static concore::Log log;
+            static concore::View view;
+            if (pass == 0) {
+                log.push("VI:MP console. help: the commands. resmon: what each resource takes.", concore::REPLY, true);
+                for (const char* s : {"scripts: started chat (1 scripts)", "scripts: started shop (3 scripts)"}) log.push(s);
+                auto said = [](const char* res, const std::string& s) { log.push("[" + std::string(res) + "] " + s, concore::saidLevel(s)); };
+                said("shop", "opened by Alex, no error here");
+                said("shop", "warning: the price of 'bandage' is not in config.lua, 10 is used");
+                said("hud", "Test object: { money: 250, job: { name: 'police', grade: 3 }, items: [ 'phone', 'water', 'bandage' ], position: [ -2349.1, -5531.3, 7 ], onDuty: true, "
+                            "license: 'driver', plate: 'VI 1234', vehicle: { model: 'adder', fuel: 62.5, doors: 4 }, partner: null }");
+                if (scene != 20) {
+                    log.push("script error: [shop] shop/client/main.lua:42: attempt to index a nil value (field 'price')\nstack traceback:\n\tshop/client/main.lua:42: in "
+                             "function 'pay'\n\tshop/client/main.lua:87: in field 'fn'\n\tvimp/prelude.lua:274: in function <vimp/prelude.lua:274>");
+                    said("garage", "^3 12 cars in the garage");
+                    log.push("nui: [hud] Uncaught TypeError: a is not a function @ https://cfx-nui-hud/html/app.js:14");
+                    log.push("> resmon", concore::TYPED, true);
+                    log.push("resmon: on (resmon again: off)", concore::REPLY, true);
+                    said("shop", "closed");
+                }
+            }
+            const consoleview::Place at = consoleview::place();
+            consoleview::layout(view, at);
+            view.sync(log);
+            chatedit::Line entry;
+            consoleview::Panel v;
+            v.view = &view;
+            v.entry = &entry;
+            v.lastEdit = g_now;
+            if (scene == 18) {
+                entry.set("shop");
+                v.finding = true;
+                view.filter({"shop", concore::INFO});
+            } else if (scene == 19) {
+                if (pass == 0) view.pick(5, at.rows);
+            } else if (scene == 20) {
+                if (pass == 0) {
+                    view.pick(1, at.rows);
+                    view.turn(at.rows);
+                    view.pick(-2, at.rows);
+                    view.turn(at.rows);
+                }
+            } else {
+                entry.set("re");
+                v.fit = {"resmon"};
+            }
+            consoleview::draw(v, g_now);
         } else if (scene == 8) {
             badge({0, "Leonida Roleplay", "Alex", "queue: You are number 3 of 12 in the queue.\nallowlist: Checking your account...", 0});
         } else if (scene == 9) {

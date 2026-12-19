@@ -11,6 +11,7 @@
 
 #include "types.h"
 #include "bodyshape.h"
+#include "concore.h"
 #include "resource_draw.h"
 
 namespace scripts {
@@ -26,6 +27,7 @@ struct Env {
     // My server id (-1 before WELCOME).
     int (*myServerId)() = nullptr;
     std::string (*myName)() = nullptr;
+    void (*say)(const std::string& line, concore::Level level) = nullptr;
     // The other players as the client knows them: server id, name and ped (none: not in range).
     struct Remote {
         int id;

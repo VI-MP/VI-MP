@@ -7,6 +7,20 @@
 	const nowMs = __vimp_now;
 	const EMPTY = new Uint8Array(0);
 
+	const fresh = () => Object.assign(new Set(), { left: 12000 });
+
+	function some(items, each, seen, rest) {
+		const out = [];
+		for (const item of items) {
+			if (seen.left < 0) {
+				out.push(rest(`${items.length - out.length} more`));
+				break;
+			}
+			out.push(each(item));
+		}
+		return out.join(', ');
+	}
+
 	function inspect(x, depth, seen) {
 		switch (typeof x) {
 			case 'string':
@@ -25,19 +39,26 @@
 				return String(x);
 		}
 		if (x === null) return 'null';
-		if (x instanceof Error) return x.stack ? String(x.stack) : `${x.name}: ${x.message}`;
+		const kind = Object.prototype.toString.call(x);
+		if (x instanceof Error || kind === '[object Error]') return x.stack ? String(x.stack) : `${x.name}: ${x.message}`;
 		if (seen.has(x)) return '[Circular]';
-		if (depth > 2) return Array.isArray(x) ? '[Array]' : '[Object]';
+		if (depth > 8) return Array.isArray(x) ? '[Array]' : '[Object]';
 		seen.add(x);
 		try {
-			const inner = (v) => inspect(v, depth + 1, seen);
-			if (Array.isArray(x)) return x.length ? `[ ${x.map(inner).join(', ')} ]` : '[]';
-			if (x instanceof Map) return `Map(${x.size}) { ${[...x].map(([k, v]) => `${inner(k)} => ${inner(v)}`).join(', ')} }`;
-			if (x instanceof Set) return `Set(${x.size}) { ${[...x].map(inner).join(', ')} }`;
+			const inner = (v) => {
+				const s = inspect(v, depth + 1, seen);
+				seen.left -= v !== null && typeof v === 'object' ? 8 : s.length + 8;
+				return s;
+			};
+			const more = (n) => `"\u2026 ${n}"`;
+			const moreKeys = (n) => `"\u2026": "${n}"`;
+			if (Array.isArray(x)) return x.length ? `[ ${some(x, inner, seen, more)} ]` : '[]';
+			if (kind === '[object Map]') return `Map(${x.size}) { ${some([...x], ([k, v]) => `${inner(k)} => ${inner(v)}`, seen, more)} }`;
+			if (kind === '[object Set]') return `Set(${x.size}) { ${some([...x], inner, seen, more)} }`;
 			if (ArrayBuffer.isView(x)) return `${x.constructor.name}(${x.length}) [ ${Array.from(x).slice(0, 50).join(', ')} ]`;
 			const keys = Object.keys(x);
 			if (!keys.length) return '{}';
-			return `{ ${keys.map((k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${inner(x[k])}`).join(', ')} }`;
+			return `{ ${some(keys, (k) => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${inner(x[k])}`, seen, moreKeys)} }`;
 		} finally {
 			seen.delete(x);
 		}
@@ -50,20 +71,20 @@
 				if (c === '%') return '%';
 				if (i >= args.length) return m;
 				const v = args[i++];
-				if (c === 's') return typeof v === 'string' ? v : inspect(v, 1, new Set());
+				if (c === 's') return typeof v === 'string' ? v : inspect(v, 1, fresh());
 				if (c === 'd' || c === 'i') return String(c === 'i' ? parseInt(v, 10) : Number(v));
 				if (c === 'f') return String(parseFloat(v));
 				if (c === 'j') return JSON.stringify(v);
-				return inspect(v, 1, new Set());
+				return inspect(v, 1, fresh());
 			});
 			args = [first, ...args.slice(i)];
 		}
-		return args.map((a) => inspect(a, 0, new Set())).join(' ');
+		return args.map((a) => inspect(a, 0, fresh())).join(' ');
 	}
 
 	function makeConsole(name) {
 		const out = (prefix) => (...args) => {
-			for (const line of format(args).split(/\r?\n/)) host('print', name, prefix + line, '', EMPTY);
+			host('print', name, prefix + format(args), '', EMPTY);
 		};
 		const counts = new Map();
 		const times = new Map();

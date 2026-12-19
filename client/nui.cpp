@@ -31,6 +31,7 @@ enum : uint8_t {
     FROM_CALL = 10,
     FROM_HELLO = 11,
     FROM_LOG = 13,
+    FROM_CONSOLE = 17,
     TO_DEVTOOLS = 14,
     FROM_SURFACE = 15,  // in-game mode: picture section, width, height, frame event, input section, input event
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
@@ -58,6 +59,9 @@ bool g_ingameWanted = false;  // in-game pages: the helper is asked for it (--su
 bool g_ingame = false;        // and it said it does it (FROM_SURFACE): pages are drawn in the game
 uint64_t g_logWindowStart = 0;
 int g_logWindowCount = 0;
+void (*g_said)(const std::string&, int, const std::string&) = nullptr;
+uint64_t g_saidSince = 0;
+int g_saidCount[2] = {};
 bool (*g_devtoolsOff)() = nullptr;
 std::vector<PageError> g_errors;
 const char* const kDevtoolsVars[] = {"VIMP_NUI_DEVTOOLS", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"};
@@ -247,6 +251,8 @@ void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, i
             (inFrame ? "frame: into the game's own frame" : "overlay: in a window over the game") + ")");
 }
 
+void onConsole(void (*said)(const std::string&, int, const std::string&)) { g_said = said; }
+
 bool ingame() { return g_ingame; }
 
 bool keyboardTaken() { return g_ingame && !g_focusRes.empty() && g_kb && !keepInputOf(g_focusRes); }
@@ -426,6 +432,17 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     shownChanged();
                     if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)}, g_focusRes);
                 }
+            }
+        } else if (kind == FROM_CONSOLE) {
+            std::string res, level, text;
+            if (takeField(p, n, res) && takeField(p, n, level) && takeField(p, n, text) && g_said) {
+                const uint64_t now = GetTickCount64();
+                if (now - g_saidSince > 2000) {
+                    g_saidSince = now;
+                    g_saidCount[0] = g_saidCount[1] = 0;
+                }
+                const int lv = atoi(level.c_str());
+                if (++g_saidCount[lv == 2] <= 60) g_said(sanitizeLog(res), lv, text);
             }
         } else if (kind == FROM_HELLO) {
             log("the page window is ready");
