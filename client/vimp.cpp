@@ -70,6 +70,7 @@
 #include "arm.h"
 #include "gear.h"
 #include "outfit.h"
+#include "outfit_reader.h"
 #include "bodyshape.h"
 #include "combat.h"
 #include "speclists.h"
@@ -9847,6 +9848,24 @@ void scriptMain() {
             const char* why = "";
             nextEdit = now + 1500;
             return ometa::dressPed(me, worn, &why, true) ? nullptr : why;
+        };
+        env.readOutfit = [](bool components, outfit::Snapshot& rows) -> const char* {
+            // Bound work across resources on the script thread, independently for each reader.
+            static uint64_t next[2] = {};
+            const auto now = GetTickCount64();
+            auto& due = next[components ? 1 : 0];
+            if (now < due) return "busy";
+            due = now + 100;
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            if (g_modelAsk.state || !me.valid() || !osync::on() || !osync::hasClothes(me)) return "unavailable";
+            if (components) {
+                const auto meta = ometa::componentOwner(me);
+                return outfit::components(meta, rows, readU32, readU64) ? nullptr : "unavailable";
+            }
+            outfit::List worn;
+            if (!osync::wears(me, worn)) return "capture failed";
+            for (const auto& item : worn) rows.push_back({item.hash, item.variant, osync::g_body ? osync::nSlot(item.hash) : 0u});
+            return nullptr;
         };
         env.myOutfit = []() {
             std::vector<std::array<uint32_t, 3>> v;

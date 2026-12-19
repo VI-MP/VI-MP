@@ -145,6 +145,22 @@ uint64_t resolvePed(Ped p) {
     }
 }
 
+// Local read only. Guard the MetaPed lookup separately from the dress functions.
+uintptr_t componentOwner(Ped me) {
+    if (getGameVersion() != 1794606036u || !ready()) return 0;
+    const auto ped = resolvePed(me);
+    uint32_t ecs = 0;
+    if (!ped || !readU32(ped + kEcsOff, ecs)) return 0;
+    __try {
+        const auto fn = g_base + kMetaRva;
+        if (std::memcmp(reinterpret_cast<const void*>(fn), "\x89\xc8\x25\x00\x00\x3e\x00\x3d\x00\x00\x06\x00", 12))
+            return 0;
+        return reinterpret_cast<MetaFn>(fn)(ecs);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 int dressAt(uint64_t ped, const uint32_t* refs, uint32_t count, int* step) {
     __try {
         *step = 0;

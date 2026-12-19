@@ -973,6 +973,15 @@ if not IS_SERVER then
 		if type(items) ~= 'table' then return false, 'refused' end
 		return host.set_player_outfit(items, type(variants) == 'table' and variants or nil)
 	end
+	-- A failed live read returns nil and a reason. An empty table is a successful empty read.
+	function GetPlayerOutfitNow()
+		if not host.get_player_outfit_now then return nil, 'unavailable' end
+		return host.get_player_outfit_now()
+	end
+	function GetPlayerOutfitComponents()
+		if not host.get_player_outfit_components then return nil, 'unavailable' end
+		return host.get_player_outfit_components()
+	end
 	function GetPlayerOutfit()
 		return host.get_player_outfit and host.get_player_outfit() or {}
 	end

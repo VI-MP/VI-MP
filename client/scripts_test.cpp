@@ -201,6 +201,40 @@ int quitTest() {
     return g_errors ? 1 : 0;
 }
 
+int outfitReadTest() {
+    scripts::Env env;
+    static bool passed = false;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "outfit assertions passed")) passed = true;
+    };
+    using Rows = std::vector<std::array<uint32_t, 3>>;
+    env.myOutfit = []() -> Rows { return {{1, 2, 3}}; };
+    env.readOutfit = [](bool components, Rows& rows) -> const char* {
+        static int captures = 0;
+        if (components) rows = {{0xFFFFFFFFu, 0, 9}, {5, 0, 9}};
+        else if (++captures == 1) rows = {{4, 5, 6}};
+        else if (captures == 2) return "busy";
+        return nullptr;
+    };
+    scripts::init(env, ".");
+    startTestResource("wardrobe", R"lua(
+        local live = GetPlayerOutfitNow()
+        assert(#live == 1 and live[1].hash == 4 and live[1].variant == 5 and live[1].category == 6)
+        local parts = GetPlayerOutfitComponents()
+        assert(#parts == 2 and parts[1].hash == 0xFFFFFFFF and parts[1].variant == nil)
+        assert(parts[1].category == 9 and parts[2].category == 9)
+        local missing, why = GetPlayerOutfitNow()
+        assert(missing == nil and why == 'busy')
+        assert(#GetPlayerOutfitNow() == 0)
+        assert(GetPlayerOutfit()[1].hash == 1)
+        print('outfit assertions passed')
+    )lua");
+    scripts::reset();
+    return passed && !g_errors ? 0 : 1;
+}
+
 int drawingTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -448,6 +482,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();
+    if (argc > 1 && std::strcmp(argv[1], "--outfit-test") == 0) return outfitReadTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;

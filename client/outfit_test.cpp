@@ -4,6 +4,8 @@
 #include <string>
 
 #include "outfit.h"
+#include "outfit_reader.h"
+#include <map>
 
 namespace {
 
@@ -36,6 +38,36 @@ bool roundTrip(const outfit::List& l, size_t parts, const char* what) {
 }  // namespace
 
 int main() {
+    {
+        // Synthetic addresses. Four rows spanning two blocks with a repeated category.
+        std::map<uintptr_t, uint64_t> words = {{0x1160, 4}, {0x1168, 0x2000}, {0x1170, 0x3000},
+            {0x2000, 0x4000}, {0x2028, 0x4100}, {0x2050, 0x4200}, {0x3000, 0x4300}};
+        for (unsigned i = 0; i < 4; ++i) {
+            words[0x4050 + i * 256] = 0x80000000u + i;
+            words[0x4054 + i * 256] = 7;
+        }
+        auto read32 = [&](uintptr_t at, uint32_t& value) {
+            if (!words.count(at)) return false;
+            value = static_cast<uint32_t>(words.at(at));
+            return true;
+        };
+        auto read64 = [&](uintptr_t at, uint64_t& value) {
+            if (!words.count(at)) return false;
+            value = words.at(at);
+            return true;
+        };
+        outfit::Snapshot rows;
+        check(outfit::components(0x1000, rows, read32, read64) && rows.size() == 4 &&
+                  rows.front()[2] == 7 && rows.back()[2] == 7 && rows.back()[0] == 0x80000003u,
+              "preserve repeated categories and component block order");
+        words.erase(0x1170);
+        check(!outfit::components(0x1000, rows, read32, read64) && rows.empty(), "discard partial component reads");
+        words[0x1160] = 0;
+        check(outfit::components(0x1000, rows, read32, read64) && rows.empty(), "valid empty component list");
+        words[0x1160] = 513;
+        check(!outfit::components(0x1000, rows, read32, read64), "reject excessive component count");
+        check(!outfit::components(0, rows, read32, read64), "reject missing MetaPed");
+    }
     check(outfit::piecePack(0x44E21C90u) == 0 && outfit::piecePack(0) == 0, "piece default pack");
     check(outfit::piecePack(0xCF0F312Fu) == 0xCF0F312Fu, "piece preserves explicit pack");
     check(!outfit::pieceExpired(100, 99) && !outfit::pieceExpired(100, 8099) &&

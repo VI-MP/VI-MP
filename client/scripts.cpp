@@ -1972,22 +1972,37 @@ int h_set_player_outfit(lua_State* L) {
     lua_pushstring(L, r == 0 ? "refused" : "not available");
     return 2;
 }
-// GetPlayerOutfit(): { { hash = , variant = , category = }, ... }, empty before the first read.
-int h_get_player_outfit(lua_State* L) {
+int pushOutfit(lua_State* L, const std::vector<std::array<uint32_t, 3>>& rows, bool components) {
     lua_newtable(L);
-    if (!g_env.myOutfit) return 1;
     lua_Integer i = 0;
-    for (const auto& it : g_env.myOutfit()) {
+    for (const auto& it : rows) {
         lua_createtable(L, 0, 3);
         lua_pushinteger(L, static_cast<lua_Integer>(it[0]));
         lua_setfield(L, -2, "hash");
-        lua_pushinteger(L, static_cast<lua_Integer>(it[1]));
-        lua_setfield(L, -2, "variant");
+        if (!components) {
+            lua_pushinteger(L, static_cast<lua_Integer>(it[1]));
+            lua_setfield(L, -2, "variant");
+        }
         lua_pushinteger(L, static_cast<lua_Integer>(it[2]));
         lua_setfield(L, -2, "category");
         lua_rawseti(L, -2, ++i);
     }
     return 1;
+}
+int h_get_player_outfit(lua_State* L) {
+    if (g_env.myOutfit) return pushOutfit(L, g_env.myOutfit(), false);
+    lua_newtable(L);
+    return 1;
+}
+
+template <bool Components>
+int readOutfit(lua_State* L) {
+    std::vector<std::array<uint32_t, 3>> rows;
+    const char* why = g_env.readOutfit ? g_env.readOutfit(Components, rows) : "unavailable";
+    if (!why) return pushOutfit(L, rows, Components);
+    lua_pushnil(L);
+    lua_pushstring(L, why);
+    return 2;
 }
 // true, or false and why.
 int bodyResult(lua_State* L, const char* reason) {
@@ -2350,7 +2365,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
-        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
+        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
+        {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},
