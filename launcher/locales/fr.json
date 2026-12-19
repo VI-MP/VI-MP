@@ -497,5 +497,9 @@
   "set.discord.hint": "Votre profil Discord affiche VI:MP quand le launcher est ouvert, et le serveur où vous jouez avec un bouton Rejoindre pour vos amis. Privé : VI:MP seulement, jamais le serveur.",
   "opt.discord.on": "Afficher le serveur",
   "opt.discord.private": "Privé",
-  "opt.discord.off": "Désactivé"
+  "opt.discord.off": "Désactivé",
+  "host.partner.label": "Partenaire officiel d’hébergement",
+  "host.partner.desc": "Hébergez votre serveur VI:MP privé avec SentroHost",
+  "host.partner.cta": "Visiter SentroHost",
+  "host.partner.cta.title": "Visiter SentroHost dans votre navigateur"
 }

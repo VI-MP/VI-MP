@@ -8,7 +8,7 @@
 //                    window.vimp.notice({ kind: 'ok'|'bad'|'info', text })   a short notice, bottom left
 //   window -> host:  { cmd: 'play', id } | { cmd: 'direct', addr } | { cmd: 'fav', id, on, name }
 //                    { cmd: 'copy', text } | { cmd: 'win', what: 'min'|'max'|'close'|'drag' }
-//                    { cmd: 'open', link: 'discord'|'fluxer'|'github' } opens one of the footer's links in the
+//                    { cmd: 'open', link: 'discord'|'fluxer'|'github'|'sentrohost' } opens a fixed link in the
 //                    browser, by name: the host has the addresses and opens nothing else
 //                    { cmd: 'host_save', name, port, lan, max, password, spawn, resources, ensure, convars, tickHz, range, start }
 //                    (ensure: one resource a line; convars: one key=value a line) | { cmd: 'host_stop' }
@@ -117,6 +117,7 @@
 
   // The community, in the footer: [name sent in 'open', label, address shown on hover]. The host keeps the
   // same list (LINKS in cli/src/window.rs).
+  const HOSTING_PARTNER_URL = 'https://sentrohost.com/offres/gtavi';
   const LINKS = [['discord', 'Discord', 'discord.gg/PAAVfqVw6M'], ['fluxer', 'Fluxer', 'fluxer.gg/d1mOVKb1'], ['github', 'GitHub', 'github.com/VI-MP/VI-MP']];
   // A server's icon (load_server_icon in its server.cfg), first in its row: `s.icon` is the address the host gives
   // the picture at, once it has it (cli/src/window.rs). The same space without one, so the names line up.
@@ -663,6 +664,16 @@
     const hint = (k) => `<div class="hint">${esc(t(k))}</div>`;
     $('#host-form').innerHTML = `<h1>${esc(t('nav.host'))}</h1>
       <p class="lead">${t('host.lead')}</p>
+      <aside class="host-partner" aria-labelledby="host-partner-title">
+        <div>
+          <small>${esc(t('host.partner.label'))}</small>
+          <strong id="host-partner-title">SentroHost</strong>
+          <p>${esc(t('host.partner.desc'))}</p>
+        </div>
+        <button class="btn2 host-partner-cta" type="button" data-open="sentrohost" title="${esc(t('host.partner.cta.title'))}">
+          ${esc(t('host.partner.cta'))} <svg aria-hidden="true" focusable="false" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5h4.5V7M13.5 2.5 7 9m0-5.5H3.5v9h9V9"/></svg>
+        </button>
+      </aside>
       <h2>${esc(t('host.h.server'))}</h2>
       <div class="row"><label for="h-name">${esc(t('host.name'))}</label><label class="field ${bad('name')}"><input id="h-name" value="${esc(f.name)}" maxlength="64" spellcheck="false"></label><span></span>
         ${err('name') || hint('host.name.hint')}</div>
@@ -2057,7 +2068,12 @@
       return;
     }
     console.log('to host:', m);
-    if (m.cmd === 'open') { const l = LINKS.find((x) => x[0] === m.link); if (l) window.open(`https://${l[2]}`, '_blank', 'noopener'); return; }
+    if (m.cmd === 'open') {
+      const l = LINKS.find((x) => x[0] === m.link);
+      const url = m.link === 'sentrohost' ? HOSTING_PARTNER_URL : l ? `https://${l[2]}` : '';
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
     if (sampleSetup(m)) return;
     if (sampleHub(m)) return;
     if (sampleNews(m)) return;

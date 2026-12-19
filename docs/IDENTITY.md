@@ -74,7 +74,8 @@ control (arrows, Enter, Ctrl K). It does nothing on its own: it talks to the pro
 - The window sends `{cmd:'play', id}`, `{cmd:'direct', addr}`, `{cmd:'fav', id, on, name}`, `{cmd:'copy', text}`,
   `{cmd:'win', what}` (`min`, `max`, `close`, `drag`), `{cmd:'host_save', name, port, lan, max, password, spawn, resources,
   ensure, convars, start}` (ensure and convars as lines), `{cmd:'host_stop'}`, `{cmd:'open', link}` (`discord`, `fluxer`,
-  `github`: the footer's community links, opened in the browser; the program has the addresses and opens nothing else),
+  `github` or `sentrohost`: the community links in the footer or hosting-partner link on Host server. Opens in the
+  browser; the program has the addresses and opens nothing else),
   `{cmd:'refresh'}` and `{cmd:'ready'}`, through
   `window.ipc.postMessage(JSON)` when there is one (wry), else `chrome.webview.postMessage`.
 - Opened in a browser, it uses sample data.

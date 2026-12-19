@@ -508,5 +508,9 @@
   "set.discord_link.unlink": "Desvincular",
   "opt.discord.on": "Mostrar el servidor",
   "opt.discord.private": "Privado",
-  "opt.discord.off": "Apagado"
+  "opt.discord.off": "Apagado",
+  "host.partner.label": "Partner oficial de hosting",
+  "host.partner.desc": "Aloja tu servidor privado de VI:MP con SentroHost",
+  "host.partner.cta": "Visitar SentroHost",
+  "host.partner.cta.title": "Visitar SentroHost en tu navegador"
 }

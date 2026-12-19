@@ -543,5 +543,9 @@
   "set.discord_link.unlink": "Unlink",
   "opt.discord.on": "Show the server",
   "opt.discord.private": "Private",
-  "opt.discord.off": "Off"
+  "opt.discord.off": "Off",
+  "host.partner.label": "Official Hosting Partner",
+  "host.partner.desc": "Host your private VI:MP server with SentroHost",
+  "host.partner.cta": "VISIT SENTROHOST",
+  "host.partner.cta.title": "Visit SentroHost in your browser"
 }
