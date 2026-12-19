@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <string>
 
+#include <limits>
+
 #include "outfit.h"
 
 namespace {
@@ -241,6 +243,29 @@ int main() {
         for (int i = 0; i < 9; ++i) many.refs.push_back({{static_cast<uint32_t>(i + 1), 0, 0xFF070404u}});
         check(keepPlausible(many).refs.size() == static_cast<size_t>(kMaxRefs) && packRefs(many).size() == 8 + 12 * kMaxRefs,
               "at most 6 references");
+    }
+    {
+        Refs r;
+        r.scale = 1.0f;
+        r.refs = {{{0x1234ABCDu, 7u, 0xFF070404u}}, {{0x0BADF00Du, 3u, 0xFF030404u}}};
+        constexpr uint32_t build = 0xffffffffu;
+        constexpr uint64_t model = 0x0123456789abcdefull;
+        const auto token = refsToken(build, model, r);
+        check(token == "v1:ffffffff:0123456789abcdef:010200000000803fcdab341207000000040407ff0df0ad0b03000000040403ff",
+              "resource token preserves model, build, float and ordered references");
+        check(refsToken(build, model, r) == token, "same outfit snapshot is deterministic");
+        check(refsToken(build - 1, model, r) != token && refsToken(build, model + 1, r) != token, "token is bound to build and model");
+        std::swap(r.refs[0], r.refs[1]);
+        check(refsToken(build, model, r) != token, "order is meaningful");
+        r.refs[1].w[2] = 0;
+        check(refsToken(build, model, r).empty(), "invalid refs are refused rather than dropping parts of the look");
+        r.refs.resize(1);
+        r.scale = std::numeric_limits<float>::quiet_NaN();
+        check(refsToken(build, model, r).empty(), "nonfinite scale is refused");
+        r.scale = 1.0f;
+        r.refs.resize(kMaxRefs + 1, r.refs[0]);
+        check(refsToken(build, model, r).empty(), "oversize capture is refused rather than truncated");
+        check(refsToken(build, model, {}).empty(), "empty capture is not a snapshot");
     }
     // A later pass with nothing to add is not applied: the copy stays as the pass before left it.
     {

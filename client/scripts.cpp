@@ -1989,6 +1989,17 @@ int h_get_player_outfit(lua_State* L) {
     }
     return 1;
 }
+int h_get_player_outfit_refs(lua_State* L) {
+    std::string token;
+    const char* why = g_env.captureOutfitRefs ? g_env.captureOutfitRefs(token) : "not available";
+    if (why || token.empty()) {
+        lua_pushnil(L);
+        lua_pushstring(L, why ? why : "capture failed");
+        return 2;
+    }
+    lua_pushlstring(L, token.data(), token.size());
+    return 1;
+}
 // true, or false and why.
 int bodyResult(lua_State* L, const char* reason) {
     lua_pushboolean(L, !reason);
@@ -2346,7 +2357,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
         {"set_outfit_piece", h_set_outfit_piece},
-        {"replace_outfit_item", h_replace_outfit_item},
+        {"replace_outfit_item", h_replace_outfit_item}, {"get_player_outfit_refs", h_get_player_outfit_refs},
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},

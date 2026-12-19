@@ -16,9 +16,11 @@
 // file (`outfit_refs`, `outfit_pack`, `outfit_unpack`, `preset_stream`, `outfit_preset_mode` 3). Changed: they go in a
 // node of their own instead of after the items, so a client that does not know them never sees them.
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace outfit {
@@ -99,6 +101,27 @@ inline Refs keepPlausible(const Refs& in) {
     for (const AssetRef& a : in.refs)
         if (a.plausible() && out.refs.size() < static_cast<size_t>(kMaxRefs)) out.refs.push_back(a);
     return out;
+}
+
+// Opaque resource snapshot, separate from the wire protocol. A complete capture preserves reference
+// order, the capture scale, model and build, so a future restore can reject an incompatible snapshot.
+inline std::string refsToken(uint32_t build, uint64_t model, const Refs& refs) {
+    if (!build || !model || refs.empty() || refs.refs.size() > static_cast<size_t>(kMaxRefs) ||
+        !std::isfinite(refs.scale)) return {};
+    for (const auto& ref : refs.refs) if (!ref.plausible()) return {};
+
+    std::string token = "v1:";
+    const auto appendHex = [&token](uint64_t value, int digits) {
+        constexpr char hex[] = "0123456789abcdef";
+        for (int shift = 4 * (digits - 1); shift >= 0; shift -= 4)
+            token += hex[(value >> shift) & 0xf];
+    };
+    appendHex(build, 8);
+    token += ':';
+    appendHex(model, 16);
+    token += ':';
+    for (uint8_t byte : packRefs(refs)) appendHex(byte, 2);
+    return token;
 }
 
 // The worn-item default variant is pack zero for the one-piece loader.

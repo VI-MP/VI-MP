@@ -9820,6 +9820,25 @@ void scriptMain() {
         };
         env.resetBody = [](Entity ped) { return pedbody::g_peds.reset(ped.a, ped.b); };
         env.bodyResourceStopped = [](const std::string& resource) { pedbody::g_peds.resourceStopped(resource); };
+        env.captureOutfitRefs = [](std::string& token) -> const char* {
+            const uint32_t build = getGameVersion();
+            if (!g_cfg.outfitSync) return "outfit sync disabled";
+            if (build != 1794606036u || !osync::on()) return "unsupported build";
+            if (playerModelState() == 1 || osync::g_localPiece.active) return "busy";
+            static uint64_t nextCapture = 0;  // shared across all resources
+            const uint64_t now = GetTickCount64();
+            if (now < nextCapture) return "busy";
+            nextCapture = now + 100;
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            if (!me.valid() || !osync::hasClothes(me)) return "no clothing component";
+            const uint64_t model = modelKeyOf(me);
+            if (!model) return "model not ready";
+            outfit::Refs refs;
+            if (!osync::captureRefs(me, refs)) return "capture failed";
+            if (refs.empty()) return "no outfit refs";
+            token = outfit::refsToken(build, model, refs);
+            return token.empty() ? "invalid outfit refs" : nullptr;
+        };
         env.setOutfitPiece = [](uint32_t hash, uint32_t variant, bool remove) -> const char* {
             if (!g_cfg.outfitEdit || !g_cfg.outfitPiece) return "disabled";
             if (!remove) osync::allow("us", {{hash, variant, 0}}, GetTickCount64());  // as SetPlayerOutfit
