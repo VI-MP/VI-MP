@@ -333,6 +333,72 @@ if IS_SERVER then
 	end
 end
 
+-- ---- zones (colshapes) -------------------------------------------------------------------------------
+if host.colshape_create then
+	local NAN = 0.0 / 0.0
+	local function int(v) return math.tointeger(tonumber(v) or 0) or 0 end
+	local function ref(v)
+		local id = int(v)
+		return id > 0 and id <= 0x7fffffff and id or 0
+	end
+	local function flat(count, ...)
+		local args, out = table.pack(...), {}
+		for i = 1, args.n do
+			local parts = { __vimp_vecparts(args[i]) }
+			if parts[1] == 0 then parts = { 1, tonumber(args[i]) or NAN } end
+			for j = 2, #parts do out[#out + 1] = parts[j] + 0.0 end
+		end
+		return table.move(out, 1, count, 1, {})
+	end
+	local KINDS = { Circle = { 1, 3 }, Cuboid = { 2, 6 }, Cylinder = { 3, 5 }, Polygon = { 4, 2 }, Rectangle = { 5, 6 }, Sphere = { 6, 4 } }
+	for name, about in pairs(KINDS) do
+		local kind, count = about[1], about[2]
+		_G['CreateColshape' .. name] = function(...) return host.colshape_create(kind, flat(count, ...)) end
+		_G['IsColshape' .. name] = function(id) return host.colshape_kind(ref(id)) == kind end
+		_G['GetColshape' .. name .. 'Data'] = function(id)
+			local data = host.colshape_data(ref(id), kind)
+			if not data then return false end
+			return true, table.unpack(data, 1, count)
+		end
+	end
+	function CreateColshapePolygon(minZ, maxZ, points)
+		local data = flat(2, minZ, maxZ)
+		if type(points) == 'table' then
+			for i = 1, #points do data[i + 2] = (tonumber(points[i]) or NAN) + 0.0 end
+		end
+		return host.colshape_create(KINDS.Polygon[1], data)
+	end
+	function DeleteColshape(id) host.colshape_delete(ref(id)) end
+	function DoesColshapeExist(id) return host.colshape_kind(ref(id)) ~= 0 end
+	function IsPointInsideColshape(id, x, y, z)
+		if type(x) == 'vector3' then x, y, z = x.x, x.y, x.z end
+		return host.colshape_contains(ref(id), tonumber(x) or NAN, tonumber(y) or NAN, tonumber(z) or 0.0)
+	end
+	function SetColshapeEntityType(id, entityType, on)
+		entityType = math.tointeger(tonumber(entityType) or -1)
+		if not entityType or entityType < 0 or entityType > 13 then return end
+		host.colshape_detect(ref(id), entityType, on ~= nil and on ~= false and on ~= 0)
+	end
+	function IsColshapeEntityTypeSet(id, entityType)
+		entityType = math.tointeger(tonumber(entityType) or -1)
+		if not entityType or entityType < 0 or entityType > 13 then return false end
+		return host.colshape_detects(ref(id), entityType)
+	end
+	function GetEntitiesInRadius(x, y, z, radius, entityType, _, models)
+		entityType = int(entityType)
+		if entityType ~= 1 and entityType ~= 2 then return {} end
+		local found = host.entities_near(tonumber(x) or NAN, tonumber(y) or NAN, tonumber(z) or NAN, tonumber(radius) or NAN, entityType == 2)
+		if type(models) ~= 'table' or next(models) == nil then return found end
+		local wanted, out = {}, {}
+		for _, model in pairs(models) do wanted[model] = true end
+		for _, entity in ipairs(found) do
+			local name = GetEntityModelNameHash and GetEntityModelNameHash(entity)
+			if wanted[GetEntityModel(entity)] or name and wanted[name] then out[#out + 1] = entity end
+		end
+		return out
+	end
+end
+
 -- ---- the rest ----------------------------------------------------------------------------------------
 function FormatStackTrace() return debug.traceback('', 2) end
 function DuplicateFunctionReference(ref) return ref end

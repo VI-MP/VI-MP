@@ -197,6 +197,24 @@ impl ScriptEntities {
         self.rows.keys().copied()
     }
 
+    pub fn places(&self) -> impl Iterator<Item = (u16, u8, Option<[f32; 3]>)> + '_ {
+        self.rows.values().map(|r| (r.net, r.kind, r.pos))
+    }
+
+    pub fn near(&self, at: [f64; 3], radius: f64, vehicles: bool) -> Vec<u16> {
+        let mut found: Vec<(f64, u16)> = self
+            .places()
+            .filter(|(_, kind, _)| (*kind == ENTITY_VEHICLE) == vehicles)
+            .filter_map(|(net, _, pos)| {
+                let pos = pos?;
+                let d: f64 = (0..3).map(|i| (f64::from(pos[i]) - at[i]).powi(2)).sum();
+                (radius >= 0.0 && d <= radius * radius).then_some((d, net))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, net)| net).collect()
+    }
+
     pub fn ped_in_seat(&self, vehicle: u16, seat: i8) -> Option<u16> {
         self.seats.get(&(vehicle, seat)).copied()
     }

@@ -213,6 +213,9 @@ target_compile_options(integrity_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(roster_test roster_test.cpp)
 target_compile_options(roster_test PRIVATE /W4 /EHsc /utf-8)
 
+add_executable(colshape_test colshape_test.cpp)
+target_compile_options(colshape_test PRIVATE /W4 /EHsc /utf-8)
+
 # globalblips.h: atomic, bounded global position snapshots and map-blip transitions, no game.
 add_executable(globalblips_test globalblips_test.cpp)
 target_compile_options(globalblips_test PRIVATE /W4 /EHsc /utf-8)

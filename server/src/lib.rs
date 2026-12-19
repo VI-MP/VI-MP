@@ -10,6 +10,7 @@ pub mod ace;
 pub mod admin;
 pub mod bans;
 pub mod bridge;
+pub mod colshapes;
 pub mod combat;
 pub mod crime;
 pub mod db;

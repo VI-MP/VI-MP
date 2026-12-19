@@ -9765,6 +9765,21 @@ void scriptMain() {
                     v.push_back({net, rm.name, rm.spawned ? rm.ped : Ped{}});
             return v;
         };
+        env.shared = []() {
+            std::vector<scripts::Env::Shared> v;
+            const auto add = [&](Entity e, uint8_t kind) {
+                if (!e.valid() || !ENTITY::DOES_ENTITY_EXIST(e)) return;
+                const Vector3 at = ENTITY::GET_ENTITY_COORDS(e, FALSE);
+                v.push_back({e, kind, {at.x, at.y, at.z}});
+            };
+            add(PLAYER::PLAYER_PED_ID(), ENTITY_PLAYER);
+            for (auto& [net, rm] : g_remotes)
+                if (net < 0xFF00 && rm.spawned && !rm.left) add(rm.ped, rm.kind);
+            for (auto& [local, mv] : g_myVehicles) add(mv.veh, ENTITY_VEHICLE);
+            for (auto& [local, car] : trafficsync::g.mine) add(car.ref, ENTITY_VEHICLE);
+            for (auto& [local, person] : npcsync::g.mine) add(person.ref, ENTITY_PED);
+            return v;
+        };
         env.askVehicle = askScriptCar;
         env.vehicleResult = scriptCarResult;
         env.askObject = askScriptProp;

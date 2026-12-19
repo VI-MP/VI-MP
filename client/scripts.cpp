@@ -54,6 +54,7 @@ extern "C" {
 #include "profiler_html.h"  // kProfilerHtml: server/src/profiler.html
 #include "latent.h"
 #include "bodynames.h"
+#include "colshape.h"
 #include "mapper.h"
 #include "keyheld.h"
 
@@ -1571,6 +1572,109 @@ int h_players(lua_State* L) {
     return 1;
 }
 
+colshape::Set g_colshapes;
+uint64_t g_colshapesAt = 0;
+constexpr uint64_t kColshapeEveryMs = 50;
+
+std::vector<colshape::Place> sharedPlaces() {
+    std::vector<colshape::Place> out;
+    if (!g_env.shared) return out;
+    for (const auto& s : g_env.shared())
+        out.push_back({handleOf(s.entity), s.kind == 1 ? 11 : s.kind == 2 ? 0 : 6, {s.pos[0], s.pos[1], s.pos[2]}});
+    return out;
+}
+
+int colshapeArg(lua_State* L) { return static_cast<int>(luaL_checkinteger(L, 1)); }
+
+int h_colshape_create(lua_State* L) {
+    const uint8_t kind = static_cast<uint8_t>(luaL_checkinteger(L, 1));
+    luaL_checktype(L, 2, LUA_TTABLE);
+    std::vector<double> data(static_cast<size_t>(lua_rawlen(L, 2)));
+    for (size_t i = 0; i < data.size(); ++i) {
+        lua_rawgeti(L, 2, static_cast<lua_Integer>(i + 1));
+        data[i] = lua_tonumber(L, -1);
+        lua_pop(L, 1);
+    }
+    lua_pushinteger(L, g_colshapes.create(vmOf(L)->name, kind, std::move(data)));
+    return 1;
+}
+
+int h_colshape_delete(lua_State* L) {
+    g_colshapes.erase(colshapeArg(L));
+    return 0;
+}
+
+int h_colshape_kind(lua_State* L) {
+    const colshape::Shape* s = g_colshapes.find(colshapeArg(L));
+    lua_pushinteger(L, s ? s->kind : 0);
+    return 1;
+}
+
+int h_colshape_data(lua_State* L) {
+    const colshape::Shape* s = g_colshapes.find(colshapeArg(L));
+    if (!s || s->kind != luaL_checkinteger(L, 2)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, static_cast<int>(s->data.size()), 0);
+    for (size_t i = 0; i < s->data.size(); ++i) {
+        lua_pushnumber(L, s->data[i]);
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
+int h_colshape_contains(lua_State* L) {
+    const double at[3] = {luaL_checknumber(L, 2), luaL_checknumber(L, 3), luaL_checknumber(L, 4)};
+    const colshape::Shape* s = g_colshapes.find(colshapeArg(L));
+    lua_pushboolean(L, s && s->contains(at));
+    return 1;
+}
+
+int h_colshape_detect(lua_State* L) {
+    g_colshapes.detect(colshapeArg(L), static_cast<int>(luaL_checkinteger(L, 2)), lua_toboolean(L, 3) != 0);
+    return 0;
+}
+
+int h_colshape_detects(lua_State* L) {
+    lua_pushboolean(L, g_colshapes.detects(colshapeArg(L), static_cast<int>(luaL_checkinteger(L, 2))));
+    return 1;
+}
+
+int h_entities_near(lua_State* L) {
+    const double at[3] = {luaL_checknumber(L, 1), luaL_checknumber(L, 2), luaL_checknumber(L, 3)}, radius = luaL_checknumber(L, 4);
+    const bool vehicles = lua_toboolean(L, 5) != 0;
+    std::vector<std::pair<double, int>> found;
+    for (const colshape::Place& p : sharedPlaces()) {
+        double d = 0;
+        for (int i = 0; i < 3; ++i) d += (p.pos[i] - at[i]) * (p.pos[i] - at[i]);
+        if ((p.type == 0) == vehicles && radius >= 0 && d <= radius * radius) found.emplace_back(d, p.entity);
+    }
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    lua_createtable(L, static_cast<int>(found.size()), 0);
+    for (size_t i = 0; i < found.size(); ++i) {
+        lua_pushinteger(L, found[i].second);
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
+void colshapeEvents() {
+    const uint64_t now = GetTickCount64();
+    if (now - g_colshapesAt < kColshapeEveryMs) return;
+    g_colshapesAt = now;
+    const auto crossings = g_colshapes.step(g_colshapes.empty() ? std::vector<colshape::Place>{} : sharedPlaces());
+    for (const colshape::Crossing& c : crossings) {
+        if (!g_colshapes.find(c.shape)) continue;
+        std::string args = "\x92\xce";
+        be(args, static_cast<uint32_t>(c.entity), 4);
+        args.push_back('\xce');
+        be(args, static_cast<uint32_t>(c.shape), 4);
+        dispatch(c.enter ? "onColshapeEnter" : "onColshapeExit", args, 0, false, nullptr);
+    }
+}
+
 int h_player_name(lua_State* L) {
     lua_Integer id = luaL_checkinteger(L, 1);
     if (g_env.myServerId && id == g_env.myServerId()) {
@@ -2353,6 +2457,9 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
+        {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
+        {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},
+        {"colshape_detects", h_colshape_detects}, {"entities_near", h_entities_near},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},
         {"prof_on", h_prof_on}, {"prof_enter", h_prof_enter}, {"prof_leave", h_prof_leave}, {"prof_exit", h_prof_exit},
         {"fn_where", h_fn_where},
@@ -2534,6 +2641,7 @@ void stopResource(const std::string& nameIn) {
     lua_close((*it)->L);
     g_vms.erase(it);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
+    g_colshapes.resourceStopped(name);
     if (name == g_voiceOwner) {  // its voice goes with it: no resource drives voice, the microphone closes
         voice::scripted() = voice::Scripted{};
         g_voiceOwner.clear();
@@ -2864,6 +2972,7 @@ void tick() {
             runCommand(k.cmd);
         }
     }
+    colshapeEvents();
     std::vector<Vm*> vms;
     for (auto& v : g_vms) vms.push_back(v.get());
     for (Vm* vm : vms) callIn(vm, "tick", "", "__vimp_tick", [](lua_State*) { return 0; });

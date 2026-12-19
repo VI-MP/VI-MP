@@ -5,7 +5,7 @@ using Vimp.Runtime;
 
 namespace CitizenFX.Core.Native
 {
-    public static class API
+    public static partial class API
     {
         private static T Get<T>(string name, params object[] args)
         {

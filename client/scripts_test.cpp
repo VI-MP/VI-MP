@@ -319,6 +319,95 @@ void expectLines(const std::vector<std::string>& lines, const char* text, int n)
     ++g_errors;
 }
 
+std::vector<scripts::Env::Shared> g_around;
+
+Entity fakeEntity(uint64_t n) {
+    Entity e;
+    e.a = n;
+    e.b = 1;
+    return e;
+}
+
+void nextColshapeCheck() {
+    g_shownLines.clear();
+    Sleep(70);
+    scripts::tick();
+}
+
+int colshapeTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+    };
+    env.shared = []() { return g_around; };
+    env.modelNameHash = [](Entity e) { return e.a == 0x22 ? 0x7777u : 0x5555u; };
+    scripts::init(env, ".");
+    g_around = {{fakeEntity(0x11), 1, {1, 2, 3}}, {fakeEntity(0x22), 2, {100, 0, 0}}, {fakeEntity(0x33), 3, {1, 2, 4}}};
+    startTestResource("zones", R"lua(
+        shop = CreateColshapeSphere(vector3(1.0, 2.0, 3.0), 5.0)
+        cars = CreateColshapeCircle(1.0, 2.0, 5.0, 'extra')
+        for t = 1, 13 do SetColshapeEntityType(cars, t, false) end
+        yard = CreateColshapePolygon(0.0, 10.0, { 0, 0, 10, 0, 10, 10 })
+        assert(shop == 1 and cars == 2 and yard == 3)
+        assert(IsColshapeSphere(shop) and not IsColshapeCircle(shop) and DoesColshapeExist(yard))
+        local ok, x, y, z, r = GetColshapeSphereData(shop)
+        assert(ok == true and x == 1.0 and y == 2.0 and z == 3.0 and r == 5.0)
+        assert(GetColshapeSphereData(cars) == false and select('#', GetColshapePolygonData(yard)) == 3)
+        assert(IsPointInsideColshape(yard, 8.0, 2.0, 5.0) and not IsPointInsideColshape(yard, vector3(2.0, 8.0, 5.0)))
+        assert(not IsColshapeEntityTypeSet(cars, 11) and IsColshapeEntityTypeSet(cars, 0))
+        for _, v in ipairs({ 70000, -1, 1.5, 1e300, -1 / 0, 0 / 0, 'abc', {}, math.mininteger, true }) do
+            DeleteColshape(v)
+            SetColshapeEntityType(v, v, v)
+            assert(not DoesColshapeExist(v) and not IsColshapeCircle(v) and not GetColshapeCircleData(v))
+            assert(not IsPointInsideColshape(v, 1.0, 2.0, 3.0) and not IsPointInsideColshape(yard, v, 9.0, 5.0) and not IsColshapeEntityTypeSet(v, v))
+            assert(#GetEntitiesInRadius(v, v, v, v, v, v, v) == 0 and CreateColshapePolygon(v, v, v) == -1)
+        end
+        assert(CreateColshapeCuboid() == -1 and CreateColshapeSphere(1.0, 2.0, 3.0, 0.0 / 0.0) == -1 and CreateColshapeCircle(1.0, 2.0, -1.0) == -1)
+        AddEventHandler('onColshapeEnter', function(entity, shape) print(('enter %d %d'):format(entity, shape)) end)
+        AddEventHandler('onColshapeExit', function(entity, shape) print(('exit %d %d'):format(entity, shape)) end)
+        RegisterCommand('near', function()
+            local people, cars = GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 1, true), GetEntitiesInRadius(1.0, 2.0, 3.0, 500.0, 2, true)
+            print(('near %s | %s | %d %d'):format(table.concat(people, ','), table.concat(cars, ','),
+                #GetEntitiesInRadius(1.0, 2.0, 3.0, 500.0, 2, true, { 0x7777 }), #GetEntitiesInRadius(1.0, 2.0, 3.0, 500.0, 2, true, { 0x1234 })))
+        end, false)
+        RegisterCommand('close', function() DeleteColshape(shop) end, false)
+    )lua");
+    startTestResource("other", "assert(CreateColshapeSphere(1.0, 2.0, 3.0, 2.0) == 4 and DoesColshapeExist(1))");
+    nextColshapeCheck();
+    expectLines(g_shownLines, "enter 1 1", 1);
+    expectLines(g_shownLines, "enter 1 4", 1);
+    expectLines(g_shownLines, "enter 3 1", 1);
+    expectLines(g_shownLines, "enter", 4);
+    nextColshapeCheck();
+    expectLines(g_shownLines, "[zones]", 0);
+    scripts::command("near");
+    expectLines(g_shownLines, "near 1,3 | 2 | 1 0", 1);
+    g_around[0].pos[0] = 50;
+    g_around[1].pos[0] = 1;
+    g_around.pop_back();
+    nextColshapeCheck();
+    expectLines(g_shownLines, "exit 1 1", 1);
+    expectLines(g_shownLines, "exit 1 4", 1);
+    expectLines(g_shownLines, "enter 2 1", 1);
+    expectLines(g_shownLines, "enter 2 2", 1);
+    expectLines(g_shownLines, "enter 2 3", 1);
+    expectLines(g_shownLines, "exit 3 1", 1);
+    scripts::onBlob(5, std::vector<uint8_t>{'o', 't', 'h', 'e', 'r'});
+    scripts::command("close");
+    g_around.clear();
+    nextColshapeCheck();
+    expectLines(g_shownLines, "exit 2 2", 1);
+    expectLines(g_shownLines, "exit", 2);
+    scripts::reset();
+    g_shownLines.clear();
+    startTestResource("again", "assert(not DoesColshapeExist(1) and not DoesColshapeExist(3))");
+    expectLines(g_shownLines, "script error", 0);
+    scripts::reset();
+    std::printf(g_errors ? "colshape test failed: %d\n" : "colshape test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int errorTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -447,6 +536,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
+    if (argc > 1 && std::strcmp(argv[1], "--colshape-test") == 0) return colshapeTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";

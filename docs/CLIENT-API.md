@@ -118,6 +118,12 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
 | `TakeVimpScreenshot([options,] cb)` | `options.width` (most **pixels** wide, default `1280`, never wider than the game), `options.quality` (JPEG, `0..1`, default `0.92`); `cb(data, err)` | `integer` (the request's number) | **VI:MP extension:** a picture of the game's frame **without the resource pages on it** (a phone's camera app). `data` is `"data:image/jpeg;base64,..."`; on failure it is `nil` and `err` says why. Works only while the pages are drawn in the game's frame (not in the overlay window fallback), and not when the game outputs HDR10. The copy is made at the next frame and encoded on a thread of its own; `cb` runs a few frames later, or with an error after 5 s. A picture is a few hundred KB: send it to the server with `TriggerLatentServerEvent`. |
 
+### Zones (colshapes)
+
+`CreateColshapeSphere` and the other `...Colshape...` functions, `GetEntitiesInRadius`, and the events
+`onColshapeEnter` and `onColshapeExit` are the server's, with the entities this game knows: see
+[Zones in SERVER-API.md](SERVER-API.md#zones-colshapes-shared).
+
 ### Body shape
 
 `SetPedBodyShape` and `SetPedBodyScale` change the body of any ped this client has: the player's own or another
