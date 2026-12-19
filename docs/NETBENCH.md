@@ -143,3 +143,34 @@ What the baseline says:
 
 30 is the best of the three for a little more traffic; 60 is no better and costs 75% more upload. Since 0.3.3 the
 client's pose rate is fixed at 30, near or far, and the near rate (60 near another player) is gone.
+
+## Regression fixtures: snapshot bytes and first-pose scope
+
+Run these before changing snapshot scheduling or a new observer's visibility. They exercise the real server core
+and protocol clients on a seeded, lossless simulated link, not GTA or a live socket:
+
+```sh
+git submodule update --init
+cargo test --release --locked -p vimp-server --test sim snapshot_budget -- --nocapture --test-threads 1
+```
+
+- **Wire matrix:** 32 players, fixed 20 Hz server tick, nearest neighbour 2 m away. Each sender supplies one or four
+  poses per tick (20 or 80 poses/s); batching and baseline support stay fixed. The eight rows cross offered load,
+  negotiated full/quantized pose format and instant/legacy tick relay. Each reports **one observer's download**
+  during two measured seconds after warm-up: datagram count, actual encoded payload bytes, modeled IPv4+UDP bytes
+  (payload + 28 per datagram), snapshot count and snapshot payload bytes. The datagrams in an instant row include
+  regular tick traffic; the tick row is a separate reference, not an additive estimate. The nearest-pose age is the
+  observer's synchronized clock minus its newest usable timestamp, sampled each simulated millisecond (nearest-rank
+  p95); times before clock sync or without an available, non-future pose cannot count as zero. A missing sample on
+  this warmed lossless fixture fails the test. This is **not** render delay, host CPU, WAN throughput, or a packet
+  capture. No session-token or link-layer overhead is modeled.
+- **First-pose scope:** place 64 players beyond range and two nearby in one bucket. Join a new observer and withhold
+  its first valid pose for one second. Report distinct near/far IDs introduced and removed, datagrams and bytes both
+  before and after enqueueing that pose. Current speculative introductions are measurements, **not a required
+  baseline**: the test expects eventual near-only visibility but permits a future change to eliminate all initial
+  far-player churn. It does not exercise NPCs, other buckets or explicitly global items.
+
+Example on the same base (`687eba4`, x86_64 release simulation): the observer negotiated quantization and the instant
+relay sent 35,534 modeled IPv4+UDP bytes at one sample/tick versus 114,974 at four, with respective nearest-pose
+p95 ages of 50 and 20 ms. The delayed observer received 64 far introductions before its first pose and 64 removals
+afterwards. These illustrate this synthetic workload, not a reason by themselves to change the production tick.

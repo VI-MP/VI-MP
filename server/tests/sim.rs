@@ -8,6 +8,9 @@ use vimp_proto::sim::{Conditions, SimNet};
 use vimp_proto::{rec, read_appearance, appearance, Msg, Pose, ENTITY_VEHICLE, EVENT_JUMP, NODE_APPEARANCE, NODE_IDENTITY, NODE_OUTFIT, NODE_VEHSTATE};
 use vimp_server::{Config, Core, ScriptIn};
 
+#[path = "scenarios/snapshot_budget.rs"]
+mod snapshot_budget;
+
 const SERVER: usize = 0;
 
 fn addr(node: usize) -> SocketAddr {
@@ -38,11 +41,15 @@ impl World {
         World { core: Core::new(cfg), net: SimNet::new(cond, seed), cl: Vec::new(), skew: Vec::new(), dead: Vec::new(), now: 0, to_clients: 0, step_ms: 10 }
     }
 
-    fn add(&mut self, name: &str) -> usize {
+    fn begin_join(&mut self, name: &str) -> usize {
         self.cl.push(Client::new(name));
         self.skew.push(1_000_000 * self.cl.len() as u64 + 37);
         self.dead.push(false);
-        let i = self.cl.len() - 1;
+        self.cl.len() - 1
+    }
+
+    fn add(&mut self, name: &str) -> usize {
+        let i = self.begin_join(name);
         // Until welcomed (HELLO is repeated every second: with 30 % loss it may take a few).
         for _ in 0..3000 {
             if self.cl[i].id.is_some() {
@@ -82,6 +89,10 @@ impl World {
 
     /// 10 ms of everything: arrivals, the server's tick every 50 ms, the clients' frames.
     fn frame(&mut self) {
+        self.frame_observed(|_, _| {});
+    }
+
+    fn frame_observed(&mut self, mut outgoing: impl FnMut(SocketAddr, &[u8])) {
         let now = self.now;
         for (from, to, b) in self.net.deliver(now) {
             if to == SERVER {
@@ -96,6 +107,7 @@ impl World {
             self.core.step(now);
         }
         for (a, b) in self.core.take_out() {
+            outgoing(a, &b);
             self.to_clients += 1;
             self.net.send(now, SERVER, (a.port() - 10_000) as usize, b);
         }
