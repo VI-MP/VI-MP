@@ -1072,6 +1072,47 @@ fn weapon_shots_and_health() {
     }
 }
 
+/// A late observer needs the current weapon, not its past shots. The continuous
+/// witness proves that those shots really traversed the relay. After the join,
+/// both observers must receive the new shots exactly once and in order.
+#[test]
+fn a_late_observer_gets_current_weapon_and_only_live_shots() {
+    for (seed, cond) in [(1, Conditions::PERFECT), (7, Conditions::bad(0.30)), (23, Conditions::bad(0.30))] {
+        let mut w = World::new(cond, seed);
+        let actor = w.add("sync-shoot");
+        let witness = w.add("continuous-observer");
+        let id = w.id(actor);
+        let weapon_hash = 0x1B06_D571_AAAA_0001;
+        w.cl[actor].set_node(id, NODE_WEAPON, weapon(weapon_hash, true));
+        w.run(4000, |w| w.walk(actor, at(0.0)));
+        let fire = |w: &mut World, n: u8| {
+            let local = w.local(actor);
+            w.cl[actor].event(id, EVENT_SHOOT, shot([n as f32, 20.0, 1.0]), local);
+            w.run(250, |w| w.walk(actor, at(0.0)));
+        };
+        let shots = |cl: &Client| -> Vec<_> {
+            cl.events.iter().filter(|e| e.0 == id && e.2 == EVENT_SHOOT)
+                .map(|e| read_shot(&e.3).expect("valid relayed shot")).collect()
+        };
+        let expected = |range: std::ops::RangeInclusive<u8>| -> Vec<_> {
+            range.map(|n| [n as f32, 20.0, 1.0]).collect()
+        };
+        for n in 1..=3 { fire(&mut w, n); }
+        w.run(4000, |w| w.walk(actor, at(0.0)));
+        assert_eq!(shots(&w.cl[witness]), expected(1..=3), "seed {seed}: pre-join control");
+
+        let late = w.add("late-observer");
+        w.run(4000, |w| w.walk(actor, at(0.0)));
+        let remote = &w.cl[late].remotes[&id];
+        assert_eq!(read_weapon(&remote.nodes[&NODE_WEAPON].1), Some((weapon_hash, true)), "seed {seed}: baseline");
+        assert!(shots(&w.cl[late]).is_empty(), "seed {seed}: old shots replayed on join");
+        for n in 4..=6 { fire(&mut w, n); }
+        w.run(5000, |w| w.walk(actor, at(0.0)));
+        assert_eq!(shots(&w.cl[late]), expected(4..=6), "seed {seed}: only post-join shots");
+        assert_eq!(shots(&w.cl[witness]), expected(1..=6), "seed {seed}: uninterrupted control");
+    }
+}
+
 /// Animation sync, with 30 % loss: a player's MOTION node (getting into a car), its car's CONTROLS node and its
 /// MELEE events reach the others as they were sent (the server passes node and event kinds it does not know as
 /// they are, so a 0.2.x server does the same); a player who comes later gets the newest MOTION and CONTROLS.
