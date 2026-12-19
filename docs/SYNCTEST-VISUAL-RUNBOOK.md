@@ -85,3 +85,35 @@ that isolated stimulus interval, join a separate real observer, and check the
 current weapon appears without historical flash/sound. Resume the stimulus as
 a positive control. Use a separate record; this is not established by a
 single-observer C2 report, an offline protocol simulation, or the preflight.
+
+## Track the manual lane review
+
+Build the checklist from the exact observer run's bot binary. This command does
+not launch bots or a server. Keep the files in a private evidence directory:
+
+```sh
+vimp-bot --list-lanes > evidence/lanes.txt
+python3 tools/status-suite/visual_queue.py --lane-list evidence/lanes.txt
+```
+
+With no review records, all lanes are pending. Add `--reviews evidence/reviews.json`
+to combine completed **manual** judgments with the checklist. Example format:
+
+```json
+[
+  {
+    "lane": "shoot",
+    "verdict": "pass",
+    "observation": "All three groups: one visible flash and audible sound per cue.",
+    "bundle": "c2-base-001/run.json",
+    "marker": "clip_01",
+    "cue_seconds": [2.1, 7.3, 12.2]
+  }
+]
+```
+
+For a pass or fail the tool rechecks the bundle, clip length, actor roster, cue
+time and audio where required. It never examines gameplay itself. An
+`inconclusive` entry needs only a lane, verdict and observation. The percentage
+is manually verified acting lanes divided by selectable lanes. It does not
+update or claim coverage of the separate VI:MP status matrix.
