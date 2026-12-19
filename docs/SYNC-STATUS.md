@@ -96,7 +96,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | V7 | Passengers in a player's car | Done | | 100 |
 | V8 | A passenger leaning out and shooting | Done | | 85 |
 | V9 | The driver gets out and the car rolls on | Done | | 100 |
-| V10 | A car left parked | Done | | 100 |
+| V10 | A car left parked | Done | On a slope its copy no longer creeps: at rest on its wheels it keeps its own ground's tilt and only its heading is corrected (synctest `park`: 0.53 to 0.30 m off, rotation written 11 % to 0 %, #360) | 100 |
 | V11 | The owner leaves the server while driving | Done | | 100 |
 | V12 | Two players in a car, the driver with lag | Partial | To be checked | 50 |
 | V13 | Towing, hooking and unhooking a trailer | Missing | | 0 |

@@ -1498,6 +1498,7 @@ struct Remote {
     int carAirN = 0;                      // frames its height followed its pose (for the log)
     bool carPlaced = false;
     bool carStill = false;  // at rest at its pose: left to its own physics (driveVehicle; hysteresis)
+    bool carTiltKept = false;  // logged once: at rest on its wheels with a tilted pose, its own ground's tilt kept
     // Animation sync (animsync.h).
     anim::MotionNode motion;           // its NODE_MOTION (an older client sends none), as it came: getting in acts on it
     bool haveMotion = false;
@@ -4604,7 +4605,15 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
         rm.carStill = false;
     }
     bool rotOff = true, pitchRollLarge = std::fabs(p.rot[0]) >= 0.35f || std::fabs(p.rot[1]) >= 0.35f;
-    bool rampTilt = std::fabs(p.rot[0]) >= 0.04f || std::fabs(p.rot[1]) >= 0.04f;
+    // At rest on all its wheels (still since the last frame) its pitch and roll are its own ground's: only its heading
+    // is corrected then (anim.h carTiltFromPose).
+    const bool restingOnWheels = rm.carStill && !snap && wheels && grounded && !pitchRollLarge;
+    bool rampTilt = anim::carTiltFromPose(restingOnWheels, p.rot[0], p.rot[1]);
+    if (restingOnWheels && !rm.carTiltKept && anim::carTiltFromPose(false, p.rot[0], p.rot[1])) {
+        rm.carTiltKept = true;
+        logf("car %u: at rest on its wheels, its pose tilted %.3f/%.3f rad: its own ground's tilt kept, only its heading "
+             "corrected", id, p.rot[0], p.rot[1]);
+    }
     Vector3 rRot{};
     const float rotScale = 1.0f;  // SET_ENTITY_ROTATION takes radians in this build
     rRot = vh::invoke<Vector3>(0x3CD34B701F635079ull, rm.ped, 2);  // GET_ENTITY_ROTATION

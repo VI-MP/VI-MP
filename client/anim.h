@@ -147,6 +147,16 @@ enum Act : uint8_t {
 // did (TASK_LEAVE_VEHICLE 4160: 4096 jump out and 64 door left open, GTA V's values; the game copies the script flags
 // into the task's flags bit by bit, game+0x5803C00 and +0x19F3820, so the values carry over). Slower: `usual`
 // (leave_flags), as before. paxleave.h jumps our own passenger out at the same speed.
+// A car copy follows its pose's pitch and roll (SET_ENTITY_ROTATION) when the pose is tilted (a ramp, a jump, a slope
+// driven up) by kRampTilt or more. At rest on all its wheels it does not: its tilt is then its own ground's under its
+// wheels, and writing its sender's against its springs rocked it. In the game on 2026-12-18 a parked copy on sand,
+// its pose pitched 0.064 rad, had its rotation written 20-25 % of the time, crept up to 0.6 m off its pose and was
+// pulled back every 2 s. Only its heading is corrected then, as on flat ground.
+constexpr float kRampTilt = 0.04f;
+inline bool carTiltFromPose(bool restingOnWheels, float pitch, float roll) {
+    return !restingOnWheels && (std::fabs(pitch) >= kRampTilt || std::fabs(roll) >= kRampTilt);
+}
+
 constexpr float kBailMps = 4.0f;
 constexpr int kLeaveBailFlags = 4160;
 inline int leaveFlags(float carSpeedMps, int usual) { return carSpeedMps > kBailMps ? kLeaveBailFlags : usual; }

@@ -402,7 +402,17 @@ void downTests() {
     CHECK(!d.place && !d.thrown);
 }
 
+// A car copy follows its pose's tilt on a ramp, not at rest on its wheels (its own ground's tilt then).
+void carTiltTests() {
+    CHECK(!carTiltFromPose(false, 0.0f, 0.0f));     // flat
+    CHECK(!carTiltFromPose(false, 0.039f, -0.03f));
+    CHECK(carTiltFromPose(false, 0.064f, -0.011f));  // on a ramp, moving
+    CHECK(carTiltFromPose(false, 0.0f, -0.05f));
+    CHECK(!carTiltFromPose(true, 0.064f, -0.011f));  // parked on the slope: its own ground's tilt
+    CHECK(!carTiltFromPose(true, 0.3f, 0.2f));
+}
 int main() {
+    carTiltTests();
     downTests();
     leaveFlagTests();
     leaveSignalTests();
