@@ -31,8 +31,10 @@ All three programs start the game the same way: `<program> run <game> --console 
 
 - The quick setup asks only for the folder: it lists the builds it found on the PC (and fills in the first),
   and says which build the folder is. It never asks which build you play with.
-- Settings > Game folder: the layer's folder (Browse: pick its program). Settings > Build: found by itself, or
-  pick one when a folder holds more than one.
+- Installations: each installation is a build's folder (Browse: pick its program), its Build (found by itself, or
+  pick one when a folder holds more than one), the game, the console profile and Start from, under a name. Builds
+  found on the PC are listed there with Add. Connect plays on the one in use ("Play on this one" switches); its keys
+  are the `[vimp]` ones, the others are kept in `[install.<id>]` sections of config.ini.
 - From a terminal: `vimp config larp <folder>` (the key keeps its old name) and `vimp config runtime
   auto|larp|victory|darner|custom`, or `--larp` and `--runtime` on `install`, `status`, `remove` and `play`.
 - Custom: `vimp config runtime custom`, `vimp config runtime_command "C:\X\x.exe run {game} --execute"` (`{game}`

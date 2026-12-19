@@ -54,6 +54,11 @@
 //                    { cmd: 'setup_scan' } -> window.vimp.setupFound([{ family, label, root, exe }])   builds on this PC
 //                    Save: { cmd: 'settings', larp, game, runtime, name, setup: 'done' } | Skip: { cmd: 'setup_done' }
 //                    { cmd: 'browse', what, runtime }: runtime narrows the picker to that build's program
+//   Installations:   state.settings.installs: [{ id, name, larp, runtime, console, game, base_save }], and
+//                    state.settings.install: the id Connect plays on (its keys are also the [vimp] ones).
+//                    { cmd: 'install_save', id ('' for a new one), name, larp, runtime, console, game, base_save, use }
+//                    | { cmd: 'install_use', id } | { cmd: 'install_remove', id } (never the one in use); each is
+//                    followed by a new state. Checks reuse setup_check (seq from 1e6) and setup_scan.
 //   Resources (resources.vimp.app): { cmd: 'hub', force } -> window.vimp.hub({ base, tried, error, busy, current, resdir,
 //                    personal, resources: [{ name, title, kind, personal, summary, official, downloads, tags, version, size,
 //                    minVimp, dependencies, installed, own, ensured }] })   installed: the version the hub put here, or null;
@@ -117,7 +122,7 @@
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
     if (mac) {
       $('#search + kbd').textContent = '⌘ K';
-      document.querySelectorAll('#nav a[data-view="host"], #nav a[data-view="resources"], #nav a[data-view="news"]').forEach((el) => {
+      document.querySelectorAll('#nav a[data-view="host"], #nav a[data-view="resources"], #nav a[data-view="news"], #nav a[data-view="installs"]').forEach((el) => {
         el.setAttribute('aria-disabled', 'true'); el.title = t('mac.windows');
       });
     }
@@ -587,6 +592,7 @@
         ${res.length ? `<div><h3 class="${res.length > 5 ? 'res-h' : ''}" ${res.length > 5 ? 'data-resall' : ''}>${esc(t('detail.resources'))} <em>${res.length}</em></h3>${fiveResources(res)}</div>` : ''}
         ${shown.length ? `<div><h3>${esc(t('detail.playing'))}</h3><div class="who">${shown.map((p) => `<div><b title="${esc(p.name)}">${esc(p.name)}</b>${p.ping > 0 ? ` <span>${p.ping} ${esc(t('unit.ms'))}</span>` : ''}</div>`).join('')}${more > 0 ? `<div>${esc(tn('detail.more', more))}</div>` : ''}</div></div>` : ''}
       </div>
+      ${playsOnLine()}
       <div class="enter">
         ${s.locked && can ? `<label class="field pw"><input id="join-pw" type="password" placeholder="${esc(t('detail.password'))}" spellcheck="false"></label>` : ''}
         ${connectButton(s, can)}
@@ -661,6 +667,12 @@
       <select id="g-${k}" data-game>${list.map(([val, l]) => `<option value="${esc(val)}" ${cur === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span></span>
       ${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
   };
+  // Settings: its sections on the left, one shown at a time. Every row is drawn (the others hidden), so Save
+  // sends all of them whichever section is open. The build, game and console are an installation's (Installations).
+  // Advanced (traces and sync tuning, for tests and bug reports) shows only on the Beta channel; its rows are still
+  // drawn (hidden) on Stable, so Save keeps what they hold.
+  const SET_SECS = ['player', 'voice', 'interface', 'keys', 'launcher', 'advanced'];
+  const betaChannel = () => (($('#s-update_channel') || {}).value || (st.info.settings || {}).update_channel) === 'beta';
   function drawSettings() {
     const v = st.info.settings || {};
     const text = (k, label, hint, browse) => `<div class="row"><label for="s-${k}">${label}</label>
@@ -710,28 +722,34 @@
         <div class="row"><label>${esc(t('mac.preview'))}</label><div class="hint">${esc(t(st.info.macBrowseOnly ? 'mac.browse_only' : st.info.macPlay ? 'mac.arcade_preview' : 'mac.windows'))}</div></div>`;
       return;
     }
-    $('#settings').innerHTML = `<h1>${esc(t('nav.settings'))}</h1>
-      <div class="row"><label>${esc(t('set.setup'))}</label><span class="note">${esc(t('set.setup.hint'))}</span><div class="btn2" id="s-setup">${esc(t('set.setup.run'))}</div></div>
-      <h2>${esc(t('set.h.language'))}</h2>${pick('language', ...lh('language'))}
-      <h2>${esc(t('set.h.profile'))}</h2>${text('name', ...lh('name'))}
-      ${pick('discord', ...lh('discord'))}
-      <div class="row"><label>${esc(t('set.discord_link'))}</label><span class="note">${esc(v.discordLink == null ? t('set.discord_link.none') : v.discordLink ? t('set.discord_link.as', { name: v.discordLink }) : t('set.discord_link.yes'))}</span><div class="btn2" id="s-dlink">${esc(t(v.discordLink == null ? 'set.discord_link.link' : 'set.discord_link.unlink'))}</div>
-        <div class="hint">${esc(t('set.discord_link.hint'))}</div></div>
-      <h2>${esc(t('set.h.game'))}</h2>${text('larp', ...lh('larp'), true)}
-      ${pick('runtime', ...lh('runtime'))}
-      ${pick('console', ...lh('console'))}
-      ${text('game', ...lh('game'), true)}
-      ${pick('base_save', ...lh('base_save'))}
-      <h2>${esc(t('set.h.updates'))}</h2>${pick('auto_update', ...lh('auto_update'))}
-      ${pick('update_channel', ...lh('update_channel'))}
-      ${pick('news', ...lh('news'))}
-      <div class="row"><label>${esc(t('set.version'))}</label><span class="note" id="upd-note">${esc(updNote())}</span><div class="btn2" id="upd-check2">${esc(t('set.version.check'))}</div></div>
-      <div id="ver-row">${versionRow()}</div>
-      <h2>${esc(t('set.h.ingame'))}</h2>${v.ingame ? `<div class="hint">${esc(t('set.h.ingame.hint'))}</div>` + GAME().map((r) => gamePick(v.ingame, r)).join('') + audioRows(v.ingame)
-        + `<h2>${esc(t('set.h.keys'))}</h2><div class="hint">${esc(t('set.h.keys.hint'))}</div>` + KEYS().map((r) => gamePick(v.ingame, r)).join('')
-        + `<h2>${esc(t('set.h.advanced'))}</h2><div class="hint">${esc(t('set.h.advanced.hint'))}</div>` + ADVANCED().map((r) => gamePick(v.ingame, r)).join('') :`<div class="hint">${esc(t('set.h.ingame.none'))}</div>`}
-      <div class="save"><div class="connect" id="s-save"><span>${esc(t('common.save'))}</span></div></div>`;
+    const g = v.ingame, rows = (keys) => GAME().filter(([k]) => keys.includes(k)).map((r) => gamePick(g, r)).join('');
+    const none = `<div class="hint">${esc(t('set.h.ingame.none'))}</div>`;
+    const inGame = g ? `<p class="lead">${esc(t('set.h.ingame.hint'))}</p>` : '';
+    const beta = (v.update_channel || 'stable') === 'beta';
+    if (!SET_SECS.includes(st.setSec) || (st.setSec === 'advanced' && !beta)) st.setSec = 'player';
+    const sec = (id, body) => `<div class="sec" data-sec="${id}" ${st.setSec === id ? '' : 'hidden'}><h2>${esc(t(`set.sec.${id}`))}</h2>${body}</div>`;
+    $('#settings').innerHTML = `<nav class="setnav"><h1>${esc(t('nav.settings'))}</h1>
+        ${SET_SECS.map((id) => `<a data-setsec="${id}" class="${st.setSec === id ? 'on' : ''}" ${id === 'advanced' && !beta ? 'hidden' : ''}>${esc(t(`set.sec.${id}`))}</a>`).join('')}
+        <p>${esc(t('set.sec.where'))}</p></nav>
+      <div class="setbody">
+      ${sec('player', pick('language', ...lh('language')) + text('name', ...lh('name')) + pick('discord', ...lh('discord')) + `<div class="row"><label>${esc(t('set.discord_link'))}</label><span class="note">${esc(v.discordLink == null ? t('set.discord_link.none') : v.discordLink ? t('set.discord_link.as', { name: v.discordLink }) : t('set.discord_link.yes'))}</span><div class="btn2" id="s-dlink">${esc(t(v.discordLink == null ? 'set.discord_link.link' : 'set.discord_link.unlink'))}</div>
+        <div class="hint">${esc(t('set.discord_link.hint'))}</div></div>`)}
+      ${sec('voice', g ? inGame + rows(['voice', 'voice_mode', 'voice_volume', 'mic_gain']) + audioRows(g) : none)}
+      ${sec('interface', g ? inGame + GAME().filter(([k]) => !['debug', 'voice', 'voice_mode', 'voice_volume', 'mic_gain'].includes(k)).map((r) => gamePick(g, r)).join('') : none)}
+      ${sec('keys', g ? `<p class="lead">${esc(t('set.h.keys.hint'))}</p>` + KEYS().map((r) => gamePick(g, r)).join('') : none)}
+      ${sec('launcher', pick('auto_update', ...lh('auto_update')) + pick('update_channel', ...lh('update_channel')) + pick('news', ...lh('news'))
+        + `<div class="row"><label>${esc(t('set.version'))}</label><span class="note" id="upd-note">${esc(updNote())}</span><div class="btn2" id="upd-check2">${esc(t('set.version.check'))}</div></div>
+      <div id="ver-row">${versionRow()}</div>`)}
+      ${sec('advanced', g ? `<p class="lead">${esc(t('set.h.advanced.hint'))}</p>` + rows(['debug']) + ADVANCED().map((r) => gamePick(g, r)).join('') : none)}
+      <div class="save"><div class="connect" id="s-save"><span>${esc(t('common.save'))}</span></div></div>
+      </div>`;
   }
+  const showSetSec = (id) => {
+    st.setSec = id;
+    document.querySelectorAll('#settings [data-setsec]').forEach((a) => a.classList.toggle('on', a.dataset.setsec === id));
+    document.querySelectorAll('#settings .sec').forEach((x) => { x.hidden = x.dataset.sec !== id; });
+    const b = document.querySelector('#settings .setbody'); if (b) b.scrollTop = 0;
+  };
   // ---- microphone and speakers ----
   // Device ids are Windows' (the game's vimp.ini keeps the same ones); '' follows Windows' default.
   const devPick = (g, k, label, list, hint) => {
@@ -769,11 +787,162 @@
 
   const saveSettings = () => {
     const m = { cmd: 'settings' };
-    ['language', 'name', 'larp', 'runtime', 'console', 'game', 'base_save', 'auto_update', 'update_channel', 'news', 'discord'].forEach((k) => { m[k] = $(`#s-${k}`).value; });
+    // Only the rows on the page: the build, game and console are saved with their installation (install_save).
+    ['language', 'name', 'auto_update', 'update_channel', 'news', 'discord'].forEach((k) => { const el = $(`#s-${k}`); if (el) m[k] = el.value; });
     document.querySelectorAll('[data-game]').forEach((el) => { m[el.id.slice(2)] = el.value; });
     send(m);
   };
 
+
+  // ---- installations (state.settings.installs, cli/src/window.rs) ----
+  // An installation: a build (larp or a fork, VIctory, Darner) with its game, console profile and start, under a
+  // name. Connect plays on one of them (state.settings.install). The form lives in st.inst while the screen is
+  // open: the state that comes every few seconds redraws the list, not what is being typed.
+  const INST_KEYS = ['name', 'larp', 'runtime', 'console', 'game', 'base_save'];
+  const installs = () => ((st.info.settings || {}).installs || []);
+  const activeInstall = () => { const l = installs(), id = (st.info.settings || {}).install; return l.find((x) => x.id === id) || l[0] || null; };
+  const baseName = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+  const instName = (x) => (x && (x.name || baseName(x.larp))) || t('inst.unnamed');
+  const instSub = (x) => [baseName(x.larp) && x.larp, (OPTS().console.find(([v]) => v === (x.console || '')) || [])[1]].filter(Boolean).join(' · ');
+  const samePath = (a, b) => String(a || '').toLowerCase().replace(/[\\/]+$/, '') === String(b || '').toLowerCase().replace(/[\\/]+$/, '');
+  function openInstalls() {
+    const a = activeInstall();
+    if (!st.inst || (st.inst.form.id && !installs().some((x) => x.id === st.inst.form.id))) pickInstall(a ? a.id : null, false);
+    drawInstList(); drawInstPanel();
+    send({ cmd: 'setup_scan' });
+  }
+  // The form for an installation (its id), or a new one (null), prefilled with `from`.
+  function pickInstall(id, draw = true, from = null) {
+    const x = (id && installs().find((i) => i.id === id)) || null;
+    const form = { id: x ? x.id : '', runtime: '', console: '', game: '', base_save: 'off', name: '', larp: '', ...(x || {}), ...(from || {}) };
+    st.inst = { form, check: null, seq: (st.inst && st.inst.seq) || 1e6, found: (st.inst && st.inst.found) || null };
+    instCheck();
+    if (draw) { drawInstList(); drawInstPanel(); }
+  }
+  // Asks the host to check the form as the quick setup does; answers come back by window.vimp.setupCheck.
+  function instCheck() {
+    const s = st.inst; if (!s) return;
+    s.seq += 1; s.pending = true;
+    const f = s.form;
+    send({ cmd: 'setup_check', seq: s.seq, larp: f.larp || '', game: f.game || '', runtime: f.runtime || '', name: st.info.profile || '' });
+  }
+  function drawInstList() {
+    const el = $('#installs'); if (!el || st.view !== 'installs') return;
+    if (!el.querySelector('.inst-list')) el.innerHTML = '<div class="inst-list" id="inst-list"></div><aside class="inst-panel" id="inst-panel"></aside>';
+    const s = st.inst, a = activeInstall(), list = installs();
+    const row = (x) => `<div class="inst ${s && s.form.id === x.id ? 'sel' : ''}" data-inst="${esc(x.id)}">
+        <b><span>${esc(instName(x))}</span>${a && a.id === x.id ? `<em class="inuse">${esc(t('inst.inuse'))}</em>` : ''}</b>
+        <small title="${esc(x.larp)}">${esc(instSub(x) || t('inst.nofolder'))}</small>
+        ${a && a.id === x.id ? '' : `<div class="btn2 sm use" data-instuse="${esc(x.id)}">${esc(t('inst.use'))}</div>`}</div>`;
+    const found = ((s && s.found) || []).filter((f) => !list.some((x) => samePath(x.larp, f.root)));
+    $('#inst-list').innerHTML = `<div class="bar"><h1>${esc(t('nav.installs'))}</h1><span class="count">${list.length || ''}</span></div>
+      <p class="lead">${esc(t('inst.lead'))}</p>
+      ${list.length ? list.map(row).join('') : `<div class="inst-empty">${esc(t('inst.none'))}</div>`}
+      ${s && !s.form.id ? `<div class="inst sel"><b><span>${esc(s.form.name || baseName(s.form.larp) || t('inst.new'))}</span></b><small>${esc(t('inst.new.sub'))}</small></div>` : ''}
+      <div class="inst-actions"><div class="btn2" data-instnew>${esc(t('inst.add'))}</div><div class="btn2" data-setup>${esc(t('set.setup.run'))}</div></div>
+      ${found.length ? `<h3>${esc(t('inst.found'))}</h3>${found.map((f, i) => `<div class="inst found" data-instfound="${i}"><b><span>${esc(foundName(f))}</span></b>
+        <small title="${esc(f.exe)}">${esc(f.root)}</small><div class="btn2 sm use" data-instfound="${i}">${esc(t('inst.found.add'))}</div></div>`).join('')}` : ''}`;
+    st.instFoundShown = found;
+  }
+  // A found build: its name ("VIctory Bogdy"), the folder goes on the line below.
+  const foundName = (f) => f.build || String(f.label || '').split(' · ')[0] || baseName(f.root);
+  // "Add" on a found build saves it at once (the defaults), then installsChanged() selects it.
+  function addFound(f) {
+    if (!f || Date.now() - (st.instAddAt || 0) < 1500) return;
+    st.instAddAt = Date.now();
+    st.instAfter = `larp:${f.root}`;
+    send({ cmd: 'install_save', id: '', name: foundName(f), larp: f.root, runtime: '', console: '', game: '', base_save: 'off', use: false });
+  }
+  // The options under "More options" and their defaults: the fold opens by itself when one is changed.
+  const INST_MORE = { runtime: '', console: '', base_save: 'off' };
+  const instMoreSet = (f) => Object.keys(INST_MORE).some((k) => (f[k] || INST_MORE[k]) !== INST_MORE[k]);
+  // A saved installation can be saved again only once something differs from what is stored; a new one always.
+  function instDirty() {
+    const f = st.inst && st.inst.form; if (!f) return false;
+    const x = f.id && installs().find((i) => i.id === f.id); if (!x) return true;
+    return INST_KEYS.some((k) => String(f[k] || (INST_MORE[k] || '')) !== String(x[k] || (INST_MORE[k] || '')));
+  }
+  // New and nothing in use yet: saving also makes it the one Connect plays on.
+  const instSaveUses = () => !(st.inst && st.inst.form.id) && !activeInstall();
+  function drawInstSave() {
+    const b = $('#i-save'); if (!b) return;
+    b.classList.toggle('no', !instDirty());
+    b.querySelector('span').textContent = t(instSaveUses() ? 'inst.save.use' : 'common.save');
+  }
+  function drawInstPanel() {
+    const p = $('#inst-panel'); if (!p || !st.inst) return;
+    const f = st.inst.form, a = activeInstall(), using = !!f.id && !!a && a.id === f.id;
+    if (st.inst.more == null) st.inst.more = instMoreSet(f);
+    const sel = (k) => `<select id="i-${k}" title="${esc(t(`set.${k}.hint`))}">${OPTS()[k].map(([v, l]) => `<option value="${esc(v)}" ${(f[k] || (k === 'base_save' ? 'off' : '')) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    // One short line under the field; the full explanation stays on the label's tooltip.
+    const hint = (k) => `<div class="hint" title="${esc(t(`set.${k}.hint`))}">${esc(t(`inst.${k}.hint`))}</div>`;
+    const lab = (k, text) => `<label for="i-${k}" title="${esc(t(`set.${k}.hint`))}">${esc(text)}<i class="q">?</i></label>`;
+    p.innerHTML = `<div class="head"><small>${esc(t(using ? 'inst.head.inuse' : f.id ? 'inst.head' : 'inst.head.new'))}</small>
+        <div class="hrow"><h2>${esc(f.name || baseName(f.larp) || t('inst.new'))}</h2>${f.id && !using ? `<div class="btn2 sm" data-instuse="${esc(f.id)}">${esc(t('inst.use'))}</div>` : ''}</div></div>
+      <div class="form">
+        <div class="checks" id="i-checks" title="${esc(t('inst.checks'))}">${instChecks()}</div>
+        <div class="f"><label for="i-name">${esc(t('inst.name'))}</label><label class="field"><input id="i-name" value="${esc(f.name)}" maxlength="40" placeholder="${esc(baseName(f.larp) || t('inst.name.placeholder'))}" spellcheck="false"></label></div>
+        <div class="f">${lab('larp', t('set.larp'))}<div class="line"><label class="field"><input id="i-larp" value="${esc(f.larp)}" title="${esc(f.larp)}" spellcheck="false"></label><div class="btn2" data-instbrowse="larp">${esc(t('common.browse'))}</div></div>${hint('larp')}</div>
+        <div class="f">${lab('game', t('set.game'))}<div class="line"><label class="field"><input id="i-game" value="${esc(f.game)}" title="${esc(f.game)}" placeholder="${esc(t('inst.game.auto'))}" spellcheck="false"></label><div class="btn2" data-instbrowse="game">${esc(t('common.browse'))}</div></div>${hint('game')}</div>
+        <details class="more" id="i-more" ${st.inst.more ? 'open' : ''}><summary>${esc(t('inst.more'))}</summary>
+          <div class="f two"><div>${lab('runtime', t('set.runtime'))}${sel('runtime')}</div><div>${lab('console', t('set.console'))}${sel('console')}</div></div>
+          <div class="f">${lab('base_save', t('set.base_save'))}${sel('base_save')}${hint('base_save')}</div>
+        </details>
+      </div>
+      <div class="enter">
+        <div class="connect ${instDirty() ? '' : 'no'}" id="i-save"><span>${esc(t(instSaveUses() ? 'inst.save.use' : 'common.save'))}</span></div>
+        ${f.id ? `<div class="btn2" id="i-dup" title="${esc(t('inst.dup.title'))}">${esc(t('inst.dup'))}</div>` : ''}
+        ${f.id && !using ? `<div class="btn2 rm" id="i-rm" title="${esc(t('common.remove'))}">${TRASH}</div>` : ''}
+      </div>`;
+  }
+  // Build, game and client, as the quick setup checks them: green, red, or waiting for the host.
+  function instChecks() {
+    const s = st.inst, c = s && s.check;
+    const line = (label, r) => `<div class="${!r ? 'wait' : r.ok ? 'ok' : 'bad'}"><i></i><b>${esc(label)}</b><span>${esc(r ? r.text : t('inst.checking'))}</span></div>`;
+    return line(t('inst.c.build'), c && c.layer) + line(t('inst.c.game'), c && c.game) + line(t('inst.c.client'), c && c.client);
+  }
+  // What is typed goes to st.inst.form; a path change asks for a new check (a moment after the last key).
+  function instInput(el) {
+    const s = st.inst; if (!s || !el.id.startsWith('i-')) return;
+    const k = el.id.slice(2); if (!INST_KEYS.includes(k)) return;
+    s.form[k] = el.value;
+    drawInstSave();
+    if (k === 'name') { const h = document.querySelector('#inst-panel .head h2'); if (h) h.textContent = el.value || baseName(s.form.larp) || t('inst.new'); return; }
+    clearTimeout(st.instTimer); st.instTimer = setTimeout(instCheck, 300);
+  }
+  function saveInstall(use) {
+    const f = st.inst.form;
+    st.instAfter = f.id || `larp:${f.larp}`;
+    send({ cmd: 'install_save', id: f.id || '', name: f.name || '', larp: f.larp || '', runtime: f.runtime || '', console: f.console || '', game: f.game || '', base_save: f.base_save || 'off', use: !!use || instSaveUses() });
+  }
+  // After a save or a pick: the state lists the installation again, the list and the form follow it.
+  function installsChanged() {
+    const s = st.inst; if (!s) return;
+    if (st.instAfter) {
+      const want = st.instAfter; st.instAfter = null;
+      const x = want.startsWith('larp:') ? [...installs()].reverse().find((i) => samePath(i.larp, want.slice(5))) : installs().find((i) => i.id === want);
+      if (x) return pickInstall(x.id);
+    }
+    if (s.form.id && !installs().some((x) => x.id === s.form.id)) { const a = activeInstall(); return pickInstall(a ? a.id : null); }
+    drawInstList();
+    // The head says whether it is in use; the rest of the form keeps what is typed.
+    const p = $('#inst-panel'); if (p && s.form.id) { const a = activeInstall(); const using = !!a && a.id === s.form.id;
+      const want = using ? 'inst.head.inuse' : 'inst.head'; const h = p.querySelector('.head small'); if (h && h.textContent !== t(want)) drawInstPanel(); }
+  }
+  // The rail's card and Servers' line: what Connect plays on.
+  function drawPlays() {
+    const a = activeInstall(), el = $('#plays'), i = st.info;
+    const n = installs().length; const c = $('#inst-count'); if (c) c.textContent = n > 1 ? String(n) : '';
+    if (!el) return;
+    el.className = `plays${i.game ? '' : ' bad'}`;
+    el.title = i.game ? `${t('foot.game.title')}: ${i.game}` : t('foot.nogame.title');
+    el.innerHTML = `<small>${esc(t('inst.playson'))}</small><b>${esc(a ? instName(a) : t('inst.none.short'))}</b><span><i></i><em>${i.game ? esc(i.game) : esc(t('foot.nogame.title'))}</em></span>`
+      + (i.game ? '' : `<span><a class="upd" id="f-setup">${esc(t('foot.nogame.link'))}</a></span>`);
+  }
+  const playsOnLine = () => {
+    const a = activeInstall();
+    return `<div class="playson">${esc(t('inst.playson'))} <b>${esc(a ? instName(a) : t('inst.none.short'))}</b><a data-view-go="installs">${esc(t('inst.change'))}</a></div>`;
+  };
 
   // ---- host server ----
   // The form lives in st.hf while the screen is open: the state that comes every few seconds only
@@ -920,10 +1089,10 @@
     st.view = view;
     st.confirm = null;
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === view));
-    const set = view === 'settings', host = view === 'host', res = view === 'resources', news = view === 'news';
+    const set = view === 'settings', host = view === 'host', res = view === 'resources', news = view === 'news', inst = view === 'installs';
     const m = document.querySelector('main');
-    m.classList.toggle('only-settings', set); m.classList.toggle('only-host', host); m.classList.toggle('only-res', res || news);
-    $('#settings').hidden = !set; $('#hostpage').hidden = !host; $('#resources').hidden = !res; $('#news').hidden = !news;
+    m.classList.toggle('only-settings', set); m.classList.toggle('only-host', host); m.classList.toggle('only-res', res || news); m.classList.toggle('only-inst', inst);
+    $('#settings').hidden = !set; $('#hostpage').hidden = !host; $('#resources').hidden = !res; $('#news').hidden = !news; $('#installs').hidden = !inst;
     if (!set && st.micOn) micTest(false);
     if (st.hubOpen) closeHub();
     if (st.resList) closeServerResources();
@@ -931,6 +1100,7 @@
     // The News tab: what was not read yet shows as new while it is open, and counts as read from now on.
     if (news) { st.newsFresh = new Set(unread().map((i) => i.id)); markRead([...st.newsFresh]); drawNews(); send({ cmd: 'news', force: false }); return; }
     if (res) { drawResources(); send({ cmd: 'hub', force: false }); return; }
+    if (inst) return openInstalls();
     if (set && !mac) { send({ cmd: 'audio_devices' }); askVersions(); st.verPick = null; if (st.verConfirm && st.verConfirm.from === 'settings') st.verConfirm = null; }
     if (set) drawSettings(); else if (host) openHost();
     else { $('#title').textContent = t('nav.servers'); drawList(); }
@@ -1337,6 +1507,7 @@
     const i = st.info;
     $('#profile').textContent = i.profile || t('profile.player');
     $('#av').textContent = (i.profile || '?').trim().charAt(0).toUpperCase();
+    drawPlays();
     // One line: the game, the client in a word (the long lines in its tooltip), the version, the links and the
     // fan notice. What does not fit ends in "…" and shows whole on hover.
     if (mac) {
@@ -1674,7 +1845,10 @@
       if (tg.closest('#setup')) setupClick(tg);
       return;
     }
-    if (tg.closest('#s-setup') || tg.closest('#f-setup')) return openSetup(true);
+    if (tg.closest('#s-setup') || tg.closest('#f-setup') || tg.closest('[data-setup]')) return openSetup(true);
+    // The rail's "Plays on" card and Servers' "Change": Installations.
+    if (tg.closest('#plays')) return showView('installs');
+    const go = tg.closest('[data-view-go]'); if (go) return showView(go.dataset.viewGo);
     if (tg.closest('#s-dlink')) return send({ cmd: (st.info.settings || {}).discordLink == null ? 'discord_link' : 'discord_unlink' });
     // A server's resources window: ✕ or a click outside it closes it.
     if (!$('#resbox').hidden) { if (tg.closest('[data-resclose]') || !tg.closest('.modal-card')) closeServerResources(); return; }
@@ -1716,6 +1890,19 @@
     if (tg.closest('#newsbar-open')) return showView('news');
     const nav = tg.closest('#nav a');
     if (nav) return showView(nav.dataset.view);
+    if (st.view === 'settings') { const sec = tg.closest('[data-setsec]'); if (sec) return showSetSec(sec.dataset.setsec); }
+    if (st.view === 'installs') {
+      const use = tg.closest('[data-instuse]'); if (use) return send({ cmd: 'install_use', id: use.dataset.instuse });
+      const fd = tg.closest('[data-instfound]');
+      if (fd) return addFound((st.instFoundShown || [])[Number(fd.dataset.instfound)]);
+      if (tg.closest('[data-instnew]')) return pickInstall(null);
+      const br = tg.closest('[data-instbrowse]'); if (br) return send({ cmd: 'browse', what: br.dataset.instbrowse, runtime: st.inst.form.runtime || '' });
+      if (tg.closest('#i-save')) return tg.closest('#i-save.no') ? undefined : saveInstall(false);
+      if (tg.closest('#i-more > summary')) { st.inst.more = !$('#i-more').open; return; }
+      if (tg.closest('#i-dup')) { const f = st.inst.form; return pickInstall(null, true, { ...f, id: '', name: f.name ? `${f.name} (2)` : '' }); }
+      if (tg.closest('#i-rm')) return send({ cmd: 'install_remove', id: st.inst.form.id });
+      const row = tg.closest('[data-inst]'); if (row) return pickInstall(row.dataset.inst);
+    }
     if (st.view === 'news') {
       if (tg.closest('#news-refresh')) { tg.closest('#news-refresh').classList.add('busy'); return send({ cmd: 'news', force: true }); }
       const more = tg.closest('[data-newsopen]'); if (more) return send({ cmd: 'news_open', id: more.dataset.newsopen });
@@ -1798,11 +1985,11 @@
   document.addEventListener('dblclick', (e) => {
     if (st.setup && e.target.closest('#setup')) return;
     if (e.target.closest('tr[data-id]')) return connect();
-    if (e.target.closest('.titlebar') && !e.target.closest('nav, .profile, .win')) send({ cmd: 'win', what: 'max' });
+    if (e.target.closest('.titlebar, .dragbar') && !e.target.closest('nav, .profile, .win, .plays, footer')) send({ cmd: 'win', what: 'max' });
   });
   // The title bar moves the window (the host has no frame of its own).
   document.addEventListener('mousedown', (e) => {
-    if (e.button === 0 && e.detail === 1 && e.target.closest('.titlebar') && !e.target.closest('nav, .profile, .win')) send({ cmd: 'win', what: 'drag' });
+    if (e.button === 0 && e.detail === 1 && e.target.closest('.titlebar, .dragbar') && !e.target.closest('nav, .profile, .win, .plays, footer')) send({ cmd: 'win', what: 'drag' });
   });
   $('#search').addEventListener('input', (e) => { st.q = e.target.value; drawList(); });
   // The quick setup's fields: checked a moment after the typing stops.
@@ -1811,7 +1998,10 @@
     if (k) { st.setup[k] = e.target.value; setupCheckSoon(); }
   });
   // Another microphone or speakers, hearing yourself or the gain: the running test follows.
+  document.addEventListener('input', (e) => { if (st.view === 'installs') instInput(e.target); });
   document.addEventListener('change', (e) => {
+    if (st.view === 'installs' && e.target.tagName === 'SELECT') instInput(e.target);
+    if (e.target.id === 's-update_channel') { const a = document.querySelector('#settings [data-setsec="advanced"]'); if (a) a.hidden = !betaChannel(); }
     if (mac && e.target.id === 's-language') { send({ cmd: 'settings', language: e.target.value }); return; }
     if (e.target.id === 's-version') { st.verPick = e.target.value; st.verConfirm = null; drawVersionRow(); return; }
     if (e.target.id === 'a-monitor') st.monitor = e.target.checked;
@@ -1842,7 +2032,7 @@
     }
     if (e.target.closest && e.target.closest('#addsrv')) { if (e.key === 'Enter') addServer(); if (e.key === 'Escape') toggleAdd(false); return; }
     if (e.target.id === 'join-pw') { if (e.key === 'Enter') connect(); return; }
-    if (st.view === 'settings' || st.view === 'host') return;
+    if (st.view === 'settings' || st.view === 'host' || st.view === 'installs') return;
     // Remove all waits for its button: Escape cancels, nothing else does anything meanwhile.
     if (st.confirm) { if (e.key === 'Escape') { st.confirm = null; drawConfirm(); } return; }
     if (e.key === 'Delete' && e.target.tagName !== 'INPUT') { const s = st.servers.find((x) => x.id === st.sel); if (s && removable(s)) removeOne(s); return; }
@@ -1903,7 +2093,8 @@
         st.hf.path = h.path;
         const btn = document.querySelector('#h-start span'); if (btn) btn.textContent = t(e.hosting && e.hosting.running ? 'host.restart' : 'host.start');
         drawHostStatus();
-      } else if (st.view === 'settings' && mac) drawSettings();
+      } else if (st.view === 'installs') installsChanged();
+      else if (st.view === 'settings' && mac) drawSettings();
       else if (st.view !== 'settings') drawList();
       findLink();
     },
@@ -1929,12 +2120,18 @@
       drawLevel(x);
     },
     setupCheck(c) {
+      // Installations' checks have their own numbers (from 1e6).
+      if (c.seq >= 1e6) {
+        if (st.inst && c.seq === st.inst.seq) { st.inst.check = c; st.inst.pending = false; const el = $('#i-checks'); if (el) el.innerHTML = instChecks(); }
+        return;
+      }
       const s = st.setup;
       if (!s || c.seq !== s.seq) return;
       s.check = c; s.pending = false;
       drawSetupLive();
     },
     setupFound(list) {
+      if (st.inst) { st.inst.found = list || []; if (st.view === 'installs') drawInstList(); }
       const s = st.setup; if (!s) return;
       s.found = list || [];
       // No folder yet: the first build found is it, nothing to ask (the list still offers the others).
@@ -1946,6 +2143,12 @@
         st.setup[p.what] = p.path;
         const i = $(`#su-${p.what}`); if (i) i.value = p.path;
         setupCheck(); drawSetupLive(); return;
+      }
+      if (st.view === 'installs' && st.inst && (p.what === 'larp' || p.what === 'game')) {
+        st.inst.form[p.what] = p.path;
+        const i = $(`#i-${p.what}`); if (i) i.value = p.path;
+        if (p.what === 'larp') { const h = document.querySelector('#inst-panel .head h2'); if (h && !st.inst.form.name) h.textContent = baseName(p.path); }
+        drawInstSave(); return instCheck();
       }
       if (p.what === 'resources') { const i = $('#h-res'); if (i) { i.value = p.path; st.hf.resources = p.path; } return; }
       const i = $(`#s-${p.what}`); if (i) i.value = p.path;
@@ -2087,7 +2290,12 @@
     const d = st.sample;
     // ?setup: a first run, with the quick setup.
     if (st.sampleSetup == null) st.sampleSetup = new URLSearchParams(location.search).has('setup');
-    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', car_copies_max: '96', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2', duck_drop_m: '0.28', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'none', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
+    if (!st.sampleInst) {
+      st.sampleInst = { install: '1', list: [
+        { id: '1', name: 'VODKA', larp: 'C:\\Vodka\\vodka-win64', runtime: '', console: '', game: 'C:\\filemanager\\GTA6\\game_scarlett_master.exe', base_save: 'off' },
+        { id: '2', name: 'larp 1.3', larp: 'C:\\Games\\larp-runtime', runtime: 'larp', console: 's', game: '', base_save: 'on' }] };
+    }
+    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', installs: st.sampleInst.list.map((x) => ({ ...x })), install: st.sampleInst.install, update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', car_copies_max: '96', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2', duck_drop_m: '0.28', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'none', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
       // ?client=missing (or other, changed, absent): the footer's word for the client.
       ...((c) => (c ? { game: 'vodka · vodka-release', client: `vimp.asi ${c === 'missing' ? 'missing, installs on Connect' : c}`, vicehook: c === 'missing' ? 'missing, installs on Connect' : 'ready', clientParts: [{ name: 'ViceHook', state: c === 'missing' ? 'missing' : 'ready' }, { name: 'vimp.asi', state: c }] }
         : { game: 'larp 1.3.0 · GTA VI 1.0.2.1', client: 'vimp.asi ready', vicehook: 'ready', clientParts: [{ name: 'ViceHook', state: 'ready' }, { name: 'vimp.asi', state: 'ready' }] }))(new URLSearchParams(location.search).get('client')),
@@ -2233,6 +2441,20 @@
     console.log('to host:', m);
     if (m.cmd === 'open') { const l = LINKS.find((x) => x[0] === m.link); if (l) window.open(`https://${l[2]}`, '_blank', 'noopener'); return; }
     if (sampleSetup(m)) return;
+    if (m.cmd.startsWith('install_')) {
+      const si = st.sampleInst;
+      if (m.cmd === 'install_use') si.install = m.id;
+      else if (m.cmd === 'install_remove') { if (m.id === si.install) window.vimp.notice({ kind: 'bad', text: 'Connect plays on this one: pick another installation first.' }); else si.list = si.list.filter((x) => x.id !== m.id); }
+      else if (m.cmd === 'install_save') {
+        if (!m.larp.trim()) { window.vimp.notice({ kind: 'bad', text: 'Pick the build\'s folder first.' }); return; }
+        let x = si.list.find((i) => i.id === m.id);
+        if (!x) { let n = 1; while (si.list.some((i) => i.id === String(n))) n++; x = { id: String(n) }; si.list.push(x); }
+        ['name', 'larp', 'runtime', 'console', 'game', 'base_save'].forEach((k) => { x[k] = m[k]; });
+        if (m.use) si.install = x.id;
+        window.vimp.notice({ kind: 'ok', text: 'Installation saved.' });
+      }
+      return setTimeout(sampleState, 120);
+    }
     if (sampleHub(m)) return;
     if (sampleNews(m)) return;
     const d = st.sample; if (!d) return;

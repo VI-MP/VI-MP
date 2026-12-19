@@ -85,7 +85,7 @@ tbody tr.offline td:not(.x) { opacity: .45; }
 th.reg, td.reg { text-align: center; padding: 0; white-space: nowrap; }
 td.reg .flag { margin: 0; vertical-align: middle; }
 /* A small window: the flag is 24 px, so the column needs little more; the name gets the rest. */
-@media (max-width: 1439px) { thead th.reg { width: 60px !important; letter-spacing: 0; overflow: visible; } }
+@media (max-width: 1663px) { thead th.reg { width: 60px !important; letter-spacing: 0; overflow: visible; } }
 .flag { display: inline-block; width: 24px; height: 16px; margin-right: 10px; vertical-align: -2px; border-radius: 2px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255, 255, 255, .12); }
 .flag.code { font: 700 10px/16px var(--display); text-align: center; letter-spacing: .04em; color: var(--mist); background: var(--night-2); }
 .name small { display: block; }
@@ -543,9 +543,9 @@ h3.res-h:hover { color: var(--sand); }
 .hub-where { margin-top: 18px; color: var(--mist-2); font-size: 12px; line-height: 1.6; }
 .hub-where b { color: var(--mist); font-weight: 500; word-break: break-all; }
 
-/* Smaller windows (down to the 1100 px minimum): the title and its count on a line of their own, the
+/* Smaller windows (down to the 1280 px minimum): the title and its count on a line of their own, the
    search and Direct connect under them; the tab note and Refresh's word give way. */
-@media (max-width: 1439px) {
+@media (max-width: 1663px) {
   .bar { flex-wrap: wrap; row-gap: 12px; }
   .bar .count { flex: 1 0 calc(100% - 220px); }
   .bar .field:not(.direct) { flex: 1 1 250px; }
@@ -663,7 +663,7 @@ th.modeh { position: sticky; width: 180px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .btn2.primary { background: var(--flamingo); border-color: var(--flamingo); color: var(--night-0); }
 .btn2.primary:hover { background: var(--sand); border-color: var(--sand); }
-@media (max-width: 1439px) {
+@media (max-width: 1663px) {
   .bar { flex-wrap: nowrap; }
   .bar .count { flex: 1 1 auto; }
   .bar .field:not(.direct) { flex: 0 1 280px; }
@@ -764,9 +764,9 @@ td.x .rm { margin-left: 4px; }
 .detail h3 em { font-style: normal; color: var(--mist); margin-left: 4px; }
 .detail .resources span { background: none; border: 1px solid var(--night-3); color: var(--mist); font-size: 13px; padding: 2px 8px; }
 .detail .who div { border-bottom: 0; padding: 3px 0; }
-@media (max-width: 1439px) { .detail .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; } }
+@media (max-width: 1663px) { .detail .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; } }
 /* Narrow windows: the fixed columns give room back to the server's name. */
-@media (max-width: 1439px) {
+@media (max-width: 1663px) {
   th.modeh { width: 132px; }
   th.sortable[data-sort="players"] { width: 92px !important; }
   th.sortable[data-sort="ping"] { width: 76px !important; }
@@ -814,7 +814,7 @@ tbody tr.gap td { background: transparent; }
 .enter #rm-one { width: 58px; padding: 0; justify-content: center; flex: none; }
 .enter #rm-one svg { width: 18px; height: 18px; }
 .enter #rm-one:hover { background: var(--danger); border-color: var(--danger); color: var(--night-0); }
-@media (max-width: 1439px) { .enter:has(#rm-one) .connect { font-size: 26px; padding: 0 18px; } }
+@media (max-width: 1663px) { .enter:has(#rm-one) .connect { font-size: 26px; padding: 0 18px; } }
 
 /* ======== A server's banner behind its row ======== */
 /* Faint, sharp (no blur), behind the numbers on the right (the name stays on the plain row), fading in and
@@ -827,6 +827,187 @@ tbody tr.hasbg.sel td { background: rgba(255, 255, 255, .035); }
 .rbg::before { content: ""; position: absolute; inset: 0; background: var(--bg) center / cover no-repeat; filter: saturate(.85); }
 tbody tr.hasbg:hover .rbg, tbody tr.hasbg.sel .rbg { opacity: .48; }
 
+/* ======== Layout: a rail on the left, the page on the right ======== */
+/* The rail holds the sections, what Connect plays on, the status lines (game, client, version, links) and the
+   profile; the strip over the page holds the window's buttons and drags the window. Hairlines, not boxes. */
+:root { --rail: 212px; --hair: rgba(255, 243, 228, .09); --panel: #110e1e; --lift: #191528; }
+body { min-width: 1280px; grid-template-columns: var(--rail) minmax(0, 1fr); grid-template-rows: 34px minmax(0, 1fr); }
+.rail { grid-column: 1; grid-row: 1 / -1; flex-direction: column; align-items: stretch; padding: 0; min-height: 0; overflow: hidden;
+  background: var(--night-0); border-bottom: 0; border-right: 1px solid var(--hair); }
+.rail .vimp { padding: 18px 20px 4px; font-size: 26px; }
+.dragbar { grid-column: 2; grid-row: 1; display: flex; justify-content: flex-end; background: var(--night-0); border-bottom: 1px solid var(--hair); }
+.dragbar .win { display: flex; height: 100%; }
+.dragbar .win i { width: 46px; display: grid; place-items: center; color: var(--mist); font-style: normal; font-size: 13px; cursor: pointer; }
+.dragbar .win i:hover { background: var(--night-2); color: var(--sand); } .dragbar .win i.close:hover { background: var(--danger); color: var(--night-0); }
+main { grid-column: 2; grid-row: 2; }
+
+/* The sections: sentence case, a quiet group label over each group, the open one lifted with a pink edge. */
+.rail nav { flex-direction: column; gap: 1px; margin: 10px 0 0; height: auto; padding: 0 10px; }
+.rail nav small { display: block; padding: 16px 10px 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--mist-2); }
+.rail nav a { height: 34px; padding: 0 10px; font-family: var(--body); font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none;
+  color: var(--mist); display: flex; align-items: center; gap: 8px; border-radius: 3px; }
+.rail nav a:hover { color: var(--sand); background: rgba(255, 255, 255, .03); }
+.rail nav a.on { color: var(--sand); background: var(--lift); box-shadow: inset 3px 0 0 var(--flamingo); }
+.rail nav a.on::after { display: none; }
+.rail nav a .live { order: 3; margin: 0 0 0 auto; }
+.rail nav a .nbadge { margin-left: auto; }
+.rail nav a .ncount { margin-left: auto; font-style: normal; font-size: 12px; color: var(--mist-2); }
+.rail nav a .ncount:empty { display: none; }
+
+/* What Connect plays on: the installation in use, one click from changing it. */
+.plays { margin: auto 10px 0; padding: 12px; background: var(--panel); border: 1px solid var(--hair); border-radius: 3px; cursor: pointer; }
+.plays:hover { border-color: rgba(255, 243, 228, .2); }
+.plays small { display: block; font-size: 11px; color: var(--mist-2); }
+.plays b { display: block; margin-top: 2px; font-weight: 600; color: var(--sand); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plays span { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 12px; color: var(--mist); overflow: hidden; white-space: nowrap; }
+.plays span i { flex: none; width: 6px; height: 6px; background: var(--ok); transform: skewX(-12deg); }
+.plays.bad span i { background: var(--danger); } .plays.bad span { color: var(--danger); }
+.plays[hidden] { display: none; }
+
+/* The status lines: one per line in the rail, what is long ends in "…" (whole on hover). */
+.rail footer { display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 12px 20px; margin-top: 10px; background: transparent; border-top: 0; font-size: 12px; }
+.rail footer > span, .rail footer > span:first-child { flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+.rail footer > span.game { display: none; }
+.rail footer .links { margin: 4px 0 0; gap: 14px; flex-wrap: wrap; }
+.rail footer .links a { font-family: var(--body); font-weight: 500; text-transform: none; letter-spacing: 0; font-size: 12px; }
+.rail footer .links + .end, .rail footer .end { margin: 2px 0 0; text-align: left; white-space: normal; font-size: 11px; line-height: 1.35; color: var(--mist-2); overflow: visible; }
+
+/* The profile, at the foot of the rail; its menu opens upwards. */
+.rail .profile { margin: 0; height: 56px; padding: 0 20px; border-left: 0; border-top: 1px solid var(--hair); gap: 10px; flex: none; }
+.rail .profile .pn { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.rail .profile .pn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail .profile .av { width: 28px; height: 28px; font-size: 17px; }
+.rail .profile:hover { background: rgba(255, 255, 255, .03); }
+.rail .menu { top: auto; bottom: calc(100% + 6px); left: 10px; right: auto; width: calc(var(--rail) - 20px); }
+
+/* Overlays keep clear of the rail and the strip. */
+#setup { inset: 34px 0 0 var(--rail); }
+#toasts { left: calc(var(--rail) + 24px); bottom: 20px; }
+#updbar { top: 46px; }
+body.in-setup .rail nav, body.in-setup .rail .profile, body.in-setup .plays { opacity: .35; pointer-events: none; }
+
+/* Buttons and words in sentence case; Barlow Condensed italic stays for titles, the banner and Connect. */
+.btn2 { font-family: var(--body); font-weight: 500; letter-spacing: 0; text-transform: none; font-size: 13px; border-color: var(--hair); background: rgba(255, 255, 255, .02); border-radius: 3px; }
+.btn2:hover { border-color: rgba(255, 243, 228, .35); }
+.btn2.sm { font-size: 12.5px; }
+.field { border-color: var(--hair); border-radius: 3px; }
+.settings select { border-color: var(--hair); border-radius: 3px; }
+thead th { font-family: var(--body); font-weight: 600; letter-spacing: .02em; text-transform: none; font-size: 12px; }
+h3 { font-family: var(--body); font-weight: 600; letter-spacing: .02em; text-transform: none; font-size: 12px; }
+.stats small { font-family: var(--body); font-weight: 500; letter-spacing: .02em; text-transform: none; }
+.settings h2 { font-family: var(--body); font-weight: 600; letter-spacing: .02em; text-transform: none; font-size: 13px; color: var(--mist); border-bottom-color: var(--hair); }
+.settings .row { border-bottom: 0; }
+.list { background: var(--night-1); }
+.detail { border-left-color: var(--hair); }
+
+/* ======== Settings: its sections on the left, one open at a time ======== */
+main.only-settings .setpage { display: grid; }
+.setpage { padding: 0; overflow: hidden; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); background: var(--night-1); }
+.setpage[hidden] { display: none !important; }
+.setnav { background: var(--night-0); border-right: 1px solid var(--hair); padding: 22px 10px; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+.setnav h1 { padding: 0 10px; margin-bottom: 16px; }
+.setnav a { height: 34px; padding: 0 10px; display: flex; align-items: center; color: var(--mist); border-radius: 3px; cursor: pointer; }
+.setnav a:hover { color: var(--sand); }
+.setnav a.on { color: var(--sand); background: var(--lift); box-shadow: inset 3px 0 0 var(--flamingo); }
+.setnav p { margin: auto 10px 0; padding-top: 16px; font-size: 12px; line-height: 1.45; color: var(--mist-2); }
+.setbody { overflow-y: auto; padding: 24px 40px 0; display: flex; flex-direction: column; min-height: 0; }
+.setbody .sec[hidden] { display: none; }
+.setbody .sec > h2:first-child { margin-top: 0; font-family: var(--display); font-weight: 900; font-style: italic; font-size: 30px; text-transform: uppercase; color: var(--sand); letter-spacing: 0; border: 0; padding: 0; margin-bottom: 6px; }
+.setbody .sec > .lead { color: var(--mist); max-width: 820px; margin-bottom: 18px; line-height: 1.5; }
+.setbody .save { position: sticky; bottom: 0; margin: auto -40px 0; padding: 14px 40px 18px; }
+
+/* ======== Installations: the list on the left, the one picked on the right ======== */
+main.only-inst { grid-template-columns: 1fr; }
+main.only-inst .list, main.only-inst .detail { display: none; }
+.instpage { display: grid; grid-template-columns: minmax(0, 1fr) clamp(420px, 34vw, 560px); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.instpage[hidden] { display: none; }
+.inst-list { background: var(--night-1); overflow-y: auto; padding: 0 0 24px; }
+.inst-list .bar { padding: 18px 24px 6px; }
+.inst-list .lead { padding: 0 24px 16px; color: var(--mist); max-width: 760px; line-height: 1.5; }
+.inst-list h3 { padding: 18px 24px 8px; margin: 0; }
+.inst { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--hair); cursor: pointer; }
+.inst:first-of-type { border-top: 1px solid var(--hair); }
+.inst:hover { background: rgba(255, 255, 255, .025); }
+.inst.sel { background: var(--night-2); box-shadow: inset 4px 0 0 var(--flamingo); }
+.inst b { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.inst b span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inst small { grid-column: 1; color: var(--mist); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inst .use { grid-row: 1 / 3; grid-column: 2; }
+.inst .inuse { font-size: 11px; font-weight: 600; color: var(--night-0); background: var(--ok); padding: 1px 7px; border-radius: 2px; flex: none; }
+.inst.found b { color: var(--mist); font-weight: 500; }
+.inst-empty { padding: 18px 24px; color: var(--mist); }
+.inst-actions { display: flex; gap: 8px; padding: 16px 24px 0; }
+
+.inst-panel { background: var(--night-0); border-left: 1px solid var(--hair); display: flex; flex-direction: column; min-height: 0; }
+.inst-panel .head { padding: 22px 26px 16px; border-bottom: 1px solid var(--hair); }
+.inst-panel .head small { font-size: 12px; color: var(--mist-2); }
+.inst-panel .head h2 { font-family: var(--display); font-weight: 900; font-style: italic; font-size: 36px; text-transform: uppercase; line-height: 1; margin-top: 4px; overflow-wrap: anywhere; }
+.inst-panel .form { flex: 1; overflow-y: auto; padding: 18px 26px; display: flex; flex-direction: column; gap: 14px; }
+.inst-panel .f > label { display: block; font-size: 12px; color: var(--mist); margin-bottom: 6px; }
+.inst-panel .f .line { display: flex; gap: 6px; }
+.inst-panel .f .field { width: auto; flex: 1; }
+.inst-panel .f select { all: unset; box-sizing: border-box; width: 100%; height: 34px; padding: 0 12px; background: var(--night-1); border: 1px solid var(--hair); border-radius: 3px; color: var(--sand); cursor: pointer; }
+.inst-panel .f select option { background: var(--night-0); }
+.inst-panel .f .hint { margin-top: 5px; font-size: 12px; line-height: 1.4; color: var(--mist-2); }
+.inst-panel .f.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.checks { display: grid; gap: 1px; background: var(--hair); border: 1px solid var(--hair); border-radius: 3px; overflow: hidden; }
+.checks div { display: grid; grid-template-columns: 16px 110px 1fr; gap: 8px; align-items: baseline; padding: 9px 12px; background: var(--panel); font-size: 12.5px; }
+.checks i { width: 8px; height: 8px; background: var(--mist-2); transform: skewX(-12deg) translateY(-1px); }
+.checks .ok i { background: var(--ok); } .checks .bad i { background: var(--danger); } .checks .wait i { background: var(--mist-2); animation: su-pulse 1.1s ease-in-out infinite; }
+.checks b { font-weight: 600; } .checks span { color: var(--mist); overflow-wrap: anywhere; }
+.inst-panel .enter { border-top: 1px solid var(--hair); }
+.inst-panel .enter .connect { font-size: 26px; }
+.inst-panel .enter .btn2 { height: 58px; }
+.inst-panel .enter .btn2.rm:hover { border-color: var(--danger); color: var(--danger); }
+
+/* Connect says where it plays: the installation, and a link to change it. */
+.playson { display: flex; align-items: center; gap: 8px; margin: -6px 26px 0; padding-top: 12px; font-size: 12px; color: var(--mist); }
+.playson b { color: var(--sand); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.playson a { margin-left: auto; color: var(--mist); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; flex: none; }
+.playson a:hover { color: var(--sand); }
+
+/* With the rail, the details pane gives the list a little more room. */
+main { grid-template-columns: 1fr clamp(360px, 26vw, 520px); }
+.inst-panel .f select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 34px; }
+.inst .inuse { font-style: normal; }
+.rail footer > span, .rail footer > span:first-child { white-space: normal; }
+/* Save is not Connect: sand, not pink. */
+.setbody .save .connect, .inst-panel #i-save { background: var(--sand); }
+.setbody .save .connect:hover, .inst-panel #i-save:hover { background: #fff; }
+.inst-panel .head .hrow { display: flex; align-items: flex-end; gap: 12px; }
+.inst-panel .head .hrow h2 { flex: 1; min-width: 0; }
+.inst-panel .head .hrow .btn2 { flex: none; margin-bottom: 2px; }
+.inst-panel .enter #i-rm { width: 58px; padding: 0; justify-content: center; flex: none; }
+.inst-panel .enter #i-rm svg { width: 18px; height: 18px; }
+.inst-panel .enter #i-rm:hover { background: var(--danger); border-color: var(--danger); color: var(--night-0); }
+.setnav a[hidden] { display: none; }
+
+/* Installations, easier to read: the checks first and compact, one short hint per field (the long one is the
+   tooltip, the "?" by the label), the rarely changed options folded, Save greyed until something changed. */
+.inst-panel .form { gap: 16px; }
+.inst-panel .form > .checks { flex: none; }
+.inst-panel .checks div { grid-template-columns: 12px 70px 1fr; padding: 7px 12px; font-size: 12px; line-height: 1.4; }
+.inst-panel .f .field { height: 36px; font-size: 14px; }
+.inst-panel .f select { height: 36px; line-height: 36px; font-size: 14px; }
+.inst-panel .f > label, .inst-panel .f.two label { display: flex; align-items: center; gap: 6px; }
+.inst-panel .f.two label { font-size: 12px; color: var(--mist); margin-bottom: 6px; }
+.inst-panel label .q { font-style: normal; font-size: 10px; width: 14px; height: 14px; display: inline-grid; place-items: center; border: 1px solid var(--hair); border-radius: 50%; color: var(--mist-2); cursor: help; }
+.inst-panel .f .hint { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; cursor: help; }
+.inst-panel .more { border-top: 1px solid var(--hair); padding-top: 12px; display: flex; flex-direction: column; gap: 14px; }
+.inst-panel .more > summary { cursor: pointer; font-size: 12px; color: var(--mist); list-style: none; user-select: none; }
+.inst-panel .more > summary::before { content: '▸'; display: inline-block; width: 14px; transition: transform .15s; }
+.inst-panel .more[open] > summary::before { transform: rotate(90deg); }
+.inst-panel .more > summary:hover { color: var(--sand); }
+.inst-panel .more[open] > summary { margin-bottom: 14px; }
+.inst-panel #i-save.no, .inst-panel #i-save.no:hover { background: var(--night-3); color: var(--mist-2); cursor: default; }
+
+/* The rail's "Plays on" card: the game line wraps to two lines instead of being cut. */
+.plays span { align-items: flex-start; }
+.plays span i { margin-top: 5px; }
+.plays span em { font-style: normal; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* The strip over the page drags the window the same way the old title bar did (the rail too, outside its links). */
+.dragbar { -webkit-app-region: drag; } .dragbar .win { -webkit-app-region: no-drag; }
+.rail footer, .rail .plays, .rail .menu { -webkit-app-region: no-drag; }
 /* The shared launcher inside a native macOS window. Only Windows-only controls change. */
 .macos .titlebar .win, .macos .titlebar .profile, .macos #btn-direct { display: none; }
 .macos .titlebar nav a[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
@@ -849,3 +1030,8 @@ tbody tr.hasbg:hover .rbg, tbody tr.hasbg.sel .rbg { opacity: .48; }
 .macos button.mac-action { font-family: inherit; }
 .macos button.mac-action:disabled { cursor: default; opacity: .5; }
 .macos button.mac-action:focus-visible { outline: 2px solid var(--sun); outline-offset: 3px; }
+/* On macOS the native window has its own title bar: the strip keeps no buttons. */
+.macos .dragbar .win { display: none; }
+/* macOS preview: its own build and game, so no installations; the footer's one line is its version. */
+.macos .rail footer > span.game { display: block; white-space: normal; }
+.macos .plays, .macos .playson { display: none; }

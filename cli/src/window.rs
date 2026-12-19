@@ -1014,9 +1014,145 @@ fn settings_json(ctx: &Ctx) -> String {
         }
         None => fields.push("\"ingame\":null".into()),
     }
+    fields.push(format!("\"installs\":{}", installs_json(ctx)));
+    fields.push(format!("\"install\":{}", jstr(&active_install(ctx))));
     // The Discord account this PC is linked to (gamelink.rs): its name, "" when it has none to show; null: not linked.
     fields.push(format!("\"discordLink\":{}", crate::gamelink::linked().map(|(_, n)| jstr(&n)).unwrap_or_else(|| "null".into())));
     format!("{{{}}}", fields.join(","))
+}
+
+// ---- installations ---------------------------------------------------------------------------------
+
+/// An installation (Installations screen): a build with its game and options, under a name. Each one is a section
+/// `[install.<id>]` of config.ini with these keys and `name`. The one Connect plays on lives in [vimp], as before
+/// installations, so `vimp play` and everything else read it unchanged; `install = <id>` in [vimp] names it, and
+/// its own section is only refreshed when another one is picked.
+const INSTALL_KEYS: [&str; 5] = ["larp", "runtime", "console", "game", "base_save"];
+const INSTALL_PREFIX: &str = "install.";
+
+fn install_ids(ctx: &Ctx) -> Vec<String> {
+    ctx.cfg.sections().iter().filter_map(|s| s.strip_prefix(INSTALL_PREFIX)).filter(|id| !id.is_empty()).map(str::to_string).collect()
+}
+
+/// The installation Connect plays on: `install` in [vimp], else the first one, else "1" (the [vimp] keys of a
+/// launcher from before installations, shown as one).
+fn active_install(ctx: &Ctx) -> String {
+    let ids = install_ids(ctx);
+    ctx.get("install").filter(|id| ids.contains(id)).or_else(|| ids.first().cloned()).unwrap_or_else(|| "1".to_string())
+}
+
+/// Every installation for the page: [{ id, name, larp, runtime, console, game, base_save }]. The one in use
+/// comes from [vimp]; none at all but a build in [vimp]: that one, as installation "1".
+fn installs_json(ctx: &Ctx) -> String {
+    let active = active_install(ctx);
+    let mut ids = install_ids(ctx);
+    if !ids.contains(&active) && ctx.get("larp").is_some() {
+        ids.insert(0, active.clone());
+    }
+    let list: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            let sec = format!("{INSTALL_PREFIX}{id}");
+            let val = |k: &str| if *id == active { ctx.get(k) } else { ctx.cfg.get(&sec, k) };
+            let mut f = vec![format!("\"id\":{}", jstr(id)), format!("\"name\":{}", jstr(&ctx.cfg.get(&sec, "name").unwrap_or_default()))];
+            f.extend(INSTALL_KEYS.iter().map(|k| format!("{}:{}", jstr(k), jstr(&val(k).unwrap_or_default()))));
+            format!("{{{}}}", f.join(","))
+        })
+        .collect();
+    format!("[{}]", list.join(","))
+}
+
+/// An installation's name as config.ini keeps it.
+fn clean_install_name(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control() && !"=[]\"".contains(*c)).collect::<String>().trim().chars().take(40).collect()
+}
+
+/// Copies the installation in use ([vimp]) into its own section, so picking another one loses nothing.
+fn keep_active_install(ctx: &mut Ctx) {
+    let active = active_install(ctx);
+    if ctx.get("larp").is_none() && !install_ids(ctx).contains(&active) {
+        return;
+    }
+    let sec = format!("{INSTALL_PREFIX}{active}");
+    for k in INSTALL_KEYS {
+        match ctx.get(k) {
+            Some(v) => ctx.cfg.set(&sec, k, &v),
+            None => {
+                ctx.cfg.remove(&sec, k);
+            }
+        }
+    }
+    if ctx.cfg.get(&sec, "name").is_none() {
+        ctx.cfg.set(&sec, "name", "");
+    }
+    ctx.cfg.set("vimp", "install", &active);
+}
+
+/// Makes `id` the installation Connect plays on: its keys go to [vimp].
+fn use_install(ctx: &mut Ctx, id: &str) {
+    keep_active_install(ctx);
+    let sec = format!("{INSTALL_PREFIX}{id}");
+    for k in INSTALL_KEYS {
+        match ctx.cfg.get(&sec, k) {
+            Some(v) => ctx.cfg.set("vimp", k, &v),
+            None => {
+                ctx.cfg.remove("vimp", k);
+            }
+        }
+    }
+    ctx.cfg.set("vimp", "install", id);
+}
+
+/// Saves an installation from the page ({ id, name, larp, runtime, console, game, base_save, use }). A new one
+/// (no id) gets the next number. The errors, for the notice; Ok(id) when it was saved.
+fn save_install(ctx: &mut Ctx, msg: &str) -> Result<String, Vec<String>> {
+    let mut bad = Vec::new();
+    let mut vals: Vec<(&str, Option<String>)> = Vec::new();
+    for k in INSTALL_KEYS {
+        match check_setting(k, &field(msg, k).unwrap_or_default()) {
+            Ok(v) => vals.push((k, v)),
+            Err(e) => bad.push(e),
+        }
+    }
+    if !vals.iter().any(|(k, v)| *k == "larp" && v.is_some()) && bad.is_empty() {
+        bad.push("Pick the build's folder first.".to_string());
+    }
+    if !bad.is_empty() {
+        return Err(bad);
+    }
+    keep_active_install(ctx);
+    let ids = install_ids(ctx);
+    let id = field(msg, "id").filter(|id| ids.contains(id)).unwrap_or_else(|| {
+        (1..).map(|n: u32| n.to_string()).find(|n| !ids.contains(n)).unwrap_or_default()
+    });
+    let sec = format!("{INSTALL_PREFIX}{id}");
+    ctx.cfg.set(&sec, "name", &clean_install_name(&field(msg, "name").unwrap_or_default()));
+    for (k, v) in &vals {
+        match v {
+            Some(v) => ctx.cfg.set(&sec, k, v),
+            None => {
+                ctx.cfg.remove(&sec, k);
+            }
+        }
+    }
+    // The one in use, or asked to be: [vimp] takes its keys now. Without any before: this is it.
+    if field(msg, "use").as_deref() == Some("true") || active_install(ctx) == id || ctx.get("larp").is_none() {
+        let active = active_install(ctx);
+        if active == id {
+            ctx.cfg.set("vimp", "install", &id);
+            for (k, v) in &vals {
+                match v {
+                    Some(v) => ctx.cfg.set("vimp", k, v),
+                    None => {
+                        ctx.cfg.remove("vimp", k);
+                    }
+                }
+            }
+        } else {
+            use_install(ctx, &id);
+        }
+    }
+    Ok(id)
 }
 
 /// The client's settings the in-game menu (F2) has too, with the client's defaults (chat, the player list, name
@@ -1853,6 +1989,39 @@ impl Host {
                 if update::channel(Ctx::load().get("update_channel")) != channel_was {
                     let me = self.clone();
                     std::thread::spawn(move || me.check_update(true));
+                }
+                let _ = self.refresh.send(());
+            }
+            "install_save" => {
+                let mut ctx = Ctx::load();
+                match save_install(&mut ctx, msg) {
+                    Err(bad) => self.notice("bad", &bad.join(". ")),
+                    Ok(_) => match ctx.save() {
+                        Err(e) => self.notice("bad", &e),
+                        Ok(()) => self.notice("ok", "Installation saved."),
+                    },
+                }
+                let _ = self.refresh.send(());
+            }
+            "install_use" => {
+                let mut ctx = Ctx::load();
+                let Some(id) = field(msg, "id").filter(|id| install_ids(&ctx).contains(id)) else { return };
+                use_install(&mut ctx, &id);
+                if let Err(e) = ctx.save() {
+                    self.notice("bad", &e);
+                }
+                let _ = self.refresh.send(());
+            }
+            "install_remove" => {
+                let mut ctx = Ctx::load();
+                let Some(id) = field(msg, "id") else { return };
+                if id == active_install(&ctx) {
+                    self.notice("bad", "Connect plays on this one: pick another installation first.");
+                    return;
+                }
+                ctx.cfg.drop_section(&format!("{INSTALL_PREFIX}{id}"));
+                if let Err(e) = ctx.save() {
+                    self.notice("bad", &e);
                 }
                 let _ = self.refresh.send(());
             }
@@ -3210,7 +3379,7 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
         .with_title("VI:MP")
         .with_decorations(false)
         .with_inner_size(LogicalSize::new(1440.0, 860.0))
-        .with_min_inner_size(LogicalSize::new(1100.0, 640.0))
+        .with_min_inner_size(LogicalSize::new(1280.0, 680.0))
         .with_window_icon(Icon::from_resource(1, None).ok())
         .with_taskbar_icon(Icon::from_resource(1, None).ok())
         .build(&event_loop)
@@ -3661,6 +3830,44 @@ mod tests {
         assert_eq!(check_game_setting("map_key", "down"), Ok("DOWN".into()));
         assert!(check_game_setting("point_key", "Space").is_err());
         assert!(check_game_setting("phone_key", "T").is_err(), "not a setting the launcher has");
+    }
+
+    #[test]
+    fn installations_keep_each_build_and_switch() {
+        let mk = |name: &str| {
+            let dir = std::env::temp_dir().join(format!("vimp-inst-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("bin")).unwrap();
+            std::fs::write(dir.join("bin").join("larp.exe"), b"..LARP_NO_MODS..").unwrap();
+            dir.display().to_string()
+        };
+        let (a, b) = (mk("a"), mk("b"));
+        let msg = |id: &str, name: &str, larp: &str, console: &str, using: bool| {
+            format!(r#"{{"cmd":"install_save","id":{},"name":{},"larp":{},"runtime":"","console":{},"game":"","base_save":"off","use":{using}}}"#, jstr(id), jstr(name), jstr(larp), jstr(console))
+        };
+        // A launcher from before installations: its [vimp] build shows as installation 1.
+        let mut ctx = Ctx { cfg: Ini::parse(&format!("[vimp]\nlarp={a}\nconsole=x\n")), cfg_path: PathBuf::new() };
+        assert_eq!(active_install(&ctx), "1");
+        assert!(installs_json(&ctx).contains(&format!(r#""id":"1","name":"","larp":{}"#, jstr(&a))), "{}", installs_json(&ctx));
+
+        // A second one: saved on its own, [vimp] stays on the first.
+        assert_eq!(save_install(&mut ctx, &msg("", "Low", &b, "s", false)), Ok("2".to_string()));
+        assert_eq!(ctx.get("larp").as_deref(), Some(a.as_str()));
+        assert_eq!(ctx.cfg.get("install.1", "console").as_deref(), Some("x"), "the one in use is kept in its section");
+        assert_eq!(ctx.cfg.get("install.2", "name").as_deref(), Some("Low"));
+
+        // Picking it: [vimp] takes its keys, and the first keeps its own.
+        use_install(&mut ctx, "2");
+        assert_eq!((ctx.get("larp").as_deref(), ctx.get("console").as_deref()), (Some(b.as_str()), Some("s")));
+        assert_eq!(active_install(&ctx), "2");
+        use_install(&mut ctx, "1");
+        assert_eq!((ctx.get("larp").as_deref(), ctx.get("console").as_deref()), (Some(a.as_str()), Some("x")));
+
+        // Editing the one in use changes [vimp] at once; a folder that is no build is refused.
+        assert!(save_install(&mut ctx, &msg("1", "Main", &a, "auto", false)).is_ok());
+        assert_eq!(ctx.get("console"), None);
+        assert!(save_install(&mut ctx, &msg("1", "Main", "C:\\nowhere", "", false)).is_err());
+        assert_eq!(install_ids(&ctx), ["1", "2"]);
     }
 
     #[test]

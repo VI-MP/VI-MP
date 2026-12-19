@@ -4,13 +4,27 @@
 <link rel="stylesheet" href="launcher.css">
 </head>
 <body>
-<header class="titlebar">
+<!-- The rail: the logo, the sections, what Connect plays on, the status lines, the profile. The window is dragged
+     by its empty parts and by the strip over the page (.dragbar). -->
+<header class="titlebar rail">
   <div class="vimp"><span class="vi sun">VI</span><span class="dp"><i></i><i></i></span><span>MP</span></div>
-  <nav id="nav"><a data-view="all" class="on" data-i18n="nav.servers">Servers</a><a data-view="host" title="Set up and run a VI:MP server on this PC" data-i18n-title="nav.host.title"><i class="live"></i><span data-i18n="nav.host">Host server</span></a><a data-view="resources" data-i18n="nav.resources">Resources</a><a data-view="news"><span data-i18n="nav.news">News</span><i class="nbadge" id="news-badge" hidden></i></a><a data-view="settings" data-i18n="nav.settings">Settings</a></nav>
-  <div class="profile" id="profile-btn"><div class="av" id="av">?</div><div><b id="profile">Player</b> <span data-i18n="profile.menu">profile ▾</span></div>
+  <nav id="nav">
+    <small data-i18n="nav.g.play">Play</small>
+    <a data-view="all" class="on"><span data-i18n="nav.servers">Servers</span></a>
+    <a data-view="host" title="Set up and run a VI:MP server on this PC" data-i18n-title="nav.host.title"><span data-i18n="nav.host">Host server</span><i class="live"></i></a>
+    <a data-view="resources"><span data-i18n="nav.resources">Resources</span></a>
+    <small data-i18n="nav.g.pc">This PC</small>
+    <a data-view="installs"><span data-i18n="nav.installs">Installations</span><em class="ncount" id="inst-count"></em></a>
+    <a data-view="settings"><span data-i18n="nav.settings">Settings</span></a>
+    <small>VI:MP</small>
+    <a data-view="news"><span data-i18n="nav.news">News</span><i class="nbadge" id="news-badge" hidden></i></a>
+  </nav>
+  <div class="plays" id="plays"></div>
+  <footer id="footer"></footer>
+  <div class="profile" id="profile-btn"><div class="av" id="av">?</div><div class="pn"><b id="profile">Player</b><span data-i18n="profile.menu">profile ▾</span></div>
     <div class="menu" id="profiles" hidden></div></div>
-  <div class="win"><i data-win="min">—</i><i data-win="max">☐</i><i data-win="close" class="close">✕</i></div>
 </header>
+<div class="dragbar"><div class="win"><i data-win="min">—</i><i data-win="max">☐</i><i data-win="close" class="close">✕</i></div></div>
 
 <main>
   <section class="list">
@@ -40,7 +54,8 @@
     </div>
   </section>
   <aside class="detail" id="detail"></aside>
-  <section class="settings" id="settings" hidden></section>
+  <section class="settings setpage" id="settings" hidden></section>
+  <section class="instpage" id="installs" hidden></section>
   <section class="settings respage" id="resources" hidden></section>
   <section class="settings respage newspage" id="news" hidden></section>
   <section class="hostpage" id="hostpage" hidden>
@@ -49,7 +64,6 @@
   </section>
 </main>
 
-<footer id="footer"></footer>
 <div id="updbar" hidden></div>
 <div id="joinflow" hidden></div>
 <div id="setup" hidden></div>

@@ -106,6 +106,18 @@ impl Ini {
         self.lines.len() != before
     }
 
+    /// The names of every section, in the order they come.
+    pub fn sections(&self) -> Vec<String> {
+        self.lines.iter().filter_map(|l| section_of(l)).map(str::to_string).collect()
+    }
+
+    /// Takes a section away whole: its header, its keys and its comments. Whether it was there.
+    pub fn drop_section(&mut self, section: &str) -> bool {
+        let Some((a, b)) = self.body(section) else { return false };
+        self.lines.drain(a - 1..b);
+        true
+    }
+
     /// Removes every key=value of a section (its comments stay); how many there were.
     pub fn clear(&mut self, section: &str) -> usize {
         let Some((a, b)) = self.body(section) else { return 0 };
@@ -119,6 +131,16 @@ impl Ini {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_and_drops_sections() {
+        let mut i = Ini::parse("[vimp]\nname=a\n\n[install.1]\nlarp=C:\\x\n; mine\n[servers]\nHome=1.2.3.4:7788\n");
+        assert_eq!(i.sections(), ["vimp", "install.1", "servers"]);
+        assert!(i.drop_section("install.1"));
+        assert_eq!(i.sections(), ["vimp", "servers"]);
+        assert_eq!(i.get("servers", "Home").as_deref(), Some("1.2.3.4:7788"));
+        assert!(!i.drop_section("install.1"));
+    }
 
     #[test]
     fn reads_sets_and_keeps_comments() {

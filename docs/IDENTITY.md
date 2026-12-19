@@ -88,11 +88,25 @@ it until the window closes; `state.host` is that file, `state.hosting` the runni
 from disk while working on it, `VIMP_UI_DEVTOOLS=1` opens the inspector (debug builds), and `VIMP_UI_EVAL=<js>` runs a script once
 after the first list (for tests).
 
-Settings edits the `[vimp]` keys of config.ini: `language`, `name`, `larp`, `runtime`, `game` (Browse opens Windows'
-file picker), `auto_update` and `update_channel`. Graphics, controls and intro movies are not there: the game takes them
+The window is a rail on the left (the sections: Servers, Host server, Resources, Installations, Settings, News; the
+installation Connect plays on; the game, client and version lines, the community links and the fan notice; the
+profile) and the page on the right, under a strip with the window's buttons that also drags the window.
+
+Installations keeps several builds, each with its own `larp`, `runtime`, `console`, `game` and `base_save` and a
+name. The one Connect plays on is in the `[vimp]` keys, as before, so `vimp play` and `vimp config` read it unchanged;
+`install = <id>` names it, and every other one is a section `[install.<id>]`. `state.settings.installs` lists them
+(`[{ id, name, larp, runtime, console, game, base_save }]`) and `state.settings.install` is the one in use. The page
+sends `{cmd:'install_save', id, name, larp, runtime, console, game, base_save, use}` (no id: a new one, numbered by
+the host), `{cmd:'install_use', id}` and `{cmd:'install_remove', id}` (refused for the one in use); each checks with
+`setup_check` (its `seq` from 1e6, apart from the quick setup's) and lists the builds found with `setup_scan`.
+
+Settings has six sections (Player, Voice and audio, Interface, Keys, Launcher, and Advanced, shown on the Beta channel only) and edits the `[vimp]` keys
+`language`, `name`, `discord`, `auto_update`, `update_channel` and `news`, and the in-game keys of the installation in
+use's vimp.ini. Graphics, controls and intro movies are not there: the game takes them
 from the layer's own settings (larp's F10 menu, settings.ini). Older launchers' `resolution`, `upscaler`, `quality`,
-`fg`, `controls` and `skip_intro` keys are ignored and dropped on the next save. The profile menu (top right) keeps the names in `[profiles]`: picking one sets `name`, typing a new one adds
-it. The page sends `{cmd:'settings', language, name, larp, runtime, game, auto_update, update_channel, <in-game keys>}`,
+`fg`, `controls` and `skip_intro` keys are ignored and dropped on the next save. The profile menu (bottom of the rail) keeps the names in `[profiles]`: picking one sets `name`, typing a new one adds
+it. The page sends `{cmd:'settings', language, name, discord, auto_update, update_channel, news, <in-game keys>}` (a key it
+does not send is left as it is),
 `{cmd:'profile', name, remove}` and `{cmd:'browse', what}`; the host answers a pick with `window.vimp.picked({ what,
 path })`.
 
@@ -103,5 +117,5 @@ seq, larp, game, runtime, name}` a moment after each change and the host answers
 game, client, name })`, each `{ ok, text, ... }`, without saving anything. `{cmd:'setup_scan'}` looks for builds in
 folders named like one (on local disks, their Games folder, the desktop, Downloads, Documents) and answers
 `window.vimp.setupFound([{ family, label, root, exe }])`; `{cmd:'browse', what, runtime}` narrows the picker to that
-build's program. Save sends `settings` with `setup:'done'`; Skip sends `{cmd:'setup_done'}`. Settings has "Run quick
-setup" to open it again.
+build's program. Save sends `settings` with `setup:'done'` (it sets the installation in use); Skip sends `{cmd:'setup_done'}`.
+Installations has "Run quick setup" to open it again, and so does the rail's "Plays on" card while no game is found.
