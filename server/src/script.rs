@@ -1661,9 +1661,10 @@ impl Runtime {
         self.clear_bag(&format!("player:{id}"));
     }
 
-    /// An entity is gone (its network id is free to be reused): its state bag goes with it, and every client is
-    /// told each replicated key is nil, so the next entity with that id starts clean.
+    /// An entity is gone. Retire its script snapshot and state bag before its network ID can be reused.
+    /// Every client is told each replicated key is nil, so the next entity with that ID starts clean.
     pub fn entity_removed(&mut self, net: u16) {
+        self.host.lock().unwrap().entities.remove(net);
         self.clear_bag(&format!("entity:{net}"));
     }
 
@@ -2912,6 +2913,106 @@ mod tests {
         assert_eq!(sent, vec!["shared", "direct"]);
         assert!(out.iter().any(|o| matches!(o, Out::Convar { name, .. } if name == "voice_x")));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removing_a_vehicle_clears_script_seats_and_history_immediately() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("remove-vehicle-reads");
+        let script = res(&root, "reads", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                RegisterCommand('before', function()
+                    assert(DoesEntityExist(20))
+                    assert(GetPedInVehicleSeat(20, -1) == 10)
+                    assert(GetVehiclePedIsIn(10) == 20)
+                    assert(GetVehiclePedIsIn(11, true) == 20)
+                    SetConvar('test_phase', 'before')
+                end)
+                RegisterCommand('removed', function()
+                    assert(not DoesEntityExist(20))
+                    assert(GetPedInVehicleSeat(20, -1) == 0)
+                    assert(GetVehiclePedIsIn(10) == 0)
+                    assert(GetVehiclePedIsIn(11, true) == 0)
+                    assert(DoesEntityExist(21))
+                    SetConvar('test_phase', 'removed')
+                end)
+                RegisterCommand('reused', function()
+                    assert(DoesEntityExist(20))
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetVehiclePedIsIn(11, true) == 0)
+                    assert(GetPedInVehicleSeat(20, -1) == 0)
+                    SetConvar('test_phase', 'reused')
+                end)
+            "#),
+        ]);
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let person = |net, vehicle| EntityView { net, vehicle, ..seed };
+        let car = |net| EntityView { net, kind: ENTITY_VEHICLE, ..seed };
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&script).unwrap();
+        rt.sync_entities(vec![person(10, Some((20, -1))), person(11, Some((20, 0))), car(20), car(21)]);
+        rt.sync_entities(vec![person(10, Some((20, -1))), person(11, None), car(20), car(21)]);
+        assert!(rt.command("before", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
+        // The server calls this from ScriptIn::EntityRemoved, before its next mirror snapshot.
+        rt.entity_removed(20);
+        assert!(rt.command("removed", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
+        rt.sync_entities(vec![person(10, None), person(11, None), car(20), car(21)]);
+        assert!(rt.command("reused", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("reused"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_an_occupant_keeps_its_history_out_of_a_new_entity() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("remove-occupant-reads");
+        let script = res(&root, "reads", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                RegisterCommand('before', function()
+                    assert(GetPedInVehicleSeat(21, 0) == 10)
+                    assert(GetVehiclePedIsIn(10, true) == 20)
+                    SetConvar('test_phase', 'before')
+                end)
+                RegisterCommand('removed', function()
+                    assert(not DoesEntityExist(10))
+                    assert(GetPedInVehicleSeat(21, 0) == 0)
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetPedInVehicleSeat(21, -1) == 11)
+                    SetConvar('test_phase', 'removed')
+                end)
+                RegisterCommand('reused', function()
+                    assert(DoesEntityExist(10))
+                    assert(GetVehiclePedIsIn(10) == 0)
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetPedInVehicleSeat(21, -1) == 11)
+                    SetConvar('test_phase', 'reused')
+                end)
+            "#),
+        ]);
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let person = |net, vehicle| EntityView { net, vehicle, ..seed };
+        let car = |net| EntityView { net, kind: ENTITY_VEHICLE, ..seed };
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&script).unwrap();
+        rt.sync_entities(vec![person(10, Some((20, 0))), person(11, Some((21, -1))), car(20), car(21)]);
+        rt.sync_entities(vec![person(10, Some((21, 0))), person(11, Some((21, -1))), car(20), car(21)]);
+        assert!(rt.command("before", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
+        rt.entity_removed(10);
+        assert!(rt.command("removed", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
+        rt.sync_entities(vec![person(10, None), person(11, Some((21, -1))), car(20), car(21)]);
+        assert!(rt.command("reused", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("reused"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

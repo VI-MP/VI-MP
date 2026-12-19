@@ -189,6 +189,23 @@ impl ScriptEntities {
         self.last_vehicle.retain(|ped, vehicle| rows.contains_key(ped) && rows.contains_key(vehicle));
     }
 
+    /// Retire an entity before the next full mirror update. The next entity with this ID must not
+    /// inherit a seat or a last vehicle from its previous lifetime.
+    pub fn remove(&mut self, net: u16) {
+        let Some(row) = self.rows.remove(&net) else { return };
+        if row.kind == ENTITY_VEHICLE && self.seats.range((net, i8::MIN)..=(net, i8::MAX)).next().is_some() {
+            // Inspect the rows only for an occupied vehicle: all occupants, even a duplicate
+            // report that lost the reverse seat lookup, must stop pointing at this vehicle.
+            for ped in self.rows.values_mut() {
+                if ped.vehicle.is_some_and(|(vehicle, _)| vehicle == net) {
+                    ped.vehicle = None;
+                }
+            }
+        }
+        self.seats.retain(|&(vehicle, _), ped| vehicle != net && *ped != net);
+        self.last_vehicle.retain(|ped, vehicle| *ped != net && *vehicle != net);
+    }
+
     pub fn get(&self, net: u16) -> Option<&EntityView> {
         self.rows.get(&net)
     }
