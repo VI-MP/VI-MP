@@ -1,6 +1,5 @@
 // Pure registry and navigation tests, independent of the game UI and the script host.
 #include "map_catalog.h"
-#include "mapper.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -53,46 +52,6 @@ void stockMasks() {
     check(data.hidden.size() == 1 && data.hidden.contains(b), "release only the owner's mask");
     hide(b, "story", false);
     check(data.hidden.empty(), "last mask removed");
-}
-
-void tabPictures() {
-    using map_heap::resolveTabPicture;
-    const std::pair<uint32_t, const char*> icons[] = {
-        {0xA273BAB9, "filter_personal"}, {0x0968CE4A, "filter_story"},
-        {0xEF408E04, "filter_opportunities"}, {0xD8EFC63C, "filter_activities"},
-        {0x429DEDB6, "filter_vehicles"}, {0xBBC532C0, "filter_weapons"},
-        {0xEC66FD5B, "filter_shop_clothing"}, {0xBA160184, "filter_shop_food"},
-    };
-    for (auto [icon, name] : icons) {
-        const auto full = mapper::name64(name);
-        check(static_cast<uint32_t>(full) == icon && resolveTabPicture(icon, {}) == full, name);
-    }
-
-    const std::vector<uint64_t> freeroam = {
-        mapper::name64("filter_personal"), mapper::name64("filter_story"),
-        mapper::name64("filter_activities"), mapper::name64("filter_vehicles")
-    };
-    Catalog data;
-    expect(data, {Action::Tab, a, "finance", {}, "Finance", 0xEF408E04u});
-    expect(data, {Action::Visibility, a, "robberies", {}, {}, 0, 0, false});
-    const auto& tab = data.nodes.at(data.find(a, "finance"));
-    check(resolveTabPicture(tab.icon, freeroam) == mapper::name64("filter_opportunities"),
-          "money bag without a robberies row");
-    expect(data, {Action::Icon, a, "finance", {}, {}, 0xBA160184u});
-    check(resolveTabPicture(tab.icon, freeroam) == mapper::name64("filter_shop_food"), "change absent icon");
-    expect(data, {Action::Icon, a, "finance"});
-    check(resolveTabPicture(tab.icon, {}) == mapper::name64("filter_story"), "book without a story row");
-    check(resolveTabPicture(0xEF408E04u, {0x12345678EF408E04ull}) == 0x12345678EF408E04ull,
-          "prefer the complete key supplied by the game");
-    check(resolveTabPicture(0x12345678EF408E04ull, freeroam) == 0x12345678EF408E04ull, "full key intact");
-    check(resolveTabPicture(123, freeroam) == 123, "unknown short key unchanged");
-    const auto scanner = mapper::name64("app_icon_police_scanner");
-    check(scanner == 0x9F9F2856EB95939Eull, "police scanner UI key");
-    expect(data, {Action::Tab, a, "police", {}, "Police", scanner});
-    const auto& police = data.nodes.at(data.find(a, "police"));
-    check(resolveTabPicture(police.icon, freeroam) == scanner, "full key in new tab");
-    expect(data, {Action::Icon, a, "finance", {}, {}, scanner});
-    check(tab.icon == scanner, "full key on replacement");
 }
 
 void tabColors() {
@@ -213,7 +172,6 @@ void limits() {
 
 int main() {
     stockMasks();
-    tabPictures();
     tabColors();
     navigation();
     limits();

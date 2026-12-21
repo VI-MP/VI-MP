@@ -457,11 +457,8 @@ representative marker at +0x20. Create custom tabs in spare list slots, announce
 removals first and publish the new rows at their final indexes. Only start this
 after the original script has processed the first sidebar focus.
 
-The filter item (`0xF8111D1C`) stores a 64-bit picture key at +0x10. Resolve short icon
-keys against stock rows before masking. For missing filters, `resolveTabPicture` uses
-the full hash of the corresponding filter name. For example, `filter_opportunities`
-has key `0x4A67FF81EF408E04` in the 1.0.2.1 UI index. The catalog test checks all
-eight short keys and full hashes with `mapper::name64`. On 1.0.2.1 the Story
+The filter item (`0xF8111D1C`) stores a two-word picture at +0x10. Resolve short icon
+keys against stock rows while all originals are still present. On 1.0.2.1 the Story
 row with a pink bar had the pair (1, 1) at +0x1C and +0x20, and all seven plain rows
 had (0, 0). Only write this pair on freshly allocated custom rows. The game supplies
 the colour and the focus background separately.

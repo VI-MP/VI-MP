@@ -320,16 +320,7 @@ int blipNameTest() {
         end
         mapError("invalid_icon", CreateMapCategory("shops", "Shops", {}))
         mapError("invalid_icon", SetMapCategoryIcon("shops", nil))
-        for _, key in ipairs({false, 0.5, "", "123", "0x", "0xZZ", "0xABCXYZ", "0x10000000000000000",
-                               "bad\0name", "a/b", string.rep("a", 129)}) do
-            mapError("invalid_icon", SetMapCategoryIcon("shops", key))
-            mapError("invalid_icon", CreateMapCategory("shops", "Shops", key))
-        end
-        for _, key in ipairs({0, -1, 0x100000000, 0x9F9F2856EB95939E, "0xEF408E04", "0X9F9F2856EB95939E",
-                               "app_icon_police_scanner"}) do
-            mapError("map_unavailable", SetMapCategoryIcon("shops", key))
-            mapError("map_unavailable", CreateMapCategory("shops", "Shops", key))
-        end
+        mapError("invalid_icon", SetMapCategoryIcon("shops", 0x100000000))
         mapError("invalid_highlight", SetMapCategoryHighlighted("shops", 1))
         mapError("map_unavailable", SetMapCategoryHighlighted("shops", true))
         mapError("map_unavailable", SetMapCategoryIcon("shops", 0xEF408E04))

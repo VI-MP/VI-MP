@@ -367,7 +367,12 @@ template<class H> bool installRows(H& heap, H& rollback, const std::vector<Tab>&
     for (const auto& tab : tabs) {
         if (!tab.label) return fail("empty tab label");
         next.push_back({count + static_cast<uint32_t>(add.size()), tab.label, static_cast<int>(add.size())});
-        add.push_back({tab.label, resolveTabPicture(tab.picture, pictures), tab.marked});
+        // A stock glyph is a pair of words. Keep the texture dictionary
+        // associated with it when Lua supplies the short image hash.
+        auto picture = std::find_if(pictures.begin(), pictures.end(), [&](uint64_t id) {
+            return static_cast<uint32_t>(id) == tab.picture;
+        });
+        add.push_back({tab.label, picture == pictures.end() ? tab.picture : *picture, tab.marked});
     }
     if (next.empty()) return fail("the map needs a visible tab");
     out.reserve(next.size());

@@ -5,30 +5,6 @@
 
 // The game owns all UI objects. Only pass handles and text keys across callbacks.
 namespace map_heap {
-// Lua can supply just the low word of a native 64-bit UI asset key. Freeroam and
-// progression can omit entire filters before the first map opening.
-inline uint64_t resolveTabPicture(uint64_t icon, const std::vector<uint64_t>& stock) noexcept {
-    if (icon > UINT32_MAX) return icon;
-    for (const auto picture : stock)
-        if (picture > UINT32_MAX && static_cast<uint32_t>(picture) == icon) return picture;
-
-    // The upper word is specific to each asset. The catalog test verifies
-    // these keys against the filter names with the game's name hash.
-    constexpr uint64_t pictures[] = {
-        0x15FC66AFA273BAB9ull, // filter_personal
-        0x101C585E0968CE4Aull, // filter_story
-        0x4A67FF81EF408E04ull, // filter_opportunities
-        0x68B3AFA5D8EFC63Cull, // filter_activities
-        0x48DCDF98429DEDB6ull, // filter_vehicles
-        0xE5ADBD2BBBC532C0ull, // filter_weapons
-        0x5015564CEC66FD5Bull, // filter_shop_clothing
-        0x7B2600BEBA160184ull, // filter_shop_food
-    };
-    for (const auto picture : pictures)
-        if (static_cast<uint32_t>(picture) == icon) return picture;
-    return icon;
-}
-
 struct Tab {
     uint32_t label;
     uint64_t picture;

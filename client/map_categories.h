@@ -12,7 +12,7 @@ struct Request {
     Action action;
     Owner owner;
     std::string_view id{}, parent{}, text{};
-    uint64_t icon = 0;
+    uint32_t icon = 0;
     int handle = 0;
     bool visible = true;
     bool marked = false;

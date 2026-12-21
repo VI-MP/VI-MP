@@ -35,7 +35,6 @@
 #include "js.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <atomic>
 #include <cstring>
@@ -1996,28 +1995,6 @@ std::string_view mapString(lua_State* L, int arg) {
     return {str, n};
 }
 
-// A short key names a stock filter. A full key or asset name can also
-// address an image that is never used by a stock tab.
-bool mapPicture(lua_State* L, int arg, uint64_t& key) {
-    if (lua_isinteger(L, arg)) {
-        key = argHash(L, arg);
-        return true;
-    }
-    const auto text = mapString(L, arg);
-    if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
-        if (text.size() < 3 || text.size() > 18) return false;
-        const auto end = text.data() + text.size();
-        const auto result = std::from_chars(text.data() + 2, end, key, 16);
-        return result.ec == std::errc{} && result.ptr == end;
-    }
-    if (text.empty() || text.size() > 128 || (text.front() >= '0' && text.front() <= '9')) return false;
-    for (char c : text)
-        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
-            !(c >= '0' && c <= '9') && c != '_') return false;
-    key = mapper::name64(text);
-    return true;
-}
-
 int l_map_edit(lua_State* L) {
     using map_categories::Action;
     auto* owner = vmOf(L);
@@ -2028,8 +2005,12 @@ int l_map_edit(lua_State* L) {
             r.id = mapString(L, 1);
             const int arg = r.action == Action::Icon ? 2 : 3;
             if (r.action == Action::Tab) r.text = mapString(L, 2);
-            if ((r.action == Action::Icon || !lua_isnoneornil(L, arg)) && !mapPicture(L, arg, r.icon))
-                return blipResult(L, "invalid_icon");
+            if (r.action == Action::Icon || !lua_isnoneornil(L, arg)) {
+                const auto icon = lua_tointeger(L, arg);
+                if (!lua_isinteger(L, arg) || icon < INT32_MIN || icon > UINT32_MAX)
+                    return blipResult(L, "invalid_icon");
+                r.icon = static_cast<uint32_t>(icon);
+            }
             break;
         }
         case Action::Highlight:

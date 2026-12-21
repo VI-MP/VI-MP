@@ -363,7 +363,7 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 | `invalid_sprite` | The game's sprite has no usable dimensions. |
 | `invalid_visibility` | Expected a boolean. |
 | `invalid_highlight` | Pass a boolean for the tab highlight. |
-| `invalid_icon` | Expected a tab picture key or native UI asset name, or a supported description icon for a blip. |
+| `invalid_icon` | Expected a tab icon hash or a supported description icon, depending on the function. |
 | `not_tab` | Only custom top-level categories have a sidebar icon and highlight. |
 | `map_unavailable` | The map registry is not ready. |
 | `invalid_styles` | The game's style list is unavailable. |
@@ -375,16 +375,9 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 Each call returns `true` when the local registry accepts the change, or `false, reason`. The map takes a snapshot when it opens. Close and reopen
 it to see edits. Register the layout once per resource, then assign blips as you create them.
 
-- `CreateMapCategory(id, label[, icon])` appends a tab. Omit the icon for the default book.
+- `CreateMapCategory(id, label[, icon])` appends a tab. Use a 32-bit game icon hash or omit it for the default.
 - `SetMapCategoryIcon(id, icon)` replaces the sidebar icon on a custom tab. Use zero to restore the
-  default book. Both functions accept a short stock picture key, a full 64-bit UI picture key
-  (Lua integer or hexadecimal string prefixed with `0x`), or a native UI asset name such as
-  `filter_opportunities` (up to 128 ASCII letters, digits and underscores, no leading digit).
-  Signed 32-bit integers are short keys. Use a full hex string to disambiguate them.
-  On game build 1.0.2.1, the sidebar also displays `app_icon_police_scanner`
-  (`0x9F9F2856EB95939E`), a UI image outside the stock filters.
-  The game must have the image available. Unknown names, world sprites and incompatible images
-  may leave the icon blank even when the call succeeds.
+  default book. These are native sidebar picture keys. A world sprite hash may produce an empty icon.
 - `SetMapCategoryHighlighted(id, boolean)` requests the native highlighted or plain tab appearance.
   This is independent of focus and does not change the icon or the visibility of Story.
 - `SetMapCategoryIconColor(id, rgbOrNil)` sets the icon tint for a tab created by this resource.
@@ -423,8 +416,7 @@ up to 128 rows, including headings. The client reserves up to 1,024 distinct cat
 | `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
 | `map_storage` | The client could not store the change. |
 
-The client resolves these 32-bit keys even when freeroam or story progress omits the corresponding GTA tab.
-Hiding a tab also leaves its icon available for custom tabs.
+The client resolves these 32-bit keys to the corresponding stock pictures before hiding any tabs.
 
 | Tab | Picture key | Tab | Picture key |
 |---|---|---|---|

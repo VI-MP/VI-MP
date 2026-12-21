@@ -42,8 +42,7 @@ struct Item {
 struct Category {
     Owner owner;
     std::string id;
-    uint32_t parent, label;
-    uint64_t icon;
+    uint32_t parent, label, icon;
     bool visible = true;
     bool marked = false;
     uint32_t iconColor = kDefaultColor;
