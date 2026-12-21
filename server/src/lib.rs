@@ -4300,11 +4300,12 @@ impl Core {
             let mut sees = std::mem::take(&mut p.sees_spare);
             sees.clear();
             // Who could be in range: from the grid cells around it (the same ones, in the same order, as all of them
-            // would give), or all of them (no pose yet: it sees everyone; or too few for a grid to pay).
+            // would give), or scan small worlds. A session without a pose has no spatial subscriptions yet.
             cand.clear();
             match (me, grid_on) {
                 (Some(m), true) => self.grid.near(m.pos, rout, cand),
-                _ => cand.extend(self.entities.keys().copied()),
+                (Some(_), false) => cand.extend(self.entities.keys().copied()),
+                (None, _) => {}
             }
             for &net in cand.iter() {
                 let Some(e) = self.entities.get(&net) else { continue };
@@ -4315,13 +4316,12 @@ impl Core {
                 if e.bucket != my_bucket {
                     continue;
                 }
-                // A player with no pose yet sees everyone; then within range, with hysteresis.
-                let keep = me.is_none_or(|me| me.dist2(&pose) <= if p.sees.contains(&net) { rout } else { rin });
-                if !keep {
+                let Some(me) = me else { continue };
+                let dist_sq = me.dist2(&pose);
+                if !(dist_sq <= if p.sees.contains(&net) { rout } else { rin }) {
                     continue;
                 }
                 sees.insert(net);
-                let dist_sq = me.map(|m| m.dist2(&pose)).unwrap_or(0.0);
                 // relay_instant: this tick's newest pose already reached the players who saw the entity.
                 let relayed = e.relayed && e.fresh_since_tick && p.sees.contains(&net);
                 // The poses that came since the last tick before the newest, oldest first (the receiver puts each in

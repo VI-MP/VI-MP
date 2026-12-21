@@ -396,7 +396,10 @@ fn a_late_joiner_gets_the_name_and_model_with_30_percent_loss() {
         w.cl[a].set_node(ida, NODE_APPEARANCE, appearance(0xFBF1_DAE4_1545_B75D, 42));
         w.run(5000, |w| w.walk(a, at(1.0)));
         let b = w.add("Beto");
-        w.run(5000, |w| w.walk(a, at(1.0)));
+        w.run(5000, |w| {
+            w.walk(a, at(1.0));
+            w.walk(b, at(0.0));
+        });
         let r = w.cl[b].remotes.get(&ida).unwrap_or_else(|| panic!("seed {seed}: B does not know A"));
         assert_eq!(r.nodes[&NODE_IDENTITY].1, b"Ana".to_vec());
         assert_eq!(read_appearance(&r.nodes[&NODE_APPEARANCE].1), Some((0xFBF1_DAE4_1545_B75D, 42)));
@@ -470,7 +473,10 @@ fn plates_follow_individual_vehicles_across_late_negotiation_and_range() {
     for local in [1, 2] {
         w.cl[owner].claim(local, ENTITY_VEHICLE);
     }
-    w.run(2000, |w| w.walk(owner, at(0.0)));
+    w.run(2000, |w| {
+        w.walk(owner, at(0.0));
+        w.walk(old, at(0.0));
+    });
     assert!(w.cl[owner].blobs.contains(&(KIND_HELLO_PLATES, vec![])));
     let (a, b) = (w.cl[owner].mine[&1], w.cl[owner].mine[&2]);
     w.cl[owner].set_node(a, NODE_PLATE, b"\0A  0123Z".to_vec());
@@ -484,7 +490,10 @@ fn plates_follow_individual_vehicles_across_late_negotiation_and_range() {
     };
     w.run(1500, drive);
     let late = w.add("Late");
-    w.run(1500, drive);
+    w.run(1500, |w| {
+        drive(w);
+        w.walk(late, at(0.0));
+    });
     for car in [a, b] {
         assert!(!w.cl[late].remotes[&car].nodes.contains_key(&NODE_PLATE));
     }
@@ -564,7 +573,10 @@ fn the_newest_node_wins_whatever_is_lost_or_reordered() {
     for seed in 1..=5 {
         let mut w = World::new(Conditions::bad(0.30), seed);
         let (a, b) = (w.add("Ana"), w.add("Beto"));
-        w.run(2000, |w| w.walk(a, at(0.0)));
+        w.run(2000, |w| {
+            w.walk(a, at(0.0));
+            w.walk(b, at(0.0));
+        });
         let ida = w.id(a);
         let mut n = 0u64;
         w.run(3000, |w| {
@@ -585,7 +597,10 @@ fn events_arrive_once_in_order_and_on_time_with_30_percent_loss() {
     for seed in 1..=5 {
         let mut w = World::new(Conditions::bad(0.30), seed);
         let (a, b) = (w.add("Ana"), w.add("Beto"));
-        w.run(3000, |w| w.walk(a, at(0.0)));
+        w.run(3000, |w| {
+            w.walk(a, at(0.0));
+            w.walk(b, at(0.0));
+        });
         let ida = w.id(a);
         let mut sent = Vec::new();
         w.run(5000, |w| {
@@ -629,7 +644,10 @@ fn range_decides_who_is_known() {
 fn a_claimed_vehicle_is_shared_and_goes_with_its_owner() {
     let mut w = World::new(Conditions::bad(0.30), 5);
     let (a, b) = (w.add("Ana"), w.add("Beto"));
-    w.run(2000, |w| w.walk(a, at(0.0)));
+    w.run(2000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(0.0));
+    });
     w.cl[a].claim(7, ENTITY_VEHICLE);
     w.run(3000, |w| w.walk(a, at(0.0)));
     let car = *w.cl[a].mine.get(&7).expect("A got a network id for its car");
@@ -660,7 +678,10 @@ fn a_claimed_vehicle_is_shared_and_goes_with_its_owner() {
 fn a_cars_spin_reaches_the_others_with_its_pose() {
     let mut w = World::new(Conditions::bad(0.30), 17);
     let (a, b) = (w.add("Ana"), w.add("Beto"));
-    w.run(2000, |w| w.walk(a, at(0.0)));
+    w.run(2000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(0.0));
+    });
     w.cl[a].claim(7, ENTITY_VEHICLE);
     w.run(3000, |w| w.walk(a, at(0.0)));
     let car = *w.cl[a].mine.get(&7).expect("A got a network id for its car");
@@ -800,7 +821,10 @@ fn freshness(instant: bool, loss: f64, seed: u64) -> (f64, f64) {
     let mut w = World::new(cond, seed);
     w.core.cfg.relay_instant = instant;
     let (a, b) = (w.add("Ana"), w.add("Beto"));
-    w.run(3000, |w| w.walk(a, at(0.0)));
+    w.run(3000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(0.0));
+    });
     let ida = w.id(a);
     let (mut age, mut n, mut ev, mut m, mut seen) = (0u64, 0u64, 0u64, 0u64, w.cl[b].events.len());
     w.run(20_000, |w| {
@@ -898,7 +922,10 @@ fn replay(loss: f64, seed: u64, delay: u32) -> (f32, f32) {
     let (rows, _) = rec::parse(include_str!("../../testdata/rec-larp1.csv"));
     let mut w = World::new(Conditions::bad(loss), seed);
     let (a, b) = (w.add("Ana"), w.add("Beto"));
-    w.run(2000, |w| w.walk(a, rows[0].1));
+    w.run(2000, |w| {
+        w.walk(a, rows[0].1);
+        w.walk(b, rows[0].1);
+    });
     let ida = w.id(a);
     let start = w.now;
     let len = rows.last().unwrap().0;
@@ -945,7 +972,10 @@ fn a_recording_replays_closely_with_30_percent_loss() {
 fn every_pose_reaches_the_others_whatever_the_senders_rhythm() {
     let mut w = World::new(Conditions::PERFECT, 3);
     let (a, b) = (w.add("Ana"), w.add("Beto"));
-    w.run(1000, |w| w.walk(a, at(0.0)));
+    w.run(1000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(0.0));
+    });
     let ida = w.id(a);
     // 40 poses at 40 ms (a game sending a little faster than the tick), then at 30/60 ms (frames of uneven length).
     let mut sent = 0u32;
@@ -976,7 +1006,10 @@ fn bunched_poses_all_reach_the_others_through_the_batch() {
     w.core.cfg.relay_instant = true;
     w.core.cfg.relay_batch_ms = 10;
     let (a, b) = (w.add("Ana"), w.add("Beto"));
-    w.run(1000, |w| w.walk(a, at(0.0)));
+    w.run(1000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(0.0));
+    });
     let ida = w.id(a);
     // 10 bursts of 3 poses 2 ms apart (a stalled game sending what it owed), a burst every 150 ms.
     let mut sent = 0u32;
@@ -1077,7 +1110,10 @@ fn only_the_owner_moves_a_car() {
     let mut w = World::new(Conditions::PERFECT, 1);
     let (a, b) = (w.add("Ana"), w.add("Beto"));
     w.cl[a].claim(1, ENTITY_VEHICLE);
-    w.run(1000, |w| w.walk(a, at(0.0)));
+    w.run(1000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(0.0));
+    });
     let car = w.cl[a].mine[&1];
     w.run(1000, |w| {
         w.walk(a, at(0.0));
@@ -1105,7 +1141,10 @@ fn weapon_shots_and_health() {
         let mut w = World::new(Conditions::bad(0.30), seed);
         let (a, b) = (w.add("Ana"), w.add("Beto"));
         let ida = w.id(a);
-        w.run(1000, |w| w.walk(a, at(0.0)));
+        w.run(1000, |w| {
+            w.walk(a, at(0.0));
+            w.walk(b, at(0.0));
+        });
         const PISTOL: u64 = 0x1B06_D571_AAAA_0001;
         w.cl[a].set_node(ida, NODE_WEAPON, weapon(PISTOL, true));
         let mut fired = Vec::new();
@@ -1131,7 +1170,10 @@ fn weapon_shots_and_health() {
         assert_eq!(read_health(&r.nodes[&NODE_HEALTH].1), Some((0, true)), "seed {seed}: the newest health");
         // A late joiner gets them as they are now.
         let c = w.add("Ceci");
-        w.run(4000, |w| w.walk(a, at(0.0)));
+        w.run(4000, |w| {
+            w.walk(a, at(0.0));
+            w.walk(c, at(0.0));
+        });
         let r = &w.cl[c].remotes[&ida];
         assert_eq!(read_weapon(&r.nodes[&NODE_WEAPON].1), Some((PISTOL, true)));
         assert_eq!(read_health(&r.nodes[&NODE_HEALTH].1), Some((0, true)));
@@ -1150,7 +1192,10 @@ fn a_late_observer_gets_current_weapon_and_only_live_shots() {
         let id = w.id(actor);
         let weapon_hash = 0x1B06_D571_AAAA_0001;
         w.cl[actor].set_node(id, NODE_WEAPON, weapon(weapon_hash, true));
-        w.run(4000, |w| w.walk(actor, at(0.0)));
+        w.run(4000, |w| {
+            w.walk(actor, at(0.0));
+            w.walk(witness, at(0.0));
+        });
         let fire = |w: &mut World, n: u8| {
             let local = w.local(actor);
             w.cl[actor].event(id, EVENT_SHOOT, shot([n as f32, 20.0, 1.0]), local);
@@ -1168,7 +1213,10 @@ fn a_late_observer_gets_current_weapon_and_only_live_shots() {
         assert_eq!(shots(&w.cl[witness]), expected(1..=3), "seed {seed}: pre-join control");
 
         let late = w.add("late-observer");
-        w.run(4000, |w| w.walk(actor, at(0.0)));
+        w.run(4000, |w| {
+            w.walk(actor, at(0.0));
+            w.walk(late, at(0.0));
+        });
         let remote = &w.cl[late].remotes[&id];
         assert_eq!(read_weapon(&remote.nodes[&NODE_WEAPON].1), Some((weapon_hash, true)), "seed {seed}: baseline");
         assert!(shots(&w.cl[late]).is_empty(), "seed {seed}: old shots replayed on join");
@@ -1190,7 +1238,10 @@ fn motion_controls_and_melee_reach_the_others() {
         let mut w = World::new(Conditions::bad(0.30), seed);
         let (a, b) = (w.add("Ana"), w.add("Beto"));
         let (ida, idb) = (w.id(a), w.id(b));
-        w.run(1000, |w| w.walk(a, at(0.0)));
+        w.run(1000, |w| {
+            w.walk(a, at(0.0));
+            w.walk(b, at(0.0));
+        });
         w.cl[a].set_node(ida, NODE_MOTION, motion(MOTION_RUN, MB_ENTERING, 42, -1));
         let l = w.local(a);
         w.cl[a].event(ida, EVENT_MELEE, melee(1, idb, 7, [1.0, 2.0, 3.0], 0x6762_E804), l);
@@ -1222,7 +1273,10 @@ fn motion_controls_and_melee_reach_the_others() {
         let got = read_controls(&w.cl[b].remotes[&car].nodes[&NODE_CONTROLS].1).unwrap();
         assert!((got[0] + 0.5).abs() < 0.01 && got[1] == 1.0, "seed {seed}: {got:?}");
         let c = w.add("Ceci");
-        w.run(4000, |w| w.walk(a, at(0.0)));
+        w.run(4000, |w| {
+            w.walk(a, at(0.0));
+            w.walk(c, at(0.0));
+        });
         assert_eq!(read_motion(&w.cl[c].remotes[&ida].nodes[&NODE_MOTION].1), Some((MOTION_VEHICLE, 0, 0, 0)));
         assert!(w.cl[c].remotes[&car].nodes.contains_key(&NODE_CONTROLS));
     }
@@ -2320,7 +2374,8 @@ mod handover {
             }
             w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b1, 0b10));
             w.cl[a].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b100, 0));  // its own: no one to tell
-            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            // Start the burst in a new rate window even when the first report arrived late.
+            w.run(1500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
             assert_eq!(hits(&w, a), vec![blob::veh_hit(car, 0b1, 0b10)], "{:?}", w.core.log);
             assert!(hits(&w, b).is_empty());
             assert!(w.core.log.iter().any(|l| l.contains("broke windows 0x01 tyres 0x02")));
@@ -5274,7 +5329,10 @@ fn scoped_player_baseline_survives_the_first_snapshot_being_dropped_with_legacy_
     };
     let source = join(1, "source");
     let observer_id = join(2, "observer");
-    join(3, "legacy");
+    let legacy = join(3, "legacy");
+    for (node, net) in [(2, observer_id), (3, legacy)] {
+        core.on_datagram(addr(node), &Msg::Move { net, seq: 1, t: 10, pose: at(0.0) }.encode(), 10);
+    }
     let hello = blob::split(blob::KIND_HELLO_NET, &blob::hello_net(blob::NET_PLAYER_BASELINE, 0)).pop().unwrap();
     core.on_datagram(addr(2), &Msg::Rel { seq: 1, item: hello }.encode(), 10);
 

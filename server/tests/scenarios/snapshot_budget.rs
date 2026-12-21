@@ -210,13 +210,12 @@ fn snapshot_budget_first_pose_scope() {
             far.intersection(&s.gone).count(), s.wire.datagrams, s.wire.payload, s.wire.ipv4_udp_bytes()
         );
     }
-    // Do not lock in today's speculative fan-out. A future fix can reduce pre-pose churn to zero.
+    assert!(before.introduced.is_empty() && before.gone.is_empty());
+    assert_eq!(after.introduced, near);
+    assert!(after.gone.is_empty());
     assert!(near.iter().all(|id| w.cl[obs]
         .remotes
         .get(id)
         .is_some_and(|r| r.timeline.last_t().is_some())));
     assert!(far.iter().all(|id| !w.cl[obs].remotes.contains_key(id)));
-    assert!(far
-        .intersection(&before.introduced)
-        .all(|id| after.gone.contains(id)));
 }
