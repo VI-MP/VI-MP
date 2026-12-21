@@ -3,9 +3,10 @@
 //! The logic is in lib.rs (no socket, so the tests can drive it over a simulated network);
 //! this is the UDP socket, the clock and the console around it.
 //!
-//! Std only, one thread, no game: runs on the host's PC or on a VPS.
+//! The main loop owns the UDP socket and Core.
 
 mod preflight;
+mod udp;
 mod resource_doctor;
 
 use std::collections::HashSet;
@@ -1160,57 +1161,25 @@ fn main() {
     let mut next_stats = Instant::now() + STATS_EVERY;
     let (mut pkts_in, mut pkts_out, mut bytes_out) = (0u64, 0u64, 0u64);
     core.sample_network = observer.is_some();
-    let mut buf = [0u8; 1500];
+    let mut udp = udp::Io::new(&sock, max);
     // vimp_recv_batch (see Config::recv_batch); and for the stats line: the longest pass (its work, not its wait),
     // how late the latest tick ran, the most datagrams read in one pass.
     let recv_batch = recv_batch_cfg.max(1);
-    let mut wait_set = Duration::from_millis(5);
     let (mut pass_max, mut tick_late_max, mut batch_max) = (Duration::ZERO, Duration::ZERO, 0usize);
     log(&format!(
         "loop: up to {recv_batch} datagram(s) a pass (vimp_recv_batch){}",
         if recv_batch > 1 { ", waiting no longer than until the next tick" } else { ", 5 ms waits (as before)" }
     ));
     loop {
-        if recv_batch > 1 {
-            let wait = next_tick.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(5));
-            if wait.as_millis() != wait_set.as_millis() && sock.set_read_timeout(Some(wait)).is_ok() {
-                wait_set = wait;
-            }
-        }
-        let waiting = Instant::now();
-        let first = sock.recv_from(&mut buf);
-        let pass_start = Instant::now();
-        core.network.wait_us.duration(pass_start - waiting);
-        match first {
-            Ok((n, from)) => {
-                pkts_in += 1;
-                core.on_datagram(from, &buf[..n], ms());
-                // The ones already waiting, in this pass too.
-                let mut got = 1;
-                if recv_batch > 1 && sock.set_nonblocking(true).is_ok() {
-                    while got < recv_batch {
-                        match sock.recv_from(&mut buf) {
-                            Ok((n, from)) => {
-                                pkts_in += 1;
-                                got += 1;
-                                core.on_datagram(from, &buf[..n], ms());
-                            }
-                            Err(e) => {
-                                if e.kind() != std::io::ErrorKind::WouldBlock { core.network.rx_errors += 1; }
-                                break;
-                            }
-                        }
-                    }
-                    let _ = sock.set_nonblocking(false);
-                }
-                core.network.rx += got as u64;
-                batch_max = batch_max.max(got);
-            }
-            // Timeouts, and on Windows the ICMP "port unreachable" of an earlier send
-            // (WSAECONNRESET): the peer is gone, the timeout drops it.
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-            Err(_) => core.network.rx_errors += 1,
-        }
+        let wait = if recv_batch > 1 {
+            next_tick.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(5))
+        } else {
+            Duration::from_millis(5)
+        };
+        let (pass_start, got) = udp.receive(&sock, recv_batch, wait, &mut core, ms);
+        pkts_in += got as u64;
+        core.network.rx += got as u64;
+        batch_max = batch_max.max(got);
         core.network.rx_us.elapsed(pass_start);
         handle_in(rt.as_mut(), &mut core);
         if let Some(s) = rt.as_mut() {
@@ -1340,15 +1309,10 @@ fn main() {
         let tx = Instant::now();
         let packets = core.take_out();
         core.network.out_peak = core.network.out_peak.max(packets.len());
-        for (to, b) in packets {
-            if sock.send_to(&b, to).is_ok() {
-                pkts_out += 1;
-                bytes_out += b.len() as u64;
-                core.network.tx += 1;
-            } else {
-                core.network.tx_errors += 1;
-            }
-        }
+        let (sent, bytes) = udp.send(&sock, &packets, &mut core.network);
+        pkts_out += sent;
+        bytes_out += bytes;
+        core.recycle_out(packets);
         core.network.tx_us.elapsed(tx);
         for (version, official) in lookups.poll(core.take_integrity_wants()) {
             core.set_official(&version, official);

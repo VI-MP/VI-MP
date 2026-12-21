@@ -583,7 +583,7 @@ The `jumptest` resource (`server-data/resources/jumptest`) goes through several 
 |---|---|---|---|
 | `vimp_tick_hz` | `20` | **Hz** (`10..128`) | Server snapshot tick rate. |
 | `vimp_relay_batch_ms` | `10` | **ms** (`0..50`) | Relay coalescing window (`0` = no batching). |
-| `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. |
+| `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. Linux uses batches of up to 64 per syscall, with no wait to fill a batch. |
 | `vimp_net_budget_kbps` | `512` | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
 | `vimp_max_dgram_bytes` | `1200` | **bytes** (`512..1400`) | Max UDP payload size per datagram. |
 | `vimp_move_max_speed` | `150` | **m/s** (`>0`) | Always-on, detection-only player movement report threshold. Accepted poses are sampled using server time over windows of at least one second; exceeding the threshold logs and emits `playerMoveSuspicious` without changing the relay. |

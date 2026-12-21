@@ -188,3 +188,8 @@ Only a receiving client can measure delivered updates or playback delay.
 
 `relay_peak` is the largest pending pose count for one recipient in this window.
 `relay_age_us` is the wait from the first enqueue to a batch flush, including scheduling delay.
+`out_age_us` measures the oldest datagram's residence in Core before the socket writer
+takes a nonempty batch. `socket_drops` reports the Linux socket's cumulative 32-bit receive
+overflow counter as of the last delivered datagram, or null if unavailable. It is separate
+from per-window RX errors and truncated packets. `blocked` counts temporary write stalls.
+`tx_errors` counts unsent datagrams after error handling, including discarded tails.

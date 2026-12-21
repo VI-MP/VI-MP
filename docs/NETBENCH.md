@@ -213,3 +213,16 @@ Loop ms/s times the bench's arrival handling (including clients), server polling
 ticks per simulated second, not CPU utilization. Drops are server flood counters from
 startup. No recorded ground truth exists for these actions, so the report omits position
 error. This does not verify the visual result, vehicle rendering or game physics.
+
+### Checking the UDP loop
+
+Run a separate server bound to loopback with the local health listener enabled.
+Compare the same topology and clock window with the same client generator. Count
+strictly newer sender timestamps at each receiver, and include missed sends in the
+denominator. Record `network.socket_drops` before and after the run and check both
+pose age and tick lateness. Linux polls for the first packet and then drains the
+socket with nonblocking `recvmmsg`. A partial `sendmmsg` advances past the sent
+prefix. Transient errors get two retries, then the unsent tail is counted and
+discarded. Reliable items remain in flight for their normal retry. Other systems
+use `recv_from` and `send_to`. Heartbeats, ACKs, MTU and negotiated formats stay
+unchanged.

@@ -69,6 +69,9 @@ fn real_server_observer_is_read_only_and_aggregates_the_running_runtime() {
     let mut server = Server { process, root };
     let health = wait_for(health_port, "GET /healthz", |s| s.starts_with("HTTP/1.1 200"));
     assert!(health.contains("\"resources\":1"), "{health}");
+    for field in ["network", "rx_us", "wait_us", "pass_us", "out_age_us", "reliable_depth", "socket_drops"] {
+        assert!(health.contains(&format!("\"{field}\":")), "{health}");
+    }
     for secret in [name, "observer-password-sentinel", "observer-hostname-sentinel", "main.lua"] {
         assert!(!health.contains(secret), "{health}");
     }

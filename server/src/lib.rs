@@ -835,6 +835,19 @@ fn owner_reason(r: u8) -> &'static str {
     }
 }
 
+#[derive(Default)]
+struct Outbox {
+    packets: Vec<(SocketAddr, Vec<u8>)>,
+    first: Option<Instant>,
+}
+
+impl Outbox {
+    fn push(&mut self, packet: (SocketAddr, Vec<u8>)) {
+        if self.packets.is_empty() { self.first = Some(Instant::now()); }
+        self.packets.push(packet);
+    }
+}
+
 pub struct Core {
     pub network: network_stats::Network,
     pub sample_network: bool,
@@ -851,7 +864,7 @@ pub struct Core {
     global_blips: bool,
     global_blips_seq: u32,
     global_blips_sent_at: Option<u64>,
-    out: Vec<(SocketAddr, Vec<u8>)>,
+    out: Outbox,
     /// One deadline per nonempty receiver batch.
     relay_due: std::collections::BTreeSet<(u64, u16)>,
     quant_cache: vimp_proto::QuantCache,
@@ -1003,7 +1016,7 @@ impl Core {
             global_blips: false,
             global_blips_seq: 0,
             global_blips_sent_at: None,
-            out: Vec::new(),
+            out: Outbox::default(),
             quant_cache: Default::default(),
             rate_next: HashMap::new(),
             rate_sent: 0,
@@ -1426,7 +1439,16 @@ impl Core {
 
     /// The datagrams to send, for the caller to take.
     pub fn take_out(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
-        std::mem::take(&mut self.out)
+        if let Some(first) = self.out.first.take() { self.network.out_age_us.elapsed(first); }
+        std::mem::take(&mut self.out.packets)
+    }
+
+    /// Return just the allocation after socket writes. No packet lives across loop passes.
+    pub fn recycle_out(&mut self, mut packets: Vec<(SocketAddr, Vec<u8>)>) {
+        packets.clear();
+        if self.out.packets.is_empty() && packets.capacity() <= 16384 {
+            self.out.packets = packets;
+        }
     }
 
     /// vimp_client_logs: what came of the players' logs since the last call, (file under client_logs_dir, text to
