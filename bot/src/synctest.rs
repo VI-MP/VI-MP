@@ -784,8 +784,6 @@ struct Car {
 
 pub struct Lane {
     pub kind: Kind,
-    quiet: bool,
-    plate_number: usize,
     index: usize,
     lane_count: usize,
     foot_lanes: usize,
@@ -871,20 +869,9 @@ impl Lane {
         Self::selected(LANES[index], index, LANES.len(), LANES.iter().filter(|lane| !lane.has_car()).count(), car_model)
     }
 
-    /// A suite positions each bot with its own field, but plate numbers refer
-    /// to the whole group, not the index within a one-lane field.
-    pub fn solo(kind: Kind, index: usize, model: u64, quiet: bool) -> Lane {
-        let mut lane = Self::selected(kind, 0, 1, usize::from(!kind.has_car()), model);
-        lane.plate_number = index + 1;
-        lane.quiet = quiet;
-        lane
-    }
-
     pub fn selected(kind: Kind, index: usize, lane_count: usize, foot_lanes: usize, car_model: u64) -> Lane {
         Lane {
             kind,
-            quiet: false,
-            plate_number: index + 1,
             index,
             lane_count,
             foot_lanes,
@@ -925,7 +912,7 @@ impl Lane {
 
     /// Its car's plate: SYNC and the lane's number, so a copy shows which bot it belongs to.
     pub fn plate_text(&self) -> String {
-        format!("SYNC {:02}", self.plate_number)
+        format!("SYNC {:02}", self.index + 1)
     }
 
     /// Only the `car` lane copies a player's dents (one car is enough to look at, and it drives).
@@ -969,7 +956,7 @@ impl Lane {
 
 
     fn say(&self, what: &str) {
-        if !self.quiet { println!("synctest: {} {what}", self.kind.name()); }
+        println!("synctest: {} {what}", self.kind.name());
     }
 
     /// Lets its car go (GONE): the server removes it for everyone. A new one is claimed at the next step.
@@ -1263,7 +1250,7 @@ impl Lane {
                             if let Some(t) = cl.server_now(now).filter(|_| cl.id.is_some()) {
                                 cl.event(id, EVENT_SHOOT, shot(target), now);
                                 if let Some(line) = vimp_proto::action_trace::record("emit", id, t, 0) {
-                                    if !self.quiet { println!("{line}"); }
+                                    println!("{line}");
                                 }
                                 self.say(&format!("stimulus: shot {slot}"));
                             }

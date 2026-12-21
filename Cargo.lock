@@ -2272,7 +2272,6 @@ dependencies = [
 name = "vimp-netbench"
 version = "0.0.0"
 dependencies = [
- "vimp-bot",
  "vimp-proto",
  "vimp-server",
 ]

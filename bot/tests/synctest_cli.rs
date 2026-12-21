@@ -48,24 +48,3 @@ fn shoot_selection_joins_with_exactly_one_bot_name() {
     }
     assert_eq!(names, ["sync-shoot".to_owned()].into_iter().collect());
 }
-
-#[test]
-fn suite_requires_a_bounded_local_group() {
-    for args in [
-        vec!["--count", "201"],
-        vec!["--count", "2", "--server", "192.0.2.1:7788"],
-        vec!["--count", "64", "--lanes", "walk"],
-        vec!["--count", "1"],
-    ] {
-        let out = bot().args(["--synctest", "--suite", "mixed", "--seconds", "0"]).args(args).output().unwrap();
-        assert_eq!(out.status.code(), Some(2));
-    }
-}
-
-#[test]
-fn repeated_lanes_have_distinct_plates() {
-    use vimp_bot::synctest::{Kind, Lane};
-    let plate = |i| Lane::solo(Kind::Car, i, 0, true).plate_text();
-    assert_ne!(plate(0), plate(29));
-    assert_eq!(plate(199), "SYNC 200");
-}

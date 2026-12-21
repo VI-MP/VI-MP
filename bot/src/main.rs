@@ -14,7 +14,7 @@ mod activities;
 mod jumptest;
 
 mod scenario;
-use vimp_bot::{synctest, suite::Suite};
+mod synctest;
 
 use vimp_proto::blob;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -77,7 +77,6 @@ struct Cfg {
     /// --synctest: one bot per lane (synctest.rs LANES), named sync-walk, sync-run..., that start when the `synctest`
     /// resource sends `synctest:go` (or at once in front of --center, facing --heading degrees).
     synctest: bool,
-    suite: Option<Suite>,
     lanes: Vec<synctest::Kind>,
     heading: f32,
 }
@@ -91,7 +90,7 @@ fn usage() -> ! {
          \x20        [--scripts] [--event name:hex] [--latent name:bytes[:rate]] [--discord-pass <64 hex>]\n\
          \x20        [--drops [--gun 0x362C337E]]   (drop a weapon every 15 s, pick up the others')\n\
          \x20        [--jumptest]   (one bot that jumps in front of you when the jumptest resource says /jumptest)\n\
-         \x20        [--synctest [--lanes shoot,reload | --suite mixed|crowd|traffic|chase|interaction|dynamic --count N] [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
+         \x20        [--synctest [--lanes shoot,reload] [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
          \x20                       shooting, fighting, drawing a rifle, driving, steering or sounding a siren on its own\n\
          \x20                       lane; the synctest resource says /synctest; --list-lanes lists names)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
@@ -133,7 +132,6 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         drops: false,
         jumptest: false,
         synctest: false,
-        suite: None,
         lanes: Vec::new(),
         heading: 0.0,
     };
@@ -182,7 +180,6 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
             "--server" => {
                 c.server = v.to_socket_addrs().ok().and_then(|mut i| i.next()).unwrap_or_else(|| usage())
             }
-            "--suite" => c.suite = Some(v.parse().unwrap_or_else(|_| usage())),
             "--count" => {
                 count_given = true;
                 c.count = v.parse().unwrap_or_else(|_| usage());
@@ -260,17 +257,6 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
             }
             _ => usage(),
         }
-    }
-    if let Some(suite) = c.suite {
-        if !c.synctest || !c.server.ip().is_loopback() || !count_given || !(2..=200).contains(&c.count)
-            || lanes_given || names_given || c.activities || c.jumptest || c.ghost.is_some() || c.replay.is_some()
-        {
-            eprintln!("--suite needs --synctest and --count 2..200 on localhost, without other lane selections");
-            usage();
-        }
-        c.lanes = suite.kinds(c.count);
-        c.names = c.lanes.iter().enumerate().map(|(i, k)| format!("sync-{i}-{}", k.name())).collect();
-        return c;
     }
     if lanes_given && !c.synctest {
         eprintln!("--lanes requires --synctest");
@@ -443,7 +429,6 @@ fn main() {
                 drop_turn: u64::MAX,
                 jt: jumptest::JumpTest::new(),
                 lane: match c.lanes.get(i) {
-                    Some(&lane) if c.suite.is_some() => synctest::Lane::solo(lane, i, c.car_model, false),
                     Some(&lane) => synctest::Lane::selected(lane, i, c.count, foot_lanes, c.car_model),
                     None => synctest::Lane::new(i, c.car_model),
                 },
@@ -494,7 +479,6 @@ fn main() {
             }
         }
         for (bi, b) in bots.iter_mut().enumerate() {
-            let layout = |f| c.suite.map_or(f, |s| s.field(bi, c.count, f));
             while let Ok((n, _)) = b.sock.recv_from(&mut buf) {
                 let had = b.cl.id;
                 let said = b.cl.connecting.clone();
@@ -601,7 +585,7 @@ fn main() {
                         let (n, a) = blob::read_event(&body).unwrap_or_default();
                         if n == "synctest:go" {
                             match synctest::field_from(&jumptest::numbers(&a)) {
-                                Some(f) => b.lane.go(&mut b.cl, id, layout(f), now),
+                                Some(f) => b.lane.go(&mut b.cl, id, f, now),
                                 None => println!("{}: synctest:go without a place", b.cl.name),
                             }
                         } else if n == "synctest:stop" {
@@ -734,11 +718,7 @@ fn main() {
             };
             if c.synctest {
                 if b.lane.kind == synctest::Kind::Melee && b.lane.partner == 0 {
-                    let want = if c.suite.is_some() {
-                        c.names[bi - 1].clone() // The preceding lane is its paired partner.
-                    } else {
-                        synctest::bot_name(synctest::Kind::Shoot)
-                    };
+                    let want = synctest::bot_name(synctest::Kind::Shoot);
                     if let Some(&n) = b.cl.remotes.keys().find(|&&n| name_of(&b.cl, n).as_deref() == Some(want.as_str())) {
                         b.lane.partner = n;
                         println!("{}: fights {want} (#{n})", b.cl.name);
@@ -746,7 +726,7 @@ fn main() {
                 }
                 if let (Some(ctr), false) = (c.center, b.lane.placed()) {
                     let f = synctest::Field::new(ctr, c.heading.to_radians(), synctest::LENGTH_M, synctest::GAP_M);
-                    b.lane.go(&mut b.cl, id, layout(f), now);
+                    b.lane.go(&mut b.cl, id, f, now);
                 }
                 b.lane.step(&mut b.cl, id, now);
             } else if c.jumptest {

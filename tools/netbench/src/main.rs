@@ -13,8 +13,6 @@
 
 mod net;
 mod play;
-mod suite;
-use vimp_bot::{suite::Suite, synctest::Lane};
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -32,7 +30,6 @@ const REC: &str = include_str!("../../../testdata/rec-larp1.csv");
 
 #[derive(Debug, Clone)]
 struct Opts {
-    suite: Option<Suite>,
     profiles: Vec<Profile>,
     players: usize,
     secs: u64,
@@ -79,7 +76,6 @@ impl Default for Opts {
     fn default() -> Self {
         Opts {
             profiles: PROFILES.to_vec(),
-            suite: None,
             players: 8,
             secs: 60,
             seed: 1,
@@ -123,7 +119,6 @@ fn parse_args() -> Result<Opts, String> {
                 let p = v()?;
                 o.profiles = if p == "all" { PROFILES.to_vec() } else { vec![net::profile(&p).ok_or(format!("no profile {p}"))?] };
             }
-            "--synctest" => o.suite = Some(v()?.parse()?),
             "--players" => o.players = v()?.parse().map_err(|_| "--players N")?,
             "--secs" => o.secs = v()?.parse().map_err(|_| "--secs S")?,
             "--seed" => o.seed = v()?.parse().map_err(|_| "--seed K")?,
@@ -185,9 +180,6 @@ fn parse_args() -> Result<Opts, String> {
     }
     if o.players < 2 || o.players > 250 {
         return Err("--players 2..250".into());
-    }
-    if o.suite.is_some() && (o.players > 200 || o.secs == 0 || o.churn || o.npcs != 0 || o.traffic != 0 || o.parked != 0) {
-        return Err("SyncTest needs 2..200 players, positive duration and no extra NPC, traffic or churn flags".into());
     }
     Ok(o)
 }
@@ -291,7 +283,6 @@ impl Owned {
 }
 
 struct Run {
-    lanes: Vec<Lane>,
     core: Core,
     pl: Vec<Player>,
     flight: Vec<(u64, u64, usize, bool, Vec<u8>)>, // (arrives, order, client, to_server, bytes)
@@ -385,7 +376,6 @@ impl Run {
             core.grid_min = usize::MAX;
         }
         Run {
-            lanes: Vec::new(),
             core,
             pl,
             flight: Vec::new(),
@@ -540,36 +530,28 @@ impl Run {
                     c.claim(o.0, o.1);
                 }
             }
-            if let Some(suite) = self.opts.suite {
-                self.lane_frame(i, id, l, suite);
-            } else {
-                self.stock_frame(i, id, now, l);
+            self.shared_frame(i, l);
+            if now as f64 >= self.pl[i].next_pose {
+                // As vimp.asi: on average every `every` ms whatever the frame rate, at most one a frame.
+                let every = 1000.0 / self.opts.pose_hz.clamp(10, vimp_proto::MAX_POSE_HZ) as f64;
+                self.pl[i].next_pose = (self.pl[i].next_pose + every).max(now as f64 + every / 2.0);
+                let p = self.truth(i, now);
+                self.pl[i].cl.send_move(id, p, l);
+                if self.pl[i].shooter && self.rng.chance(0.15) {
+                    self.pl[i].cl.event(id, EVENT_JUMP, stamp(now), l);
+                }
+                if self.rng.chance(0.01) {
+                    let w = (self.rng.next_u64() % 8).to_le_bytes();
+                    let mut d = w.to_vec();
+                    d.push(0);
+                    self.pl[i].cl.set_node(id, NODE_WEAPON, d);
+                }
             }
         }
         for b in self.pl[i].cl.tick(l) {
             self.send(i, true, b);
         }
         self.draw(i);
-    }
-
-    fn stock_frame(&mut self, i: usize, id: u16, now: u64, l: u64) {
-        self.shared_frame(i, l);
-        if now as f64 >= self.pl[i].next_pose {
-            // As vimp.asi: on average every `every` ms whatever the frame rate, at most one a frame.
-            let every = 1000.0 / self.opts.pose_hz.clamp(10, vimp_proto::MAX_POSE_HZ) as f64;
-            self.pl[i].next_pose = (self.pl[i].next_pose + every).max(now as f64 + every / 2.0);
-            let p = self.truth(i, now);
-            self.pl[i].cl.send_move(id, p, l);
-            if self.pl[i].shooter && self.rng.chance(0.15) {
-                self.pl[i].cl.event(id, EVENT_JUMP, stamp(now), l);
-            }
-            if self.rng.chance(0.01) {
-                let w = (self.rng.next_u64() % 8).to_le_bytes();
-                let mut d = w.to_vec();
-                d.push(0);
-                self.pl[i].cl.set_node(id, NODE_WEAPON, d);
-            }
-        }
     }
 
     /// What player `i` sends for what it shares, and (with --churn) its own CONTROLS and MOTION changing as in play.
@@ -668,13 +650,6 @@ impl Run {
             let Some((pose, delay_ms, past_newest)) = view.frame(&rm.timeline, st, now) else { continue };
             // Its first 500 ms are the copy being made (counted apart: `appear`), not the network's steady state.
             if !measuring || now < view.born + 500 {
-                continue;
-            }
-            if self.opts.suite.is_some() {
-                // No recording for these state machines. Only measure player playback.
-                self.stats.delay.push(delay_ms);
-                self.stats.frames += 1;
-                self.stats.past_newest += u64::from(past_newest);
                 continue;
             }
             let t_show = (st as i64 - delay_ms.round() as i64).max(0) as u64;
@@ -837,17 +812,13 @@ fn main() {
                 eprintln!("{e}");
             }
             eprintln!(
-                "vimp-netbench [--synctest SUITE] [--profile lan|good|normal|bad|awful|all] [--players N] [--secs S] [--seed K] \
+                "vimp-netbench [--profile lan|good|normal|bad|awful|all] [--players N] [--secs S] [--seed K] \
                  [--delay adaptive|<ms>] [--tick HZ] [--pose-hz HZ] [--fps LO-HI] [--relay instant|tick] [--csv] [--phase0] \
                  [--npcs N] [--traffic N] [--parked N] [--npc-hz HZ] [--churn]"
             );
             std::process::exit(2);
         }
     };
-    if let Some(suite) = opts.suite {
-        suite::report(&opts, suite);
-        return;
-    }
     let delay = opts.delay.map(|d| format!("{d} ms")).unwrap_or("adaptive".into());
     let relay = if opts.instant { "instant" } else { "tick" };
     let head = [
