@@ -31,6 +31,7 @@ pub mod observability;
 pub mod network_stats;
 use std::time::Instant;
 mod plates;
+mod reliable;
 pub mod profiler;
 pub mod pvp;
 pub mod ratelimit;
@@ -385,7 +386,7 @@ struct Player {
     move_sample: Option<([f32; 3], u64)>,
     /// Player poses are not reported as suspicious before this server time.
     move_grace_until: u64,
-    tx: RelSend,
+    tx: reliable::Lane,
     rx: RelRecv,
     /// The entities this player has been told about and still sees.
     sees: HashSet<u16>,
@@ -695,7 +696,7 @@ impl FileIndex {
 const BULK_MIN_BYTES: usize = 2048;
 
 /// Queues a blob on a player's reliable lane: a big one at the bulk pace, a small one as it is.
-fn push_blob(tx: &mut RelSend, kind: u8, body: &[u8]) {
+fn push_blob(tx: &mut reliable::Lane, kind: u8, body: &[u8]) {
     let items = blob::split(kind, body);
     if body.len() >= BULK_MIN_BYTES {
         tx.push_bulk(items);
@@ -835,6 +836,7 @@ fn owner_reason(r: u8) -> &'static str {
 pub struct Core {
     pub network: network_stats::Network,
     pub sample_network: bool,
+    reliable: reliable::Schedule,
     pub cfg: Config,
     players: BTreeMap<u16, Player>,
     by_addr: HashMap<SocketAddr, u16>,
@@ -990,6 +992,7 @@ impl Core {
         Core {
             network: Default::default(),
             sample_network: false,
+            reliable: Default::default(),
             cfg,
             players: BTreeMap::new(),
             by_addr: HashMap::new(),
@@ -1800,7 +1803,7 @@ impl Core {
     /// `now`: the server's clock, in milliseconds (the shared clock).
     pub fn on_datagram(&mut self, from: SocketAddr, b: &[u8], now: u64) {
         self.now = now;
-        self.poll(now);
+        self.poll_movement(now);
         self.flood.set(self.cfg.flood);
         // The server list and freeroam ask what we are, outside any session.
         if let Some(t) = read_info_request(b) {
@@ -2034,7 +2037,7 @@ impl Core {
                         q.0.push(Moved { net, t, pose });
                         self.relay_due = Some(self.relay_due.map_or(q.1, |d| d.min(q.1)));
                     }
-                    self.poll(now);
+                    self.poll_movement(now);
                     if let Some(start) = relay { self.network.relay_us.elapsed(start); }
                 }
             }
@@ -2073,15 +2076,20 @@ impl Core {
             _ => {}
         }
         if self.cfg.relay_instant {
-            let reliable = self.sample_network.then(Instant::now);
             self.flush_reliable(now, id);
-            if let Some(start) = reliable { self.network.reliable_us.elapsed(start); }
         }
     }
 
     /// relay_instant: the poses waiting for their batch go, when it is due. The server's loop calls it every pass
     /// (every datagram and at least every 5 ms); a datagram and the tick call it too.
     pub fn poll(&mut self, now: u64) {
+        self.poll_movement(now);
+        if self.cfg.relay_instant {
+            self.flush_reliable(now, None);
+        }
+    }
+
+    fn poll_movement(&mut self, now: u64) {
         if self.relay_due.is_some_and(|d| now >= d) {
             self.flush_relay(now);
         }
@@ -2207,48 +2215,6 @@ impl Core {
             }
         }
         self.relay_due = self.relay_out.values().map(|(_, d)| *d).min();
-    }
-
-    /// relay_instant: the reliable items queued by this datagram (events, nodes, seats) go now, not at the next tick,
-    /// and its sender gets its ack now (its resend wait follows the round trip it measures).
-    fn flush_reliable(&mut self, now: u64, from: Option<u16>) {
-        let max_dgram = self.cfg.max_dgram_bytes.clamp(512, vimp_proto::SNAPSHOT_MAX_BYTES);
-        let mut sends: Vec<(SocketAddr, u32, Vec<u8>)> = Vec::new();
-        for (&i, p) in self.players.iter_mut() {
-            let tok = p.session_token;
-            self.network.reliable_visits += 1;
-            // Nothing queued and nothing due for this one (a comparison): skip it, but for the ack it owes the sender.
-            if !p.tx.has_work(now) {
-                if Some(i) == from {
-                    if let Some(a) = p.rx.take_ack() {
-                        sends.push((p.addr, tok, a.encode()));
-                    }
-                }
-                continue;
-            }
-            if (p.net_caps & blob::NET_BATCH) != 0 {
-                let (upto, mask) = p.rx.ack_pair();
-                let batches = p.tx.due_batches(now, 64, max_dgram, upto, mask);
-                if !batches.is_empty() {
-                    p.rx.clear_ack_due();
-                    for m in batches {
-                        sends.push((p.addr, tok, m.encode()));
-                    }
-                }
-            } else {
-                for m in p.tx.due(now, 64) {
-                    sends.push((p.addr, tok, m.encode()));
-                }
-            }
-            if Some(i) == from {
-                if let Some(a) = p.rx.take_ack() {
-                    sends.push((p.addr, tok, a.encode()));
-                }
-            }
-        }
-        for (a, tok, d) in sends {
-            self.send_player_raw(a, tok, d);
-        }
     }
 
     /// A frame of `id`'s voice, to the members of `channels` and those listening to them, to
@@ -2457,7 +2423,7 @@ impl Core {
                 last_seen: now,
                 move_sample: None,
                 move_grace_until: 0,
-                tx,
+                tx: reliable::Lane::new(tx, id, generation, &self.reliable),
                 rx: RelRecv::default(),
                 sees: HashSet::new(),
                 sees_spare: HashSet::new(),
@@ -3546,7 +3512,8 @@ impl Core {
 
     pub fn drop_player(&mut self, id: u16, why: &str) {
         let key = self.pvp_key(id);
-        let Some(p) = self.players.remove(&id) else { return };
+        let Some(mut p) = self.players.remove(&id) else { return };
+        p.tx.schedule(&mut self.reliable, None);
         self.pvp.leave(&key, self.now);
         self.by_addr.remove(&p.addr);
         self.limits.forget(id);
@@ -4236,7 +4203,7 @@ impl Core {
     /// One tick (`Config::tick_hz`, 20 a second by default): timeouts, who sees what, snapshots, reliable items due, acks.
     pub fn step(&mut self, now: u64) {
         self.now = now;
-        self.poll(now);
+        self.poll_movement(now);
         self.tick = self.tick.wrapping_add(1);
         let gone: Vec<u16> =
             self.players.iter().filter(|(_, p)| now.saturating_sub(p.last_seen) > TIMEOUT_MS).map(|(&id, _)| id).collect();
@@ -4468,27 +4435,13 @@ impl Core {
                     out.push(Msg::snapshot_with_ack(self.tick, chunk, ack_opt.take()));
                 }
             }
-            if use_batch {
-                let (upto, mask) = p.rx.ack_pair();
-                let batches = p.tx.due_batches(now, 64, max_dgram, upto, mask);
-                if !batches.is_empty() {
-                    p.rx.clear_ack_due();
-                    for m in batches {
-                        out.push(m.encode());
-                    }
-                }
-            } else {
-                for m in p.tx.due(now, 64) {
-                    out.push(m.encode());
-                }
-            }
-            if let Some(a) = p.rx.take_ack() {
-                out.push(a.encode());
-            }
+            p.reliable_packets(now, max_dgram, &mut self.reliable, &mut out);
             for d in out {
                 self.send_player_raw(addr, tok, d);
             }
         }
+        // Every lane was just serviced, including writes from the tick.
+        while self.reliable.inbox.try_recv().is_ok() {}
         self.scratch = sc;
         self.rebuild_seers();
         if let Some(start) = scope { self.network.scope_us.elapsed(start); }

@@ -781,3 +781,10 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
   at the moment of its pose that moved more than 8 m from the one before faster than 60 m/s, or after a pause of a
   second, on foot. A receiver draws no way between the two poses (the one before until that moment, then the one
   after) and places the copy there once its timeline reaches it. A side that does not know it plays it as nothing.
+
+### Server reliable wakeups
+
+In instant mode a queued item, a changed ACK or the next resend or bulk deadline wakes
+the recipient. A session generation disambiguates reused IDs. The loop also polls on idle
+passes. The existing 64-item burst limit, per-session sequence numbers, ACK masks and
+bulk window still apply. An exhausted burst can resume the next millisecond.

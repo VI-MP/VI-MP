@@ -1988,6 +1988,23 @@ impl RelSend {
         !self.unsent.is_empty() || !self.bulk.is_empty() || now_ms >= self.next_check
     }
 
+    /// Next useful timer after collecting due items. New items and ACKs wake
+    /// the lane independently. A full burst yields until the next millisecond.
+    pub fn next_wake(&self, now: u64) -> Option<u64> {
+        let mut at = self.next_check;
+        if !self.unsent.is_empty() {
+            at = now;
+        } else if !self.bulk.is_empty() && self.bulk_in_flight < self.bulk_window {
+            if self.bulk_credit > 0.0 {
+                at = now;
+            } else if self.bulk_bps > 0 {
+                let delay = (-self.bulk_credit * 1000.0 / self.bulk_bps as f64).floor() as u64;
+                at = at.min(self.bulk_at.saturating_add(delay.saturating_add(1)));
+            }
+        }
+        (at != u64::MAX && now != u64::MAX).then(|| at.max(now + 1))
+    }
+
     fn fast_cool(&self) -> u64 {
         self.srtt.map_or(40, |s| (s * 0.6).round().clamp(25.0, 150.0) as u64)
     }
