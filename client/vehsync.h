@@ -950,7 +950,7 @@ void copies(Ped me, uint64_t now) {
         if (g_look == 1) dress(net, c, k->second.st.preset, now);
         const vehstate::State& st = k->second.st;
         paintUp(net, c, st.paintPri, st.paintSec, now);
-        if ((st.flags & vehstate::kSiren) && now - c.since >= 1500 && !c.sirenParts && hasModComp(c.v)) {
+        if ((st.flags & vehstate::kSiren) && now - c.since >= 1500 && !c.sirenParts) {
             applySiren(c.v);
             c.sirenParts = true;
         }
