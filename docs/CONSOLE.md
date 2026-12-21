@@ -185,3 +185,6 @@ in-flight items. `unacked_age_us` samples each nonempty flight from its oldest f
 `fresh` and `repeated` count advancing and non-advancing timestamps in outgoing snapshot entries
 for observers with ID modulo 16 equal to 1, per entity in scope. These measure server output.
 Only a receiving client can measure delivered updates or playback delay.
+
+`relay_peak` is the largest pending pose count for one recipient in this window.
+`relay_age_us` is the wait from the first enqueue to a batch flush, including scheduling delay.

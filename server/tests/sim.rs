@@ -821,10 +821,10 @@ fn freshness(instant: bool, loss: f64, seed: u64) -> (f64, f64) {
     let mut w = World::new(cond, seed);
     w.core.cfg.relay_instant = instant;
     let (a, b) = (w.add("Ana"), w.add("Beto"));
-    w.run(3000, |w| {
-        w.walk(a, at(0.0));
-        w.walk(b, at(0.0));
-    });
+    // Place the stationary observer once before the lossy run. Only A streams movement here.
+    let initial = Msg::Move { net: w.id(b), seq: 1, t: w.now as u32, pose: at(0.0) };
+    w.core.on_datagram(addr(b + 1), &initial.encode(), w.now);
+    w.run(3000, |w| w.walk(a, at(0.0)));
     let ida = w.id(a);
     let (mut age, mut n, mut ev, mut m, mut seen) = (0u64, 0u64, 0u64, 0u64, w.cl[b].events.len());
     w.run(20_000, |w| {

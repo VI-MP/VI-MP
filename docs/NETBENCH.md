@@ -166,9 +166,8 @@ cargo test --release --locked -p vimp-server --test sim snapshot_budget -- --noc
   capture. No session-token or link-layer overhead is modeled.
 - **First-pose scope:** place 64 players beyond range and two nearby in one bucket. Join a new observer and withhold
   its first valid pose for one second. Report distinct near/far IDs introduced and removed, datagrams and bytes both
-  before and after enqueueing that pose. Current speculative introductions are measurements, **not a required
-  baseline**: the test expects eventual near-only visibility but permits a future change to eliminate all initial
-  far-player churn. It does not exercise NPCs, other buckets or explicitly global items.
+  before and after enqueueing that pose. The regression requires zero introductions and removals before the
+  first pose, exactly the two nearby introductions afterwards and no removals. It does not exercise NPCs, other buckets or explicitly global items.
 
 Example on the same base (`687eba4`, x86_64 release simulation): the observer negotiated quantization and the instant
 relay sent 35,534 modeled IPv4+UDP bytes at one sample/tick versus 114,974 at four, with respective nearest-pose

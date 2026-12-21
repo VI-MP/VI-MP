@@ -231,7 +231,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | R3 | Respawning somewhere else | Done | | 100 |
 | R4 | Kill feed | Done | | 100 |
 | R5 | A player joins near me | Done | The server waits for the joining observer's first pose before introducing nearby players. Verified in simulation with two nearby and 64 distant players. | 100 |
-| R6 | A player comes into range (300 m) or leaves it (350 m) | Done | | 100 |
+| R6 | A player comes into range (300 m) or leaves it (350 m) | Done | Before sending queued movement, the server checks that the observer can still see the entity and shares its routing bucket. | 100 |
 | R7 | A player leaves or loses the connection | Done | | 90 |
 | R8 | A player alt-tabs or pauses | Partial | | 50 |
 

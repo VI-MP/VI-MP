@@ -351,6 +351,14 @@ pub struct Moved {
     pub pose: Pose,
 }
 
+/// Cached absolute entries only. Headers and ACKs are built for each recipient.
+#[derive(Default)]
+pub struct QuantCache(HashMap<u16, (Moved, Vec<u8>)>);
+
+impl QuantCache {
+    pub fn clear(&mut self) { self.0.clear(); }
+}
+
 /// What a reliable message carries.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
@@ -936,6 +944,13 @@ impl Msg {
         ack: Option<(u32, u32)>,
         max_bytes: usize,
     ) -> Vec<Vec<u8>> {
+        Self::encode_snapshot_quant_cached(tick, moved, ack, max_bytes, None)
+    }
+
+    pub fn encode_snapshot_quant_cached(
+        tick: u32, moved: &[Moved], ack: Option<(u32, u32)>, max_bytes: usize,
+        mut cache: Option<&mut QuantCache>,
+    ) -> Vec<Vec<u8>> {
         fn put_i24(w: &mut Vec<u8>, v: i32) {
             let c = v.clamp(-8_388_607, 8_388_607);
             let b = c.to_le_bytes();
@@ -1029,11 +1044,21 @@ impl Msg {
             let mut count = 0u8;
             while idx < moved.len() && count < 255 {
                 let m = &moved[idx];
-                let entry = encode_entry(m);
+                let encoded;
+                let entry = if let Some(cache) = cache.as_deref_mut() {
+                    let slot = cache.0.entry(m.net).or_insert_with(|| (*m, encode_entry(m)));
+                    if slot.0 != *m {
+                        *slot = (*m, encode_entry(m));
+                    }
+                    &slot.1
+                } else {
+                    encoded = encode_entry(m);
+                    &encoded
+                };
                 if count > 0 && d.len() + entry.len() > max_bytes {
                     break;
                 }
-                d.extend_from_slice(&entry);
+                d.extend_from_slice(entry);
                 count += 1;
                 idx += 1;
             }
