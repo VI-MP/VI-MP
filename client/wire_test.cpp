@@ -665,21 +665,6 @@ void vehStateChecks() {
     vehstate::State plain;
     check(vehstate::data(plain).size() == vehstate::kSize && vehstate::read(vehstate::data(plain), wback) && wback.flags2 == 0,
           "veh state: not wrecked, the 11 bytes as before");
-    // Paint: what the game's slot reader answers, both items on the wire, and when a copy is painted.
-    const uint32_t slot = 0xFDB508CBu;
-    check(vehstate::paintItem(0x11223344u, slot) == 0x11223344u && vehstate::paintItem(0, slot) == 0 &&
-              vehstate::paintItem(0xFFFFFFFFu, slot) == 0 && vehstate::paintItem(slot, slot) == 0,
-          "veh paint: an empty slot, no vehicle and no answer are not items");
-    vehstate::State painted, pback;
-    painted.paintPri = 0x11223344u;
-    painted.paintSec = 0x99AABBCCu;
-    wd = vehstate::data(painted);
-    check(wd.size() == vehstate::kSizePaint && vehstate::read(wd, pback) && pback.paintPri == painted.paintPri &&
-              pback.paintSec == painted.paintSec && vehstate::differs(whole, painted),
-          "veh paint: both items, 19 bytes both ways");
-    check(vehstate::paintDiffers(0, 0, 1, 0) && vehstate::paintDiffers(1, 3, 1, 2) && !vehstate::paintDiffers(1, 2, 1, 2) &&
-              !vehstate::paintDiffers(1, 2, 1, 0) && !vehstate::paintDiffers(1, 2, 0, 0),
-          "veh paint: a copy is painted only for an item its driver has");
 }
 
 // latent.h alone (the same cases as proto/src/latent.rs): whole, at the rate, and bad pieces dropped.

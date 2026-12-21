@@ -385,7 +385,8 @@ veh_look=1
 veh_parts=1
 veh_burnout=1
 veh_lights=1
-; Custom paint (the PAINT1/PAINT2 mod items), the siren and the police parts always go. [veh paint:]
+; veh_paint=1: sync custom paint mod items (PAINT1/PAINT2; Kerosene vehcustom). The siren and police parts always go.
+veh_paint=1
 ; veh_wreck=1: a car that blows up in its driver's game blows up in yours too (a copy made of a wreck, quietly). 0: it
 ; stays whole here, as before.
 veh_wreck=1

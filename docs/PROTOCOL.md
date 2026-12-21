@@ -163,7 +163,7 @@ loaded (given up after 10 s, 3 attempts 2 s apart), kept 8 s and released; 1.5 s
 is read back and the copy is dressed again while items are missing and each pass helps (at most 4 passes).
 
 VEHSTATE flags: bit 0 burnout, bit 1 headlights on, bit 2 high beams, bit 3 siren, bits 4 and 5 left and
-right indicators (a copy shows them; a client does not send them yet: no reader of a vehicle's indicators is known), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item; 0: not said, the copy keeps its own).
+right indicators (a copy shows them; a client does not send them yet: no reader of a vehicle's indicators is known), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item).
 Without bit 6 bits 1 and 2 say nothing and a copy's lights are left alone. A copy compares them with its own reading and sets what differs (`veh_lights`).
 After all of that (11 bytes, or 19 with paint) one more byte may follow, flags2, sent only when it is not 0 (an
 older reader stops before it): bit 0 the vehicle blew up (IS_ENTITY_DEAD in its driver's game, `veh_wreck`). Its

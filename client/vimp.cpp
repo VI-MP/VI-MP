@@ -274,6 +274,7 @@ struct Settings {
     bool vehParts = true;                    // veh_parts=0: doors, tyres, windows and health are left alone
     bool vehLights = true;                   // veh_lights=0: headlights and high beams are not read or put on
     bool vehBurnout = true;                  // veh_burnout=0: a copy does not burn out
+    bool vehPaint = true;                    // veh_paint=0: custom paint item hashes are not synced (Kerosene)
     // The weapon in a copy's hand (weaponsync.h).
     // What a player carries and does with their hands (gear.h, gearsync.h); off until tested in game.
     bool bodyWeapons = true;                 // body_weapons=0 (with loadout_sync): carried weapons not shown on the body
@@ -1214,6 +1215,7 @@ void loadSettings() {
     g_cfg.vehParts = iniString("veh_parts", "1") != "0";
     g_cfg.vehBurnout = iniString("veh_burnout", "1") != "0";
     g_cfg.vehLights = iniString("veh_lights", "1") != "0";
+    g_cfg.vehPaint = iniString("veh_paint", "1") != "0";
     g_cfg.bodyWeapons = iniString("body_weapons", "1") != "0";
     g_cfg.lookSync = iniString("look_sync", "1") != "0";
     g_cfg.pointKey = keyByName(iniString("point_key", "B"));
@@ -1340,10 +1342,10 @@ void loadSettings() {
     if (!iniString("duck_detect", "").empty() || !iniString("duck_height", "").empty())
         logf("duck options: duck_detect and duck_height in vimp.ini are no longer read: the crouch button, checked by the "
              "head, always tells a crouch");
-    logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_burnout %d, veh_lights %d, "
+    logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_burnout %d, veh_lights %d, veh_paint %d, "
          "outfit_sync %d, outfit_body %d, outfit_allow %d, outfit_mode %d",
          g_cfg.pendingGuard == 2 ? "watch" : g_cfg.pendingGuard ? "1" : "0", (int)g_cfg.vehState, (int)g_cfg.vehLook,
-         (int)g_cfg.vehParts, (int)g_cfg.vehBurnout, (int)g_cfg.vehLights,
+         (int)g_cfg.vehParts, (int)g_cfg.vehBurnout, (int)g_cfg.vehLights, (int)g_cfg.vehPaint,
          (int)g_cfg.outfitSync, g_cfg.outfitBody, (int)g_cfg.outfitAllow, g_cfg.outfitMode);
     logf("pvp options: copy_target %d, damage_sync %d, damage_by_me %d, hurt_apply %d, shot_sync %d, death_sync %d, aim_sync %d",
          (int)g_cfg.copyTarget, (int)g_cfg.damageSync, g_cfg.damageByMe, g_cfg.hurtApply, (int)g_cfg.shotSync, (int)g_cfg.deathSync, (int)g_cfg.aimSync);

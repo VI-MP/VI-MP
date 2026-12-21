@@ -3,8 +3,7 @@
 // NODE_VEHSTATE (vehstate.h), and their copies apply what differs.
 // vimp.ini: veh_state=0 turns the whole node off; veh_look the preset, veh_parts the doors, tyres, windows and
 // health, veh_burnout the burnout, veh_lights the headlights and high beams. Included by vimp.cpp inside its
-// namespace, after pendingguard.h; log lines start "veh state:", "veh look:", "veh paint:" and
-// "veh lights:".
+// namespace, after pendingguard.h; log lines start "veh state:", "veh look:" and "veh lights:".
 //
 // Ported from ReVIved-MP (https://github.com/ReVIvedMP/ReVIved-MP, commit 60ea182), client/src/game/dedicated.rs
 // (veh_look_comp, veh_preset, veh_preset_tick, VehNatives and veh_status_tick), GPL-3.0-or-later, Copyright (c) the
@@ -37,9 +36,9 @@ const GameFn kStateBool = {
     "vehicle variable read"};
 constexpr uint32_t kLightsVar = 0xC6A2C4F2, kHighBeamVar = 0xE3A0BAC9;
 
-constexpr uint64_t kGetPaintSlot = 0x5F92584040AFFA8Bull;  // (vehicle, slot) -> item
-constexpr uint64_t kFitModItem = 0xF8D9720AB9633C40ull;    // (vehicle, item, false)
-constexpr uint64_t kRemoveModItem = 0xBAF45734DD937C4Eull;  // (vehicle, item)
+constexpr uint64_t kGetPaintSlot = 0x5F92584040AFFA8Full;
+constexpr uint64_t kFitModItem = 0xF8D9720AB9633C40ull;
+constexpr uint64_t kRemoveModItem = 0xBAF45734DD937C4Eull;
 constexpr uint32_t kPaint1 = 0xFDB508CBu, kPaint2 = 0x96853611u;
 constexpr uint32_t kSirenParts[] = {0x4FD248B1u, 0xE98F6CA0u, 0xECEABCD5u, 0x8B99F1D5u};
 
@@ -63,11 +62,6 @@ struct Copy {
     int tries = 0;
     uint64_t triedAt = 0;
     bool said = false;  // applied or refused, once
-    // The paint: the items the tries are for, as the preset's.
-    uint32_t paintPri = 0, paintSec = 0;
-    int paintTries = 0;
-    uint64_t paintAt = 0;
-    bool paintSaid = false;
     // What we last put on it (read from it first).
     vehstate::State have;
     bool haveRead = false, burnout = false;
@@ -119,14 +113,12 @@ bool on() {
         logf("veh look: on (appearance lookup matches the dump)");
     }
     g_paint = 0;
-    if (!nativeExists(kGetPaintSlot) || !nativeExists(kFitModItem) || !nativeExists(kRemoveModItem))
-        logf("veh paint: off: mod-slot natives not in this game");
-    else if (!g_base || !headMatches(g_base, kLookComp) || !headMatches(g_base, kObjectFromRef))
-        logf("veh paint: off: the mod component's lookup is not what the dump has");
-    else {
+    if (!g_cfg.vehPaint) logf("veh paint: off: veh_paint=0");
+    else if (nativeExists(kGetPaintSlot) && nativeExists(kFitModItem)) {
         g_paint = 1;
         logf("veh paint: on (mod-slot natives found; Kerosene vehcustom path)");
-    }
+    } else
+        logf("veh paint: off: mod-slot natives not in this game");
     g_lights = 0;
     if (!g_cfg.vehLights) logf("veh lights: off: veh_lights=0");
     else if (!g_base) logf("veh lights: off: no game image");
@@ -207,20 +199,22 @@ bool applyPreset(Vehicle v, uint32_t preset) {
     }
 }
 
-uint32_t paintSlot(Vehicle v, uint32_t slot) {
+int64_t paintSlot(Vehicle v, uint32_t slot) {
     __try {
-        return vehstate::paintItem(vh::invoke<uint32_t>(kGetPaintSlot, v, static_cast<uint64_t>(slot)), slot);
+        const uint32_t r = vh::invoke<uint32_t>(kGetPaintSlot, v, static_cast<uint64_t>(slot));
+        return r == slot ? -1 : static_cast<int64_t>(r);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
+        return -1;
     }
 }
 
-// false: neither slot has an item (or the vehicle has no mod component).
 bool readPaint(Vehicle v, uint32_t& pri, uint32_t& sec) {
     pri = sec = 0;
     if (g_paint != 1) return false;
-    pri = paintSlot(v, kPaint1);
-    sec = paintSlot(v, kPaint2);
+    const int64_t a = paintSlot(v, kPaint1), b = paintSlot(v, kPaint2);
+    if (a <= 0 && b <= 0) return false;
+    if (a > 0) pri = static_cast<uint32_t>(a);
+    if (b > 0) sec = static_cast<uint32_t>(b);
     return pri || sec;
 }
 
@@ -233,22 +227,20 @@ bool fitMod(Vehicle v, uint32_t item) {
     }
 }
 
-// Whether the vehicle has the mod component its items are in. The fit and remove natives do not check: without it they
-// read through a null pointer while they hold the game's script lock (their handlers, game+0x4A7E390 and
-// game+0x4A8CF40), and a guarded fault there would leave the lock taken. So nothing is fitted before this says yes.
-bool hasModComp(Vehicle v) {
-    uintptr_t object = 0;
-    uint32_t id = 0;
-    return vehicleObject(v, object, id) && lookComp(id) >= 0x10000;
-}
-
-// As the mod shop does: the item in the slot off, the new one on. false: a call faulted.
-bool putPaint(Vehicle v, uint32_t slot, uint32_t item) {
+bool applyPaint(Vehicle v, uint32_t pri, uint32_t sec) {
+    if (g_paint != 1) return false;
     __try {
-        const uint32_t cur = paintSlot(v, slot);
-        if (!item || cur == item) return true;
-        if (cur) vh::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
-        return fitMod(v, item);
+        if (pri) {
+            const int64_t cur = paintSlot(v, kPaint1);
+            if (cur > 0 && static_cast<uint32_t>(cur) != pri) vh::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
+            if (cur != static_cast<int64_t>(pri)) fitMod(v, pri);
+        }
+        if (sec) {
+            const int64_t cur = paintSlot(v, kPaint2);
+            if (cur > 0 && static_cast<uint32_t>(cur) != sec) vh::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
+            if (cur != static_cast<int64_t>(sec)) fitMod(v, sec);
+        }
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -730,10 +722,6 @@ void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now) {
     // A preset may put parts back: they are read and put on again after it.
     c.haveRead = false;
     c.partsAfter = now + 500;
-    // And its own paint: the driver's gets its tries again after it.
-    c.paintTries = 0;
-    c.paintAt = now;
-    c.paintSaid = false;
     logf("veh look: vehicle %u has preset 0x%08X: applying 0x%08X (try %d)", net, have, want, c.tries);
     if (!applyPreset(c.v, want)) {
         g_look = 0;
@@ -741,46 +729,6 @@ void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now) {
     } else {
         platesync::afterPreset(net, now);
         deformationsync::invalidate(net, now);
-    }
-}
-
-// The paint items on a copy: what differs from the copy's own reading, at most 3 tries 2 s apart for the same items (a
-// model that refuses one is then left alone, instead of being fitted again four times a second for good).
-void paintUp(uint16_t net, Copy& c, uint32_t pri, uint32_t sec, uint64_t now) {
-    if (g_paint != 1 || (!pri && !sec) || now - c.since < 1500) return;
-    if (c.paintPri != pri || c.paintSec != sec) {
-        c.paintPri = pri;
-        c.paintSec = sec;
-        c.paintTries = 0;
-        c.paintAt = 0;
-        c.paintSaid = false;
-    }
-    if (c.paintAt && now - c.paintAt < 2000) return;
-    uint32_t havePri = 0, haveSec = 0;
-    readPaint(c.v, havePri, haveSec);
-    if (!vehstate::paintDiffers(havePri, haveSec, pri, sec)) {
-        if (c.paintTries && !c.paintSaid) {
-            c.paintSaid = true;
-            logf("veh paint: vehicle %u: items 0x%08X 0x%08X applied (try %d)", net, pri, sec, c.paintTries);
-        }
-        if (c.paintTries && now - c.paintAt >= 10000) {  // it held: a later loss gets its tries
-            c.paintTries = 0;
-            c.paintSaid = false;
-        }
-        return;
-    }
-    if (c.paintTries >= 3) {
-        if (!c.paintSaid)
-            logf("veh paint: vehicle %u: items 0x%08X 0x%08X refused after 3 tries (it has 0x%08X 0x%08X)", net, pri, sec, havePri, haveSec);
-        c.paintSaid = true;
-        return;
-    }
-    if (!hasModComp(c.v)) return;
-    ++c.paintTries;
-    c.paintAt = now;
-    if (!putPaint(c.v, kPaint1, pri) || !putPaint(c.v, kPaint2, sec)) {
-        g_paint = 0;
-        logf("veh paint: off: fitting a paint item failed (guarded)");
     }
 }
 
@@ -949,7 +897,10 @@ void copies(Ped me, uint64_t now) {
         if (k == g_known.end() || !k->second.any) continue;
         if (g_look == 1) dress(net, c, k->second.st.preset, now);
         const vehstate::State& st = k->second.st;
-        paintUp(net, c, st.paintPri, st.paintSec, now);
+        if (g_paint == 1 && now - c.since >= 1500 && (st.paintPri || st.paintSec)) {
+            uint32_t pri = 0, sec = 0;
+            if (!readPaint(c.v, pri, sec) || pri != st.paintPri || sec != st.paintSec) applyPaint(c.v, st.paintPri, st.paintSec);
+        }
         if ((st.flags & vehstate::kSiren) && now - c.since >= 1500 && !c.sirenParts) {
             applySiren(c.v);
             c.sirenParts = true;

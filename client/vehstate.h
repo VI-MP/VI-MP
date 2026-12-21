@@ -134,18 +134,6 @@ inline bool needsRepair(const uint8_t (&have)[kParts], const uint8_t (&want)[kPa
     return want[kBody] == 250 && want[kEngine] == 250 && (have[kBody] <= 242 || have[kEngine] <= 242);
 }
 
-// The paint item in a slot from what the game's reader (0x5F92584040AFFA8B) answered, 0: none or not known. It answers 0
-// for an empty slot or a vehicle without mods, -1 for a vehicle it cannot resolve, and leaves the slot itself in the
-// result when it does not run.
-inline uint32_t paintItem(uint32_t answer, uint32_t slot) {
-    return answer == slot || answer == 0xFFFFFFFFu ? 0 : answer;
-}
-
-// A copy's paint is not its driver's. An item the driver's game did not say (0) asks for nothing.
-inline bool paintDiffers(uint32_t havePri, uint32_t haveSec, uint32_t wantPri, uint32_t wantSec) {
-    return (wantPri && havePri != wantPri) || (wantSec && haveSec != wantSec);
-}
-
 // Health 0..1, as this build's natives have it, to 0..250 and back.
 inline uint8_t health(float v) {
     if (!(v >= 0.f)) return v < 0.f ? 0 : 250;  // not a number: taken as whole
