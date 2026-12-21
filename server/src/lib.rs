@@ -28,6 +28,8 @@ pub mod luaval;
 pub mod manager;
 pub mod master;
 pub mod observability;
+pub mod network_stats;
+use std::time::Instant;
 mod plates;
 pub mod profiler;
 pub mod pvp;
@@ -358,6 +360,7 @@ struct TickScratch {
 }
 
 struct Player {
+    sampled_t: HashMap<u16, u32>,
     addr: SocketAddr,
     /// The version its HELLO said ("0.3.3-beta.2"); None: a client from before it said one.
     client_version: Option<String>,
@@ -830,6 +833,8 @@ fn owner_reason(r: u8) -> &'static str {
 }
 
 pub struct Core {
+    pub network: network_stats::Network,
+    pub sample_network: bool,
     pub cfg: Config,
     players: BTreeMap<u16, Player>,
     by_addr: HashMap<SocketAddr, u16>,
@@ -983,6 +988,8 @@ impl Core {
         let cfg_pvp = cfg.pvp;
         let cfg_flood = cfg.flood;
         Core {
+            network: Default::default(),
+            sample_network: false,
             cfg,
             players: BTreeMap::new(),
             by_addr: HashMap::new(),
@@ -1827,7 +1834,10 @@ impl Core {
                 return;
             }
         }
-        let Some(m) = Msg::decode(b) else { return };
+        let decode = self.sample_network.then(Instant::now);
+        let decoded = Msg::decode(b);
+        if let Some(start) = decode { self.network.decode_us.elapsed(start); }
+        let Some(m) = decoded else { return };
         let key = Msg::hello_key(b);
         self.hello_pass = Msg::hello_discord_pass(b);
         let id = self.by_addr.get(&from).copied();
@@ -1999,6 +2009,7 @@ impl Core {
                 if instant {
                     // On to everyone who sees it (a player who does not yet gets it, with the entity, at the tick):
                     // at once with relay_batch_ms 0, else with the other poses of the next few ms.
+                    let relay = self.sample_network.then(Instant::now);
                     let mut to = self.seers_of(net);
                     to.retain(|&i| i != id);
                     let batch = self.cfg.relay_batch_ms;
@@ -2024,6 +2035,7 @@ impl Core {
                         self.relay_due = Some(self.relay_due.map_or(q.1, |d| d.min(q.1)));
                     }
                     self.poll(now);
+                    if let Some(start) = relay { self.network.relay_us.elapsed(start); }
                 }
             }
             (Msg::Rel { seq, item }, Some(id)) => {
@@ -2061,7 +2073,9 @@ impl Core {
             _ => {}
         }
         if self.cfg.relay_instant {
+            let reliable = self.sample_network.then(Instant::now);
             self.flush_reliable(now, id);
+            if let Some(start) = reliable { self.network.reliable_us.elapsed(start); }
         }
     }
 
@@ -2166,6 +2180,9 @@ impl Core {
             moved.retain(|m| {
                 p.sees.contains(&m.net) && self.entities.get(&m.net).is_some_and(|e| e.bucket == p.bucket)
             });
+            if self.sample_network && i % 16 == 1 {
+                network_stats::observe(&mut self.network, &mut p.sampled_t, &moved);
+            }
             let a = p.addr;
             let tok = p.session_token;
             let use_quant = (p.net_caps & blob::NET_QUANT) != 0;
@@ -2199,6 +2216,7 @@ impl Core {
         let mut sends: Vec<(SocketAddr, u32, Vec<u8>)> = Vec::new();
         for (&i, p) in self.players.iter_mut() {
             let tok = p.session_token;
+            self.network.reliable_visits += 1;
             // Nothing queued and nothing due for this one (a comparison): skip it, but for the ack it owes the sender.
             if !p.tx.has_work(now) {
                 if Some(i) == from {
@@ -2424,6 +2442,7 @@ impl Core {
         self.players.insert(
             id,
             Player {
+                sampled_t: HashMap::new(),
                 addr: from,
                 client_version: self.client_versions.remove(&from),
                 joined_at: now,
@@ -3518,6 +3537,7 @@ impl Core {
             if let Some(sync) = &mut p.deformation {
                 sync.pending.remove(&net);
             }
+            p.sampled_t.remove(&net);
             if p.sees.remove(&net) {
                 p.tx.push(Item::Gone { net });
             }
@@ -3666,6 +3686,7 @@ impl Core {
         let epoch = e.epoch;
         let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
+            p.sampled_t.remove(&net);
             p.sees.remove(&net);
         }
         self.log.push(format!("npc {net}: {} -> {} (epoch {epoch}: {})", self.who(from), self.who(to), owner_reason(reason)));
@@ -3718,6 +3739,7 @@ impl Core {
         let epoch = e.epoch;
         let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
+            p.sampled_t.remove(&net);
             p.sees.remove(&net);
             if e.deformation.is_some() {
                 p.queue_deformation(net);
@@ -4272,6 +4294,7 @@ impl Core {
             self.log.push(format!("objects: {} tracked ({} accepted, {} deduped, {} refused)", self.world_objects.len(), o.0, o.1, o.2));
         }
 
+        let scope = self.sample_network.then(Instant::now);
         let (rin, rout) = (self.cfg.range_in * self.cfg.range_in, self.cfg.range_out * self.cfg.range_out);
         // The buffers of this tick are the last tick's, emptied: no allocation per player per tick.
         let mut sc = std::mem::take(&mut self.scratch);
@@ -4380,6 +4403,7 @@ impl Core {
                     sync.pending.remove(&net);
                 }
                 self.rate_next.remove(&(id, net));
+                p.sampled_t.remove(&net);
                 p.prio.forget(net);
                 if self.entities.get(&net).is_some_and(|e| e.kind == ENTITY_PLAYER) {
                     scope_out.push(net);
@@ -4399,6 +4423,9 @@ impl Core {
                         moved.extend_from_slice(&prio_flat[a..b]);
                     }
                 }
+            }
+            if self.sample_network && id % 16 == 1 {
+                network_stats::observe(&mut self.network, &mut p.sampled_t, moved);
             }
             for &other in scope_in.iter() {
                 self.script_in.push(ScriptIn::PlayerScope { for_player: id, other, entered: true });
@@ -4464,6 +4491,7 @@ impl Core {
         }
         self.scratch = sc;
         self.rebuild_seers();
+        if let Some(start) = scope { self.network.scope_us.elapsed(start); }
         // Every player had this tick's poses: the next snapshot starts from the newest again.
         for e in self.entities.values_mut() {
             e.fresh.clear();

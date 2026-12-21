@@ -170,3 +170,18 @@ Samples update once a second from the game loop. `starting` and `stale` (no new 
 return HTTP 503; monitor requests are served independently of game ticks. `degraded` returns HTTP 200 when
 the previous sampling window ended with at least one nominal tick of delay; it is a performance hint, not
 a liveness failure. `ok` means fresh and below that threshold, not that a client has joined or been tested.
+
+### Network sampling in /healthz
+
+The local snapshot includes a `network` object. Counts and peaks reset on each sample (roughly
+one second). Histograms in microseconds report n and upper bucket bounds p50, p95 and p99
+(0, 1, 3, 7, ... with the last bucket saturated). Use n to distinguish empty windows.
+`pass_us` excludes the first socket wait (`wait_us`). RX includes decoding and dispatch.
+Relay, reliable flush, the scope and snapshot loop, script tick, synchronous SQL/KVP calls,
+Core step and TX timings overlap. Do not sum them. `missed_ticks` counts skipped periods.
+`out_peak` counts datagrams ready in a pass. `reliable_depth` includes unsent, paced and
+in-flight items. `unacked_age_us` samples each nonempty flight from its oldest first send.
+`latest_age_us` samples the time since each entity's last accepted pose, including silent sources.
+`fresh` and `repeated` count advancing and non-advancing timestamps in outgoing snapshot entries
+for observers with ID modulo 16 equal to 1, per entity in scope. These measure server output.
+Only a receiving client can measure delivered updates or playback delay.

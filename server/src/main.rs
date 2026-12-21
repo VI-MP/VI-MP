@@ -1159,6 +1159,7 @@ fn main() {
     let mut next_tick = Instant::now() + period;
     let mut next_stats = Instant::now() + STATS_EVERY;
     let (mut pkts_in, mut pkts_out, mut bytes_out) = (0u64, 0u64, 0u64);
+    core.sample_network = observer.is_some();
     let mut buf = [0u8; 1500];
     // vimp_recv_batch (see Config::recv_batch); and for the stats line: the longest pass (its work, not its wait),
     // how late the latest tick ran, the most datagrams read in one pass.
@@ -1176,7 +1177,11 @@ fn main() {
                 wait_set = wait;
             }
         }
-        match sock.recv_from(&mut buf) {
+        let waiting = Instant::now();
+        let first = sock.recv_from(&mut buf);
+        let pass_start = Instant::now();
+        core.network.wait_us.duration(pass_start - waiting);
+        match first {
             Ok((n, from)) => {
                 pkts_in += 1;
                 core.on_datagram(from, &buf[..n], ms());
@@ -1190,18 +1195,23 @@ fn main() {
                                 got += 1;
                                 core.on_datagram(from, &buf[..n], ms());
                             }
-                            Err(_) => break,
+                            Err(e) => {
+                                if e.kind() != std::io::ErrorKind::WouldBlock { core.network.rx_errors += 1; }
+                                break;
+                            }
                         }
                     }
                     let _ = sock.set_nonblocking(false);
                 }
+                core.network.rx += got as u64;
                 batch_max = batch_max.max(got);
             }
             // Timeouts, and on Windows the ICMP "port unreachable" of an earlier send
             // (WSAECONNRESET): the peer is gone, the timeout drops it.
-            Err(_) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => core.network.rx_errors += 1,
         }
-        let pass_start = Instant::now();
+        core.network.rx_us.elapsed(pass_start);
         handle_in(rt.as_mut(), &mut core);
         if let Some(s) = rt.as_mut() {
             if s.rt.pump() {
@@ -1294,7 +1304,9 @@ fn main() {
         }
         if now >= next_tick {
             let lateness = now - next_tick;
+            if lateness > period { core.network.missed_ticks += (lateness.as_micros() / period.as_micros()) as u64; }
             tick_late_max = tick_late_max.max(lateness);
+            let scripts = Instant::now();
             if let Some(s) = rt.as_mut() {
                 for id in core.player_ids() {
                     s.rt.set_player_pos(id, core.player_pos(id));
@@ -1305,10 +1317,14 @@ fn main() {
                 handle_out(s, &mut core);
                 core.set_script_commands(s.rt.command_names());
             }
+            core.network.script_us.elapsed(scripts);
+            let step = Instant::now();
             core.step(ms());
+            core.network.tick_us.elapsed(step);
             if let Some(o) = observer.as_mut() {
                 let at = Instant::now();
                 o.tick(at, lateness, || vimp_server::observability::Counters {
+                    network: core.network_sample(ms()),
                     players: core.player_count(),
                     capacity: max,
                     entities: core.entity_count(),
@@ -1321,12 +1337,19 @@ fn main() {
             }
         }
         core.poll(ms());
-        for (to, b) in core.take_out() {
+        let tx = Instant::now();
+        let packets = core.take_out();
+        core.network.out_peak = core.network.out_peak.max(packets.len());
+        for (to, b) in packets {
             if sock.send_to(&b, to).is_ok() {
                 pkts_out += 1;
                 bytes_out += b.len() as u64;
+                core.network.tx += 1;
+            } else {
+                core.network.tx_errors += 1;
             }
         }
+        core.network.tx_us.elapsed(tx);
         for (version, official) in lookups.poll(core.take_integrity_wants()) {
             core.set_official(&version, official);
         }
@@ -1360,6 +1383,7 @@ fn main() {
             (pass_max, tick_late_max, batch_max) = (Duration::ZERO, Duration::ZERO, 0);
             next_stats = now + STATS_EVERY;
         }
+        core.network.pass_us.elapsed(pass_start);
         pass_max = pass_max.max(pass_start.elapsed());
     }
 }

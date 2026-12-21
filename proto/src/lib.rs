@@ -1857,6 +1857,7 @@ struct Flight {
     item: Item,
     /// A piece of a bulk blob (counted against the window).
     bulk: bool,
+    started: u64,
     /// When it last went out.
     sent: u64,
     /// When it first went out, while it went out only once (an ack of a resent item says nothing of the round trip).
@@ -2081,7 +2082,7 @@ impl RelSend {
         self.loss_ema *= 0.95;
         self.sent_total += 1;
         self.next_check = self.next_check.min(now_ms + self.resend_after());
-        self.flight.insert(seq, Flight { item: item.clone(), bulk, sent: now_ms, first: Some(now_ms), fast: None });
+        self.flight.insert(seq, Flight { item: item.clone(), bulk, started: now_ms, sent: now_ms, first: Some(now_ms), fast: None });
         out.push((seq, item));
     }
 
@@ -2201,6 +2202,11 @@ impl RelSend {
     /// Items queued or on the wire (not the bulk pieces waiting for their pace: see `pending`).
     pub fn unacked(&self) -> usize {
         self.unsent.len() + self.flight.len()
+    }
+
+    /// First transmission time of the oldest outstanding item, including retries.
+    pub fn oldest_in_flight(&self) -> Option<u64> {
+        self.flight.values().map(|f| f.started).min()
     }
 
     /// Everything not yet acked, the bulk pieces waiting included.

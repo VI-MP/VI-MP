@@ -204,6 +204,7 @@ impl Db {
     }
 
     pub fn kvp_set(&self, resource: &str, key: &str, value: Option<&str>) -> Result<(), String> {
+        let _timer = crate::network_stats::DbTimer::start();
         let r = match value {
             Some(v) => self.conn.execute(
                 "INSERT INTO vimp_kvp (resource, key, value) VALUES (?1, ?2, ?3) \
@@ -216,6 +217,7 @@ impl Db {
     }
 
     pub fn kvp_get(&self, resource: &str, key: &str) -> Option<String> {
+        let _timer = crate::network_stats::DbTimer::start();
         self.conn
             .query_row("SELECT value FROM vimp_kvp WHERE resource = ?1 AND key = ?2", (resource, key), |r| r.get(0))
             .ok()
@@ -223,6 +225,7 @@ impl Db {
 
     /// The resource's keys that start with `prefix`, in order.
     pub fn kvp_keys(&self, resource: &str, prefix: &str) -> Vec<String> {
+        let _timer = crate::network_stats::DbTimer::start();
         let Ok(mut st) = self.conn.prepare("SELECT key FROM vimp_kvp WHERE resource = ?1 ORDER BY key") else { return Vec::new() };
         let Ok(rows) = st.query_map([resource], |r| r.get::<_, String>(0)) else { return Vec::new() };
         rows.flatten().filter(|k| k.starts_with(prefix)).collect()
@@ -231,6 +234,7 @@ impl Db {
     /// Runs `sql` (MySQL's forms turned into SQLite's). Several statements may be given (an install `.sql`):
     /// they take no parameters, and the answer is the last one's.
     pub fn query(&self, sql: &str, params: &Params) -> Result<Outcome, String> {
+        let _timer = crate::network_stats::DbTimer::start();
         let outside = self.conn.is_autocommit();
         self.scripts.store(true, Ordering::Relaxed);
         let out = self.query_inner(sql, params);
