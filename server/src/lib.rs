@@ -2282,17 +2282,26 @@ impl Core {
                     // On to everyone who sees it (a player who does not yet gets it, with the entity, at the tick):
                     // at once with relay_batch_ms 0, else with the other poses of the next few ms.
                     let relay = self.sample_network.then(Instant::now);
-                    // Temporarily borrow the backing allocation while mutating rate state.
-                    if let Some(list) = self.seers.get_mut(&net) {
-                        let viewers = std::mem::take(list);
-                        for &i in &viewers {
-                            if i == id || !self.players.get(&i).is_some_and(|p| p.bucket == bucket && p.sees.contains(&net)) {
+                    if let Some(viewers) = self.seers.get(&net) {
+                        for &i in viewers {
+                            let Some(viewer) = self.players.get_mut(&i) else { continue };
+                            if i == id || viewer.bucket != bucket || !viewer.sees.contains(&net) {
                                 continue;
                             }
-                            if !self.rate_goes(i, net, kind, t, &pose) {
-                                continue;
+                            let every = Self::relay_interval(&self.entities, i, viewer, &pose);
+                            if every == 0 {
+                                self.rate_next.remove(&(i, net));
+                            } else {
+                                let prev = self.rate_next.get(&(i, net)).copied();
+                                let (go, next) = entities::rate_due(prev, t, every);
+                                if !go {
+                                    self.rate_held += 1;
+                                    continue;
+                                }
+                                self.rate_next.insert((i, net), next);
                             }
-                            let q = &mut self.players.get_mut(&i).unwrap().relay;
+                            self.rate_sent += 1;
+                            let q = &mut viewer.relay;
                             if q.due.is_none() {
                                 let due = q.last.map_or(now, |l| l.saturating_add(self.cfg.relay_batch_ms).max(now));
                                 q.since = now;
@@ -2301,7 +2310,6 @@ impl Core {
                             }
                             self.network.relay_peak = self.network.relay_peak.max(q.push(Moved { net, t, pose }));
                         }
-                        *self.seers.get_mut(&net).unwrap() = viewers;
                     }
                     self.poll_movement(now);
                     if let Some(start) = relay { self.network.relay_us.elapsed(start); }
@@ -2415,15 +2423,18 @@ impl Core {
         }
     }
 
-    /// Distance rates, always on, players and vehicles alike: a player is sent fewer poses of what is far from it, as
-    /// GTA V's update levels do: every pose within 50 m, 20 a second to 150 m, 10 to 300 m, 5 past it
-    /// (`entities::rate_interval_ms`), but every one of what it aims at. Whether this pose of `net` (taken at `t`)
-    /// goes on to player `to`.
-    fn rate_goes(&mut self, to: u16, net: u16, _kind: u8, t: u32, pose: &Pose) -> bool {
-        let Some(me) = self.entities.get(&to) else { return true };
-        let Some((_, my)) = me.pose else { return true };
-        let from = self.watched_pose(to).map_or(f32::INFINITY, |w| w.dist2(pose));
-        let mut every = entities::rate_interval_ms(my.dist2(pose).min(from));
+    /// The viewer already came from the live roster. Close peers get every pose,
+    /// so only more distant peers need the spectator and aiming checks.
+    fn relay_interval(entities: &BTreeMap<u16, Entity>, to: u16, viewer: &Player, pose: &Pose) -> u32 {
+        let Some(me) = entities.get(&to) else { return 0 };
+        let Some((_, my)) = me.pose else { return 0 };
+        let mut every = entities::rate_interval_ms(my.dist2(pose));
+        if every == 0 { return 0; }
+        if let Some(target) = viewer.watches.and_then(|id| entities.get(&id)).filter(|e| e.bucket == viewer.bucket) {
+            if let Some((_, watched)) = target.pose {
+                every = every.min(entities::rate_interval_ms(watched.dist2(pose)));
+            }
+        }
         // What it aims at (its WEAPON node: aiming, and the point within 12 m of this one) comes in full.
         if every > 0 && me.nodes.get(&NODE_WEAPON).and_then(|(_, d)| sync::aim_point(d)).is_some_and(|a| {
             let d = [a[0] - pose.pos[0], a[1] - pose.pos[1], a[2] - pose.pos[2]];
@@ -2431,19 +2442,7 @@ impl Core {
         }) {
             every = 0;
         }
-        if every == 0 {
-            self.rate_next.remove(&(to, net));
-            self.rate_sent += 1;
-            return true;
-        }
-        let (go, next) = entities::rate_due(self.rate_next.get(&(to, net)).copied(), t, every);
-        self.rate_next.insert((to, net), next);
-        if go {
-            self.rate_sent += 1;
-        } else {
-            self.rate_held += 1;
-        }
-        go
+        every
     }
 
     fn forget_queued_poses(&mut self, net: u16) {

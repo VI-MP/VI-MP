@@ -1117,38 +1117,39 @@ impl Msg {
                 0
             }
         }
-        fn encode_entry(m: &Moved) -> Vec<u8> {
+        // 7 bytes of identity and mask, 18 mandatory, 4 rotation, 6 spin.
+        const ENTRY_MAX: usize = 35;
+        fn encode_entry(m: &Moved, out: &mut Vec<u8>) {
+            out.clear();
+            out.extend_from_slice(&m.net.to_le_bytes());
+            out.extend_from_slice(&m.t.to_le_bytes());
+            let mask_at = out.len();
+            out.push(0);
             let p = &m.pose;
-            let mut mask = 0u8;
-            let mut body = Vec::with_capacity(28);
-            mask |= Q_POS | Q_HEADING | Q_VEL | Q_FLAGS;
+            let mut mask = Q_POS | Q_HEADING | Q_VEL | Q_FLAGS;
             for v in p.pos {
-                put_i24(&mut body, (v * 1000.0).round() as i32);
+                put_i24(out, (v * 1000.0).round() as i32);
             }
-            body.extend_from_slice(&q_ang(p.heading).to_le_bytes());
+            out.extend_from_slice(&q_ang(p.heading).to_le_bytes());
             for v in p.vel {
-                body.extend_from_slice(&q_vel(v).to_le_bytes());
+                out.extend_from_slice(&q_vel(v).to_le_bytes());
             }
-            body.push(p.flags);
+            out.push(p.flags);
             // Left out only when it would be sent as 0. (Up to 0.05, 3 degrees, was left out: a slope came as flat, and
             // jumped on and off at that angle.)
             if p.rot.iter().any(|v| q_rot(*v) != 0) {
                 mask |= Q_ROT;
-                body.extend_from_slice(&q_rot(p.rot[0]).to_le_bytes());
-                body.extend_from_slice(&q_rot(p.rot[1]).to_le_bytes());
+                out.extend_from_slice(&q_rot(p.rot[0]).to_le_bytes());
+                out.extend_from_slice(&q_rot(p.rot[1]).to_le_bytes());
             }
             if let Some(s) = &p.spin {
                 mask |= Q_SPIN;
                 for &v in s {
-                    body.extend_from_slice(&spin_q(v).to_le_bytes());
+                    out.extend_from_slice(&spin_q(v).to_le_bytes());
                 }
             }
-            let mut out = Vec::with_capacity(7 + body.len());
-            out.extend_from_slice(&m.net.to_le_bytes());
-            out.extend_from_slice(&m.t.to_le_bytes());
-            out.push(mask);
-            out.extend_from_slice(&body);
-            out
+            out[mask_at] = mask;
+            debug_assert!(out.len() <= ENTRY_MAX);
         }
 
         let max_bytes = max_bytes.max(128);
@@ -1170,10 +1171,12 @@ impl Msg {
             out.push(d);
             return out;
         }
+        let mut encoded = Vec::new();
         let mut idx = 0;
         while idx < moved.len() {
             let a = ack_rem.take();
-            let mut d = vec![MAGIC[0], MAGIC[1], SNAPSHOT_QUANT];
+            let mut d = Vec::with_capacity(max_bytes.min(17 + ENTRY_MAX * (moved.len() - idx).min(255)));
+            d.extend_from_slice(&[MAGIC[0], MAGIC[1], SNAPSHOT_QUANT]);
             d.extend_from_slice(&tick.to_le_bytes());
             let count_at = d.len();
             d.push(0); // count placeholder
@@ -1189,15 +1192,15 @@ impl Msg {
             let mut count = 0u8;
             while idx < moved.len() && count < 255 {
                 let m = &moved[idx];
-                let encoded;
                 let entry = if let Some(cache) = cache.as_deref_mut() {
-                    let slot = cache.0.entry(m.net).or_insert_with(|| (*m, encode_entry(m)));
-                    if slot.0 != *m {
-                        *slot = (*m, encode_entry(m));
+                    let slot = cache.0.entry(m.net).or_insert_with(|| (*m, Vec::with_capacity(ENTRY_MAX)));
+                    if slot.1.is_empty() || slot.0 != *m {
+                        slot.0 = *m;
+                        encode_entry(m, &mut slot.1);
                     }
                     &slot.1
                 } else {
-                    encoded = encode_entry(m);
+                    encode_entry(m, &mut encoded);
                     &encoded
                 };
                 if count > 0 && d.len() + entry.len() > max_bytes {

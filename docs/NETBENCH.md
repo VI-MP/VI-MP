@@ -226,3 +226,9 @@ prefix. Transient errors get two retries, then the unsent tail is counted and
 discarded. Reliable items remain in flight for their normal retry. Other systems
 use `recv_from` and `send_to`. Heartbeats, ACKs, MTU and negotiated formats stay
 unchanged.
+
+When profiling quantized output, count allocations and reallocations inside
+`encode_snapshot_quant_cached` separately from socket writes. Compare datagram
+lengths and bytes across warm and cold entries, including a change in rotation
+or spin, an ACK on the first chunk and a split at the datagram limit. The cache
+reuses storage for each entity within a tick. Headers remain per recipient.
