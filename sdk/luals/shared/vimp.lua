@@ -282,10 +282,6 @@ function GetPlayerFromStateBagName(bagName) end
 ---@type function
 GetPlayerGuid = function(...) end
 
---- Documented with FormatStackTrace; this alias has no separate typed signature.
----@type function
-GetPlayerLastMsg = function(...) end
-
 --- Returns a player's display name.
 --- On the client, pass PlayerId() / -1 for yourself or an index from GetActivePlayers() / GetPlayerFromServerId().
 ---@param player integer|string #Server: player server ID. Client: local player index (-1, PlayerId(), or GetPlayerFromServerId(id)).

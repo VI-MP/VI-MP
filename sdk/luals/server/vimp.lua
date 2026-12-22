@@ -5,6 +5,18 @@
 --- Server-only. Used in cancelable server events such as chatMessage, weaponDamageEvent, and playerConnecting, or custom TriggerEvent chains checked via WasEventCanceled().
 function CancelEvent() end
 
+--- Deletes a vehicle for everyone, its owner's game included.
+--- A client from before this keeps the vehicle for its own player, and no one else sees it.
+---@param entity integer #Vehicle network id.
+---@return boolean #False for a player's ped or an entity that does not exist.
+function DeleteEntity(entity) end
+
+--- Deletes a vehicle for everyone, its owner's game included.
+--- A client from before this keeps the vehicle for its own player, and no one else sees it.
+---@param entity integer #Vehicle network id.
+---@return boolean #False for a player's ped or an entity that does not exist.
+function DeleteVehicle(entity) end
+
 --- Checks whether a tracked entity or player exists on the server.
 --- On the client, DoesEntityExist resolves directly to GTA VI's DOES_ENTITY_EXIST game native.
 ---@param entity integer #Server entity network ID or player ID.
@@ -113,6 +125,12 @@ function GetPlayerIdentifierByType(playerId, kind) end
 ---@param playerId integer|string #Player server ID (also works during playerConnecting with the temporary source ID).
 ---@return table #Array of identifier strings: license:<key>, license2:<key>, vimp:<name>, ip:<addr>.
 function GetPlayerIdentifiers(playerId) end
+
+--- Returns the time since the server last heard from this player.
+--- A temporary ID tracks HELLO retries. The joined ID starts at admission and remains valid during playerDropped.
+---@param playerId integer|string #Player server ID or temporary ID during playerConnecting.
+---@return integer #Milliseconds since the last packet, or 2147483647 for an unknown or invalid ID.
+function GetPlayerLastMsg(playerId) end
 
 --- Returns a player's ping in milliseconds (stub returning 0).
 --- Server-side RTT export to Lua is not wired yet; clients measure RTT directly via /ping.

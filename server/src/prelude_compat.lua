@@ -317,6 +317,9 @@ if IS_SERVER then
 			-- "1.2.3.4:5000" or "[::1]:5000": the address, as FiveM's ip: identifier.
 			local ip = (GetPlayerEndpoint(id) or ''):match('^%[?(.-)%]?:%d+$')
 			if ip then table.insert(ids, 'ip:' .. ip) end
+			-- The number the player keeps on this server (player-ids.txt), last so the others keep their places.
+			local uid = host.player_uid and host.player_uid(tonumber(id) or 0)
+			if uid then table.insert(ids, 'uid:' .. uid) end
 			return ids
 		end
 		function GetPlayerIdentifier(id, i) return GetPlayerIdentifiers(id)[(tonumber(i) or 0) + 1] end
@@ -334,7 +337,7 @@ if IS_SERVER then
 	function GetPlayerToken() return nil end
 	function GetPlayerTokens() return {} end
 	function GetPlayerGuid() return nil end
-	function GetPlayerLastMsg() return 0 end
+	function GetPlayerLastMsg(id) return host.player_last_msg(tonumber(id) or 0) end
 	function GetHostId() return nil end
 	GetPlayerEP = GetPlayerEndpoint
 	RconPrint = Citizen.Trace
@@ -409,6 +412,9 @@ if IS_SERVER then
 	end
 	function GetVehicleNumberPlateText(vehicle) return host.vehicle_plate(tonumber(vehicle) or 0) end
 	function SetVehicleNumberPlateText(vehicle, text) return host.set_vehicle_plate(tonumber(vehicle) or 0, text) end
+	-- A vehicle away for everyone, its owner's game too. A player's ped is not deleted: false.
+	function DeleteEntity(ent) return host.delete_entity(tonumber(ent) or 0) end
+	function DeleteVehicle(vehicle) return GetEntityType(vehicle) == 2 and DeleteEntity(vehicle) end
 	function GetVehicleEngineHealth(vehicle) return (host.vehicle_damage(tonumber(vehicle) or 0)) end
 	function GetVehicleBodyHealth(vehicle) return (select(2, host.vehicle_damage(tonumber(vehicle) or 0))) end
 	function GetVehicleDoorStatus(vehicle, door)

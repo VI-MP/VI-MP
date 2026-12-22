@@ -2417,9 +2417,14 @@ var SA=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,
 if(window.CSSStyleDeclaration){
  if(CSSStyleDeclaration.prototype.setProperty){var SP=CSSStyleDeclaration.prototype.setProperty;
   CSSStyleDeclaration.prototype.setProperty=function(p,v,pr){return SP.call(this,p,rwCss(v),pr)}}
- wrapProp(CSSStyleDeclaration,'backgroundImage',rwCss);
- wrapProp(CSSStyleDeclaration,'background',rwCss);
 }
+// Chromium has no accessors for CSS properties on CSSStyleDeclaration.prototype, so `style.backgroundImage = ...` (React's
+// inline styles) cannot be wrapped: the style attribute is watched instead, before the next paint.
+function fixStyle(e){var s=e.getAttribute('style'),n=s&&rwCss(s);if(n&&n!==s&&e.style)e.style.cssText=n}
+if(window.MutationObserver)new MutationObserver(function(ms){ms.forEach(function(m){
+ if(m.type==='attributes')return fixStyle(m.target);
+ m.addedNodes.forEach(function(x){if(x.nodeType===1){fixStyle(x);x.querySelectorAll('[style*="nui:" i]').forEach(fixStyle)}})})})
+ .observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['style']});
 })();"#;
 
 #[cfg(test)]

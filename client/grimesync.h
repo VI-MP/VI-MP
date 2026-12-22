@@ -1,7 +1,8 @@
-// Wet and bloody clothes (L14): grime.h has the rules and the node, grime_test.exe checks them. Ours: our wetness
+// Wet and bloody clothes (L14) and a player on fire (W2): grime.h has the rules and the node, grime_test.exe checks them. Ours: our wetness
 // and whether we are bloody, sent while we are alive. Theirs: each copy is wetted, dried, bloodied and washed as its
 // player is. The natives are named as rage.tools names them for this build, and each handler was read in the exe:
 // the ped in the first 16 bytes of the arguments, the float or the hash in the next 8.
+// The fire natives are the ones a burning car uses (vehsync.h, D14). They fault on their own: clothes go on without them.
 // The log ("grime:"): the first wet and the first bloody turn of each player, and a native that faults.
 #pragma once
 #include "grime.h"
@@ -15,12 +16,16 @@ constexpr uint64_t kClearWet = 0x255BC181638DF889ull;      // CLEAR_PED_WETNESS 
 constexpr uint64_t kIsBloody = 0xE63EAC6E775AA9B4ull;      // _IS_BLOODY (ped) -> BOOL (ViceHook: _IS_ANIMAL_SKINNED)
 constexpr uint64_t kClearBlood = 0x5A5BA7E8701DD98Aull;    // CLEAR_PED_BLOOD_DAMAGE (ped)
 constexpr uint64_t kDamagePack = 0x7734F6C0B9206E78ull;    // APPLY_PED_DAMAGE_PACK (ped, hash, damage, mult)
+constexpr uint64_t kIsOnFire = 0x31DA83C1E4283C8Eull;      // IS_ENTITY_ON_FIRE (entity) -> BOOL
+constexpr uint64_t kLight = 0x5BB297DD3B238BE7ull;         // START_ENTITY_FIRE (entity, intensity, bone -1 none, flags)
+constexpr uint64_t kPutOut = 0x3BF3E1677C6F8AE2ull;        // STOP_ENTITY_FIRE (entity, bool, bool)
 constexpr uint32_t kBloodPack = 0xFA2CAD42u;               // the pack rage.tools saw make a ped bloody, with (0, 1)
 
 struct Theirs {
     grime::State s;
     bool have = false;
     grime::Blood blood;
+    grime::Fire fire;
     Ped ped{};
     uint64_t wetAt = 0;
     bool saidWet = false, saidBloody = false;
@@ -28,11 +33,30 @@ struct Theirs {
 std::unordered_map<uint16_t, Theirs> g_theirs;
 grime::Sender g_sent;
 bool g_broken = false;
+bool g_fireBroken = false;
 
 void broke(const char* what) {
     if (g_broken) return;
     g_broken = true;
     logf("grime: %s faulted (guarded): wet and bloody clothes are not shared", what);
+}
+
+void fireBroke(const char* what) {
+    if (!g_fireBroken) logf("grime: %s faulted (guarded): players on fire are not shared", what);
+    g_fireBroken = true;
+}
+bool readFire(Ped p, bool& on) {
+    __try {
+        on = vh::invoke<BOOL>(kIsOnFire, p) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool fireCopy(Ped p, grime::FireDo what) {
+    __try {
+        if (what == grime::FireDo::Light) vh::invoke<void>(kLight, p, 1.0f, -1, 0);
+        else vh::invoke<void>(kPutOut, p, FALSE, FALSE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool readOurs(Ped me, grime::State& s) {
@@ -78,6 +102,8 @@ void ours(Ped me, uint64_t now) {
         broke("reading our wetness or blood");
         return;
     }
+    if (!g_fireBroken && !readFire(me, s.onFire)) fireBroke("reading whether we burn");
+    s.tellsFire = !g_fireBroken;
     if (!g_sent.due(s, now)) return;
     pushNode(static_cast<uint16_t>(g_myId), grime::NODE_GRIME, grime::write(s));
     g_sent.done(s, now);
@@ -100,6 +126,7 @@ void theirs(uint64_t now) {
             t.ped = rm.ped;
             t.wetAt = 0;
             t.blood.fresh();
+            t.fire = grime::Fire{};
         }
         float wet = 0;
         bool bloody = false;
@@ -120,6 +147,22 @@ void theirs(uint64_t now) {
             broke(b == grime::BloodDo::Clear ? "washing a copy's blood" : "putting blood on a copy");
             return;
         }
+        if (g_fireBroken || !t.s.tellsFire) continue;
+        bool burns = false;
+        if (!readFire(rm.ped, burns)) {
+            fireBroke("reading whether a copy burns");
+            continue;
+        }
+        grime::FireDo f = t.fire.step(t.s.onFire, burns, now);
+        if (f == grime::FireDo::None) continue;
+        if (!fireCopy(rm.ped, f)) {
+            fireBroke(f == grime::FireDo::Light ? "setting a copy on fire" : "putting a copy's fire out");
+            continue;
+        }
+        static uint32_t said = 0;
+        if (++said <= 40)
+            logf("grime: player %u (%s): its copy is %s, as its player", r->first, rm.name.c_str(),
+                 f == grime::FireDo::Light ? "set on fire" : "put out");
     }
 }
 

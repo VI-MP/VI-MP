@@ -20,7 +20,7 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 | FiveM's own functions | [Counts by side](FIVEM-NATIVES.md) | Entity functions depend on which data is synced |
 | State bags | Player, global, entity | Fully possible |
 | Resources | `fxmanifest` (run as Lua), `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: cached download |
-| NUI | WebView2 window over the game: `ui_page`, messages, callbacks, focus | Done for menus and HUDs. No DUI, no exclusive fullscreen |
+| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs and loading screens. No DUI, no exclusive fullscreen |
 | Voice | Functions that only keep state | Possible with our own voice. It will not be real Mumble |
 | Entities and OneSync | Players synced by hand | Partial. There is no game netcode: each thing is synced separately |
 | ACE permissions | Done | Complete |
@@ -105,7 +105,8 @@ for them, as untrusted.
   `PointerValueFloatInitialized(v)`, `PointerValueVector()` or `PointerValueEntity()`, whose values after the call
   come back as extra results, as in FiveM. `PointerValueEntity()` is VI:MP's own: an entity written through a
   pointer is a 16-byte reference in GTA VI, and comes back as a handle (`PointerValueInt()` would give 4 bytes
-  of it). A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
+  of it). `GetWaterHeight`, `GetWaterHeightNoWaves` and `TestVerticalProbeAgainstAllWater` need no pointer: the height
+  comes back as the second result either way. A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
   (`Citizen.ResultAsString()` on an *any* result) is read only from committed, readable memory, at most 4 KB.
 
   **Limits.** Cutting integers to 32 bits keeps a script from naming addresses above 4 GB (where the game's image is
@@ -290,8 +291,8 @@ Lua functions from game natives. The overlap by group gives a first indication o
 - Clothing: there is no `SetPedComponentVariation`. There are `_GET_PERSCHAR_OUTFIT` and `_SET_PERSCHAR_OUTFIT` and
   an inventory system (ITEMDATABASE, INVENTORY). FiveM clothing resources will not work as they are: the component
   numbers belong to GTA Online's models.
-- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on peds made by `CreatePed`, whole body, through
-  `PLAY_ENTITY_SCRIPTED_ANIM`; the flags, and the player's own ped, are missing), vehicle mods, plate styles, fuel, weather,
+- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
+  peds made by `CreatePed`, whole body, through `PLAY_ENTITY_SCRIPTED_ANIM`; the flags are missing), vehicle mods, plate styles, fuel, weather,
   sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
 - The 552 natives with a guide name (they start with `_`) are not exposed to scripts. They can be, with an
   "unreviewed" warning.
@@ -314,7 +315,7 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 | Group | Verdict |
 |---|---|
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
-| Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
+| Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing`, `GetPlayerLastMsg` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
 | Resources | `SaveResourceFile` works on the server. `StartResource` and `StopResource` are not exposed as script functions, and `ScheduleResourceTick` is a no-op. |
 | HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
@@ -467,8 +468,7 @@ the server and a distance filter. Cars are in progress.
   owner, model, position and bucket. From it come: `entity:<id>` for state bags, the `Network*` identifier and
   owner functions, `GetAllPeds`, `GetAllVehicles`, `GetEntityCoords`/`Heading`/`Model`/`Type` on the server,
   `DoesEntityExist`, `DeleteEntity`, and the `entityCreated` and `entityRemoved` events.
-  Done, with `GetEntityHealth`, `GetSelectedPedWeapon`, `GetVehiclePedIsIn` and `GetPedInVehicleSeat`, all but
-  `DeleteEntity`. So are the reads of what the sync already shares: rotation, velocity and speed, ragdoll, cause and
+  Done, with `GetEntityHealth`, `GetSelectedPedWeapon`, `GetVehiclePedIsIn` and `GetPedInVehicleSeat`. So are the reads of what the sync already shares: rotation, velocity and speed, ragdoll, cause and
   source of death, and a vehicle's engine and body health, doors, locks, tyres, siren and lights. Not offered, because
   no game sends them: armour, maximum health, livery, and colours as FiveM numbers them.
   Both sides support `GetVehicleNumberPlateText` and `SetVehicleNumberPlateText`. The client uses a local handle,

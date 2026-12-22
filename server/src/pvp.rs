@@ -173,6 +173,11 @@ impl Pvp {
         self.rule != Rule::Off && !self.state(key, now).passive
     }
 
+    /// As may_damage, for something else than a hit: not counted.
+    pub fn could_damage(&mut self, shooter: &str, target: &str, now: u64) -> bool {
+        self.check(shooter, target, now).is_ok()
+    }
+
     /// Whether `shooter` may hurt `target` now. Counts refusals.
     pub fn may_damage(&mut self, shooter: &str, target: &str, now: u64) -> Result<(), Refusal> {
         let r = self.check(shooter, target, now);

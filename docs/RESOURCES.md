@@ -499,6 +499,9 @@ but should not pay out or punish on them alone.
 | `playerWeaponChanged` | player, weapon (`"0x0000000000000000"`: nothing) | the weapon in hand changes |
 | `playerModelChanged` | player, model, model before (all zeros the first time) | a player's body is said or changes |
 | `entityModelChanged` | entity, owner, kind (2 a vehicle, 3 a person), model, model before | the same for a vehicle or a shared person |
+| `explosionEvent` | sender, a table (place, type) | a player's game had an explosion; `CancelEvent()` keeps it from the others ([SERVER-API.md](SERVER-API.md#judging-what-players-do)) |
+| `vehicleDamageEvent` | sender, a table (vehicle, windows, tyres) | a player broke windows or tyres of someone else's vehicle; `CancelEvent()` keeps them whole |
+| `propAttachEvent` | sender, a table (prop, target) | a player's script attaches a shared prop to another player or someone else's vehicle; `CancelEvent()` keeps it from the others |
 | `entityCreated` | entity, owner, kind | a player claims a vehicle or a shared person (FiveM gives only the entity) |
 | `playerDied` | player, killer (0: nobody credited), weapon hash (0: a vehicle) | a player's health says they died |
 | `playerRevived` | player | alive again after that |
@@ -536,13 +539,17 @@ handle or unreadable tank. An empty tank with a known capacity returns level zer
 operate only on a local vehicle or the local client's owned network vehicle.
 They return `true` only when the readback agrees to within 0.00001 of a full tank.
 Invalid numbers, out-of-range values, missing tanks and remote or unowned network
-vehicles return `false`. No ownership request, fuel persistence or network replication
-is implied. The API reads the tank, not its damage/health value.
+vehicles return `false`. They do not ask for the vehicle. The API reads the tank, not its
+damage/health value.
+
+How full the tank is goes with a shared vehicle: what its owner's game burns, or a script sets there, is in
+every other player's copy within about a second, and stays with the vehicle for its next driver. So set it
+on the owner's client only. It lasts as long as the vehicle does; nothing is saved to disk.
 
 ## playerConnecting
 
 As in FiveM: `name`, `setKickReason` and `deferrals`, with `source` the temporary id of the player.
-GetPlayerName, GetPlayerIdentifiers, GetPlayerEndpoint, IsPlayerAceAllowed, DropPlayer and TempBanPlayer take that
+GetPlayerName, GetPlayerIdentifiers, GetPlayerEndpoint, GetPlayerLastMsg, IsPlayerAceAllowed, DropPlayer and TempBanPlayer take that
 id; GetPlayers does not list it. `playerJoining` then gets it as its argument.
 
 ```lua

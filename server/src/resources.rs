@@ -447,6 +447,7 @@ impl Resource {
         let mut v = self.client_scripts();
         let mut extra = self.manifest.files();
         extra.extend(self.manifest.first("ui_page"));
+        extra.extend(self.manifest.first("loadscreen"));
         extra.extend(self.manifest.maps());
         for f in expand(&self.dir, &extra) {
             if !v.contains(&f) {
@@ -655,7 +656,6 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     // Phase 3 (traffic)
     "vimp_traffic_radius",
     // Phase 5 (player & vehicle polish)
-    "vimp_melee_guarded",
     "vimp_look_sync",
     "vimp_ladder_sync",
     // The game's full map for everyone: the key that opens it, and the fog lifted (client/mapreveal.h)

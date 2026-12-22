@@ -86,6 +86,10 @@ VH_API uint64_t* nativeCall() {
         float fraction;
         memcpy(&fraction, &g_pushed[2], sizeof fraction);
         g_fuelLevel = 60.0f * fraction;
+    } else if (g_nativeId == 0xD77EC09603574DC0ull && g_pushedN) {  // GET_WATER_HEIGHT: writes, whatever it was given
+        const float height = 1.5f;
+        memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 1]), &height, sizeof height);
+        g_cells[0] = 1;
     } else if (g_nativeId == 0x865806EF0D154CE6ull) {  // TASK_HANDS_UP
         ++g_tasks;
         memcpy(g_taskPed, g_pushed, sizeof g_taskPed);
@@ -446,6 +450,14 @@ int sessionTest() {
     startTestResource("session_test", R"lua(
         assert(GetCurrentServerEndpoint() == nil)
         assert(GetGameBuildNumber() == 1794606036)
+        -- With a pointer, without one (the game would write to address 0), and with a number in its place.
+        local at = vector3(1.0, 2.0, 3.0)
+        for _, given in ipairs({{at, Citizen.PointerValueFloat()}, {at}, {1.0, 2.0, 3.0}, {at, 0}, {at, 5.0}}) do
+            local found, height = GetWaterHeight(table.unpack(given))
+            assert(found == true and height == 1.5)
+        end
+        local found, height = Citizen.InvokeNative(0xD77EC09603574DC0, at)
+        assert(found == true and height == 1.5)
         RegisterCommand('checkpeer', function(_, args)
             assert(GetCurrentServerEndpoint() == args[1])
             assert(GetGameBuildNumber() == 1794606036)
@@ -1273,6 +1285,13 @@ int plateTest() {
         actual = have;
         return true;
     };
+    static std::string sign;
+    env.vehicleSign = [](Entity v, const std::string& text, std::string& actual) {
+        if (!v.valid()) return false;
+        if (!text.empty()) sign = text;
+        actual = sign;
+        return !sign.empty();
+    };
     scripts::init(env, ".");
     startTestResource("plates", R"lua(
         CreateThread(function()
@@ -1285,6 +1304,10 @@ int plateTest() {
                 assert(CreateVehicle(1, 0, 0, 0, 0, bad) == 0)
             end
             assert(GetVehicleNumberPlateText(car) == 'AB  1234')
+            assert(GetVehicleSignText(car) == nil and not SetVehicleSignText(0, '041'))
+            for _, bad in ipairs({'', {}, true}) do assert(SetVehicleSignText(car, bad) == false) end
+            assert(SetVehicleSignText(car, '041') == true and GetVehicleSignText(car) == '041')
+            assert(SetVehicleSignText(car, 7) == true and GetVehicleSignText(car) == '7')
             local second = CreateVehicle(1, vector3(0, 1, 2), 90, 'test')
             assert(second ~= 0 and GetVehicleNumberPlateText(second) == 'TEST')
             assert(CreateVehicle(1, 1, 2, 3, 0, true, true) ~= 0 and CreateVehicle(1, 1, 2, 3) ~= 0)
@@ -1443,7 +1466,65 @@ int networkTest() {
 
 }  // namespace
 
+// CreateObject: which props the other players see too (isNetwork, propsync.h), in both ways of giving the place.
+std::vector<std::pair<bool, bool>> g_propAsks;  // dynamic, shared
+std::vector<scripts::Env::Attach> g_propAttaches;
+int propTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.askObject = [](uint64_t model, float x, float y, float z, bool dynamic, bool shared) {
+        if (model != 0x10B562DEC1E138AAull || x != 1.0f || y != 2.0f || z != 3.0f) ++g_errors;
+        g_propAsks.push_back({dynamic, shared});
+        return static_cast<int>(g_propAsks.size());
+    };
+    env.objectResult = [](int ticket, Entity* out) {
+        out->a = 0x6000 + static_cast<uint64_t>(ticket);
+        out->b = 7;
+        return 1;
+    };
+    env.attached = [](const scripts::Env::Attach& a) { g_propAttaches.push_back(a); };
+    scripts::init(env, ".");
+    startTestResource("props", R"lua(
+        CreateThread(function()
+            local m = '0x10B562DEC1E138AA'
+            assert(CreateObject(m, 1, 2, 3) > 0)
+            assert(CreateObject(m, 1, 2, 3, true, true, false) > 0)
+            assert(CreateObject(m, 1, 2, 3, false, true, true) > 0)
+            assert(CreateObjectNoOffset(m, vector3(1.0, 2.0, 3.0), true, false, true) > 0)
+            assert(CreateObject(m, 1, 2, 3, 1) > 0)
+            local box = CreateObject(m, 1, 2, 3, 0)  -- 0 is false here, as in FiveM's native
+            assert(box > 0)
+            -- In both ways of giving places; IsEntityAttached is not an attach.
+            local other = CreateObject(m, 1, 2, 3)
+            AttachEntityToEntity(box, other, 57, 0.1, 0.2, 0.3, 4.0, 5.0, 6.0, true, false, true, false, 2)
+            AttachEntityToEntity(box, other, -1, vector3(0.1, 0.2, 0.3), vector3(4.0, 5.0, 6.0), false, true, false, true, 1)
+            IsEntityAttached(box)
+        end)
+    )lua");
+    for (int i = 0; i < 20; ++i) scripts::tick();
+    if (g_propAsks != std::vector<std::pair<bool, bool>>{{false, false}, {false, true}, {true, false}, {true, true}, {false, true}, {false, false}, {false, false}}) {
+        std::printf("FAIL: %zu props asked for, or not with the right flags\n", g_propAsks.size());
+        ++g_errors;
+    }
+    // What the script attached, with the arguments the game got (propsync.h tells the other players).
+    auto same = [](const scripts::Env::Attach& a, int bone, uint8_t bits, int order) {
+        return a.what.a == 0x6006 && a.to.a == 0x6007 && a.bone == bone && a.bits == bits && a.order == order && a.off[0] == 0.1f &&
+               a.off[2] == 0.3f && a.rot[0] == 4.0f && a.rot[2] == 6.0f;
+    };
+    if (g_propAttaches.size() != 2 || !same(g_propAttaches[0], 57, 5, 2) || !same(g_propAttaches[1], -1, 10, 1)) {
+        std::printf("FAIL: %zu attached, or not with the script's arguments\n", g_propAttaches.size());
+        ++g_errors;
+    }
+    scripts::reset();
+    std::printf(g_errors ? "prop test failed: %d\n" : "prop test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--prop-test") == 0) return propTest();
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();

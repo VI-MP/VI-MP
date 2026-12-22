@@ -986,6 +986,21 @@
       "example": "print('endpoint:', GetPlayerEndpoint(source))"
     },
     {
+      "name": "GetPlayerLastMsg",
+      "category": "Players",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer|string", "desc": "Player server ID or temporary ID during playerConnecting."}
+      ],
+      "returns": [
+        {"name": "elapsed", "type": "integer", "units": "ms", "desc": "Milliseconds since the last packet, or 2147483647 for an unknown or invalid ID."}
+      ],
+      "summary": "Returns the time since the server last heard from this player.",
+      "notes": "A temporary ID tracks HELLO retries. The joined ID starts at admission and remains valid during playerDropped.",
+      "example": "local elapsed = GetPlayerLastMsg(source)"
+    },
+    {
       "name": "GetPlayerPing",
       "category": "Players",
       "side": "server",
@@ -1556,6 +1571,44 @@
       "example": "SendNUIMessage({ action = 'open', title = 'Garage' })"
     },
     {
+      "name": "SendLoadingScreenMessage",
+      "aliases": [],
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "message", "type": "table|string", "desc": "A Lua table (sent as JSON) or a raw JSON string."}
+      ],
+      "returns": [{"type": "boolean", "desc": "false on a client without loading screens."}],
+      "summary": "Sends a message to the server's loading screen page (the resource with `loadscreen` in its fxmanifest).",
+      "notes": "The page shows from the first moment of the join (docs/NUI.md). Received in JS via window.addEventListener('message', ...).",
+      "example": "SendLoadingScreenMessage({ type = 'state', progress = 0.5 })"
+    },
+    {
+      "name": "ShutdownLoadingScreenNui",
+      "aliases": [],
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [],
+      "returns": [],
+      "summary": "Closes the server's loading screen page.",
+      "notes": "With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.",
+      "example": "ShutdownLoadingScreenNui()"
+    },
+    {
+      "name": "VimpIsLoadingScreenShown",
+      "aliases": [],
+      "category": "NUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [{"type": "boolean", "desc": "Whether the server's loading screen still shows."}],
+      "summary": "Whether the server's loading screen page still covers the game.",
+      "notes": "VI:MP's own. FiveM's GetIsLoadingScreenActive() is the game's native.",
+      "example": "if VimpIsLoadingScreenShown() then ShutdownLoadingScreenNui() end"
+    },
+    {
       "name": "RegisterNUICallback",
       "aliases": ["RegisterNuiCallback"],
       "category": "NUI",
@@ -1887,6 +1940,22 @@
       "example": "DeleteVehicle(veh)"
     },
     {
+      "name": "DeleteEntity",
+      "aliases": ["DeleteVehicle"],
+      "category": "Entities",
+      "side": "server",
+      "origin": "wrapper",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Vehicle network id."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "False for a player's ped or an entity that does not exist."}
+      ],
+      "summary": "Deletes a vehicle for everyone, its owner's game included.",
+      "notes": "A client from before this keeps the vehicle for its own player, and no one else sees it.",
+      "example": "AddEventHandler('entityCreated', function(entity, owner, kind)\n    if kind == 2 and tooMany(owner) then DeleteEntity(entity) end\nend)"
+    },
+    {
       "name": "GetEntityModel",
       "category": "Game Helpers",
       "side": "client",
@@ -1950,6 +2019,36 @@
       "summary": "Sets a locally controlled vehicle's plate or pins the text from a server resource.",
       "notes": "A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.",
       "example": "local ok = SetVehicleNumberPlateText(vehicle, 'VIMP 42')"
+    },
+    {
+      "name": "GetVehicleSignText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "text", "type": "string|nil", "desc": "The number on the car, or nil if it has none."}
+      ],
+      "summary": "Reads the number on a police car.",
+      "example": "local number = GetVehicleSignText(vehicle)"
+    },
+    {
+      "name": "SetVehicleSignText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "text", "type": "string", "desc": "1 to 3 letters, digits or hyphens. Letters become uppercase."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if the text was put on the vehicle."}
+      ],
+      "summary": "Writes the number on a police car: roof, sides and plate.",
+      "notes": "Call it before the vehicle gets a livery that shows the number: the game draws it once. Only in this game: send the text to every client with an event.",
+      "example": "SetVehicleSignText(vehicle, '041')"
     },
     {
       "name": "GetVehicleFuelState",
@@ -2728,7 +2827,7 @@
     },
     {
       "name": "FormatStackTrace",
-      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetPlayerLastMsg", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
+      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
       "category": "Utilities",
       "side": "shared",
       "origin": "stub",
@@ -2806,6 +2905,45 @@
       "summary": "Fired before a validated player-on-player hit is delivered; cancelable to block damage.",
       "notes": "Call CancelEvent() to negate the hit (for safe zones, custom PvP logic, or anti-cheat rules).",
       "example": "AddEventHandler('weaponDamageEvent', function(attacker, data)\n    if isInSafeZone(attacker) then CancelEvent() end\nend)"
+    },
+    {
+      "name": "explosionEvent",
+      "side": "server",
+      "source": "player ID whose game had it (integer)",
+      "cancelable": true,
+      "params": [
+        {"name": "sender", "type": "integer", "desc": "Player server ID whose game had the explosion."},
+        {"name": "data", "type": "table", "desc": "{ posX, posY, posZ, explosionType = -1 if not known, vehicle = boolean, damageScale, cameraShake, isAudible, isInvisible }."}
+      ],
+      "summary": "Fired before the other players are told of an explosion; cancelable to keep it, and the hits it makes, from them.",
+      "notes": "The sender's own game has already shown it. Past 8 a second from one player (burst 16) it is dropped before the event.",
+      "example": "AddEventHandler('explosionEvent', function(sender, ev)\n    if isInSafeZone(vector3(ev.posX, ev.posY, ev.posZ)) then CancelEvent() end\nend)"
+    },
+    {
+      "name": "vehicleDamageEvent",
+      "side": "server",
+      "source": "player ID (integer)",
+      "cancelable": true,
+      "params": [
+        {"name": "sender", "type": "integer", "desc": "Player server ID who broke them."},
+        {"name": "data", "type": "table", "desc": "{ hitGlobalId = vehicleNetId, owner = playerId, model = '0x...', posX, posY, posZ, windows = bits, tyres = bits }."}
+      ],
+      "summary": "Fired before windows or tyres a player broke on someone else's vehicle are broken for everyone; cancelable.",
+      "notes": "VI:MP only. Damage a player does to a vehicle of their own does not raise it.",
+      "example": "AddEventHandler('vehicleDamageEvent', function(sender, ev)\n    if ev.tyres ~= 0 then CancelEvent() end\nend)"
+    },
+    {
+      "name": "propAttachEvent",
+      "side": "server",
+      "source": "player ID (integer)",
+      "cancelable": true,
+      "params": [
+        {"name": "sender", "type": "integer", "desc": "Player server ID whose script attaches the prop."},
+        {"name": "data", "type": "table", "desc": "{ propId, model = '0x...', target = netId, targetType = 1 (player) or 2 (vehicle), owner = playerId, bone, posX, posY, posZ }."}
+      ],
+      "summary": "Fired before a shared prop is attached to another player, or to a vehicle that is not the sender's, for everyone; cancelable.",
+      "notes": "VI:MP only. The sender's own game has already attached it. Cancelled, it is asked again about every 5 seconds while it stays attached.",
+      "example": "AddEventHandler('propAttachEvent', function(sender, ev)\n    if ev.targetType == 1 then CancelEvent() end\nend)"
     },
     {
       "name": "playerEnteredScope",

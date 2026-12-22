@@ -82,6 +82,8 @@ pub struct Client {
     latent_in: latent::Inbox,
     asm: blob::Asm,
     my_nodes: HashMap<(u16, u8), (u16, Vec<u8>)>,
+    /// The version of each node as others sent it: what we say of an entity handed to us has to be newer.
+    seen_versions: HashMap<(u16, u8), u16>,
     last_hello: Option<u64>,
     last_ping: Option<u64>,
     pings: u32,
@@ -134,6 +136,7 @@ impl Client {
             latent_in: latent::Inbox::default(),
             asm: blob::Asm::default(),
             my_nodes: HashMap::new(),
+            seen_versions: HashMap::new(),
             last_hello: None,
             key: None,
             discord_pass: None,
@@ -293,11 +296,15 @@ impl Client {
             }
             Item::Gone { net } => {
                 self.remotes.remove(&net);
+                // One of mine: a script of the server's deleted it.
+                self.mine.retain(|_, n| *n != net);
+                self.driving.remove(&net);
             }
             Item::Node { net, node, version, data } => {
                 let r = self.remotes.entry(net).or_default();
                 let take = r.nodes.get(&node).is_none_or(|(v, _)| newer16(version, *v));
                 if take {
+                    self.seen_versions.insert((net, node), version);
                     r.nodes.insert(node, (version, data));
                 }
             }
@@ -402,6 +409,18 @@ impl Client {
         let (Some(_), Some(t)) = (self.id, self.server_now(now)) else { return };
         self.move_seq = self.move_seq.wrapping_add(1);
         self.emit(Msg::Move { net, seq: self.move_seq, t, pose }.encode());
+    }
+
+    /// `set_node` for a node another player said last (of a vehicle handed to me): newer than theirs, as the game counts
+    /// CONTROLS and TOW per vehicle.
+    pub fn set_node_after(&mut self, net: u16, node: u8, data: Vec<u8>) {
+        if let Some(v) = self.seen_versions.remove(&(net, node)) {
+            let e = self.my_nodes.entry((net, node)).or_insert((0, Vec::new()));
+            if e.0 == 0 || newer16(v, e.0) {
+                *e = (v, Vec::new());
+            }
+        }
+        self.set_node(net, node, data);
     }
 
     /// A state node of mine: sent (reliably) only when it changes, and again after a rejoin.

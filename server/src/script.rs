@@ -21,6 +21,7 @@ use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::colshapes::Colshapes;
 use crate::luaval;
+use crate::LastSeen;
 use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
 
@@ -164,12 +165,16 @@ pub enum Out {
     GlobalBlips { on: bool },
     /// SetPlayerRoutingBucket.
     PlayerBucket { id: u16, bucket: i32 },
+    /// VimpSpectate: player `id` watches `target` (0: no one).
+    Spectate { id: u16, target: u16 },
     /// VimpAllowTeleport.
     AllowTeleport { id: u16, ms: u64 },
     /// SetEntityRoutingBucket (network id).
     EntityBucket { net: u16, bucket: i32 },
     /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
     VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
+    /// DeleteEntity: a vehicle (or a shared person) away for everyone, its owner too.
+    DeleteEntity { net: u16, generation: u64 },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
     /// allowed by the access lists. main.rs runs it once the script that asked has returned: a
     /// resource may restart itself with ExecuteCommand, so its Lua state cannot be closed mid-call.
@@ -187,6 +192,7 @@ pub struct PlayerInfo {
     pub pos: Option<[f32; 3]>,
     /// Measured round-trip time in whole milliseconds; 0 while unmeasured (GetPlayerPing).
     pub ping: i64,
+    last_seen: LastSeen,
     pub endpoint: String,
     pub license: Option<String>,
     /// The Discord id a pass proved (docs/DISCORD.md), for the `discord:` identifier.
@@ -295,6 +301,8 @@ struct Host {
     /// command -> (resource, restricted)
     commands: HashMap<String, (String, bool)>,
     command_fallback_handlers: HashSet<String>,
+    /// The resources that listen to weaponDamageEvent.
+    damage_handlers: HashSet<String>,
     /// The access entries RegisterCommand added: (resource, principal, object), taken away when
     /// the resource stops. Entries that were there before (server.cfg's) are not listed.
     command_aces: Vec<(String, String, String)>,
@@ -313,9 +321,12 @@ struct Host {
     discord_wait: HashMap<u16, DiscordWait>,
     /// The Discord id each connection proved, by its temporary id, until it joins.
     discord_of: HashMap<u16, String>,
+    /// The number each joined player keeps on this server (uids.rs), for the `uid:` identifier.
+    uids: HashMap<u16, u32>,
 }
 
 struct DiscordWait {
+    last_seen: LastSeen,
     name: String,
     endpoint: String,
     license: Option<String>,
@@ -802,6 +813,19 @@ impl Runtime {
         )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
+            "damage_event_registered",
+            lua.create_function(move |_, present: bool| {
+                let mut h = h.lock().unwrap();
+                if present {
+                    h.damage_handlers.insert(r.clone());
+                } else {
+                    h.damage_handlers.remove(&r);
+                }
+                Ok(())
+            })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
             "command_fallback_registered",
             lua.create_function(move |_, present: bool| {
                 let mut h = h.lock().unwrap();
@@ -986,6 +1010,16 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "player_last_msg",
+            lua.create_function(move |_, Net(id): Net| {
+                let now = clock.elapsed().as_millis() as u64;
+                Ok(h.lock().unwrap().who(id).map_or(i32::MAX, |p| {
+                    i32::try_from(p.last_seen.elapsed(now)).unwrap_or(i32::MAX)
+                }))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "player_endpoint",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().who(id).map(|p| p.endpoint.clone())))?,
         )?;
@@ -1054,6 +1088,8 @@ impl Runtime {
             "player_license",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().who(id).and_then(|p| p.license.clone())))?,
         )?;
+        let h = host.clone();
+        t.set("player_uid", lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().uids.get(&id).copied()))?)?;
         let h = host.clone();
         t.set(
             "player_discord",
@@ -1165,6 +1201,14 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "spectate",
+            lua.create_function(move |_, (id, target): (u16, u16)| {
+                h.lock().unwrap().out.push(Out::Spectate { id, target });
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "set_entity_bucket",
             lua.create_function(move |_, (net, bucket): (u16, i32)| {
                 h.lock().unwrap().out.push(Out::EntityBucket { net, bucket });
@@ -1242,6 +1286,18 @@ impl Runtime {
                 let mut h = h.lock().unwrap();
                 let Some(generation) = h.entities.set_vehicle_plate(net, plate) else { return Ok(false) };
                 h.out.push(Out::VehiclePlate { net, generation, plate });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "delete_entity",
+            lua.create_function(move |_, Net(net): Net| {
+                let mut h = h.lock().unwrap();
+                let Some(e) = h.entities.get(net).filter(|e| e.kind != vimp_proto::ENTITY_PLAYER) else { return Ok(false) };
+                let generation = e.generation;
+                h.entities.remove(net);  // gone for the next line of the same handler too
+                h.out.push(Out::DeleteEntity { net, generation });
                 Ok(true)
             })?,
         )?;
@@ -1786,6 +1842,7 @@ impl Runtime {
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
             h.command_fallback_handlers.remove(name);
+            h.damage_handlers.remove(name);
             h.colshapes.resource_stopped(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
@@ -1939,13 +1996,21 @@ impl Runtime {
     /// A player said HELLO (FiveM: playerConnecting, source its temporary id): runs the handlers
     /// and says what they decided, or that they are still at it (Out::Connect).
     pub fn player_connecting(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
-        self.connecting_as(id, name, endpoint, license, None)
+        self.player_connecting_with(id, name, endpoint, license, None)
     }
 
     /// The same, with the Discord pass its HELLO carried: playerConnecting waits (DISCORD_WAIT at most) for
     /// resources.vimp.app to say whose it is, so the handlers already see the `discord:` identifier.
     pub fn player_connecting_with(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>) {
-        let Some(pass) = pass else { return self.player_connecting(id, name, endpoint, license) };
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_connecting_with_activity(id, name, endpoint, license, pass, last_seen)
+    }
+
+    /// Keep tracking HELLO retries while the pass is checked and the scripts defer admission.
+    pub fn player_connecting_with_activity(
+        &mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>, last_seen: LastSeen,
+    ) {
+        let Some(pass) = pass else { return self.connecting_as(id, name, endpoint, license, None, last_seen) };
         let req = crate::fetch::Request {
             url: redeem_url(),
             method: "POST".into(),
@@ -1957,11 +2022,11 @@ impl Runtime {
         };
         let token = self.http.submit("", req);
         if token > 0 {
-            let w = DiscordWait { name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
+            let w = DiscordWait { last_seen, name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
             self.host.lock().unwrap().discord_wait.insert(id, w);
         } else {
             self.host.lock().unwrap().out.push(Out::Print(format!("{name}: the Discord pass could not be checked (too many requests waiting)")));
-            self.player_connecting(id, name, endpoint, license)
+            self.connecting_as(id, name, endpoint, license, None, last_seen)
         }
     }
 
@@ -1978,10 +2043,10 @@ impl Runtime {
                 None => h.out.push(Out::Print(format!("{} ({id}): Discord pass not accepted ({why})", w.name))),
             }
         }
-        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord)
+        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord, w.last_seen)
     }
 
-    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>) {
+    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>, last_seen: LastSeen) {
         {
             let mut h = self.host.lock().unwrap();
             let info = PlayerInfo {
@@ -1989,6 +2054,7 @@ impl Runtime {
                 name: name.to_string(),
                 pos: None,
                 ping: 0,
+                last_seen,
                 endpoint: endpoint.to_string(),
                 license: license.map(str::to_string),
                 discord,
@@ -2015,16 +2081,36 @@ impl Runtime {
         h.discord_of.remove(&id);
     }
 
+    /// The number player `id` keeps on this server (uids.rs), before player_joined_from: playerJoining sees it.
+    pub fn set_player_uid(&mut self, id: u16, uid: Option<u32>) {
+        let mut h = self.host.lock().unwrap();
+        match uid {
+            Some(n) => h.uids.insert(id, n),
+            None => h.uids.remove(&id),
+        };
+    }
+
     pub fn player_joined(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
         self.player_joined_from(None, id, name, endpoint, license)
     }
 
     /// `old`: the temporary id it was connecting with.
     pub fn player_joined_from(&mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_joined_with_activity(old, id, name, endpoint, license, last_seen)
+    }
+
+    /// Attach the joined connection's receive time before the playerJoining handlers run.
+    pub fn player_joined_with_activity(
+        &mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>, last_seen: LastSeen,
+    ) {
         {
             let mut h = self.host.lock().unwrap();
             let discord = old.and_then(|o| h.discord_of.remove(&o));
-            let info = PlayerInfo { voice_muted: false, name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
+            let info = PlayerInfo {
+                voice_muted: false, name: name.to_string(), pos: None, ping: 0, last_seen,
+                endpoint: endpoint.to_string(), license: license.map(str::to_string), discord,
+            };
             h.players.insert(id, info);
         }
         // FiveM: playerJoining, source the new id, argument the old (temporary) one.
@@ -2033,7 +2119,11 @@ impl Runtime {
 
     pub fn player_dropped(&mut self, id: u16, reason: &str) {
         Self::dispatch(&self.host, &self.vms, "playerDropped", &luaval_args(reason), Some(id), false, None);
-        self.host.lock().unwrap().players.remove(&id);
+        {
+            let mut h = self.host.lock().unwrap();
+            h.players.remove(&id);
+            h.uids.remove(&id);
+        }
         self.clear_bag(&format!("player:{id}"));
     }
 
@@ -2089,6 +2179,56 @@ impl Runtime {
         let args = weapon_damage_args(from, target, damage, weapon);
         Self::dispatch(&self.host, &self.vms, "weaponDamageEvent", &args, Some(from), false, None);
         self.host.lock().unwrap().was_canceled
+    }
+
+    /// An explosion a player's game had (FiveM: explosionEvent, source the player; arguments the sender and a table).
+    /// True: a handler called CancelEvent, and the others are not told of it.
+    pub fn explosion_event(&mut self, from: u16, data: &[u8]) -> bool {
+        let Some((at, kind, flags)) = vimp_proto::read_explosion(data) else { return true };
+        let mut f = at_fields(at);
+        f.extend([
+            ("explosionType", Packed::Int(i64::from(kind))),
+            ("vehicle", Packed::Bool(flags & 1 != 0)),
+            // How the others' games show it (client/boom.h), under FiveM's names.
+            ("damageScale", Packed::Num(1.0)),
+            ("cameraShake", Packed::Num(1.0)),
+            ("isAudible", Packed::Bool(true)),
+            ("isInvisible", Packed::Bool(false)),
+        ]);
+        self.judged("explosionEvent", from, &f)
+    }
+
+    /// Windows and tyres a player broke on someone else's vehicle (a bit each): vehicleDamageEvent, as `explosion_event`.
+    pub fn vehicle_damage_event(&mut self, from: u16, vehicle: &EntityView, windows: u8, tyres: u8) -> bool {
+        let mut f = entity_fields(vehicle);
+        f.extend([("windows", Packed::Uint(windows.into())), ("tyres", Packed::Uint(tyres.into()))]);
+        self.judged("vehicleDamageEvent", from, &f)
+    }
+
+    /// A player's script attached a shared prop to `target`, someone else's (a player, a vehicle): propAttachEvent, as
+    /// `explosion_event`.
+    pub fn prop_attach_event(&mut self, from: u16, prop: &vimp_proto::blob::Prop, target: &EntityView) -> bool {
+        let mut f = at_fields(target.pos.unwrap_or(prop.pos));
+        f.extend([
+            ("propId", Packed::Uint(prop.id.into())),
+            ("model", Packed::Text(format!("0x{:016X}", prop.model))),
+            ("target", Packed::Uint(target.net.into())),
+            ("targetType", Packed::Uint(if target.kind == vimp_proto::ENTITY_VEHICLE { 2 } else { 1 })),
+            ("owner", Packed::Uint(target.owner.into())),
+            ("bone", Packed::Int(prop.held.map_or(0, |h| h.bone).into())),
+        ]);
+        self.judged("propAttachEvent", from, &f)
+    }
+
+    /// Runs the handlers of `name` with the sender and a table; whether one called CancelEvent.
+    fn judged(&mut self, name: &str, from: u16, fields: &[(&str, Packed)]) -> bool {
+        Self::dispatch(&self.host, &self.vms, name, &sender_and_table(from, fields), Some(from), false, None);
+        self.host.lock().unwrap().was_canceled
+    }
+
+    /// Whether a resource listens to weaponDamageEvent, and so may cancel a hit.
+    pub fn judges_damage(&self) -> bool {
+        !self.host.lock().unwrap().damage_handlers.is_empty()
     }
 
     pub fn has_command_fallback(&self) -> bool {
@@ -2483,6 +2623,59 @@ fn weapon_damage_args(from: u16, target: u16, damage: u16, weapon: u64) -> Vec<u
     v
 }
 
+/// A value of an event's table.
+enum Packed {
+    Int(i64),
+    Uint(u64),
+    Num(f64),
+    Bool(bool),
+    Text(String),
+}
+
+fn at_fields(at: [f32; 3]) -> Vec<(&'static str, Packed)> {
+    ["posX", "posY", "posZ"].into_iter().zip(at).map(|(k, v)| (k, Packed::Num(v.into()))).collect()
+}
+
+/// What vehicleDamageEvent says of the vehicle. No position until its owner has sent one.
+fn entity_fields(e: &EntityView) -> Vec<(&'static str, Packed)> {
+    let mut f = e.pos.map(at_fields).unwrap_or_default();
+    f.extend([("hitGlobalId", Packed::Uint(e.net.into())), ("owner", Packed::Uint(e.owner.into())), ("model", Packed::Text(format!("0x{:016X}", e.model)))]);
+    f
+}
+
+/// msgpack [sender, {fields}]. At most 15 fields, names and texts under 32 bytes.
+fn sender_and_table(from: u16, fields: &[(&str, Packed)]) -> Vec<u8> {
+    fn text(s: &str, v: &mut Vec<u8>) {
+        debug_assert!(s.len() < 32);
+        v.push(0xa0 | s.len() as u8);
+        v.extend_from_slice(s.as_bytes());
+    }
+    debug_assert!(fields.len() < 16);
+    let mut v = vec![0x92, 0xcd];
+    v.extend_from_slice(&from.to_be_bytes());
+    v.push(0x80 | fields.len() as u8);
+    for (k, value) in fields {
+        text(k, &mut v);
+        match value {
+            Packed::Int(i) => {
+                v.push(0xd3);
+                v.extend_from_slice(&i.to_be_bytes());
+            }
+            Packed::Uint(u) => {
+                v.push(0xcf);
+                v.extend_from_slice(&u.to_be_bytes());
+            }
+            Packed::Num(n) => {
+                v.push(0xcb);
+                v.extend_from_slice(&n.to_be_bytes());
+            }
+            Packed::Bool(b) => v.push(0xc2 | u8::from(*b)),
+            Packed::Text(s) => text(s, &mut v),
+        }
+    }
+    v
+}
+
 fn luaval_args(s: &str) -> Vec<u8> {
     let mut v = vec![0x91];
     let b = s.as_bytes();
@@ -2754,6 +2947,44 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vimp-script-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn it_is_known_whether_a_resource_judges_damage() {
+        let root = tmp("judges");
+        let resource = res(&root, "judge", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local h
+                RegisterCommand('listen', function() h = AddEventHandler('weaponDamageEvent', function() end) end, false)
+                RegisterCommand('unlisten', function() RemoveEventHandler(h) end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(!rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        assert!(rt.command("unlisten", 0) && !rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        rt.stop("judge");
+        assert!(!rt.judges_damage(), "it stopped");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_resource_makes_a_player_watch_another() {
+        let root = tmp("spectate");
+        let resource = res(&root, "watch", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", "RegisterCommand('watch', function() VimpSpectate(7, '8') VimpSpectate(7, nil) end, false)"),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(rt.command("watch", 0));
+        let out = rt.take_out();
+        let at = out.iter().position(|o| *o == Out::Spectate { id: 7, target: 8 }).expect("asked");
+        assert!(out[at + 1..].contains(&Out::Spectate { id: 7, target: 0 }), "and ended");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -3104,6 +3335,28 @@ mod tests {
     }
 
     #[test]
+    fn last_seen_stays_with_its_connection_when_the_id_is_reused() {
+        use vimp_proto::{Msg, VERSION};
+        let mut core = crate::Core::new(crate::Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        core.on_datagram(addr, &hello, 100);
+        core.on_datagram(addr, &Msg::Ping { t: 0 }.encode(), 200);
+        core.drop_player(1, "left");
+        core.next_id = 0; // Force the allocator to wrap.
+        core.on_datagram(addr, &hello, 900);
+        let mut joins = core.take_script_in().into_iter().filter_map(|event| match event {
+            crate::ScriptIn::Joined { id: 1, last_seen, .. } => Some(last_seen),
+            _ => None,
+        });
+        let first = joins.next().unwrap();
+        let second = joins.next().unwrap();
+        assert_eq!(first.elapsed(1000), 800);
+        assert_eq!(second.elapsed(1000), 100);
+        assert_eq!(second.elapsed(899), 0);
+    }
+
+    #[test]
     fn get_player_ping_reports_the_synced_round_trip_time() {
         let root = tmp("ping");
         let r = res(
@@ -3273,6 +3526,39 @@ mod tests {
         assert!(!rt.weapon_damage_event(3, 5, 10, 0xFFFF_FFFF_0000_0001), "the next one is not");
         let p = prints(&mut rt);
         assert!(p.iter().any(|l| l.contains("for 10 with")), "{p:#?}");
+    }
+
+    #[test]
+    fn a_script_judges_explosions_and_hits_on_vehicles() {
+        let root = tmp("guard-events");
+        let r = res(&root, "guard", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                AddEventHandler('explosionEvent', function(sender, ev)
+                    print(('boom %s %s type %d at %.1f %.1f %.1f vehicle %s'):format(sender, source, ev.explosionType, ev.posX, ev.posY, ev.posZ, ev.vehicle))
+                    if ev.explosionType == 4 then CancelEvent() end
+                end)
+                AddEventHandler('vehicleDamageEvent', function(sender, ev)
+                    print(('vehicle %s %d of %d %s windows %d tyres %d, posX %s'):format(sender, ev.hitGlobalId, ev.owner, ev.model, ev.windows, ev.tyres, tostring(ev.posX)))
+                    if ev.tyres ~= 0 then CancelEvent() end
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&r).unwrap();
+        prints(&mut rt);
+        let said = |rt: &mut Runtime, what: &str| {
+            let p = prints(rt);
+            assert!(p.iter().any(|l| l.contains(what)), "{what}: {p:#?}");
+        };
+        assert!(!rt.explosion_event(3, &vimp_proto::explosion([1.5, -2.0, 30.0], -1, 1)));
+        said(&mut rt, "boom 3 3 type -1 at 1.5 -2.0 30.0 vehicle true");
+        assert!(rt.explosion_event(3, &vimp_proto::explosion([0.0; 3], 4, 0)));
+        let car = EntityView { net: 41, owner: 5, kind: vimp_proto::ENTITY_VEHICLE, model: 0xAB, ..EntityView::default() };
+        assert!(!rt.vehicle_damage_event(3, &car, 2, 0));
+        said(&mut rt, "vehicle 3 41 of 5 0x00000000000000AB windows 2 tyres 0, posX nil");
+        assert!(rt.vehicle_damage_event(3, &car, 0, 1));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

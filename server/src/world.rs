@@ -359,10 +359,17 @@ impl Clock {
     }
 }
 
+/// A hit of the player whose explosion a script cancelled is that explosion's when it comes this soon after it and this
+/// near it (client/blast.h pairs them the same way; the harm is told 140 to 220 ms after the blast, later when lost).
+pub const CANCELED_MS: u64 = 1_500;
+pub const CANCELED_M: f32 = 12.0;
+
 /// The explosions told lately, to tell each only once.
 #[derive(Debug, Default)]
 pub struct Explosions {
     recent: Vec<(u64, [f32; 3])>,
+    /// Cancelled by a script: when, whose, where.
+    canceled: Vec<(u64, u16, [f32; 3])>,
     pub told: u64,
     pub same: u64,
     pub refused: u64,
@@ -384,6 +391,19 @@ impl Explosions {
         self.recent.push((now, at));
         self.told += 1;
         true
+    }
+
+    /// A script cancelled the explosion of player `by` at `at`, taken a moment ago.
+    pub fn cancel(&mut self, now: u64, by: u16, at: [f32; 3]) {
+        self.told = self.told.saturating_sub(1);
+        self.refused += 1;
+        self.canceled.retain(|c| now.saturating_sub(c.0) < CANCELED_MS);
+        self.canceled.push((now, by, at));
+    }
+
+    /// Whether a hit of player `by` on something at `at` is a cancelled explosion's.
+    pub fn was_canceled(&self, now: u64, by: u16, at: [f32; 3]) -> bool {
+        self.canceled.iter().any(|c| c.1 == by && now.saturating_sub(c.0) < CANCELED_MS && dist2(c.2, at) < CANCELED_M * CANCELED_M)
     }
 }
 
@@ -522,6 +542,19 @@ mod tests {
         assert!(c.convar(0, "vimp_weather", "am sunny").is_err());
         assert!(c.convar(0, "vimp_weather", "am_sunny:x").is_err());
         assert_eq!(c.convar(0, "vimp_weather_blend", "5"), Ok("a change of weather takes 5 s".into()));
+    }
+
+    #[test]
+    fn the_hits_of_a_cancelled_explosion_go_with_it() {
+        let mut e = Explosions::default();
+        assert!(e.take(1_000, [0.0; 3], None));
+        e.cancel(1_000, 7, [0.0; 3]);
+        assert_eq!((e.told, e.refused), (0, 1));
+        assert!(!e.take(1_100, [1.0, 0.0, 0.0], None), "nor is it told by another game that had it");
+        assert!(e.was_canceled(1_300, 7, [5.0, 0.0, 0.0]));
+        assert!(!e.was_canceled(1_300, 8, [5.0, 0.0, 0.0]), "another player's hit");
+        assert!(!e.was_canceled(1_300, 7, [20.0, 0.0, 0.0]), "too far from it");
+        assert!(!e.was_canceled(1_000 + CANCELED_MS, 7, [5.0, 0.0, 0.0]), "too late for it");
     }
 
     #[test]

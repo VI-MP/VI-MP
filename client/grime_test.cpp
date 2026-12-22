@@ -58,6 +58,26 @@ int main() {
     w.told(false);
     check(w.step(true, 1000) == BloodDo::None, "a copy hit here, its player never bloody: kept");
 
+    // On fire (W2).
+    State burning{0, false, true, true};
+    check(read(write(burning), r) && r == burning && r != State{}, "on fire: write/read, and it is a change");
+    check(read(std::vector<uint8_t>{0, kBloody}, r) && !r.tellsFire, "an older client does not tell of its fire");
+    check(write(State{4, true})[1] == kBloody, "not on fire: the flags an older client sent");
+    check(snd.due(State{0, false, true, true}, 1600), "catching fire goes at the next send");
+    Fire f;
+    check(f.step(true, false, 1000) == FireDo::Light, "its player burns: lit at once");
+    check(f.step(true, false, 2000) == FireDo::None, "not lit again before 1.5 s");
+    check(f.step(true, true, 2100) == FireDo::None, "burning as its player: left");
+    check(f.step(true, false, 2500) == FireDo::Light, "went out here while its player burns: lit again");
+    check(f.step(false, true, 2600) == FireDo::PutOut, "its player's fire is out: put out at once");
+    check(f.step(false, false, 2700) == FireDo::None, "out: nothing");
+    check(f.step(false, true, 5000) == FireDo::None && f.step(false, true, 6400) == FireDo::None, "a fire seen only here is left a while");
+    check(f.step(true, true, 6450) == FireDo::None, "and its player says it burns: left");
+    check(f.step(false, true, 6500) == FireDo::None, "its player's is out, the fire was not ours: a while again");
+    check(f.step(false, true, 8000) == FireDo::PutOut, "then put out");
+    f = Fire{};
+    check(f.step(true, false, 9000) == FireDo::Light, "a new copy of a burning player is lit");
+
     std::printf("grime_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

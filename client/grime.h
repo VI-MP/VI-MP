@@ -1,8 +1,8 @@
-// Wet and bloody clothes (L14), with no game: grime_test.exe checks it. The game side is grimesync.h.
+// Wet and bloody clothes (L14) and a player on fire (W2), with no game: grime_test.exe checks it. The game side is grimesync.h.
 //
 // A player's own game says how wet it is (_GET_PED_WETNESS_AMOUNT: 0 dry, 1 soaked; it dries by itself, about 0.026 a
-// second) and whether it counts as bloody (_IS_BLOODY: its blood marks weighed against the game's threshold). Both go
-// in NODE_GRIME (25: u8 wet in steps 0..kWetSteps, u8 flags, bit 0 bloody; the server passes it on as any node, an
+// second), whether it counts as bloody (_IS_BLOODY: its blood marks weighed against the game's threshold) and whether it
+// burns (IS_ENTITY_ON_FIRE). They go in NODE_GRIME (25: u8 wet in steps 0..kWetSteps, u8 flags, bit 0 bloody, bit 1 on fire, bit 2 "I tell whether I burn"; the server passes it on as any node, an
 // older client ignores it): when they change, at most every kSendMs, and every kAgainMs besides.
 //
 // The copy:
@@ -13,6 +13,8 @@
 //   it is bloody already (a hit seen here), at most kBloodTries times kBloodTryMs apart. When its player is washed
 //   (bloody, then not), the copy's blood goes (CLEAR_PED_BLOOD_DAMAGE). Only those two turns act on blood: a copy hit
 //   here keeps its blood until its player's own game says the same.
+// - Fire: set on fire while its player burns (START_ENTITY_FIRE), again if it went out, and put out (STOP_ENTITY_FIRE)
+//   when its player does not burn: at once when we lit it, kFireAloneMs later when the fire is one seen only here.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -23,6 +25,8 @@ namespace grime {
 
 constexpr uint8_t NODE_GRIME = 25;
 constexpr uint8_t kBloody = 1;  // flags bit 0
+constexpr uint8_t kOnFire = 2;  // flags bit 1
+constexpr uint8_t kTellsFire = 4;  // flags bit 2: without it (an older client) the copy's fire is left alone
 constexpr int kWetSteps = 15;
 constexpr uint64_t kSendMs = 500;
 constexpr uint64_t kAgainMs = 10000;
@@ -30,11 +34,15 @@ constexpr float kSlack = 1.5f / kWetSteps;  // a copy this close to its player's
 constexpr uint64_t kFixMs = 1000;
 constexpr uint64_t kBloodTryMs = 5000;
 constexpr int kBloodTries = 2;
+constexpr uint64_t kFireTryMs = 1500;    // a copy that does not burn yet, or went out, is lit again this often
+constexpr uint64_t kFireAloneMs = 1500;  // its player's own word is on its way: a fire here is left this long
 
 struct State {
     uint8_t wet = 0;  // 0..kWetSteps
     bool bloody = false;
-    bool operator==(const State& o) const { return wet == o.wet && bloody == o.bloody; }
+    bool onFire = false;
+    bool tellsFire = false;
+    bool operator==(const State& o) const { return wet == o.wet && bloody == o.bloody && onFire == o.onFire && tellsFire == o.tellsFire; }
     bool operator!=(const State& o) const { return !(*this == o); }
 };
 
@@ -47,13 +55,15 @@ inline uint8_t wetStep(float amount) {
 inline float wetAmount(uint8_t step) { return static_cast<float>(std::min<int>(step, kWetSteps)) / kWetSteps; }
 
 inline std::vector<uint8_t> write(const State& s) {
-    return {static_cast<uint8_t>(std::min<int>(s.wet, kWetSteps)), static_cast<uint8_t>(s.bloody ? kBloody : 0)};
+    return {static_cast<uint8_t>(std::min<int>(s.wet, kWetSteps)), static_cast<uint8_t>((s.bloody ? kBloody : 0) | (s.onFire ? kOnFire : 0) | (s.tellsFire ? kTellsFire : 0))};
 }
 
 inline bool read(const std::vector<uint8_t>& d, State& s) {
     if (d.size() < 2) return false;
     s.wet = static_cast<uint8_t>(std::min<int>(d[0], kWetSteps));
     s.bloody = (d[1] & kBloody) != 0;
+    s.onFire = (d[1] & kOnFire) != 0;
+    s.tellsFire = (d[1] & kTellsFire) != 0;
     return true;
 }
 
@@ -118,6 +128,34 @@ struct Blood {
         ++tries;
         triedAt = ms ? ms : 1;
         return BloodDo::Apply;
+    }
+};
+
+// A copy's fire, as its player's. Not called for a player whose game does not tell (kTellsFire).
+enum class FireDo { None, Light, PutOut };
+struct Fire {
+    bool lit = false;      // the fire on it is ours
+    uint64_t litAt = 0;
+    uint64_t aloneAt = 0;  // it burns here and its player does not, since then (0: no)
+    FireDo step(bool playerBurns, bool copyBurns, uint64_t ms) {
+        if (playerBurns) {
+            aloneAt = 0;
+            if (copyBurns || (litAt && ms - litAt < kFireTryMs)) return FireDo::None;
+            lit = true;
+            litAt = ms ? ms : 1;
+            return FireDo::Light;
+        }
+        litAt = 0;
+        if (!copyBurns) {
+            lit = false;
+            aloneAt = 0;
+            return FireDo::None;
+        }
+        if (!aloneAt) aloneAt = ms ? ms : 1;
+        if (!lit && ms - aloneAt < kFireAloneMs) return FireDo::None;
+        lit = false;
+        aloneAt = 0;
+        return FireDo::PutOut;
     }
 };
 

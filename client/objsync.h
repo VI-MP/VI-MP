@@ -13,6 +13,8 @@
 // it, with BREAK_ALL_OBJECT_FRAGMENT_BONES; again whenever the object is made anew (it streamed out and in).
 #pragma once
 
+namespace movedsync { void answered(const std::vector<uint8_t>& b); }  // movedsync.h, after this
+
 namespace objsync {
 
 constexpr uint8_t KIND_HELLO_OBJECTS = 42, KIND_OBJ_STATE = 43;
@@ -59,12 +61,13 @@ inline void reset() {
 
 inline void hello() {
     reset();
-    sendBlob(KIND_HELLO_OBJECTS, {OBJECTS_TRUE_BROKEN});
+    sendBlob(KIND_HELLO_OBJECTS, {static_cast<uint8_t>(OBJECTS_TRUE_BROKEN | moved::OBJECTS_MOVES)});  // movedsync.h
 }
 
 inline bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     if (kind == KIND_HELLO_OBJECTS) {
         g.active = true;
+        movedsync::answered(b);
         logf("objects: server shares broken/looted world objects");
         return true;
     }

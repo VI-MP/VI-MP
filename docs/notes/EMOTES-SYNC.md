@@ -1,7 +1,8 @@
 # Emotes and scenarios (design)
 
 Inspired by [Kerosene](https://github.com/ACDevkit/Kerosene)'s `animations_data.inc` (1424 scenarios).
-**Not implemented in the client yet.**
+**An early design, kept for reference.** What was built instead: scenarios travel in the ACTIVITY node and the
+animations a resource plays in the EMOTE node, both always on (docs/PROTOCOL.md).
 
 ## Protocol
 

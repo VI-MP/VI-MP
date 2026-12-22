@@ -48,6 +48,13 @@ struct State {
     uint32_t yieldedOut = 0, yieldedDeleted = 0, yieldFailed = 0;
 } g;
 
+// Shared traffic our game moves.
+bool ours(const Entity& e) {
+    for (const auto& [_, sv] : g.mine)
+        if (sv.net && sv.ref.a == e.a && sv.ref.b == e.b) return true;
+    return false;
+}
+
 constexpr float kKeepMargin = 25.0f;  // a shared car is kept up to traffic_radius + 25 m from its player
 
 inline bool active() { return g.active; }

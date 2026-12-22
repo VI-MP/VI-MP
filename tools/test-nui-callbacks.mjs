@@ -104,8 +104,12 @@ function fixture() {
             setRequestHeader(...args) { browser.push(['header', ...args]); }
         }
         class Element { setAttribute() {} }
+        class MutationObserver {
+            constructor(fn) { this.fn = fn; }
+            observe(target, options) { child.styles = { mutate: this.fn, target, options }; }
+        }
         const child = {
-            URL, Request, Response, Blob, AbortController, DOMException, Event, ProgressEvent: Event, TextDecoder, TextEncoder, Element,
+            URL, Request, Response, Blob, AbortController, DOMException, Event, ProgressEvent: Event, TextDecoder, TextEncoder, Element, MutationObserver,
             crypto: webcrypto, console: {}, XMLHttpRequest: Xhr,
             document: { readyState: 'complete' }, location: new URL(`${origin}/index.html`), ...timer,
             fetch(...args) { browser.push(['fetch', ...args]); return Promise.resolve(new Response('network')); },
@@ -348,4 +352,36 @@ test('root enforces frame and origin ownership on cancellation and expires unres
     await flush();
     assert.equal(f.outstanding(), 0);
     assert.equal(f.timers.size, 0);
+});
+
+test('nui:// in a directly assigned style is rewritten, on its own element and in inserted ones', () => {
+    const { styles, document } = fixture().makeDocument('shop');
+    assert.equal(styles.target, document);
+    assert.deepEqual({ ...styles.options, attributeFilter: [...styles.options.attributeFilter] },
+        { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+
+    function element(css, inside = []) {
+        const e = { nodeType: 1, writes: 0, getAttribute: () => css, querySelectorAll: () => inside, style: {} };
+        Object.defineProperty(e.style, 'cssText', { get: () => css, set(v) { css = v; e.writes++; } });
+        return e;
+    }
+    const attribute = target => styles.mutate([{ type: 'attributes', target }]);
+
+    const item = element('width: 10px; background-image: url("nui://My_Items/web/images/water.png");');
+    attribute(item);
+    assert.equal(item.style.cssText, 'width: 10px; background-image: url("https://cfx-nui-my_items/web/images/water.png");');
+    attribute(item);
+    assert.equal(item.writes, 1, 'its own write is not answered with another one');
+
+    for (const css of [null, '', 'color: red;', 'background: url("https://example.com/a.png");']) {
+        const other = element(css);
+        attribute(other);
+        assert.equal(other.writes, 0, String(css));
+    }
+
+    const inner = element('background: url(nui://shop/a.png), url(nui://bag/b.png);');
+    const outer = element('background: url(nui://shop/c.png);', [inner]);
+    styles.mutate([{ type: 'childList', addedNodes: [{ nodeType: 3 }, outer] }]);
+    assert.equal(outer.style.cssText, 'background: url(https://cfx-nui-shop/c.png);');
+    assert.equal(inner.style.cssText, 'background: url(https://cfx-nui-shop/a.png), url(https://cfx-nui-bag/b.png);');
 });

@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **184** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **190** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 184 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 190 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 20 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,514 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 19 named by VI:MP |
 | Community-named GTA VI natives | 361 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
@@ -49,6 +49,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GetEntityStateBagNameFromHandle` | Resolves the state bag name for a live entity without creating a bag. |
 | `PlayerId` | Returns the local player's client-side player index. |
 | `IsPlayerDead` | Checks whether the local player is dead. |
+| `VimpIsLoadingScreenShown` | Whether the server's loading screen page still covers the game. |
 | `CreateVehicle` | Spawns a GTA VI vehicle asynchronously and yields the script thread until ready. |
 | `GiveWeaponToPed` | Adds a GTA VI weapon item to the local player's inventory. |
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |
@@ -67,6 +68,8 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GetGroundZFor_3dCoord` | Finds the ground Z elevation beneath a 3D world position. |
 | `GetVehicleNumberPlateText` | Reads the local vehicle plate or the last plate known to the server. |
 | `SetVehicleNumberPlateText` | Sets a locally controlled vehicle's plate or pins the text from a server resource. |
+| `GetVehicleSignText` | Reads the number on a police car. |
+| `SetVehicleSignText` | Writes the number on a police car: roof, sides and plate. |
 | `GetVehicleFuelState` | Reads tank capacity, fuel level and fraction from a local vehicle. |
 | `GetVehicleFuelLevel` | Reads litres of fuel; a valid empty tank returns zero. |
 | `SetVehicleFuelLevel` | Sets litres in a locally controlled tank and verifies the result. |

@@ -71,5 +71,6 @@
   "VimpAllowTeleport",
   "VimpModeratePlayerChat",
   "VimpPvpCommand",
-  "VimpSetGlobalBlips"
+  "VimpSetGlobalBlips",
+  "VimpSpectate"
 ]

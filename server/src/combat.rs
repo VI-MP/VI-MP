@@ -64,7 +64,7 @@ pub struct CombatStats {
     pub shots_dropped: u64,
     pub hits_delivered: u64,
     pub hits_dropped: u64,
-    /// Hits a script's weaponDamageEvent handler cancelled.
+    /// Hits a script cancelled (weaponDamageEvent, vehicleDamageEvent), or whose explosion it did.
     pub hits_canceled: u64,
     pub damage_capped: u64,
     /// Hits on shared people (NPC_HIT) passed to their owner as NPC_HURT, and dropped (not seen, too far, too fast).
