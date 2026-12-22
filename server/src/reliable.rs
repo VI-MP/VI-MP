@@ -10,6 +10,7 @@ pub(super) struct Schedule {
     wake: mpsc::Sender<Session>,
     pub(super) inbox: mpsc::Receiver<Session>,
     timers: BTreeSet<(u64, Session)>,
+    ready: Vec<Session>,
 }
 impl Default for Schedule {
     fn default() -> Self {
@@ -18,6 +19,7 @@ impl Default for Schedule {
             wake,
             inbox,
             timers: BTreeSet::new(),
+            ready: Vec::new(),
         }
     }
 }
@@ -111,6 +113,7 @@ impl Player {
             };
             out.extend(messages.into_iter().map(|m| m.encode()));
         }
+        tx.inner.arm_tail_probe();
         tx.schedule(s, tx.next_wake(now));
         if let Some(ack) = self.rx.take_ack() {
             out.push(ack.encode());
@@ -122,36 +125,41 @@ impl Core {
     pub(super) fn flush_reliable(&mut self, now: u64, from: Option<u16>) {
         let start = self.sample_network.then(Instant::now);
         let s = &mut self.reliable;
+        // Collect only the lanes with work. Keep the original player order even
+        // if different retry deadlines expired in the same socket pass.
+        let mut ready = std::mem::take(&mut s.ready);
         while let Ok(key) = s.inbox.try_recv() {
-            if let Some(p) = self.players.get_mut(&key.0) {
-                if p.tx.session == key && p.tx.dirty {
-                    p.tx.schedule(s, Some(now));
-                }
-            }
+            ready.push(key);
         }
-        // Include an ACK-only sender in the same ordered pass as its recipients.
-        if let Some(p) = from.and_then(|id| self.players.get_mut(&id)) {
+        if let Some(p) = from.and_then(|id| self.players.get(&id)) {
             if p.rx.is_ack_due() {
-                p.tx.schedule(s, Some(now));
+                ready.push(p.tx.session);
             }
         }
+        while let Some(&(at, key)) = s.timers.first() {
+            if at > now {
+                break;
+            }
+            s.timers.pop_first();
+            ready.push(key);
+        }
+        ready.sort_unstable();
+        ready.dedup();
         let cap = self
             .cfg
             .max_dgram_bytes
             .clamp(512, vimp_proto::SNAPSHOT_MAX_BYTES);
         let mut out = Vec::new();
-        while let Some(&(at, key)) = self.reliable.timers.first() {
-            if at > now {
-                break;
-            }
-            self.reliable.timers.pop_first();
+        for key in ready.drain(..) {
             let Some(p) = self.players.get_mut(&key.0) else {
                 continue;
             };
             if p.tx.session != key {
                 continue;
             }
-            p.tx.deadline = None;
+            if p.tx.deadline.is_some_and(|at| at <= now) {
+                p.tx.deadline = None;
+            }
             self.network.reliable_visits += 1;
             p.reliable_packets(now, cap, &mut self.reliable, &mut out);
             let (addr, tok) = (p.addr, p.session_token);
@@ -159,6 +167,7 @@ impl Core {
                 self.send_player_raw(addr, tok, d);
             }
         }
+        self.reliable.ready = ready;
         if let Some(start) = start {
             self.network.reliable_us.elapsed(start);
         }

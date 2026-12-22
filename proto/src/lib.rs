@@ -2007,7 +2007,7 @@ pub struct RelSend {
     pub fast_retransmit: bool,
     /// How many items went out more than once (for the stats and the tests).
     pub resent: u64,
-    /// How many resends were triggered by ACK-gap fast retransmit.
+    /// Resends triggered by ACK gaps or an early tail probe.
     pub fast_resents: u64,
     /// Total reliable transmissions (initial + resends), used with `loss_ema`.
     pub sent_total: u64,
@@ -2032,7 +2032,7 @@ struct Flight {
     sent: u64,
     /// When it first went out, while it went out only once (an ack of a resent item says nothing of the round trip).
     first: Option<u64>,
-    /// Flagged for fast retransmit (a higher sequence was acked while this one was not): since when.
+    /// Earliest fast retransmission, from an ACK gap or a scheduled tail probe.
     fast: Option<u64>,
 }
 
@@ -2175,6 +2175,25 @@ impl RelSend {
         (at != u64::MAX && now != u64::MAX).then(|| at.max(now + 1))
     }
 
+    /// A lone packet cannot trigger an ACK gap. Allow the server to probe it once
+    /// after twice the smoothed RTT. Never shorten the regular retry interval
+    /// for bulk data, a retransmission, or a lane without an RTT sample.
+    pub fn arm_tail_probe(&mut self) {
+        if !self.fast_retransmit || !self.rto_mode || self.flight.len() != 1 || !self.unsent.is_empty() || !self.bulk.is_empty() {
+            return;
+        }
+        let Some(srtt) = self.srtt else { return };
+        let wait = ((2.0 * srtt).ceil() as u64).max(self.min_resend_ms);
+        let f = self.flight.values_mut().next().unwrap();
+        if !f.bulk && f.first.is_some() {
+            let at = f.sent.saturating_add(wait);
+            if at < self.next_check && f.fast.is_none() {
+                f.fast = Some(at);
+                self.next_check = at;
+            }
+        }
+    }
+
     fn fast_cool(&self) -> u64 {
         self.srtt.map_or(40, |s| (s * 0.6).round().clamp(25.0, 150.0) as u64)
     }
@@ -2208,8 +2227,8 @@ impl RelSend {
                 self.resent += 1;
                 if is_fast {
                     self.fast_resents += 1;
-                    f.fast = None;
                 }
+                f.fast = None;
                 f.first = None;
                 self.loss_ema = self.loss_ema * 0.9 + 0.1;
                 self.sent_total += 1;
@@ -2372,7 +2391,7 @@ impl RelSend {
         if self.fast_retransmit && mask != 0 {
             let mut marked = false;
             for (&s, f) in self.flight.iter_mut() {
-                if highest_acked.wrapping_sub(s) as i32 > 0 && f.fast.is_none() {
+                if highest_acked.wrapping_sub(s) as i32 > 0 && f.fast.is_none_or(|at| at > now) {
                     f.fast = Some(now);
                     marked = true;
                 }
@@ -3140,6 +3159,48 @@ mod tests {
         let snap_spin = Msg::snapshot_with_ack(6, &[Moved { net: 2, t: 20, pose: spun }], Some((42, 0xF)));
         assert_eq!(Msg::snapshot_ack(&snap_spin), Some((42, 0xF)));
         assert!(matches!(Msg::decode(&snap_spin), Some(Msg::Snapshot { tick: 6, .. })));
+    }
+
+    #[test]
+    fn lone_reliable_item_gets_one_probe_then_returns_to_normal_rto() {
+        let mut tx = RelSend { rto_mode: true, fast_retransmit: true, ..RelSend::default() };
+        tx.push(Item::Gone { net: 1 });
+        tx.due(0, 64);
+        tx.arm_tail_probe();
+        assert_eq!(tx.next_wake(0), Some(200), "wait for an RTT sample");
+        tx.on_ack_at(1, 0, 100);
+        tx.push(Item::Gone { net: 2 });
+        let sent = tx.due(100, 64);
+        tx.arm_tail_probe();
+        assert_eq!(tx.next_wake(100), Some(300));
+        assert!(tx.due(299, 64).is_empty());
+        assert_eq!(tx.due(300, 64), sent);
+        tx.arm_tail_probe();
+        assert_eq!(tx.next_wake(300), Some(600));
+        tx.on_ack_at(2, 0, 320);
+        assert_eq!(tx.next_wake(320), None);
+        assert_eq!(tx.srtt, Some(100.0), "a retry cannot measure the round trip");
+        tx.bulk_bps = 100_000;
+        tx.push_bulk(vec![Item::Blob { kind: 1, more: true, data: vec![1] },
+                          Item::Blob { kind: 1, more: false, data: vec![2] }]);
+        assert_eq!(tx.due(400, 64).len(), 2);
+        tx.on_ack_at(3, 0, 500);
+        tx.due(500, 64);
+        tx.arm_tail_probe();
+        assert_eq!(tx.next_wake(500), Some(400 + tx.resend_after()));
+    }
+
+    #[test]
+    fn a_gap_ack_takes_priority_over_a_future_probe() {
+        let mut tx = RelSend { rto_mode: true, fast_retransmit: true, srtt: Some(100.0), rttvar: Some(50.0), ..RelSend::default() };
+        tx.push(Item::Gone { net: 1 });
+        let first = tx.due(0, 64);
+        tx.arm_tail_probe();
+        tx.push(Item::Gone { net: 2 });
+        tx.due(5, 64);
+        tx.on_ack_at(0, 1, 100);
+        assert_eq!(tx.due(100, 64), first);
+        assert!(tx.due(200, 64).is_empty());
     }
 
     #[test]

@@ -877,3 +877,11 @@ In instant mode a queued item, a changed ACK or the next resend or bulk deadline
 the recipient. A session generation disambiguates reused IDs. The loop also polls on idle
 passes. The existing 64-item burst limit, per-session sequence numbers, ACK masks and
 bulk window still apply. An exhausted burst can resume the next millisecond.
+
+The server deduplicates ready sessions and services them in player ID order. When
+one non-bulk item is outstanding and no other data is queued, there is no later
+sequence to reveal a loss. With a measured RTT, the server can schedule one
+early retry at twice the smoothed RTT (at least 60 ms), only if earlier than
+the normal timeout. A gap ACK can advance that retry. The item keeps its sequence
+number and returns to the normal timeout after retransmission. Its ACK does not
+contribute an RTT sample.
