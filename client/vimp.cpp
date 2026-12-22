@@ -7249,6 +7249,74 @@ bool scriptPedTakesOrders(Entity ped) {
     return false;
 }
 
+// GET_DOOR_FROM_ENTITY, done here with the same steps and lock as the game's handler (game+0x03CD1AA0), plus the check it
+// lacks: when the game has no record for the door (no map id, or its table of doors full and nothing in it may go), the
+// game reads +0x22 of nothing (game+0x03CE2A4F) while holding the natives' lock; the fault is caught, the lock stays taken
+// and the game freezes. Here that answers 0, and the lock is released whatever happens.
+const GameFn kDoorHandler = {0x03CD1AA0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE, 0x78, 0x39, 0x48}, "door of an entity (handler)"};
+const GameFn kDoorOfEntity = {0x03CE29F0, {0x56, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49, 0x08, 0x48, 0x89, 0x44, 0x24}, "door of an entity"};
+const GameFn kDoorPart = {0x0133BBD0, {0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0xF6, 0xB6, 0x0F, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48}, "door part of an entity"};
+const GameFn kDoorMapId = {0x052CAC70, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0xC5, 0xF8, 0x57, 0xC0, 0xC5, 0xF8, 0x11, 0x02, 0x8B, 0x81}, "door map id"};
+const GameFn kDoorHash = {0x05335670, {0x48, 0x83, 0xEC, 0x38, 0xC5, 0xF8, 0x28, 0x01, 0x48, 0x89, 0xD0, 0x48, 0x8D, 0x54, 0x24, 0x20}, "door id hash"};
+const GameFn kDoorRecord = {0x0135EE10, {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x85, 0xC9, 0x74, 0x1A, 0x48, 0x89, 0xCE, 0xE8, 0xDE, 0x78}, "door record"};
+const GameFn kDoorKeep = {0x017CA630, {0x48, 0x83, 0xEC, 0x58, 0x48, 0x89, 0xCA, 0x48, 0x8D, 0x4C, 0x24, 0x20, 0xE8, 0x3F, 0x00, 0x00}, "door kept for scripts"};
+const GameFn kNativesLock = {0x00004B40, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x69, 0x1C, 0x48}, "natives lock"};
+const GameFn kNativesUnlock = {0x04D9DAB0, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF}, "natives unlock"};
+constexpr uint32_t kDoorLockAt = 0x0AAD44E0;  // lea rdi, [rip+...] at 0x03CD1AAF
+
+uint64_t doorSteps(uintptr_t b, Entity e) {
+    alignas(16) uint64_t ent[2] = {e.a, e.b};
+    void* part = reinterpret_cast<void* (*)(uint64_t*)>(b + kDoorPart.rva)(ent);
+    if (!part) return 0;
+    reinterpret_cast<void (*)(void*, uint64_t*)>(b + kDoorMapId.rva)(part, ent);
+    alignas(16) uint64_t copy[2] = {ent[0], ent[1]};
+    uint64_t id = 0;
+    reinterpret_cast<void (*)(uint64_t*, uint64_t*)>(b + kDoorHash.rva)(copy, &id);
+    if (!id) return 0;
+    const uint8_t* rec = reinterpret_cast<const uint8_t* (*)(uint64_t)>(b + kDoorRecord.rva)(id);
+    if (!rec) return 0;  // the game's own lookup goes on here and freezes
+    if (!(rec[0x22] & 2)) reinterpret_cast<void (*)(uint64_t)>(b + kDoorKeep.rva)(id);
+    return id;
+}
+
+// Under the lock; true: `id` is the answer (0 = no door). False: a fault, the lock was released.
+bool doorLocked(uintptr_t b, Entity e, uint64_t& id) {
+    void* lock = reinterpret_cast<void*>(b + kDoorLockAt);
+    reinterpret_cast<void (*)(void*)>(b + kNativesLock.rva)(lock);
+    bool ok = true;
+    __try {
+        id = doorSteps(b, e);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+        id = 0;
+    }
+    reinterpret_cast<void (*)(void*)>(b + kNativesUnlock.rva)(lock);
+    return ok;
+}
+
+// False: not this build, the script calls the native as before.
+bool doorOfEntity(Entity e, uint64_t* id) {
+    static const uintptr_t base = [] {
+        const uintptr_t b = reinterpret_cast<uintptr_t>(getGameBase());
+        bool known = b && getGameVersion() == 1794606036u;
+        for (const GameFn* f : {&kDoorHandler, &kDoorOfEntity, &kDoorPart, &kDoorMapId, &kDoorHash, &kDoorRecord, &kDoorKeep,
+                                &kNativesLock, &kNativesUnlock})
+            if (known && !headMatches(b, *f)) {
+                logf("doors: %s at +0x%X differs from build 1.0.2.1; GetDoorFromEntity is the game's own", f->what, f->rva);
+                known = false;
+            }
+        return known ? b : 0;
+    }();
+    if (!base) return false;
+    uint64_t found = 0;
+    if (!doorLocked(base, e, found)) {
+        static int said = 0;
+        if (said++ < 8) logf("doors: a fault looking a door up; GetDoorFromEntity answers 0");
+    }
+    *id = found;
+    return true;
+}
+
 // Only an exact unclaimed spawn result reaches here. Keep a car if a
 // player took it in the meantime, or if its occupancy cannot be confirmed.
 bool abandonedVehicleEmpty(Vehicle v) {
@@ -10875,6 +10943,7 @@ void scriptMain() {
         env.pedsResourceStopped = scriptPedsStopped;
         env.deletePed = deleteScriptPed;
         env.pedTakesOrders = scriptPedTakesOrders;
+        env.doorOfEntity = doorOfEntity;
         env.playPedAnim = scriptPedAnim;
         env.vehicleResult = scriptCarResult;
         env.vehiclePlate = platesync::script;

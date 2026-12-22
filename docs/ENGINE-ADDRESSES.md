@@ -72,6 +72,22 @@ cell's origin, `+0x78` z, `+0x7C`, `+0x7E` the cell (int16, 32 m each; -32768: n
 with `GET_ENTITY_COORDS` in the running game, seconds apart: 1382 of 1497 entities within 0.1 m; the others were mostly
 attached, empty or moving. Only read.
 
+## Building doors (`GET_DOOR_FROM_ENTITY`)
+
+`client/vimp.cpp` (`doorOfEntity`) does this native's steps itself, under the same lock, on build 1.0.2.1; every function
+below is checked by signature first, and on any other build scripts get the native as before.
+
+| RVA | Use and check | Status |
+|---|---|---|
+| 0x03CD1AA0 | The native's handler: lock 0x0AAD44E0 with 0x00004B40, call 0x03CE29F0, unlock with 0x04D9DAB0. | seen |
+| 0x03CE29F0 | The worker. It reads `+0x22` of the door's record without looking whether there is one (0x03CE2A4F); the fault is caught, the lock stays taken and the game freezes. | seen (four freezes, 0.3.6) |
+| 0x0133BBD0, 0x052CAC70, 0x05335670 | The entity's door part, its map id, the door id made from it. A part-less entity is no door (0). | source |
+| 0x0135EE10 | The door's record by id, made if missing: none when the door has no id, or the table of doors is full and nothing in it may go. | source |
+| 0x017CA630 | Called when the record's `+0x22` lacks bit 2, as the worker does. | source |
+
+The natives that take a door id (`REQUEST_SET_DOOR_FLAGS`, `CLOSE_DOOR`, `SET_DOOR_OPEN_RATIO`, `IS_LOCKED_DOOR`,
+`GET_DOOR_OPEN_RATIO`, `CLEAR_DOOR_FLAGS_REQUEST`) check the record themselves: without one they do nothing.
+
 ## Rules for using an address
 
 1. **Check before the first call.** A function is used only if the bytes at its RVA equal its signature below, and

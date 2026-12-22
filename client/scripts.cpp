@@ -1111,11 +1111,22 @@ bool givesOrder(const NativeDef* d) {
 }
 
 constexpr uint64_t kAttachEntity = 0x54F86920946442C7ull;  // ATTACH_ENTITY_TO_ENTITY
+constexpr uint64_t kGetDoorFromEntity = 0x00D31BCE46639701ull;
+
+// The game's GET_DOOR_FROM_ENTITY freezes for a door it has no record of: the client's own lookup goes first.
+bool doorOf(Entity e, uint64_t& id) { return g_env.doorOfEntity && g_env.doorOfEntity(e, &id); }
 
 int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) {
     // Before anything is pushed or allocated, so the Lua error jumps over nothing.
     if (refusedNative(d->id)) return luaL_error(L, "%s is not available: it hangs the game with these arguments", d->name);
     if (g_env.pedTakesOrders && givesOrder(d) && !g_env.pedTakesOrders(entityOf(lua_tointeger(L, first)))) return 0;
+    if (d->id == kGetDoorFromEntity) {
+        uint64_t id = 0;
+        if (doorOf(entityOf(lua_tointeger(L, first)), id)) {
+            lua_pushinteger(L, static_cast<lua_Integer>(id));
+            return 1;
+        }
+    }
     if (setsWorld(d->name)) g_worldTouchedAt.store(GetTickCount64(), std::memory_order_relaxed);
     if ((d->id == kScenarioInPlaceHash || d->id == kScenarioAtPosition) && lua_isinteger(L, first)) {
         g_scenarioAsk.ped = entityOf(lua_tointeger(L, first));
@@ -1313,10 +1324,13 @@ int l_native(lua_State* L) {
 
 int l_building_door(lua_State* L) {
     Entity e = entityOf(lua_tointeger(L, 1));
-    nativeInit(0x00D31BCE46639701ull);  // _GET_DOOR_FROM_ENTITY
-    nativePush64(e.a);
-    nativePush64(e.b);
-    uint64_t id = nativeCall()[0];
+    uint64_t id = 0;
+    if (!doorOf(e, id)) {
+        nativeInit(kGetDoorFromEntity);
+        nativePush64(e.a);
+        nativePush64(e.b);
+        id = nativeCall()[0];
+    }
     if (id == 0) return 0;
     if (lua_isinteger(L, 3)) {
         uint64_t exp = static_cast<uint64_t>(lua_tointeger(L, 3));

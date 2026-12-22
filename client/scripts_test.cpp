@@ -45,6 +45,7 @@ int g_tasks = 0, g_deletes = 0;       // TASK_HANDS_UP and DELETE_ENTITY calls
 uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
 float g_fuelLevel = 15.0f;
 int g_fuelWrites = 0;
+int g_doorAsks = 0, g_doorCalls = 0;  // the door table looked at, GET_DOOR_FROM_ENTITY called
 uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (its first half)
 std::vector<uint64_t> g_modelArgs;    // IS_MODEL_A_VEHICLE sees one hash cell per call
 }  // namespace
@@ -67,6 +68,9 @@ VH_API uint64_t* nativeCall() {
     } else if (g_nativeId == 0x6C660BB25792A0F9ull) {  // GET_ENTITY_COORDS
         float v[4] = {-2349.1f, -5531.3f, 7.0f, 0};
         memcpy(g_cells, v, sizeof v);
+    } else if (g_nativeId == 0x00D31BCE46639701ull) {  // GET_DOOR_FROM_ENTITY
+        ++g_doorCalls;
+        g_cells[0] = 0xE6914B57C8BFA63Cull;
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
         g_cells[0] = !g_goneEntity || g_pushed[0] != g_goneEntity;
     } else if (g_nativeId == 0xD21824F5CAB09D98ull && g_pushedN == 1) {  // IS_MODEL_A_VEHICLE
@@ -899,6 +903,11 @@ int pedTest() {
         return true;
     };
     env.pedTakesOrders = [](Entity e) { return e.b != 7 || !g_pedFar; };
+    env.doorOfEntity = [](Entity, uint64_t* id) {  // the client's lookup for the first two, then the native
+        if (++g_doorAsks > 2) return false;
+        *id = 0;
+        return true;
+    };
     env.playPedAnim = [](Entity e, uint32_t dict, uint32_t clip, int ms) -> const char* {
         if (e.b != 7) return "not a ped CreatePed made";
         if (!dict || !clip || ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
@@ -913,6 +922,8 @@ int pedTest() {
         assert(math.type(model) == 'integer' and model == 0xffffffff12345678)
         assert(GetEntityModel(ped) == model)
         IsModelAVehicle(model)       -- return-to-argument round-trip, not just a literal
+        assert(GetDoorFromEntity(ped) == 0 and VimpBuildingDoor(ped) == nil)  -- the client answered: not called
+        assert(GetDoorFromEntity(ped) == 0xE6914B57C8BFA63C)
         isVehicle(0xffffffff7fffffff) -- just below signed int32
         isVehicle(-2147483648)       -- legacy signed JOAAT
         isVehicle(-1)                -- legacy signed JOAAT
@@ -925,7 +936,7 @@ int pedTest() {
         local ok, err = pcall(coroutine.wrap(function() CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5) end))
         assert(not ok and err:find('outside a thread'))
     )lua");
-    if (g_pedAsks) ++g_errors;
+    if (g_pedAsks || g_doorAsks != 3 || g_doorCalls != 1) ++g_errors;
     if (g_modelArgs != std::vector<uint64_t>{0xFFFFFFFF12345678ull, 0xFFFFFFFF7FFFFFFFull, 0x80000000ull,
             0xFFFFFFFFull, 0xFFFFFFFFull, 0x100000000ull, 0x8000000000000000ull, 0xFFFFFFFF80000000ull,
             0xFFFFFFFFFFFFFFFFull}) {

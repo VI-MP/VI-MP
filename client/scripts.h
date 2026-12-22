@@ -80,6 +80,8 @@ struct Env {
     // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
     // away): its task natives would close the game.
     bool (*pedTakesOrders)(Entity ped) = nullptr;
+    // GetDoorFromEntity done safely (the game's own freezes for a door it has no record of). False: call the native.
+    bool (*doorOfEntity)(Entity e, uint64_t* id) = nullptr;
     // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen;
     // `shared`: the other players see it too, propsync.h).
     int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic, bool shared) = nullptr;
