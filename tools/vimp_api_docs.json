@@ -1316,6 +1316,34 @@
       "example": "SetEntityRoutingBucket(vehNetId, 42)"
     },
     {
+      "name": "SetPlayerCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer", "desc": "Player server ID."},
+        {"name": "radius", "type": "number", "desc": "Meters; 0 goes back to vimp_range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far a player sees the other players and entities of its routing bucket.",
+      "notes": "At most 10 km. Leaving takes 50 m more, as with vimp_range. Shared props and moved objects still use vimp_range.",
+      "example": "SetPlayerCullingRadius(source, 1500.0) -- a spectator camera"
+    },
+    {
+      "name": "SetEntityDistanceCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity network ID (a player too)."},
+        {"name": "radius", "type": "number", "desc": "Meters; 0: as the others."}
+      ],
+      "returns": [],
+      "summary": "Sets how far an entity is seen by the players of its routing bucket, whatever their own radius.",
+      "notes": "",
+      "example": "SetEntityDistanceCullingRadius(heliNetId, 2000.0)"
+    },
+    {
       "name": "GetEntityRoutingBucket",
       "category": "Routing",
       "side": "server",

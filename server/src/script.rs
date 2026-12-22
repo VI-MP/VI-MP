@@ -171,6 +171,10 @@ pub enum Out {
     AllowTeleport { id: u16, ms: u64 },
     /// SetEntityRoutingBucket (network id).
     EntityBucket { net: u16, bucket: i32 },
+    /// SetPlayerCullingRadius (metres; 0: the server's range).
+    PlayerCulling { id: u16, radius: f32 },
+    /// SetEntityDistanceCullingRadius (network id; metres; 0: none of its own).
+    EntityCulling { net: u16, radius: f32 },
     /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
     VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
     /// DeleteEntity: a vehicle (or a shared person) away for everyone, its owner too.
@@ -1204,6 +1208,22 @@ impl Runtime {
             "spectate",
             lua.create_function(move |_, (id, target): (u16, u16)| {
                 h.lock().unwrap().out.push(Out::Spectate { id, target });
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_player_culling",
+            lua.create_function(move |_, (id, radius): (u16, f32)| {
+                h.lock().unwrap().out.push(Out::PlayerCulling { id, radius });
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_entity_culling",
+            lua.create_function(move |_, (net, radius): (u16, f32)| {
+                h.lock().unwrap().out.push(Out::EntityCulling { net, radius });
                 Ok(())
             })?,
         )?;

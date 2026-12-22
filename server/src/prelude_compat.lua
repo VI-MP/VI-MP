@@ -368,6 +368,13 @@ if IS_SERVER then
 	function GetEntityRoutingBucket(net)
 		return host.entity_bucket(tonumber(net) or 0)
 	end
+	-- What a player sees, or how far an entity is seen, in metres; 0 goes back to the server's vimp_range.
+	function SetPlayerCullingRadius(player, radius)
+		host.set_player_culling(tonumber(player) or 0, tonumber(radius) or 0)
+	end
+	function SetEntityDistanceCullingRadius(net, radius)
+		host.set_entity_culling(tonumber(net) or 0, tonumber(radius) or 0)
+	end
 	function NetworkDoesNetworkIdExist(net)
 		return host.entity_exists(tonumber(net) or 0)
 	end

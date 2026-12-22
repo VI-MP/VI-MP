@@ -3835,6 +3835,54 @@ fn player_scope_events_fire_when_players_enter_and_leave_range() {
     assert!(left >= 1, "scope out: {ins:?}");
 }
 
+/// SetPlayerCullingRadius and SetEntityDistanceCullingRadius: what a player sees, and how far an entity is seen, apart
+/// from vimp_range (300 m); 0 goes back to it. With the grid of places on (`grid_min` 0) and off.
+#[test]
+fn culling_radii_change_who_is_seen() {
+    for grid_min in [usize::MAX, 0] {
+        let mut core = Core::new(Config::default());
+        core.grid_min = grid_min;
+        core.on_datagram(addr(1), &Msg::Hello { version: vimp_proto::VERSION, name: "Ana".into() }.encode(), 0);
+        core.on_datagram(addr(2), &Msg::Hello { version: vimp_proto::VERSION, name: "Bob".into() }.encode(), 0);
+        let ids = core.player_ids();
+        let (ida, idb) = (ids[0], ids[1]);
+        let mut seq = 0u32;
+        let mut t = 0u64;
+        // Both stand where they are for a second of ticks; then who saw whom come in and go out.
+        let mut stand = |core: &mut Core, xb: f32| {
+            for _ in 0..20 {
+                seq += 1;
+                t += 50;
+                let pose = |x: f32| Pose { pos: [x, 0.0, 0.0], ..Default::default() };
+                core.on_datagram(addr(1), &Msg::Move { net: ida, seq, t: t as u32, pose: pose(0.0) }.encode(), t);
+                core.on_datagram(addr(2), &Msg::Move { net: idb, seq, t: t as u32, pose: pose(xb) }.encode(), t);
+                core.step(t);
+            }
+            core.take_out();
+            let ins = core.take_script_in();
+            let saw = |who: u16, other: u16, entered: bool| {
+                ins.iter().any(|i| matches!(i, ScriptIn::PlayerScope { for_player, other: o, entered: e } if *for_player == who && *o == other && *e == entered))
+            };
+            (saw(ida, idb, true), saw(ida, idb, false), saw(idb, ida, true))
+        };
+        stand(&mut core, 500.0);
+        // 500 m apart: neither sees the other.
+        assert_eq!(stand(&mut core, 500.0), (false, false, false), "grid_min {grid_min}");
+        assert!(core.set_player_culling_radius(ida, 1000.0));
+        assert_eq!(stand(&mut core, 500.0), (true, false, false), "Ana sees 1 km, Bob still 300 m (grid_min {grid_min})");
+        assert!(core.set_player_culling_radius(ida, 0.0));
+        assert_eq!(stand(&mut core, 500.0), (false, true, false), "back to vimp_range (grid_min {grid_min})");
+        assert!(core.set_entity_culling_radius(idb, 1000.0));
+        assert_eq!(stand(&mut core, 500.0), (true, false, false), "Bob is seen from 1 km; he still sees 300 m (grid_min {grid_min})");
+        // Gone beyond its 10 m and the same 50 m of hysteresis as vimp_range; Bob, 100 m away, now sees Ana.
+        assert!(core.set_entity_culling_radius(idb, 10.0));
+        assert_eq!(stand(&mut core, 100.0), (false, true, true), "Bob is seen within 10 m only (grid_min {grid_min})");
+        assert!(core.set_entity_culling_radius(idb, 0.0));
+        assert_eq!(stand(&mut core, 100.0), (true, false, false), "100 m: as vimp_range (grid_min {grid_min})");
+        assert!(!core.set_player_culling_radius(999, 10.0) && !core.set_entity_culling_radius(999, 10.0));
+    }
+}
+
 #[test]
 fn routing_buckets_hide_players_in_other_worlds() {
     let mut core = Core::new(Config::default());

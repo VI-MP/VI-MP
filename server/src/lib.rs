@@ -46,7 +46,7 @@ pub mod upnp;
 pub mod world;
 pub mod world_objects;
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -519,6 +519,8 @@ struct Player {
     watches: Option<u16>,
     /// Routing bucket (FiveM: SetPlayerRoutingBucket); only entities in the same bucket are visible.
     bucket: i32,
+    /// SetPlayerCullingRadius: what it sees within, in metres, in place of `Config::range_in`.
+    culling: Option<f32>,
     /// Dead, as its HEALTH node last said.
     dead: bool,
     /// vimp_client_logs: the file its log goes to (relative to client_logs_dir), once it offered it and was asked.
@@ -898,6 +900,8 @@ struct Entity {
     kept_since: Option<u64>,
     /// Routing bucket; player entities use the same number as their [`Player::bucket`].
     bucket: i32,
+    /// SetEntityDistanceCullingRadius: seen within so many metres, whatever the player's radius.
+    culling: Option<f32>,
 }
 
 impl Entity {
@@ -923,8 +927,22 @@ impl Entity {
             jacked: BTreeMap::new(),
             kept_since: None,
             bucket: entities::DEFAULT_BUCKET,
+            culling: None,
         }
     }
+}
+
+/// The longest culling radius a script may give (metres).
+pub const MAX_CULLING: f32 = 10_000.0;
+
+/// A script's culling radius: none for 0 or less (or not a number), else at most `MAX_CULLING`.
+fn culling(radius: f32) -> Option<f32> {
+    (radius > 0.0).then(|| radius.min(MAX_CULLING))
+}
+
+/// Squared in and out distances for a radius, with the same hysteresis as the server's range.
+fn radii(r: f32) -> (f32, f32) {
+    (r * r, (r + RANGE_HYSTERESIS) * (r + RANGE_HYSTERESIS))
 }
 
 fn owner_reason(r: u8) -> &'static str {
@@ -1007,6 +1025,8 @@ pub struct Core {
     scratch: TickScratch,
     /// Entities by place (rebuilt each tick that has enough of them); `grid_min`: how many entities make it worth it.
     grid: spatial::Grid,
+    /// The entities with a radius of their own (SetEntityDistanceCullingRadius): every player's scope looks at them.
+    culled: BTreeSet<u16>,
     pub grid_min: usize,
     /// Inverse of `Player::sees`: the players that see each entity, as of the last tick (a player that stopped seeing
     /// one since may still be listed: check `sees`). Ascending.
@@ -1152,6 +1172,7 @@ impl Core {
             flood: ratelimit::Flood::new(cfg_flood),
             scratch: TickScratch::default(),
             grid: spatial::Grid::default(),
+            culled: BTreeSet::new(),
             grid_min: spatial::GRID_MIN_ENTITIES,
             seers: HashMap::new(),
             kicked: HashMap::new(),
@@ -1961,6 +1982,26 @@ impl Core {
         (e.bucket == p.bucket).then(|| e.pose.map(|(_, pose)| pose)).flatten()
     }
 
+    /// SetPlayerCullingRadius: player `id` sees the others within `radius` metres (0 or less: the server's range).
+    pub fn set_player_culling_radius(&mut self, id: u16, radius: f32) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        p.culling = culling(radius);
+        true
+    }
+
+    /// SetEntityDistanceCullingRadius: entity `net` is seen within `radius` metres, by every player of its bucket
+    /// (0 or less: as the others).
+    pub fn set_entity_culling_radius(&mut self, net: u16, radius: f32) -> bool {
+        let Some(e) = self.entities.get_mut(&net) else { return false };
+        e.culling = culling(radius);
+        if e.culling.is_some() {
+            self.culled.insert(net);
+        } else {
+            self.culled.remove(&net);
+        }
+        true
+    }
+
     pub fn set_entity_routing_bucket(&mut self, net: u16, bucket: i32) -> bool {
         let Some(e) = self.entities.get_mut(&net) else { return false };
         if e.kind == ENTITY_PLAYER {
@@ -2729,6 +2770,7 @@ impl Core {
                 state_writes: combat::Bucket::new(STATE_BURST),
                 npcs: false,
                 bucket: entities::DEFAULT_BUCKET,
+                culling: None,
                 dead: false,
                 last_hurt: None,
                 death: None,
@@ -3965,6 +4007,7 @@ impl Core {
     }
 
     fn remove_entity(&mut self, net: u16) {
+        self.culled.remove(&net);
         if self.entities.remove(&net).is_some() {
             self.script_in.push(ScriptIn::EntityRemoved { net });
         }
@@ -4947,6 +4990,8 @@ impl Core {
             let me = self.entities.get(&id).and_then(|e| e.pose).map(|p| p.1);
             let watched = self.watched_pose(id);
             let my_bucket = self.players.get(&id).map(|p| p.bucket).unwrap_or(entities::DEFAULT_BUCKET);
+            // Its own radius, if a script gave it one.
+            let (rin, rout) = self.players.get(&id).and_then(|p| p.culling).map_or((rin, rout), radii);
             let p = self.players.get_mut(&id).unwrap();
             if p.plates == PlateSync::Waiting && p.tx.bulk_waiting() == 0 {
                 p.hello_plates(id, &self.entities);
@@ -4974,6 +5019,11 @@ impl Core {
                 }
                 _ => cand.extend(self.entities.keys().copied()),
             }
+            if me.is_some() && grid_on && !self.culled.is_empty() {
+                cand.extend(self.culled.iter().copied());
+                cand.sort_unstable();
+                cand.dedup();
+            }
             for &net in cand.iter() {
                 let Some(e) = self.entities.get(&net) else { continue };
                 let Some((t, pose)) = e.pose else { continue };
@@ -4986,6 +5036,7 @@ impl Core {
                 // A player with no pose yet sees everyone; then within range, with hysteresis.
                 // How near it is to them, or to the player they watch.
                 let near = me.map(|me| me.dist2(&pose).min(watched.map_or(f32::INFINITY, |w| w.dist2(&pose))));
+                let (rin, rout) = e.culling.map_or((rin, rout), radii);
                 let keep = near.is_none_or(|d| d <= if p.sees.contains(&net) { rout } else { rin });
                 if !keep {
                     continue;

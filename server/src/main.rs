@@ -614,6 +614,16 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("SetPlayerRoutingBucket: no player {id}"));
                     }
                 }
+                Out::PlayerCulling { id, radius } => {
+                    if !core.set_player_culling_radius(id, radius) {
+                        log(&format!("SetPlayerCullingRadius: no player {id}"));
+                    }
+                }
+                Out::EntityCulling { net, radius } => {
+                    if !core.set_entity_culling_radius(net, radius) {
+                        log(&format!("SetEntityDistanceCullingRadius: no entity {net}"));
+                    }
+                }
                 Out::EntityBucket { net, bucket } => {
                     if !core.set_entity_routing_bucket(net, bucket) {
                         log(&format!("SetEntityRoutingBucket: no entity {net}"));

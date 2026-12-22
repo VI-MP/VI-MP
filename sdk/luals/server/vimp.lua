@@ -249,10 +249,21 @@ function SetConvarReplicated(name, value) end
 ---@param value string #New value replicated to all connected and future clients.
 function SetConvarServerInfo(name, value) end
 
+--- Sets how far an entity is seen by the players of its routing bucket, whatever their own radius.
+---@param entity integer #Server entity network ID (a player too).
+---@param radius number #Meters; 0: as the others.
+function SetEntityDistanceCullingRadius(entity, radius) end
+
 --- Assigns a synced entity to an isolated routing bucket.
 ---@param entity integer #Server entity network ID.
 ---@param bucket integer #Target routing bucket ID.
 function SetEntityRoutingBucket(entity, bucket) end
+
+--- Sets how far a player sees the other players and entities of its routing bucket.
+--- At most 10 km. Leaving takes 50 m more, as with vimp_range. Shared props and moved objects still use vimp_range.
+---@param playerId integer #Player server ID.
+---@param radius number #Meters; 0 goes back to vimp_range.
+function SetPlayerCullingRadius(playerId, radius) end
 
 --- Moves a player into an isolated routing bucket (dimension/instance).
 --- Players only see and sync with other players and entities in the same routing bucket.
