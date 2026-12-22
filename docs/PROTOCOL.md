@@ -46,7 +46,7 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 |---|---|---|---|
 | 1 | HELLO | u16 version (2), string name; then (each optional, in this order) u8 + install key, u8 + password, u64 session number, u8 + client version, u8 + per-server key ([below](#per-server-keys)), u8 + Discord pass ([DISCORD.md](DISCORD.md): 64 hex digits; the per-server key is then written even when empty) | client: every 1 s until WELCOME or REFUSE. The name and the password are UTF-8; one that is not is read as Windows-1252, which is what clients up to 0.3.5-beta.1 sent for a name with an accent (they were dropped unanswered before) |
 | 16 | CONNECTING | u64 the HELLO's session number (0: it had none), u16 + text (UTF-8, at most 512 bytes) | server: not let in yet (below); an older client ignores it |
-| 2 | MOVE | u16 net, u32 seq, u32 t, pose | client: 20 Hz, for each entity it owns; the server drops a seq not newer than the last. Spatial scope starts on the first tick with an accepted player pose. Until then the session still receives service traffic and empty snapshots |
+| 2 | MOVE | u16 net, u32 seq, u32 t, pose | client: 20 Hz, for each entity it owns; the server drops a seq not newer than the last. Spatial scope starts on the first tick with an accepted player pose. Until then the session still receives service traffic and empty snapshots. Spectating adds a second area after the first pose, within the same routing bucket |
 | 3 | BYE | (none) | client, on leaving |
 | 4 | PING | u64 client time (ms) | client: every 1 s (from its own thread: also keeps it alive) |
 | 5 | PONG | u64 the PING's time, u64 server ms | server, answer to PING |

@@ -3974,6 +3974,23 @@ fn queued_pose_batch_is_rechecked_after_a_bucket_switch() {
 }
 
 #[test]
+fn a_bucket_round_trip_does_not_revive_a_queued_pose() {
+    for sender in [true, false] {
+        let (mut core, a, b) = nearby_bucket_switch_pair(10);
+        let changed = if sender { a } else { b };
+        bucket_switch_pose(&mut core, 1, a, 2, 51, 2.0);
+        assert_eq!(bucket_switch_positions(&mut core, a), [2.0]);
+        bucket_switch_pose(&mut core, 1, a, 3, 52, 3.0);
+        assert!(bucket_switch_positions(&mut core, a).is_empty());
+        assert!(core.set_player_routing_bucket(changed, 7));
+        assert!(core.set_player_routing_bucket(changed, 0));
+        bucket_switch_pose(&mut core, 1, a, 4, 53, 4.0);
+        core.poll(61);
+        assert_eq!(bucket_switch_positions(&mut core, a), [4.0], "changed player {changed}");
+    }
+}
+
+#[test]
 fn new_identity_is_not_sent_to_seers_in_the_previous_bucket() {
     let (mut core, a, b) = nearby_bucket_switch_pair(0);
     assert!(core.set_player_routing_bucket(b, 8));
@@ -5569,6 +5586,7 @@ fn a_recorded_drive_is_played_back_by_another_client_in_its_own_car() {
     assert_eq!(play.vehicles(), 1);
     let (mut seen_car, mut seated, mut steer, mut aside) = (None, false, Vec::new(), Vec::new());
     w.run(12_000, |w| {
+        w.walk(eva, at(0.0));
         let l = w.local(bot);
         play.step(&mut w.cl[bot], l);
         let idb = w.cl[bot].id.unwrap();

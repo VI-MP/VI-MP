@@ -1918,12 +1918,18 @@ impl Core {
         if p.bucket == bucket {
             return true;
         }
+        // A return to the same bucket before the next flush must not revive old poses.
+        if let Some(due) = p.relay.due { self.relay_due.remove(&(due, id)); }
+        p.relay = relay::Batch::default();
+        p.sampled_t.clear();
         p.bucket = bucket;
         if let Some(e) = self.entities.get_mut(&id) {
             e.bucket = bucket;
         }
         p.replay_plates(id, &self.entities);
-        if p.objects_moves {
+        let objects_moves = p.objects_moves;
+        self.forget_queued_poses(id);
+        if objects_moves {
             self.blob_to(id, blob::KIND_OBJ_MOVED, &[]);
             self.show_moved(id);
         }
@@ -1999,6 +2005,7 @@ impl Core {
         }
         if e.bucket != bucket {
             e.bucket = bucket;
+            self.forget_queued_poses(net);
             self.publish_plate(net);
         }
         true
@@ -2437,6 +2444,17 @@ impl Core {
             self.rate_held += 1;
         }
         go
+    }
+
+    fn forget_queued_poses(&mut self, net: u16) {
+        if let Some(viewers) = self.seers.get(&net) {
+            for id in viewers {
+                if let Some(p) = self.players.get_mut(id) {
+                    p.relay.forget(net);
+                    p.sampled_t.remove(&net);
+                }
+            }
+        }
     }
 
     fn flush_relay(&mut self, now: u64) {
