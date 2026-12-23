@@ -5,6 +5,13 @@
 ---@type function
 AddAudioSubmixOutput = function(...) end
 
+--- Pays cash into the local player's own pocket, to be spent in the game's shops.
+--- A pocket holds 20,000 at most. The game books the payment within a few seconds. Keep the real balance on the server.
+---@param amount integer #How much to pay in, 1 or more.
+---@return boolean #True once the game took the payment, false on failure.
+---@return integer|string #How much was paid in, or why not (see the table in CLIENT-API.md).
+function AddPlayerWalletCash(amount) end
+
 --- Captures settled equipment for RestoreVehicleTuning.
 --- The resource can hold eight captures. Editing the returned table leaves the capture unchanged.
 ---@param vehicle integer #Local vehicle handle.
@@ -201,6 +208,11 @@ function GetPlayerOutfitRefsState() end
 ---@param playerIndex integer #Client player index (-1, PlayerId(), or index from GetActivePlayers()).
 ---@return integer #Player's server ID, or 0 if invalid.
 function GetPlayerServerId(playerIndex) end
+
+--- Reads the cash in the local player's own pocket, which the game's shops take their money from.
+---@return integer|nil #The cash in the pocket, or nil when it cannot be read.
+---@return string|nil #Why not, when cash is nil (see the table in CLIENT-API.md).
+function GetPlayerWalletCash() end
 
 --- Compatibility stub returning -1 (gameplay camera active).
 ---@return integer #Currently returns -1.

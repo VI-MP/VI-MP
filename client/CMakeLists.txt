@@ -157,7 +157,7 @@ set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
 set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
 
 set(FRAME_CAPTURE_SOURCES frame_capture.cpp shot_jpeg.cpp)
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp native_wallet.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
@@ -358,6 +358,10 @@ target_compile_options(indoors_test PRIVATE /W4 /EHsc /utf-8)
 # moved_test: loose objects a player moves (moved.h), no game.
 add_executable(moved_test moved_test.cpp)
 target_compile_options(moved_test PRIVATE /W4 /EHsc /utf-8)
+
+# native_wallet_test: how much a pocket takes (native_wallet.h), no game.
+add_executable(native_wallet_test native_wallet_test.cpp)
+target_compile_options(native_wallet_test PRIVATE /W4 /EHsc /utf-8)
 
 # tow_test: towing a trailer (tow.h), no game.
 add_executable(tow_test tow_test.cpp)

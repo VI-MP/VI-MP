@@ -411,6 +411,14 @@ int blipNameTest() {
             rejects(SetBlipInLegend, retained, true, "not_owned")
             print("blip ownership checks passed")
         end)
+        -- The game's pocket: bad amounts are refused here, good ones stop at the missing game.
+        for _, amount in ipairs({0, -1, 0.5, "5", false}) do
+            mapError("invalid_amount", AddPlayerWalletCash(amount))
+        end
+        mapError("invalid_amount", AddPlayerWalletCash())
+        mapError("unsupported", AddPlayerWalletCash(5))
+        local cash, reason = GetPlayerWalletCash()
+        assert(cash == nil and reason == "unsupported", tostring(reason))
         print("blip name checks passed")
     )lua");
     g_failedRemoval = 0;
