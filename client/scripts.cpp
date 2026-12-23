@@ -2250,6 +2250,31 @@ int l_insert_list_menu_item_text(lua_State* L) {
     return blipResult(L, native_interactions::insertListMenuItem(text, length, b1, b2, b3, idx));
 }
 
+// GetPlayerWalletCash(): the cash in the player's pocket; nil and why when it cannot be read.
+int l_wallet_cash(lua_State* L) {
+    int64_t amount = 0;
+    const char* error = g_env.walletCash ? g_env.walletCash(amount) : "unsupported";
+    if (!error) {
+        lua_pushinteger(L, static_cast<lua_Integer>(amount));
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, error);
+    return 2;
+}
+
+// AddPlayerWalletCash(amount): true and how much went in, or false and why.
+int l_add_wallet_cash(lua_State* L) {
+    int isInteger = 0;
+    const lua_Integer amount = lua_type(L, 1) == LUA_TNUMBER ? lua_tointegerx(L, 1, &isInteger) : 0;
+    if (!isInteger || amount < 1) return blipResult(L, "invalid_amount");
+    int64_t paid = 0;
+    if (const char* error = g_env.addWalletCash ? g_env.addWalletCash(amount, paid) : "unsupported") return blipResult(L, error);
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, static_cast<lua_Integer>(paid));
+    return 2;
+}
+
 int l_get_action_input(lua_State* L) {
     int handle = static_cast<int>(luaL_checkinteger(L, 1));
     uint16_t id1 = 0, id2 = 0;
@@ -4017,6 +4042,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},
         {"IsIdleCamEnabled", l_is_idle_cam_enabled},
+        {"GetPlayerWalletCash", l_wallet_cash},
+        {"AddPlayerWalletCash", l_add_wallet_cash},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);

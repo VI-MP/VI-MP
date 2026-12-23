@@ -123,6 +123,9 @@ struct Env {
     // GiveWeaponToPed: puts a weapon item with `ammo` rounds into the inventory of the player's own ped. 1 asked of
     // the game, 0 the game refused, -1 no such weapon in this game, -2 not our ped, or this build's inventory is not the dump's.
     int (*giveWeapon)(Entity ped, uint32_t item, uint32_t ammo) = nullptr;
+    // GetPlayerWalletCash / AddPlayerWalletCash: the player's own pocket (native_wallet.h). nullptr, or why not.
+    const char* (*walletCash)(int64_t& amount) = nullptr;
+    const char* (*addWalletCash)(int64_t amount, int64_t& paid) = nullptr;
     // RemoveWeaponFromPed / RemoveAllPedWeapons: takes every item of the weapon `item` (0: every weapon but the hands)
     // out of the inventory of the player's own ped. The items asked to go (0: none carried), -1 the game refused or
     // has no way to, -2 not our ped, or this build's inventory is not the dump's.

@@ -825,6 +825,23 @@ vending machine interactions.
 SEH fault leaves the helpers disabled without affecting the rest of the client. When a resource stops, the input IDs it
 replaced and the hide bits (5 and 28 of `+0x8C`) it turned on go back to what the game had.
 
+## The player's cash (`client/native_wallet.cpp`)
+
+Reads the pocket of the local player's own ped and pays into it with the game's transaction call. Taken from
+[Kerosene](https://github.com/ACDevkit/Kerosene) `src/wallet.cpp` (MIT). Addresses are for build `1794606036` (1.0.2.1).
+Status: *seen* on 2026-12-23 in a build of 0.3.7: the cash went in and the game's ice cream vendor took it.
+
+| Name | RVA | Use | Signature in 1.0.2.1 |
+|---|---|---|---|
+| `kPedEntity` | `0x0526E340` | `entity* (const ped reference*)`; entity `+0x9C` is its handle | `56 48 83 EC 20 E8 86 8F 1C FB 48 85` |
+| `kFromHandle` | `0x050AB0D0` | `inventory* (u32 handle)`; inventory `+0x0C` id, `+0x10` storage, `+0x198` transaction query | `48 83 EC 28 E8 17 00 00 00 48 85 C0` |
+| `kReady` | `0x00129270` | `u32 (u32 id, u64 storage)`: the inventory can be used | `48 89 D0 48 85 D2 74 0A 89 CA 48 89` |
+| `kInventoryCash` | `0x00B7CA10` | `i64 (inventory*)`: the cash it holds | `48 85 C9 74 10 BA 83 70 40 7C 41 B8` |
+| `kPay` | `0x011FC930` | `void (query*, u32* transaction, u32 item, i64 amount, u32 reason, const u8* flags)` | `4D 85 C9 0F 8F A7 7E CC 01 8B 05 41` |
+| `kNoTransaction` | `0x0AB3CD80` | u32: the transaction id for "none" | — |
+
+A build or signature mismatch, or a fault, leaves both functions off for the session.
+
 ## Cinematic camera contexts (`client/slowmo.h`)
 
 Keeps the built-in `camCinematicDirector` contexts from starting: the vehicle crash cutaway in slow motion `0x8EDAEADB`,

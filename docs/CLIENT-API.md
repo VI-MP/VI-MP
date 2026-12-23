@@ -484,6 +484,34 @@ map blips, `not_found` (no such action now), `no_list_mgr` (the game has no list
 build, or a call faulted earlier) and `game_fault`. When a resource stops, the inputs it changed and the prompts it hid
 go back to what the game had.
 
+### The game's own cash (client Lua)
+
+The game's shops, vending machines and vendors take their money from the player's pocket in the game, not from a
+server's economy. The natives read that pocket (`InventoryGetInventoryItemCountWithItemid` with `currency_cash`) and take
+from it (`InventoryRemoveInventoryItemWithItemid`); these pay into it, so a server can let its players buy there.
+
+- `GetPlayerWalletCash()` returns the cash in the local player's pocket, or `nil, reason`.
+- `AddPlayerWalletCash(amount)` pays `amount` in and returns `true, paid`, or `false, reason`. A pocket holds 20,000 at
+  most, so `paid` can be less than `amount`. The game books it a little later,
+  within a few seconds.
+
+| Reason | Meaning |
+|---|---|
+| `invalid_amount` | Expected a whole number of 1 or more. |
+| `wallet_full` | The pocket already holds 20,000. |
+| `busy` | The payment before is still being booked. Try again a moment later. |
+| `no_player`, `not_ready` | The player or its inventory is not up yet. |
+| `no_wallet` | This ped has no pocket of its own. |
+| `refused` | The game made no transaction. |
+| `unsupported` | The build or function checks failed, or a previous call faulted. |
+| `game_fault` | A game call faulted. Both functions are off for the session. |
+
+Vendors offered only "Greet" in freeroam's new game and sold once the game started from a save past the prologue
+(`vimp play --save`), as tested with 0.3.7 and the save it came with.
+
+The cash is local to the player's game and a changed client can say anything: keep the real balance on the server, and
+charge it there for what the pocket lost.
+
 ### Pause-map categories (client Lua)
 
 Each call returns `true` when the local registry accepts the change, or `false, reason`. The map takes a snapshot when it opens. Close and reopen
