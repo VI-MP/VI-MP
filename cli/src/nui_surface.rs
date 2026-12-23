@@ -82,24 +82,45 @@ impl DirtyRect {
             bottom: self.bottom.max(o.bottom),
         }
     }
+    /// The part inside a `width` x `height` picture.
+    pub fn clamp(self, width: u32, height: u32) -> DirtyRect {
+        let (w, h) = (width as i32, height as i32);
+        let r = DirtyRect {
+            left: self.left.clamp(0, w),
+            top: self.top.clamp(0, h),
+            right: self.right.clamp(0, w),
+            bottom: self.bottom.clamp(0, h),
+        };
+        if r.is_empty() { DirtyRect::default() } else { r }
+    }
 }
 
-/// The part of `cur` that is not `prev` (both `height` rows of `stride` bytes, 4 bytes a pixel), as one
-/// rectangle; empty when the two are the same. Rows are compared whole first, so an unchanged page costs one
-/// `memcmp` of the picture.
-pub fn diff_rect(prev: &[u8], cur: &[u8], width: u32, height: u32, stride: usize) -> DirtyRect {
-    let (w, h) = (width as usize, height as usize);
-    fn row_of(buf: &[u8], y: usize, stride: usize, w: usize) -> &[u8] {
-        &buf[y * stride..y * stride + w * 4]
+/// Copies `r` of a picture (`from_stride` bytes a row, 4 bytes a pixel) to the same place of another.
+fn copy_rect(from: &[u8], from_stride: usize, to: &mut [u8], to_stride: usize, r: DirtyRect) {
+    let (a, b) = (r.left as usize * 4, r.right as usize * 4);
+    for y in r.top as usize..r.bottom as usize {
+        to[y * to_stride + a..y * to_stride + b].copy_from_slice(&from[y * from_stride + a..y * from_stride + b]);
     }
-    let row = |buf, y| row_of(buf, y, stride, w);
-    let Some(top) = (0..h).find(|&y| row(prev, y) != row(cur, y)) else {
+}
+
+/// The part of `cur` inside `within` that is not `prev` (4 bytes a pixel, each with its own bytes a row), as one
+/// rectangle; empty when the two are the same there. Rows are compared whole first.
+pub fn diff_rect(prev: &[u8], prev_stride: usize, cur: &[u8], cur_stride: usize, within: DirtyRect) -> DirtyRect {
+    if within.is_empty() {
+        return DirtyRect::default();
+    }
+    let (x0, x1) = (within.left as usize, within.right as usize);
+    let w = x1 - x0;
+    let old = |y: usize| &prev[y * prev_stride + x0 * 4..y * prev_stride + x1 * 4];
+    let new = |y: usize| &cur[y * cur_stride + x0 * 4..y * cur_stride + x1 * 4];
+    let mut rows = within.top as usize..within.bottom as usize;
+    let Some(top) = rows.find(|&y| old(y) != new(y)) else {
         return DirtyRect::default();
     };
-    let bottom = (top..h).rev().find(|&y| row(prev, y) != row(cur, y)).unwrap_or(top) + 1;
+    let bottom = (top..within.bottom as usize).rev().find(|&y| old(y) != new(y)).unwrap_or(top) + 1;
     let (mut left, mut right) = (w, 0usize);
     for y in top..bottom {
-        let (a, b) = (row(prev, y), row(cur, y));
+        let (a, b) = (old(y), new(y));
         if a == b {
             continue;
         }
@@ -110,7 +131,7 @@ pub fn diff_rect(prev: &[u8], cur: &[u8], width: u32, height: u32, stride: usize
             right = r + 1;
         }
     }
-    DirtyRect { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 }
+    DirtyRect { left: (x0 + left) as i32, top: top as i32, right: (x0 + right) as i32, bottom: bottom as i32 }
 }
 
 /// The writer's side of the triple buffer. Three slots: the writer owns `back`, the reader owns its own (it
@@ -547,14 +568,14 @@ mod platform {
     use std::sync::{Arc, Mutex};
 
     use windows::core::{Interface, HSTRING};
-    use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+    use windows::Graphics::Capture::{Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
     use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
     use windows::Graphics::DirectX::DirectXPixelFormat;
     use windows::Graphics::SizeInt32;
     use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, INVALID_HANDLE_VALUE};
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
     use windows::Win32::Graphics::Direct3D11::{
-        D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_FLAG, D3D11_CPU_ACCESS_READ,
+        D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_FLAG, D3D11_BOX, D3D11_CPU_ACCESS_READ,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_RESOURCE_MISC_FLAG,
         D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     };
@@ -568,6 +589,21 @@ mod platform {
     use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
     use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
     use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+
+    /// Puts a process's work on the graphics card before that of normal programs (the game). A page's picture takes several
+    /// steps there (drawing it, composing it, copying it here), and behind a game that keeps the card busy each step waits its
+    /// turn, up to a frame of the game: the pages answered late however little they drew. Needs no administrator rights for a
+    /// process of the same user. False where Windows refuses: everything works as before then.
+    pub fn raise_gpu_priority(pid: u32) -> bool {
+        use windows::Wdk::Graphics::Direct3D::{D3DKMTSetProcessSchedulingPriorityClass, D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH};
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SET_INFORMATION};
+        unsafe {
+            let Ok(process) = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION, false, pid) else { return false };
+            let status = D3DKMTSetProcessSchedulingPriorityClass(process, D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH);
+            let _ = CloseHandle(process);
+            status.is_ok()
+        }
+    }
 
     /// The least time between two pictures, in 100 ns: 4 ms, so the capture never holds the page back (the page
     /// draws at its screen's rate at most).
@@ -671,8 +707,9 @@ mod platform {
         width: u32,
         height: u32,
         publisher: Publisher,
-        prev: Vec<u8>,  // the last picture published
-        spare: Vec<u8>, // the buffer the next picture is read into
+        picture: Vec<u8>, // the last picture published
+        /// What each slot lacks of `picture`: it was written some pictures ago, and only what changed since is copied.
+        behind: [DirtyRect; SLOTS as usize],
     }
 
     impl Surface {
@@ -684,32 +721,42 @@ mod platform {
             shm.u32_at(OFF_STRIDE).store(width * 4, Ordering::Relaxed);
             shm.u32_at(OFF_MIDDLE).store(Publisher::INITIAL_MIDDLE, Ordering::Relaxed);
             shm.u32_at(OFF_MAGIC).store(SURFACE_MAGIC, Ordering::Release);
-            Ok(Surface { shm, width, height, publisher: Publisher::new(), prev: vec![0; width as usize * 4 * height as usize], spare: Vec::new() })
+            Ok(Surface {
+                shm,
+                width,
+                height,
+                publisher: Publisher::new(),
+                picture: vec![0; width as usize * 4 * height as usize],
+                behind: [DirtyRect::full(width, height); SLOTS as usize],
+            })
         }
 
-        /// Writes a mapped picture (`pitch` bytes a row) into the back slot and publishes it. False when nothing
-        /// changed (nothing is published then).
-        fn put(&mut self, src: *const u8, pitch: usize) -> bool {
+        /// Writes a mapped picture (`pitch` bytes a row) into the back slot and publishes it. Only `within` was read from
+        /// the graphics card and is looked at: nothing outside it changed since the last call. False when nothing changed
+        /// at all (nothing is published then).
+        fn put(&mut self, src: *const u8, pitch: usize, within: DirtyRect) -> bool {
             let stride = self.width as usize * 4;
             let size = stride * self.height as usize;
-            let mut cur = std::mem::take(&mut self.spare);
-            cur.resize(size, 0);
-            for y in 0..self.height as usize {
-                unsafe { std::ptr::copy_nonoverlapping(src.add(y * pitch), cur.as_mut_ptr().add(y * stride), stride) };
-            }
-            let changed = diff_rect(&self.prev, &cur, self.width, self.height, stride);
-            if changed.is_empty() && self.shm.u32_at(OFF_PUBLISHED).load(Ordering::Relaxed) > 0 {
-                self.spare = cur;
-                return false;
-            }
+            let first = self.shm.u32_at(OFF_PUBLISHED).load(Ordering::Relaxed) == 0;
+            // SAFETY: the mapped picture has `height` rows of `pitch` bytes; the last one is counted to the picture's width.
+            let cur = unsafe { std::slice::from_raw_parts(src, pitch * (self.height as usize - 1) + stride) };
             // The first picture is all new (the reader's slot holds zeros).
-            let changed = if self.shm.u32_at(OFF_PUBLISHED).load(Ordering::Relaxed) == 0 {
+            let changed = if first {
                 DirtyRect::full(self.width, self.height)
             } else {
-                changed
+                diff_rect(&self.picture, stride, cur, pitch, within.clamp(self.width, self.height))
             };
-            let at = HEADER_BYTES + self.publisher.back as usize * size;
-            self.shm.bytes_mut()[at..at + size].copy_from_slice(&cur);
+            if changed.is_empty() {
+                return false;
+            }
+            copy_rect(cur, pitch, &mut self.picture, stride, changed);
+            for b in &mut self.behind {
+                *b = b.union(changed);
+            }
+            let back = self.publisher.back as usize;
+            let at = HEADER_BYTES + back * size;
+            let missing = std::mem::take(&mut self.behind[back]);
+            copy_rect(&self.picture, stride, &mut self.shm.bytes_mut()[at..at + size], stride, missing);
             let shm = &self.shm;
             let seq = shm.u32_at(OFF_PUBLISHED).load(Ordering::Relaxed).wrapping_add(1);
             self.publisher.publish(shm.u32_at(OFF_MIDDLE), changed, |slot, r| {
@@ -729,7 +776,6 @@ mod platform {
                 shm.u32_at(m + 8).store((ts >> 32) as u32, Ordering::Relaxed);
             });
             shm.u32_at(OFF_PUBLISHED).fetch_add(1, Ordering::Relaxed);
-            self.spare = std::mem::replace(&mut self.prev, cur);
             true
         }
     }
@@ -749,6 +795,8 @@ mod platform {
         surface: Option<Surface>,
         generation: u32,
         pool_size: SizeInt32,
+        /// What Windows says changed since the last picture read, over the pictures let go in between.
+        unread: DirtyRect,
     }
     // The D3D11 device is free-threaded; the immediate context is not, and is only used under the Mutex around this.
     unsafe impl Send for CaptureState {}
@@ -780,6 +828,8 @@ mod platform {
             if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
                 return Err("Windows.Graphics.Capture is not supported on this Windows".into());
             }
+            // The device below belongs to this process: its copies go ahead of the game's work too.
+            raise_gpu_priority(std::process::id());
             unsafe {
                 let mut device = None;
                 let mut context = None;
@@ -830,6 +880,7 @@ mod platform {
                     surface: None,
                     generation: 0,
                     pool_size: size,
+                    unread: DirtyRect::default(),
                 }));
                 let handler = windows::Foundation::TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(
                     move |pool, _| {
@@ -848,6 +899,22 @@ mod platform {
         }
     }
 
+    /// What changed in `frame` since the one before it (Windows 11 24H2 and later say it), as one rectangle; the whole
+    /// picture where it is not known.
+    fn frame_changes(frame: &Direct3D11CaptureFrame) -> DirtyRect {
+        const ALL: DirtyRect = DirtyRect { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX };
+        let Ok(regions) = frame.DirtyRegions() else { return ALL };
+        let mut all = DirtyRect::default();
+        for r in &regions {
+            all = all.union(DirtyRect { left: r.X, top: r.Y, right: r.X.saturating_add(r.Width), bottom: r.Y.saturating_add(r.Height) });
+        }
+        if all.is_empty() { ALL } else { all }
+    }
+
+    /// Pixels read back from the graphics card (the test's: how much one picture costs).
+    #[cfg(test)]
+    pub static READ_PIXELS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
     fn on_frame(
         st: &mut CaptureState,
         pool: &Direct3D11CaptureFramePool,
@@ -860,9 +927,11 @@ mod platform {
         let Ok(mut frame) = pool.TryGetNextFrame() else { return Ok(()) };
         // Only the newest picture matters: one with a newer behind it (the copy before this was slow) is let go, so
         // the game never gets an older one first.
+        st.unread = st.unread.union(frame_changes(&frame));
         while let Ok(newer) = pool.TryGetNextFrame() {
             let _ = frame.Close();
             frame = newer;
+            st.unread = st.unread.union(frame_changes(&frame));
         }
         let size = frame.ContentSize().map_err(e)?;
         if size.Width <= 0 || size.Height <= 0 {
@@ -896,6 +965,7 @@ mod platform {
             let mut tex = None;
             unsafe { st.device.CreateTexture2D(&sd, None, Some(&mut tex)) }.map_err(e)?;
             st.staging = Some((tex.ok_or("no staging texture")?, desc.Width, desc.Height));
+            st.unread = DirtyRect::full(w, h);
         }
         let mut made = None;
         if st.surface.as_ref().map(|s| (s.width, s.height)) != Some((w, h)) {
@@ -903,13 +973,32 @@ mod platform {
             let name = format!("{prefix}-{}", st.generation);
             st.surface = Some(Surface::create(&name, w, h)?);
             made = Some(Announce { section: name, width: w, height: h });
+            st.unread = DirtyRect::full(w, h);
         }
         let staging = st.staging.as_ref().unwrap().0.clone();
+        let read = st.unread.clamp(w, h);
+        if read.is_empty() {
+            st.unread = DirtyRect::default();
+            return Ok(());
+        }
+        #[cfg(test)]
+        READ_PIXELS.fetch_add((read.right - read.left) as u64 * (read.bottom - read.top) as u64, Ordering::Relaxed);
+        // Only what changed crosses from the graphics card: a slot lighting up under the mouse is some hundred pixels, the
+        // whole picture is 15 MB at 2560x1440.
+        let part = D3D11_BOX {
+            left: read.left as u32,
+            top: read.top as u32,
+            front: 0,
+            right: read.right as u32,
+            bottom: read.bottom as u32,
+            back: 1,
+        };
         unsafe {
-            st.context.CopyResource(&staging, &texture);
+            st.context.CopySubresourceRegion(&staging, 0, part.left, part.top, 0, &texture, 0, Some(&part));
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             st.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).map_err(e)?;
-            let published = st.surface.as_mut().unwrap().put(mapped.pData as *const u8, mapped.RowPitch as usize);
+            let published = st.surface.as_mut().unwrap().put(mapped.pData as *const u8, mapped.RowPitch as usize, read);
+            st.unread = DirtyRect::default();
             st.context.Unmap(&staging, 0);
             // Told only now, with the picture in it: the game shows the old section's until then, so the pages do not
             // blink when the window changes size or a sprite sheet comes or goes.
@@ -968,12 +1057,33 @@ mod tests {
     #[test]
     fn diff_finds_the_changed_box() {
         let a = pic(16, 9, |_, _| 0);
-        assert!(diff_rect(&a, &a, 16, 9, 64).is_empty());
+        assert!(diff_rect(&a, 64, &a, 64, DirtyRect::full(16, 9)).is_empty());
         let b = pic(16, 9, |x, y| if (3..7).contains(&x) && (2..5).contains(&y) { 0xFF00_00FF } else { 0 });
-        assert_eq!(diff_rect(&a, &b, 16, 9, 64), DirtyRect { left: 3, top: 2, right: 7, bottom: 5 });
+        assert_eq!(diff_rect(&a, 64, &b, 64, DirtyRect::full(16, 9)), DirtyRect { left: 3, top: 2, right: 7, bottom: 5 });
         // Two changes far apart: one box around both.
         let c = pic(16, 9, |x, y| if (x, y) == (0, 8) || (x, y) == (15, 0) { 1 } else { 0 });
-        assert_eq!(diff_rect(&a, &c, 16, 9, 64), DirtyRect { left: 0, top: 0, right: 16, bottom: 9 });
+        assert_eq!(diff_rect(&a, 64, &c, 64, DirtyRect::full(16, 9)), DirtyRect { left: 0, top: 0, right: 16, bottom: 9 });
+    }
+
+    #[test]
+    fn diff_looks_only_where_it_is_told() {
+        let a = pic(16, 9, |_, _| 0);
+        let b = pic(16, 9, |x, y| if (x, y) == (2, 2) || (x, y) == (9, 6) { 1 } else { 0 });
+        let near = DirtyRect { left: 1, top: 1, right: 5, bottom: 5 };
+        assert_eq!(diff_rect(&a, 64, &b, 64, near), DirtyRect { left: 2, top: 2, right: 3, bottom: 3 });
+        assert!(diff_rect(&a, 64, &b, 64, DirtyRect { left: 3, top: 0, right: 9, bottom: 9 }).is_empty());
+        assert!(diff_rect(&a, 64, &b, 64, DirtyRect::default()).is_empty());
+        // The new picture may have longer rows than ours (the mapped texture's pitch).
+        let wide = pic(20, 9, |x, y| if (x, y) == (9, 6) { 1 } else { 0 });
+        assert_eq!(diff_rect(&a, 64, &wide, 80, DirtyRect::full(16, 9)), DirtyRect { left: 9, top: 6, right: 10, bottom: 7 });
+    }
+
+    #[test]
+    fn a_rectangle_is_cut_to_the_picture() {
+        let all = DirtyRect { left: 0, top: 0, right: i32::MAX, bottom: i32::MAX };
+        assert_eq!(all.clamp(16, 9), DirtyRect::full(16, 9));
+        assert_eq!(DirtyRect { left: -5, top: 3, right: 4, bottom: 99 }.clamp(16, 9), DirtyRect { left: 0, top: 3, right: 4, bottom: 9 });
+        assert!(DirtyRect { left: 20, top: 0, right: 30, bottom: 9 }.clamp(16, 9).is_empty());
     }
 
     #[test]
@@ -982,7 +1092,7 @@ mod tests {
         let mut a = vec![0u8; 80 * 2];
         let b = a.clone();
         a[70] = 9;
-        assert!(diff_rect(&a, &b, 16, 2, 80).is_empty());
+        assert!(diff_rect(&a, 80, &b, 80, DirtyRect::full(16, 2)).is_empty());
     }
 
     #[test]
@@ -1210,5 +1320,92 @@ mod tests {
     #[test]
     fn surface_bytes_has_three_slots() {
         assert_eq!(surface_bytes(1920, 1080), 4096 + 3 * 1920 * 1080 * 4);
+    }
+
+    /// The capture of a real page, off-screen as the helper keeps it: what is published must be what the page shows, though only
+    /// the changed part of each picture is read. Needs a desktop, a graphics card and WebView2:
+    ///   cargo test --release -p vimp a_real_page -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs a desktop, a graphics card and WebView2"]
+    fn a_real_page_arrives_whole() {
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+        use tao::platform::run_return::EventLoopExtRunReturn;
+        use tao::platform::windows::{EventLoopBuilderExtWindows, WindowExtWindows};
+        use wry::WebViewBuilderExtWindows;
+
+        const W: u32 = 2560;
+        const H: u32 = 1440;
+        // A box follows the "mouse" for 3 s, then a panel opens for a moment and stays; then nothing changes.
+        const PAGE: &str = r#"<body style="margin:0;background:transparent"><div id=b style="position:absolute;width:80px;height:80px;background:#fd0"></div>
+            <div id=p style="position:absolute;left:1200px;top:700px;width:700px;height:500px;background:#123;opacity:0"></div><script>
+            const t0=performance.now();(function f(){const t=performance.now()-t0;b.style.left=200+t/4+'px';b.style.top=300+t/40+'px';
+            if(t>2000)p.style.opacity=1;if(t<3000)requestAnimationFrame(f)})()</script>"#;
+        let mut events = tao::event_loop::EventLoopBuilder::<()>::with_user_event().with_any_thread(true).build();
+        let window = tao::window::WindowBuilder::new()
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_position(tao::dpi::PhysicalPosition::new(-20000, 0))
+            .with_inner_size(tao::dpi::PhysicalSize::new(W, H))
+            .build(&events)
+            .unwrap();
+        let webview = wry::WebViewBuilder::new()
+            .with_transparent(true)
+            .with_additional_browser_args("--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding")
+            .with_html(PAGE)
+            .build(&window)
+            .unwrap();
+        // The message the game's log gets: Windows took the higher priority of the process that draws the page.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let writer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        crate::nui::pages_before_the_game(&webview, Arc::new(Mutex::new(writer)));
+        let mut log = listener.accept().unwrap().0;
+        let ready = Arc::new(Event::create(&format!("Local\\vimp-test-frame-{}", std::process::id())).unwrap());
+        let made = Arc::new(Mutex::new(None));
+        let told = made.clone();
+        let capture = Capture::start(
+            window.hwnd() as isize,
+            format!("Local\\vimp-test-surface-{}", std::process::id()),
+            ready,
+            move |a| *told.lock().unwrap() = Some(a.section),
+            |m| panic!("{m}"),
+        )
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(6);
+        events.run_return(|_, _, flow| {
+            *flow = tao::event_loop::ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(10));
+            if Instant::now() > end {
+                *flow = tao::event_loop::ControlFlow::Exit;
+            }
+        });
+        let mut said = [0u8; 512];
+        log.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let said = std::io::Read::read(&mut log, &mut said).map(|n| String::from_utf8_lossy(&said[..n]).into_owned()).unwrap_or_default();
+        assert!(said.contains("the pages are drawn ahead of the game"), "{said:?}");
+        let name = made.lock().unwrap().clone().expect("no picture came");
+        let shm = Shm::create(&name, surface_bytes(W, H)).unwrap();
+        let slot = (shm.u32_at(OFF_MIDDLE).load(Ordering::Acquire) & 3) as usize;
+        let size = W as usize * H as usize * 4;
+        let picture = &shm.bytes()[HEADER_BYTES + slot * size..HEADER_BYTES + (slot + 1) * size];
+        let read = READ_PIXELS.swap(0, Ordering::Relaxed);
+        let published = shm.u32_at(OFF_PUBLISHED).load(Ordering::Relaxed) as u64;
+        drop(capture);
+        println!("{published} pictures, {} pixels read for each (the whole is {})", read / published.max(1), W as u64 * H as u64);
+        // One box and the panel, and nothing left behind where the box has been.
+        let count = |want: [u8; 4]| picture.chunks_exact(4).filter(|p| *p == want).count();
+        let (yellow, panel) = (count([0x00, 0xDD, 0xFF, 0xFF]), count([0x33, 0x22, 0x11, 0xFF]));
+        // Everything else is see-through but for the page's own soft edges, which lie at one side and not on the box's way.
+        let mut other = DirtyRect { left: W as _, top: H as _, right: 0, bottom: 0 };
+        let mut others = 0;
+        for (i, p) in picture.chunks_exact(4).enumerate() {
+            if p[3] != 0 && *p != [0x00, 0xDD, 0xFF, 0xFF] && *p != [0x33, 0x22, 0x11, 0xFF] {
+                let (x, y) = ((i as u32 % W) as _, (i as u32 / W) as _);
+                other = DirtyRect { left: other.left.min(x), top: other.top.min(y), right: other.right.max(x + 1), bottom: other.bottom.max(y + 1) };
+                others += 1;
+            }
+        }
+        println!("box {yellow}, panel {panel}, other {others} within {},{} {},{}", other.left, other.top, other.right, other.bottom);
+        assert_eq!((yellow, panel), (80 * 80, 700 * 500));
+        assert!(published > 60, "only {published} pictures");
     }
 }

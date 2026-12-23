@@ -296,6 +296,10 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    of about 60 a second), copies it into a shared section of three slots (`Local\vimp-nui-surface-<pid>-<n>`, a new
    one per size) and announces it with frame 15. The slots are a lock-free triple buffer: the game always takes a
    whole, newest picture, with the rectangle that changed since the one it holds.
+   Where Windows says which part of the page changed (24H2 and later), only that part is copied to the CPU, compared and
+   written into the slot. WebView2's GPU process and the helper ask Windows for the high GPU scheduling class (no
+   administrator rights needed), so a page is drawn, composed and copied ahead of the game's queued work; where Windows
+   refuses, `vimp.log` says so and everything works as before.
 3. vimp.asi draws it into the game's frame (`client/nui_frame.cpp`). Neither
    ViceHook (its `drawImage` is a layered Direct2D window of its own) nor GTA VI's natives (no `DRAW_SPRITE`, no
    runtime texture dictionary) can put a picture inside the game's frame, so vimp.asi hooks the game's Direct3D 12

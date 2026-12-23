@@ -739,6 +739,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if std::env::var_os("VIMP_NUI_DEVTOOLS").is_none() {
         game_like(&webview);
     }
+    if surface_mode {
+        pages_before_the_game(&webview, writer.clone());
+    }
 
     // In-game mode: the input ring and the frame event (the picture's sections come with the capture).
     let me_pid = std::process::id();
@@ -1222,6 +1225,48 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
         }
     });
+}
+
+/// The process that draws the pages (WebView2's GPU process) goes before the game on the graphics card
+/// (nui_surface::raise_gpu_priority), also when WebView2 starts another one.
+pub(crate) fn pages_before_the_game(webview: &wry::WebView, writer: Arc<Mutex<TcpStream>>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment8, ICoreWebView2_2, COREWEBVIEW2_PROCESS_KIND, COREWEBVIEW2_PROCESS_KIND_GPU,
+    };
+    use webview2_com::ProcessInfosChangedEventHandler;
+    use windows_core::Interface;
+    use wry::WebViewExtWindows;
+
+    let raised = std::cell::Cell::new(0u32);
+    let raise = move |env: &ICoreWebView2Environment8| -> windows_core::Result<()> {
+        unsafe {
+            let list = env.GetProcessInfos()?;
+            let mut count = 0;
+            list.Count(&mut count)?;
+            for i in 0..count {
+                let info = list.GetValueAtIndex(i)?;
+                let (mut pid, mut kind) = (0i32, COREWEBVIEW2_PROCESS_KIND::default());
+                info.ProcessId(&mut pid)?;
+                info.Kind(&mut kind)?;
+                if kind == COREWEBVIEW2_PROCESS_KIND_GPU && raised.replace(pid as u32) != pid as u32 {
+                    let ok = crate::nui_surface::raise_gpu_priority(pid as u32);
+                    let msg = if ok { "the pages are drawn ahead of the game" } else { "Windows keeps the pages behind the game on the graphics card" };
+                    send(&writer, FROM_LOG, &[b"surface", msg.as_bytes()]);
+                }
+            }
+        }
+        Ok(())
+    };
+    let result: windows_core::Result<()> = (|| unsafe {
+        let env: ICoreWebView2Environment8 = webview.controller().CoreWebView2()?.cast::<ICoreWebView2_2>()?.Environment()?.cast()?;
+        raise(&env)?;
+        let mut token = 0;
+        let same = env.clone();
+        env.add_ProcessInfosChanged(&ProcessInfosChangedEventHandler::create(Box::new(move |_, _| raise(&same))), &mut token)
+    })();
+    if let Err(e) = result {
+        eprintln!("vimp nui: the pages' priority on the graphics card: {e}");
+    }
 }
 
 /// Intercepts `https://cfx-nui-<resource>/<path>` inside WebView2 so every resource runs in its own isolated
