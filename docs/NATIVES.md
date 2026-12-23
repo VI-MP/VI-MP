@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **302** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **328** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 302 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 328 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
@@ -63,6 +63,8 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `SetPlayerActionInput` | Changes the key a 3D interaction prompt answers to. |
 | `SetPlayerActionsByNameHidden` | Hides the game's own 3D interaction prompts of one name. |
 | `InsertListMenuItemText` | Adds a literal UTF-8 item to the game's 3D list menu. |
+| `GetPlayerWalletCash` | Reads the cash in the local player's own pocket, which the game's shops take their money from. |
+| `AddPlayerWalletCash` | Pays cash into the local player's own pocket, to be spent in the game's shops. |
 | `SetIdleCamEnabled` | Turns the game's idle camera on or off for the local player. |
 | `IsIdleCamEnabled` | Says whether the idle camera is allowed. |
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |
@@ -91,6 +93,20 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `ReleaseVehicleTuning` | Frees a tuning capture without changing the vehicle. |
 | `GetVehicleSignText` | Reads the number on a police car. |
 | `SetVehicleSignText` | Writes the number on a police car: roof, sides and plate. |
+| `UseParticleFxAsset` | Names the asset the next particle effect comes from. |
+| `UseParticleFxAssetNextCall` | Names the asset the next particle effect comes from. |
+| `StartParticleFxLoopedAtCoord` | Starts a looped particle effect at a place, in this game only. |
+| `StartParticleFxLoopedOnEntity` | Starts a looped particle effect on an entity, in this game only. |
+| `StartParticleFxLoopedOnEntityBone` | Starts a looped particle effect on a bone of an entity, in this game only. |
+| `StartParticleFxNonLoopedAtCoord` | Plays a particle effect once at a place, in this game only. |
+| `StartParticleFxNonLoopedOnEntity` | Plays a particle effect once on an entity, in this game only. |
+| `StartParticleFxNonLoopedOnEntityBone` | Plays a particle effect once on a bone of an entity, in this game only. |
+| `StartNetworkedParticleFxLoopedAtCoord` | Starts a looped particle effect at a place, for everyone near. |
+| `StartNetworkedParticleFxLoopedOnEntity` | Starts a looped particle effect on an entity, for everyone near. |
+| `StartNetworkedParticleFxLoopedOnEntityBone` | Starts a looped particle effect on a bone of an entity, for everyone near. |
+| `StartNetworkedParticleFxNonLoopedAtCoord` | Plays a particle effect once at a place, for everyone near. |
+| `StartNetworkedParticleFxNonLoopedOnEntity` | Plays a particle effect once on an entity, for everyone near. |
+| `StartNetworkedParticleFxNonLoopedOnEntityBone` | Plays a particle effect once on a bone of an entity, for everyone near. |
 | `GetVehicleDrivetrain` | Reads a vehicle's engine and gearbox. |
 | `GetVehicleCurrentGear` | Reads the gear a vehicle is in. |
 | `GetVehicleNextGear` | Reads the gear a vehicle is changing to. |

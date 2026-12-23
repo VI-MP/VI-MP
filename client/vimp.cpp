@@ -101,6 +101,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "pausemenu_lang.h"
 #include "native_blip_names.h"
 #include "native_interactions.h"
+#include "native_wallet.h"
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -11437,6 +11438,16 @@ void scriptMain() {
         // GiveWeaponToPed: our own ped only, with the function that arms the copies (weaponsync.h).
         env.askPlayerModel = [](uint64_t model) { return askPlayerModel(model); };
         env.playerModelState = []() { return playerModelState(); };
+        env.walletCash = [](int64_t& amount) {
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            return me.valid() ? native_wallet::cash(&me, amount) : "no_player";
+        };
+        env.addWalletCash = [](int64_t amount, int64_t& paid) {
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            const char* error = me.valid() ? native_wallet::add(&me, amount, paid) : "no_player";
+            if (!error) logf("wallet: a resource paid %lld in", static_cast<long long>(paid));
+            return error;
+        };
         env.giveWeapon = [](Entity ped, uint32_t item, uint32_t ammo) {
             Ped me = pedread::local_ped();
             if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
@@ -11714,6 +11725,10 @@ void scriptMain() {
         logf("interactions: 3d menu bridge unavailable, check %s", reason);
     else
         logf("interactions: 3d menu bridge ready");
+    if (const char* reason = native_wallet::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+        logf("wallet: paying cash in unavailable, check %s", reason);
+    else
+        logf("wallet: paying cash in ready");
     if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("blips: map legend unavailable, check %s", reason);
     if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))

@@ -2357,6 +2357,35 @@
       "example": "InsertListMenuItemText('Withdraw $100')"
     },
     {
+      "name": "GetPlayerWalletCash",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "cash", "type": "integer|nil", "desc": "The cash in the pocket, or nil when it cannot be read."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when cash is nil (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Reads the cash in the local player's own pocket, which the game's shops take their money from.",
+      "example": "local cash = GetPlayerWalletCash()"
+    },
+    {
+      "name": "AddPlayerWalletCash",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "amount", "type": "integer", "desc": "How much to pay in, 1 or more."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took the payment, false on failure."},
+        {"name": "result", "type": "integer|string", "desc": "How much was paid in, or why not (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Pays cash into the local player's own pocket, to be spent in the game's shops.",
+      "notes": "A pocket holds 20,000 at most. The game books the payment within a few seconds. Keep the real balance on the server.",
+      "example": "local ok, paid = AddPlayerWalletCash(50)"
+    },
+    {
       "name": "SetIdleCamEnabled",
       "category": "Game Helpers",
       "side": "client",
