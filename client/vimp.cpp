@@ -84,6 +84,8 @@
 #include "joincard.h"
 #include "joincard_html.h"  // kJoinCardHtml: client/joincard.html
 #include "loadscreen.h"
+#include "early.h"
+#include "quiet.h"
 #include "nui_frame.h"
 #include "mouseblock.h"
 #include "syscursor.h"
@@ -692,12 +694,29 @@ void logToFile(const char* line) {
     }
 }
 
+// Lines said before scriptMain has read the settings (earlyMain): the log's name is not known yet, and opening it would
+// lose the last session's. They are written once it is.
+std::mutex g_earlyLogLock;
+std::atomic<bool> g_earlyLogHeld{true};
+std::vector<std::string> g_earlyLog;
+
 void logf(const char* fmt, ...) {
     char line[1024];
     va_list a;
     va_start(a, fmt);
     vsnprintf(line, sizeof line, fmt, a);
     va_end(a);
+    if (g_earlyLogHeld.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> l(g_earlyLogLock);
+        if (g_earlyLogHeld.load(std::memory_order_relaxed)) {
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            char at[24];
+            snprintf(at, sizeof at, "(%02d:%02d:%02d.%03d) ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+            g_earlyLog.push_back(at + std::string(line));
+            return;
+        }
+    }
     g_conLog.push(line);
     logToFile(line);
 }
@@ -11288,6 +11307,11 @@ void tickBody() {
         const loadscreen::Close c = loadscreen::decide(scripts::loadscreenManual(), out, inAt, now);
         if (c != loadscreen::Close::No) scripts::loadscreenClose(loadscreen::closeWhy(c));
     }
+    // The game's own start is over with it: its sound is back (quiet.h, earlyMain).
+    if (!scripts::loadscreenUp())
+        if (quiet::off())
+            logf("loadscreen: the game is heard again (silent until now: %ld spatial buffers, %ld plain ones)", quiet::g_spatial.load(),
+                 quiet::g_plain.load());
     ui::g_loadscreen = scripts::loadscreenUp() || g_cardShown;  // a card covers the screen as well
     if (ui::g_loadscreen) {
         ui::g_pauseHud = true;
@@ -11412,8 +11436,99 @@ bool remove(int id) {
 }
 }  // namespace worldmarker
 
+// Before the world is up (early.h): the server's loading screen over the start screen and the game's own, and the start
+// screen's button pressed. Everything of nui.h runs on one thread at a time: this one, until scriptMain takes over.
+std::atomic<bool> g_earlyStop{false};
+HANDLE g_earlyThread = nullptr;
+std::string g_earlyShown;  // the resource whose page is up
+
+DWORD WINAPI earlyMain(void*) {
+    wchar_t dir[1024];
+    const DWORD got = GetEnvironmentVariableW(L"VIMP_LOADSCREEN_DIR", dir, sizeof dir / sizeof dir[0]);
+    char host[1024];
+    const DWORD hostLen = GetEnvironmentVariableA("VIMP_NUI_HOST", host, sizeof host);
+    uint64_t windowAt = 0;
+    early::Presses presses;
+    WSADATA wsa;
+    const bool net = WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
+    while (!g_earlyStop.load(std::memory_order_acquire)) {
+        const uint64_t now = GetTickCount64();
+        if (!windowAt) {
+            if (!gamewindow::find()) {
+                Sleep(50);
+                continue;
+            }
+            windowAt = now;
+            logf("early: the game's window is here");
+            if (net && hostLen > 0 && hostLen < sizeof host && got > 0 && got < sizeof dir / sizeof dir[0]) {
+                loadscreen::Folder f;
+                std::string why;
+                if (loadscreen::readFolder(std::filesystem::path(std::wstring(dir, got)), f, why)) {
+                    nui::init(host, [](const char* line) { logf("%s", line); }, true, 0, true, nullptr);
+                    nui::page(f.res, f.page, f.files);
+                    if (!f.message.empty()) nui::message(f.res, f.message);
+                    g_earlyShown = f.res;
+                    const quiet::Ways w = quiet::on();
+                    logf("early: the game's sound is off (its spatial streams: %s, plain ones: %s)", w.spatial ? "yes" : "no",
+                         w.plain ? "yes" : "no");
+                    logf("early: the loading screen of %s shows from the start of the game", f.res.c_str());
+                } else {
+                    logf("early: the launcher's loading screen is not usable: %s", why.c_str());
+                }
+            }
+        }
+        if (early::gaveUp(windowAt, now)) {
+            logf("early: the world is not up after %llu s: the screen is the player's again", early::kGiveUpMs / 1000);
+            quiet::off();
+            if (!g_earlyShown.empty()) nui::drop(g_earlyShown);
+            for (int i = 0; i < 50 && !g_earlyStop.load(std::memory_order_acquire); ++i) {
+                nui::poll([](const std::string&, const std::string&, const std::string&, uint32_t, const std::string&) {});
+                Sleep(10);
+            }
+            break;
+        }
+        if (const int key = early::keyNow(presses, windowAt, now)) {
+            const bool sent = keyfilter::press(key, keyfilter::kPressMs);
+            if (presses.n == 1)
+                logf("early: the start screen's button is pressed for the player%s", sent ? "" : ": no module reads the keyboard");
+        }
+        nui::poll([](const std::string&, const std::string&, const std::string&, uint32_t id, const std::string&) {
+            nui::reply(id, "{}");
+        });
+        Sleep(10);
+    }
+    logf("early: %d presses", presses.n);
+    return 0;
+}
+
+// Only for a game `vimp play` started: opened from the layer's own launcher, it stays the player's (lobby.h).
+void earlyStart() {
+    if (GetEnvironmentVariableA("VIMP_SERVER", nullptr, 0) == 0) return;
+    g_earlyThread = CreateThread(nullptr, 0, earlyMain, nullptr, 0, nullptr);
+}
+
+void earlyEnd() {
+    g_earlyStop.store(true, std::memory_order_release);
+    if (!g_earlyThread) return;
+    WaitForSingleObject(g_earlyThread, INFINITE);
+    CloseHandle(g_earlyThread);
+    g_earlyThread = nullptr;
+}
+
+void earlyLogOut() {
+    std::vector<std::string> lines;
+    {
+        std::lock_guard<std::mutex> l(g_earlyLogLock);
+        g_earlyLogHeld.store(false, std::memory_order_release);
+        lines.swap(g_earlyLog);
+    }
+    for (const std::string& line : lines) logf("%s", line.c_str());
+}
+
 void scriptMain() {
+    earlyEnd();
     loadSettings();
+    earlyLogOut();
     loadTheme();
     {
         int choice = pads::kAll;
@@ -11755,6 +11870,7 @@ void scriptMain() {
         env.dotnetDir = runtimeDir("dotnet");
         env.serverAddress = g_cfg.server;
         scripts::init(env, g_dir);
+        if (!g_earlyShown.empty() && !scripts::loadscreenUp()) nui::drop(g_earlyShown);  // scripts=0: nothing else would close it
         scripts::onOwnPage(joincard::kPage, cardCall);
     }
     // Voice starts when a resource uses it (voiceFollowResources).
@@ -11851,8 +11967,11 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         g_self = module;
         DisableThreadLibraryCalls(module);
         scriptRegister(module, scriptMain);
+        earlyStart();
     } else if (reason == DLL_PROCESS_DETACH) {
         g_keepAlive = false;
+        g_earlyStop.store(true, std::memory_order_release);
+        if (!reserved) quiet::off();
         // The BYE goes first, from fixed bytes: at process exit the other threads are gone, perhaps holding the lock
         // scriptUnregister takes, or the heap's, and then nothing after that point runs.
         if (g_sock != INVALID_SOCKET) {

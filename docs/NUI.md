@@ -297,7 +297,8 @@ How it gets there before the player is in:
    `%LOCALAPPDATA%\ViMP\cache\loadscreen\<server key>\` (`files\`, `loadscreen.txt`, `server.json`;
    `cli/src/loadscreen.rs`) and hands the folder to the game (`VIMP_LOADSCREEN_DIR`). A server with none answers 404:
    its folder is removed.
-3. The game shows the page as soon as it starts (`client/loadscreen.h`), and sends it `server.json` as its first
+3. The game shows the page as soon as it has a window (`client/early.h`, `client/loadscreen.h`), over its own start
+   screen and loading screens, and sends it `server.json` as its first
    message: `{ "type": "vimpServer", "hostname", "desc", "tags", "players", "max", "address" }`. Each step the server
    sends before it lets the player in comes as `{ "type": "vimpConnecting", "message": "..." }` (both also carry
    `eventName`, as FiveM's loading screen messages do).
@@ -305,6 +306,13 @@ How it gets there before the player is in:
    a second line). When it starts, the page that shows stays. A player who came without the folder (an older
    launcher, a server picked in the game) gets the page then. An older client keeps the file unread and shows no
    page, so it never shows a loading screen nothing would close.
+
+Until the world is up no script of the game runs, so a thread of VI:MP's own does this part (`earlyMain` in
+`client/vimp.cpp`). It also presses the button the game's start screen waits for (Shift and Enter in turn, as the game
+layer reads them; no other window gets the key), whether or not the server has a loading screen, and turns the game's
+own sound off while the page is up (`client/quiet.h`; the page's sound is heard, and Windows' volume mixer is not
+touched). If the world is not up after three minutes the page goes and the sound comes back, so the player sees what
+the game waits for. Only in a game started by `vimp play`: one opened from the layer's own launcher starts as always.
 
 While it shows, VI:MP draws none of its own interface over it (the join screen, the player list, the chat, the badge,
 what resources draw), the chat does not open and the game gets no keys. It closes:
@@ -321,8 +329,8 @@ what resources draw), the chat does not open and the game gets no keys. It close
 | `ShutdownLoadingScreenNui()` | Closes it, as in FiveM. FiveM's `ShutdownLoadingScreen()` is the game's own native and does not touch the page |
 | `VimpIsLoadingScreenShown()` | VI:MP's own: whether it still shows. FiveM's `GetIsLoadingScreenActive()` is the game's native |
 
-Not there: FiveM's `loadProgress` messages and `window.nuiHandoverData`. A page in the game's frame starts about a
-second after the game: until then the game's world can show.
+Not there: FiveM's `loadProgress` messages and `window.nuiHandoverData`. The page starts about a
+second after the game's window: until then the game's own start can show.
 
 ## Live game view in a resource page
 

@@ -175,7 +175,8 @@ target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/build/_deps/minhook-src
 target_link_libraries(vimp PRIVATE "${POSE_MINHOOK}")
 add_executable(bonepreview_test bonepreview_test.cpp)
 target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
-target_compile_options(vimp PRIVATE /W4 /EHsc /utf-8)
+# /bigobj: vimp.cpp has more sections than a plain object file can hold.
+target_compile_options(vimp PRIVATE /W4 /EHsc /utf-8 /bigobj)
 target_compile_definitions(vimp PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 if(VIMP_EXPERIMENTAL_HANDHELD_PHONE)
   target_compile_definitions(vimp PRIVATE VIMP_EXPERIMENTAL_HANDHELD_PHONE=1)
@@ -244,6 +245,15 @@ target_compile_options(filecache_test PRIVATE /W4 /EHsc /utf-8)
 # loadscreen_test: loadscreen.h (the server's loading screen: the marker, the launcher's folder, when it closes), no game.
 add_executable(loadscreen_test loadscreen_test.cpp)
 target_compile_options(loadscreen_test PRIVATE /W4 /EHsc /utf-8)
+
+# early_test: early.h (the start screen's button, pressed for the player), no game.
+add_executable(early_test early_test.cpp)
+target_compile_options(early_test PRIVATE /W4 /EHsc /utf-8)
+
+# quiet_test: quiet.h (the game's sound off under the loading screen), no game; needs a sound device to check anything.
+add_executable(quiet_test quiet_test.cpp)
+target_link_libraries(quiet_test PRIVATE ole32)
+target_compile_options(quiet_test PRIVATE /W4 /EHsc /utf-8)
 
 # joincard_test: joincard.h (the card of presentCard: its pieces, the answer, what comes late), no game.
 add_executable(joincard_test joincard_test.cpp)
