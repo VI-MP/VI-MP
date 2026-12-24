@@ -225,6 +225,10 @@ function GetPlayerServerId(playerIndex) end
 ---@return integer #Currently returns -1.
 function GetRenderingCam() end
 
+--- Says how many garments of SetStreetClothes this client has put on.
+---@return integer #Garments put on since the client started.
+function GetStreetClothesCount() end
+
 --- Finds the slot a tuning item fits in, without a vehicle.
 --- Whether a vehicle offers the item is in its GetVehicleTuning.
 ---@param item integer #32-bit item hash.
@@ -286,6 +290,14 @@ function GetVimpPageTextureCopies(slot) end
 --- Empty on a client without the feature.
 ---@return string #Counters of the page texture copies, for debugging.
 function GetVimpPageTextureInfo() end
+
+--- Says what snow is on, and what of it this game draws.
+---@return boolean #Snow on the ground was asked for.
+---@return boolean #Falling snow was asked for.
+---@return boolean #The game has built the ground's cover.
+---@return boolean #This game draws the flakes with light.
+---@return boolean #This game draws snow on vehicles.
+function GetWorldSnow() end
 
 --- Adds a GTA VI weapon item to the local player's inventory.
 --- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.
@@ -862,6 +874,15 @@ function SetPlayerOutfitRefs(snapshot) end
 ---@param state? string #Optional second line, up to 128 characters. Omit to clear the previous state.
 function SetRichPresence(text, state) end
 
+--- Gives the people of the street garments to wear, the same ones in every player's game.
+--- Players, peds of resources and missions, animals and people in uniform are left alone, and so is whoever wears something of that kind already. One resource at a time.
+---@param female boolean #For women, or else for men.
+---@param place string #'outer', 'hat' or 'legs'.
+---@param items table #List of garment item hashes, at most 64. An empty list for none.
+---@return boolean #True when the list was taken.
+---@return string|nil #Why not, when ok is false.
+function SetStreetClothes(female, place, items) end
+
 --- Sets a locally controlled tank to a fraction of its capacity.
 --- Local fuel only (build 1.0.2.1); no network synchronization or persistence.
 ---@param vehicle integer #Local vehicle handle.
@@ -891,6 +912,13 @@ function SetVehicleSignText(vehicle, text) end
 ---@return boolean|nil #True if the slot already matched or the client submitted the request.
 ---@return string|nil #Reason if the request failed.
 function SetVehicleTuningPart(vehicle, slot, item) end
+
+--- Sets how well a vehicle's tyres hold, as a part of its own grip.
+--- Less makes it brake later and slide. Held until set to 1.0, or until the last resource that set one stops. Only useful on the vehicle this player drives.
+---@param vehicle integer #Vehicle handle.
+---@param grip number #0.1 to 1.0, of the vehicle's own grip. 1.0 gives it back.
+---@return boolean #False when its wheels cannot be read.
+function SetVehicleTyreGrip(vehicle, grip) end
 
 --- Shows a DUI on the screen of an object, in place of FiveM's runtime textures.
 --- The object's model must have a screen the game can draw on (_GET_RENDERTARGET_HASH_OF_ENTITY). One DUI can be on several objects. Before you delete the object call SetVimpDuiTexture(dui) or DestroyDui(dui).
@@ -943,6 +971,15 @@ function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot) en
 ---@return boolean #True when the game took the request.
 ---@return string #Why not; 'loading' means the phone model is still loading: ask again in a moment.
 function SetVimpPhonePose(state) end
+
+--- Turns the game's own snow on or off for the local player.
+--- Snow falls in place of the rain, so there must be rain (SetRain). The last resource to call it decides, and all of it goes when that resource stops. Not defined in older clients.
+---@param ground boolean #Snow on the ground.
+---@param falling boolean|number #How hard it snows, 0.0 to 1.0. True is 0.35.
+---@param light? number #How bright the snow is by day, 0.3 to 1.0. 0.76 by default.
+---@return boolean #True when the snow was set.
+---@return string|nil #'unsupported' on another game build.
+function SetWorldSnow(ground, falling, light) end
 
 --- Closes the server's loading screen page.
 --- With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.

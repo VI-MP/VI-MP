@@ -12,6 +12,38 @@ and `client/pendingguard.h`, which carry their own notes today.)
 - **Status column:** *source* = taken from the project named, not yet run by us; *seen* = VI:MP ran it in the game
   (say in which version).
 
+## Snow
+
+`client/native_snow.cpp` turns on the snow the game has but never uses ([SNOW.md](SNOW.md)). All of it comes from
+[Dynamic Weather & Seasons](https://github.com/kGierek/dynamic-weather-seasons) (`src/snow/native.rs`, `drops.rs`, `flakes.rs`, commit de89393,
+GPL-3.0-or-later). It needs the build stamp above. Structures are written only where they hold the numbers known for them.
+`client/snow_shader.h` rebuilds five pixel shaders from the game's own. Each is known by its size, the digest in its header and a hash of its
+program; any other is left alone.
+
+| RVA | Use and check | Status |
+| --- | --- | --- |
+| 0x092E32C8 | Pointer to the snow renderer: mode +0x220 (2: on), +0x810 (1), cover built +0x218, look buffer +0x2B0, last spot +0x3F0, camera +0x2E0 | source |
+| 0x09165038, 0x09F361D0 | The ground snow's texture and the game's white one | source |
+| 0x091650B0 | The game's own look: 26 floats, all finite. The buffer is written only when it holds these or ours | source |
+| 0x06176240 | Four floats, read-only: the corners of the city and of the ground texture, (-3584, -4096, 4608, 4096). Checked at start | source |
+| 0x068BA328 | Two floats: from where the ground is lit as grass | source |
+| 0x09E6FFD8 | Float: how much of the rain falls as snow | source |
+| 0x09E6FEC1 | Byte: the lit pass for what falls | source |
+| 0x09E6F0E8 | Pointer to the shaders' copy of the kinds that fall: count +8 is 26, stride +0xC is 0x110 | source |
+| 0x09E6FC60, 0x09E6FC5C | The table of the kinds and its count (26). Kind 4 is named 0x62F8544C, `hail_drop` | source |
+| 0x08617FD0 | Three floats: the way to the sun. Used only when its length is 1 | source |
+| 0x075DF048, 0x06793C18 | The ID3D12Device the game keeps, and its import of D3D12XboxCreateDevice. Slots 10 and 86 of the device's table (CreateGraphicsPipelineState, CreatePipelineState) are ours while the client is loaded | source |
+| 0x0501F4A0, 0x05204E60, 0x04FB0380 | Describe, make and free a texture: the tracks' two pictures, 1024 x 1024: BC1 as the ground's texture, B5G6R5 for near the camera | source |
+| 0x025E4610 | Hooked (MinHook) from the first tracks on, only when our snow pass is in use: the renderer's binding of the near tiles, (renderer, slot, slot, which). During the call the texture at +0x160 and the twelve numbers at +0x168 + 0x30 x the byte at +0x1F8 are ours | source |
+| 0x04E3D460, 0x04DA8E20 | Copy a shader's numbers for the card (context, slot, from, bytes), and have what is drawn take the copy (context, slot, copy): the near tiles' twelve numbers once more, with four vehicles that lost snow and the insides of eight behind them. Only on the thread that binds the tiles; the slot's mark at context +0x70C0 + slot / 4 x 2 is cleared | source |
+| 0x025E4674 | Read only: how the binding comes to the thread's own values (`mov rax, gs:[0x58]`, or a call in its place), and the 10 bytes after that by their hash. The context is at +0x12A8 of them | source |
+| 0x00511AD0, 0x03A0796B | Closes a frame: hooked when its 18 bytes, and the 7 of the snow pass that read the drawn frame's number, are the known ones (by hash) | source |
+| 0x0A210D10, 0x0A210D14 | The number, 0 or 1, of the frame being made and of the one being drawn. Read only | source |
+| entity +0x20, +0x40, +0x9C | A vehicle's model record (its box at +0x30 and +0x40), its right, ahead and up and its place (32 m cells), its ECS id. Read only | source |
+| 0x071C2808 | The memory for textures: all +0x30, given out +0x58. No picture is made with less than 96 MB left | source |
+| 0x0ABBDFE0, 0x0ABBDFE4, 0x0ABBDFF0, 0x0ABBE000 | How many vehicles the slots are for, slots of one, their table (uint16, slot 0x32), and the wheel sets' pool (first +0x320, size +0x328). A set: count +0x94 (1 to 16), wheels +0x98; a wheel: touches the ground +0xA0, where +0xB0. Read only. A wheel's grip +0xB08 (float, 1 on most) is written for `SetVehicleTyreGrip`, only when its radius reads the same at +0xA7C and +0x1290; the grip and the first radius are ViceHook's findings (`src/handling.cpp`, `src/wheels.cpp`) | source |
+| 0x05121690, 0x04E8ABE0 | Lock and unlock a buffer for writing (a 64-byte lock: buffer at +0x30, 3 at +0x3C) | source |
+
 ## Vehicle tuning
 
 `client/vehicle_shop.h` reads the vehicle's current shop on the game script thread. The calling

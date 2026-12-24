@@ -2978,6 +2978,63 @@ int l_set_idle_cam_enabled(lua_State* L) {
     return 0;
 }
 
+// SetWorldSnow(ground, falling[, light]): true, or false and "unsupported". `falling`: a boolean, or how hard, 0.0 to 1.0.
+// `light`: how bright the snow is by day, 0.3 to 1.0.
+int l_set_world_snow(lua_State* L) {
+    if (!g_env.setSnow || !g_env.setSnow(vmOf(L)->name, lua_toboolean(L, 1) != 0,
+                                       lua_type(L, 2) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 2)) : lua_toboolean(L, 2) ? 0.35f : 0.f,
+                                       lua_type(L, 3) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 3)) : 0.f)) return blipResult(L, "unsupported");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// GetWorldSnow(): on the ground, falling, whether the ground's cover is there yet, and whether the
+// game draws lit flakes and snow on vehicles.
+int l_get_world_snow(lua_State* L) {
+    const int state = g_env.snowState ? g_env.snowState() : 0;
+    for (int bit : {1, 2, 4, 8, 16}) lua_pushboolean(L, (state & bit) != 0);
+    return 5;
+}
+
+// SetVehicleTyreGrip(vehicle, grip): the grip of its tyres as a part of its own, 0.1 to 1.0 (its own again). True, or false
+// when its wheels are not to be read. Ours to set only on the vehicle we drive: whoever drives moves it.
+int l_set_vehicle_tyre_grip(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    const double grip = luaL_checknumber(L, 2);
+    luaL_argcheck(L, grip >= 0.1 && grip <= 1.0, 2, "0.1 to 1.0");
+    lua_pushboolean(L, g_env.setTyreGrip && v.valid() && g_env.setTyreGrip(vmOf(L)->name, v, static_cast<float>(grip)));
+    return 1;
+}
+
+// SetStreetClothes(female, place, items): place 'outer', 'hat' or 'legs', items a list of item hashes ({}: none).
+int l_set_street_clothes(lua_State* L) {
+    const bool female = lua_toboolean(L, 1) != 0;
+    const char* name = luaL_checkstring(L, 2);
+    luaL_checktype(L, 3, LUA_TTABLE);
+    const int place = !std::strcmp(name, "outer") ? 0 : !std::strcmp(name, "hat") ? 1 : !std::strcmp(name, "legs") ? 2 : -1;
+    std::vector<uint32_t> items;
+    const lua_Unsigned count = lua_rawlen(L, 3);
+    if (count > 64) return blipResult(L, "too many items");
+    for (lua_Unsigned i = 1; i <= count; ++i) {
+        int whole = 0;
+        lua_rawgeti(L, 3, static_cast<lua_Integer>(i));
+        const lua_Integer hash = lua_tointegerx(L, -1, &whole);
+        lua_pop(L, 1);
+        if (!whole || hash <= 0 || hash > UINT32_MAX) return blipResult(L, "invalid item");
+        items.push_back(static_cast<uint32_t>(hash));
+    }
+    const char* why = g_env.setStreetClothes ? g_env.setStreetClothes(vmOf(L)->name, female, place, std::move(items)) : "not available";
+    if (why) return blipResult(L, why);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// GetStreetClothesCount(): how many garments were put on people so far.
+int l_get_street_clothes_count(lua_State* L) {
+    lua_pushinteger(L, g_env.streetDressed ? g_env.streetDressed() : 0);
+    return 1;
+}
+
 int l_is_idle_cam_enabled(lua_State* L) {
     lua_pushboolean(L, (g_env.isIdleCamEnabled && g_env.isIdleCamEnabled()) ? 1 : 0);
     return 1;
@@ -4149,6 +4206,11 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},
         {"IsIdleCamEnabled", l_is_idle_cam_enabled},
+        {"SetWorldSnow", l_set_world_snow},
+        {"SetVehicleTyreGrip", l_set_vehicle_tyre_grip},
+        {"GetWorldSnow", l_get_world_snow},
+        {"SetStreetClothes", l_set_street_clothes},
+        {"GetStreetClothesCount", l_get_street_clothes_count},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);
@@ -4312,6 +4374,7 @@ void stopResource(const std::string& nameIn) {
     flushPresence();
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
+    if (g_env.snowResourceStopped) g_env.snowResourceStopped(name);
     native_interactions::resourceStopped(name.c_str());
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);

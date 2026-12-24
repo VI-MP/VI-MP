@@ -71,6 +71,8 @@
 #include "pausemenu_lang.h"
 #include "native_blip_names.h"
 #include "native_interactions.h"
+#include "native_snow.h"
+#include "snow_tracks.h"
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -1827,6 +1829,9 @@ netlost::Watch g_lost;
 bool g_leftByChoice = false;  // the player left the server (the pause menu's Disconnect); g_lost.dropped is set too
 uint64_t g_lostAt = 0;  // when we left at the end of the countdown (the box stays a while)
 std::atomic<bool> g_keepAlive{true};
+std::string g_snowOwner;  // the resource that has the snow on (SetWorldSnow), and what it asked for
+int g_snowState = 0;
+std::string g_gripOwner;  // the last resource that asked for less grip (SetVehicleTyreGrip)
 std::string g_refused;
 std::string g_connecting;  // what the server's scripts show while they decide about us (CONNECTING)
 joincard::Card g_card;      // the form they show meanwhile (presentCard; cardStep)
@@ -10241,6 +10246,8 @@ std::vector<Entity> entityPool(int type) {
 
 #include "crimesync.h"
 #include "gameeventsync.h"
+#include "snow_people.h"
+#include "snow_cars.h"
 #include "polishsync.h"
 #include "passenger.h"
 #include "paxtest.h"
@@ -11157,6 +11164,11 @@ void tickBody() {
     boom::step(me, now);
     g_step = "wsync";
     wsync::step(now);
+    g_step = "snow";
+    native_snow::step(now);
+    native_snow::tracks(now);
+    snowpeople::step(now);
+    snowcars::step(now);
     g_step = "objsync";
     objsync::step(me, now);
     g_step = "moved";
@@ -11463,6 +11475,28 @@ void scriptMain() {
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
+        env.setTyreGrip = [](const std::string& resource, Entity vehicle, float grip) {
+            g_gripOwner = resource;
+            return snowcars::setGrip(vehicle, grip);
+        };
+        env.setSnow = [](const std::string& resource, bool ground, float falling, float light) {
+            if (!native_snow::set(ground, falling, light)) return false;
+            if (resource != g_snowOwner || !(ground || falling > 0)) logf("snow: %s: ground %d, falling %.2f", resource.c_str(), ground, falling);
+            g_snowOwner = ground || falling > 0 ? resource : std::string();
+            g_snowState = (ground ? 1 : 0) | (falling > 0 ? 2 : 0);
+            return true;
+        };
+        env.snowState = []() { return g_snowState | (native_snow::built() ? 4 : 0) | (native_snow::flakesLit() ? 8 : 0) | (native_snow::carsCovered() ? 16 : 0); };
+        env.setStreetClothes = snowpeople::setItems;
+        env.streetDressed = []() { return snowpeople::g_dressed; };
+        env.snowResourceStopped = [](const std::string& resource) {
+            snowpeople::resourceStopped(resource);
+            if (resource == g_gripOwner) snowcars::gripsBack();
+            if (g_snowOwner.empty() || resource != g_snowOwner) return;
+            g_snowOwner.clear();
+            g_snowState = 0;
+            native_snow::off();
+        };
         env.getTuning = vehicle_shop::get;
         env.restoreTuning = vehicle_shop::restore;
         env.getTuningSlot = vehicle_shop::getSlot;
@@ -11748,6 +11782,8 @@ void scriptMain() {
                          g_cfg.promptDebug);
     // Escape > VI:MP: servers and settings in the game's own pause menu (pausemenu.h).
     pausemenu_rows::start();
+    const char* noSnow = native_snow::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); });
+    logf(noSnow ? "snow: unavailable, check %s" : "snow: ready", noSnow);
     if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
         logf("blips: custom labels unavailable, check %s", reason);
     else
@@ -11825,6 +11861,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = module;
         DisableThreadLibraryCalls(module);
+        native_snow::early(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion());
         scriptRegister(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_keepAlive = false;
@@ -11847,6 +11884,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
+        if (!reserved) snowcars::gripsBack(), native_snow::off(), native_snow::unhook();
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's
