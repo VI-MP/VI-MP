@@ -63,6 +63,10 @@ of evidence is the hash rule: a GTA VI id is the GTA V or RDR2 id with its 32-bi
 inverted, so a match in alloc8or's GTA V or RDR2 NativeDB names it. Never use a native in `client/` on a guess
 (AGENTS.md).
 
+Parameters the NativeDB has wrong go under `param_types` and a second name for a native it already names under
+`aliases`, both in that same file. Never edit `client/natives_fivem.inc`, `dotnet/**/*.g.cs` or
+`docs/natives-*.json` by hand: they are generated, and the next person who runs the generators undoes the edit.
+
 ## Notes
 
 - Calls made by ViceHook and its plugins (`vimp.asi` included) are left out. Only the game's own scripts are seen,

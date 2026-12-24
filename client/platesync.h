@@ -13,7 +13,7 @@ struct Car {
 };
 
 struct State {
-    bool active = false;
+    bool active = false, blanks = false;  // the server syncs plates, and blank ones too
     std::unordered_map<uint16_t, Car> cars;
     uint64_t next = 0, report = 0;
     unsigned sent = 0, received = 0, applied = 0, errors = 0;
@@ -21,6 +21,7 @@ struct State {
 State state;
 
 void ready() { state.active = true; }
+void blanksReady() { state.blanks = true; }
 void reset() { state = {}; }
 void forget(uint16_t net) { state.cars.erase(net); }
 bool ours(uint16_t net) {
@@ -30,9 +31,10 @@ bool ours(uint16_t net) {
 
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& data) {
     if (!state.active || !net || !g_netOwner.count(net)) return;
-    if (data.size() < 2 || data.size() > 9 || data[0] > 1) { ++state.errors; return; }
-    std::string text(data.begin() + 1, data.end());
-    if (!plate::normalize(text) || !std::equal(text.begin(), text.end(), data.begin() + 1)) { ++state.errors; return; }
+    if (data.empty() || data.size() > 9 || data[0] > 1) { ++state.errors; return; }
+    const std::string raw(data.begin() + 1, data.end());
+    std::string text = raw;
+    if (!plate::parse(text) || plate::plain(text) != raw) { ++state.errors; return; }
     Car& c = state.cars[net];
     // A replay of the current revision must not discard an edit queued since its first delivery.
     if (!c.confirmed.empty() && (version == c.version || static_cast<uint16_t>(version - c.version) >= 0x8000)) return;
@@ -57,6 +59,8 @@ bool script(Vehicle v, const std::string& text, std::string& actual, bool& pendi
     bool shared = false;
     uint16_t net = sharedVehicleNet(v, shared);
     if (net && !ours(net)) return false;
+    // This server would refuse a blank plate, and the car would get its last text back.
+    if (net && state.active && !state.blanks && text == plate::kBlank) return false;
     auto it = state.cars.find(net);
     if (it != state.cars.end() && it->second.pinned) return false;
     if (!localplate::set(v, text, why, actual, pending)) {
@@ -95,7 +99,8 @@ void propose(uint16_t net, Car& c, uint64_t now) {
     it.version = static_cast<uint16_t>(c.version + 1);
     if (c.sent.empty()) c.sent = c.wanted;
     it.data.push_back(0);
-    it.data.insert(it.data.end(), c.sent.begin(), c.sent.end());
+    const std::string text = plate::plain(c.sent);
+    it.data.insert(it.data.end(), text.begin(), text.end());
     g_relSend.push(it);
     c.sentAt = now;
     ++c.sends;
@@ -131,10 +136,10 @@ void visit(uint16_t net, Vehicle v, uint64_t now, unsigned& budget) {
     if (read) c.readFailed = false;
     if (ok && c.confirmed.empty()) {
         // Only the owner seeds a new vehicle. A subsequent driver inherits the agreed text.
-        if (plate::normalize(have)) {
+        if (have == plate::kBlank ? state.blanks : plate::normalize(have)) {
             c.wanted = have;
             propose(net, c, now);
-        } else ok = false;
+        } else ok = have == plate::kBlank;  // blanked before the car was shared: stays local on an older server
     } else if (ok && have != c.confirmed) {
         ok = localplate::set(v, c.confirmed, why, have, pending);
         if (ok) ++state.applied;

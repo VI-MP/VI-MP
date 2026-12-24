@@ -69,6 +69,7 @@ int main() {
         animParams(b, 0x11223344u, 0x55667788u, 1500);
         auto at = [&](size_t off) { uint32_t v; std::memcpy(&v, b + off, 4); return v; };
         check(at(0x08) == 0x11223344u && at(0x0C) == 0x55667788u, "dictionary and clip");
+        check(at(0x14) == 0x3F800000u, "the clip plays, at its own rate");
         check(at(0x18) == 0x3F800000u && at(0x1C) == 0x3F800000u && at(0x38) == 0x4000u, "the fixed fields");
         check(at(0x28) == 1500 && at(0) == 0 && at(kAnimBlock - 4) == 0, "duration, the rest zero");
         animParams(b, 1, 2, -1);

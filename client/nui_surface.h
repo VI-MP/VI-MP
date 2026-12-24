@@ -26,6 +26,7 @@
 #include <string>
 
 #include "nui_surface_generation.h"
+#include "keyheld.h"
 
 namespace nuisurf {
 
@@ -379,6 +380,7 @@ bool ensureFrame(std::string& why);
 void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, const char* inputSection,
           const char* inputEvent);
 void setFocus(const Focus& f, const std::string& page = {});
+keyheld::MotionFrame sampleMovement(unsigned bindings);
 // The cursor: 0 auto (Windows' cursor while the game shows it, else ours on the raw mouse), 1 always
 // Windows' cursor, 2 always ours.
 void setCursorMode(int mode);

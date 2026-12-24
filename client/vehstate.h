@@ -20,8 +20,8 @@ constexpr size_t kSize = 11, kSizePaint = 19;
 // parts: [doors fully open, doors broken off, tyres burst, windows gone, body health x 250, engine health x 250];
 // bit = door, wheel or window index.
 enum : int { kDoorsOpen = 0, kDoorsBroken = 1, kTyres = 2, kWindows = 3, kBody = 4, kEngine = 5, kParts = 6 };
-// flags. The two lights bits mean something only with kLightsKnown (the sender could read them). The indicators are
-// applied to a copy but not sent yet (the game has no known reader of them).
+// flags. The two lights bits mean something only with kLightsKnown (the sender could read them). Both indicators: the
+// hazard lights.
 constexpr uint8_t kBurnout = 1, kLights = 2, kHighBeams = 4, kSiren = 8, kIndicatorLeft = 16, kIndicatorRight = 32,
                   kLightsKnown = 64, kPaintKnown = 128;
 // flags2: one more byte after everything above (11 or 19 bytes), sent only when not 0; an older reader stops before
@@ -143,6 +143,33 @@ constexpr uint8_t kHitMask = 0x3F;
 inline uint8_t brokenHere(uint8_t real, uint8_t have, uint8_t want, uint8_t told) {
     return static_cast<uint8_t>(real & ~have & ~want & ~told & kHitMask);
 }
+
+// D2: a door's bit from how far it is open (0 shut, 1 fully open). The game's own "fully open" is over 0.99: a trunk or
+// a door left ajar was sent as shut. Two thresholds, so a door that swings does not send at every swing.
+constexpr float kDoorOpens = 0.3f, kDoorShuts = 0.1f;
+inline bool doorOpen(float ratio, bool was) { return was ? ratio > kDoorShuts : ratio >= kDoorOpens; }
+
+// D2: doors opened or shut here on a copy of someone else's vehicle (KIND_VEH_DOORS, after HELLO_VEH_DOORS).
+// A door counts only once the copy had it as its owner says (`agreed`): one that never got there (a door this copy
+// lacks, or still on its way) is not our doing. It is told when two looks in a row show the same, once (`told`).
+struct DoorWatch {
+    uint8_t want = 0, agreed = 0, seen = 0, told = 0;
+    // `real` read from the copy, `owner` what its owner says, `broken` doors off on either. Returns the doors to tell.
+    uint8_t look(uint8_t real, uint8_t owner, uint8_t broken) {
+        const uint8_t moved = static_cast<uint8_t>(want ^ owner);
+        want = owner;
+        agreed = static_cast<uint8_t>(agreed & ~moved);
+        told = static_cast<uint8_t>(told & ~moved);
+        const uint8_t off = static_cast<uint8_t>((real ^ owner) & ~broken & kHitMask);
+        agreed = static_cast<uint8_t>(agreed | (~off & kHitMask));
+        told = static_cast<uint8_t>(told & off);
+        const uint8_t ours = static_cast<uint8_t>(off & agreed & ~told);
+        const uint8_t tell = static_cast<uint8_t>(ours & seen);
+        seen = static_cast<uint8_t>(ours & ~tell);
+        told = static_cast<uint8_t>(told | tell);
+        return tell;
+    }
+};
 
 // A window broken while the copy is in front of us breaks (SMASH_VEHICLE_WINDOW: glass falls); one already gone when
 // the copy is made is removed (REMOVE_VEHICLE_WINDOW), as before.

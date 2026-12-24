@@ -164,11 +164,16 @@ struct ClockSlew {
     }
 };
 
-// How often a sender really sends (ms), from the times on its last poses (its clock, oldest first): the median gap
-// of the last ~20, gaps of 500 ms or more (a pause) left out, 5..100 (vimp_pose_hz goes up to 128, 7.8 ms; 20 was the
-// floor up to 60 Hz and drew a 128 Hz sender 12 ms further back than it is). Too few poses: 50 (20 Hz, the default).
-// On a server with vimp_pose_hz 30 a player on an older client still sends every 50 ms; using our own 33 ms for it
-// drew it 17 ms too close to its newest pose.
+// How far apart a sender's poses come (ms), from the times on its last poses (its clock, oldest first): the gap that 8
+// in 10 of the last ~20 fit in, gaps of 500 ms or more (a pause) left out, 5..250 (vimp_pose_hz goes up to 128, 7.8 ms;
+// 20 was the floor up to 60 Hz and drew a 128 Hz sender 12 ms further back than it is). Too few poses: 50 (20 Hz, the
+// default). On a server with vimp_pose_hz 30 a player on an older client still sends every 50 ms; using our own 33 ms
+// for it drew it 17 ms too close to its newest pose.
+//   A game sends at most one pose a frame, so one under 30 fps sends at its frames, and they are not even: at 35 fps a
+//   gap is one frame or two. The median (used before) covered half of them and the 100 ms cap not even that under 10
+//   fps: each longer gap ran the copy past its newest pose and pulled it back (players' logs, 22-12: a quarter of the
+//   reports of senders over 100 ms apart had 10 % or more of their frames there). Not the longest gap either: one lost
+//   pose makes a double one, and the delay would follow the losses of a good sender.
 inline int senderInterval(const uint32_t* times, size_t n) {
     if (n < 6) return 50;
     int gaps[24];
@@ -178,8 +183,21 @@ inline int senderInterval(const uint32_t* times, size_t n) {
         if (d > 0 && d < 500) gaps[m++] = d;
     }
     if (m < 4) return 50;
-    std::nth_element(gaps, gaps + m / 2, gaps + m);
-    return std::max(5, std::min(gaps[m / 2], 100));
+    const int at = m * 4 / 5;
+    std::nth_element(gaps, gaps + at, gaps + m);
+    return std::max(5, std::min(gaps[at], 250));
 }
+
+// The remotes whose newest pose one snapshot brought, each once, however many it holds: over 50 fit in a datagram. It
+// was an array of 32, so in a crowd the lateness of those past it was never measured and they were drawn at the
+// shortest delay. Kept between snapshots so that its memory is reused.
+struct Newest {
+    std::vector<uint16_t> ids;
+
+    void clear() { ids.clear(); }
+    void add(uint16_t net) {
+        if (std::find(ids.begin(), ids.end(), net) == ids.end()) ids.push_back(net);
+    }
+};
 
 }  // namespace jitter

@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace gear {
@@ -161,6 +162,66 @@ struct Stow {
         int n = 0;
         for (int t : tries) n += t >= kGiveTries;
         return n;
+    }
+};
+
+// ---- carried weapons on the body ------------------------------------------------------------------------------------
+// A copy's carried weapons have to be put on its body: putting its weapon away (_HIDE_PED_WEAPONS) takes the objects of
+// every attach point off, its back too, and the game puts none back (0.3.8, 23-12: a rifle put away was gone, 3 of 3).
+// The attach points that can hold an object besides the hands (0, 1): the exe's mask of them is 0x60F.
+constexpr int kObjectPoints[4] = {2, 3, 9, 10};
+inline bool objectPoint(int p) { return p == 2 || p == 3 || p == 9 || p == 10; }
+// The long guns' places, on the back: the game draws what is there on our own player, not on a copy. A pistol's (2) it draws
+// on nobody.
+constexpr int kBackPoints[2] = {9, 10};
+constexpr uint64_t kDrawnLookMs = 100;  // whether they are drawn is looked at this often
+constexpr uint64_t kBodySettleMs = 1000;  // after its hand changed: the put-away or draw has ended
+constexpr uint64_t kBodyLookMs = 500;     // one look, and at most one weapon put, this often
+constexpr int kBodyTries = 3;             // a weapon the game does not take on the body is left after this many
+
+struct Body {
+    uint64_t copy = 0;
+    uint32_t hand = 0, last = 0;  // in its hand now (0: none), and what it held before
+    uint64_t next = 0;
+    uint64_t nextDrawn = 0;
+    bool seen = false;
+    std::vector<std::pair<uint32_t, int>> tries;  // since its hand last changed
+
+    // What the copy (the caller's id for its ped) holds, each frame: a change starts over, after kBodySettleMs.
+    void holds(uint64_t id, uint32_t h, uint64_t now) {
+        if (seen && id == copy && h == hand) return;
+        if (id != copy) last = 0;
+        else if (hand) last = hand;
+        copy = id;
+        hand = h;
+        seen = true;
+        tries.clear();
+        next = now + kBodySettleMs;
+    }
+    bool due(uint64_t now) {
+        if (!seen || now < next) return false;
+        next = now + kBodyLookMs;
+        return true;
+    }
+    bool drawnDue(uint64_t now) {
+        if (now < nextDrawn) return false;
+        nextDrawn = now + kDrawnLookMs;
+        return true;
+    }
+    // Which to look at, in order: what it held last first (it gets its place before the others), never the one in hand.
+    std::vector<uint32_t> order(const std::vector<uint32_t>& carried) const {
+        std::vector<uint32_t> out;
+        if (last && last != hand) out.push_back(last);
+        for (uint32_t w : carried)
+            if (w && w != hand && w != last) out.push_back(w);
+        return out;
+    }
+    // About to put `w` on the body: false once it was tried kBodyTries times.
+    bool mayTry(uint32_t w) {
+        for (auto& [h, n] : tries)
+            if (h == w) return n < kBodyTries && ++n;
+        tries.push_back({w, 1});
+        return true;
     }
 };
 

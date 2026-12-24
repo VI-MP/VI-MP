@@ -146,7 +146,7 @@ The server uses **one port number for two protocols**:
 | Protocol | Port | What for |
 |---|---|---|
 | UDP | 7788 | The game itself, voice chat, and the launcher's ping and player count |
-| TCP | 7788 (the same number) | FiveM-style `info.json`, `players.json` and `dynamic.json`, the resources' client files the launcher downloads before joining (`/vimp/files.json`, `/vimp/file/<sha256>`; up to 6 connections per player, each kept open with several requests in flight, so a far server costs little more than a near one), the streamed files (`/vimp/stream.json`, `/vimp/stream/<sha256>`, docs/MAPS.md), the loading screen (`/vimp/loadscreen.json`, `/vimp/loadscreen/<sha256>`, docs/NUI.md), and the masterlist's check that the server is reachable |
+| TCP | 7788 (the same number) | FiveM-style `info.json`, `players.json` and `dynamic.json`, the resources' client files the launcher downloads before joining (`/vimp/files.json`, `/vimp/file/<sha256>`; up to 6 connections per player, each kept open with several requests in flight, so a far server costs little more than a near one), the streamed files (`/vimp/stream.json`, `/vimp/stream/<sha256>`, docs/MAPS.md), the loading screen (`/vimp/loadscreen.json`, `/vimp/loadscreen/<sha256>`, docs/NUI.md), the resources' own pages (`/<resource>/...`, `SetHttpHandler`), and the masterlist's check that the server is reachable |
 
 Open **both**. With only UDP, players can still join, but the launcher cannot download the resources ahead (the
 game then gets them over the game connection, which is slower) and the server never appears in the Public tab.
@@ -212,10 +212,12 @@ The settings most servers touch (all of them, with defaults, are in
 | `sets gametype` | none | The mode the launcher shows, when it is not one of those three: shown as written (for example `Survival`). A server that says neither is listed as freeroam |
 | `sets mapname` | none | Map name for server panels. Server resources can update this and the mode with [browser label natives](RESOURCES.md#server-browser-labels) |
 | `vimp_pvp` | `on` | `on`, `opt-in` (`/pvp`), `teams` (`/team N`) or `off` |
-| `vimp_world_mode` | `empty` | `empty`: players only; `local`: each game keeps its own people and traffic |
+| `vimp_worldsync` | `off` | The game's own people, traffic, parked cars and trains. `on`: shared, every player sees the same ones; `off`: each player has their own, which the others do not see |
+| `vimp_npc_dense` | `0`; `50` with `vimp_worldsync` on | How many people: 0 none, 100 the game's usual number |
+| `vimp_traffic_dense` | `0`; `50` with `vimp_worldsync` on | The same for traffic: moving and parked cars |
 | `vimp_spawn` | the game's start | Where players start: `x,y,z[,heading]` |
-| `vimp_big_map_key` | none | The key that opens the game's full map for every player, also in freeroam with no save (`M`). Game 1.0.2.1 only; a key a player set in `vimp.ini` stays theirs |
-| `vimp_map_reveal` | not set: each player's own `map_reveal` | `on` lifts the fog over the whole map for every player; `off` keeps it for every player, even one who lifted it in `vimp.ini`. Game 1.0.2.1 only |
+| `vimp_big_map_key` | not set: `M` | The key that opens and closes the game's full map in freeroam. `none` leaves M to your resources. Game 1.0.2.1 only; a key other than M that a player chose stays theirs |
+| `vimp_map_reveal` | not set: lifted in a new game | `on` lifts the fog over the whole map for every player, also over their own save; `off` keeps it for every player. Game 1.0.2.1 only |
 | `vimp_range` | `300` | Metres within which players see each other (50 to 1000) |
 | `vimp_tick_hz` | `20` | Snapshots a second (10 to 128) |
 | `setr vimp_pose_hz` | `20` | Only for clients before 0.3.3: poses a second they send. Newer clients always send 30 |
@@ -228,8 +230,6 @@ The settings most servers touch (all of them, with defaults, are in
 | `vimp_db` | `vimp.db` | Where resources keep their data (SQLite; for MariaDB or MySQL see [RESOURCES.md](RESOURCES.md)) |
 | `vimp_db_strict` | `1` | Keeps a resource's SQL inside the database: no other files (`ATTACH`, `VACUUM`), no `load_extension`, no `vimp_kvp`. Resources still share all their tables. `0` only for a resource that needs it |
 | `vimp_server_keys` | `1` | Players with per-server keys keep their license and cannot be impersonated with a key taken elsewhere ([SERVER-KEYS.md](SERVER-KEYS.md)) |
-| `vimp_js` | `0` | `1` runs the resources' server JavaScript, in the Node.js of the `node` folder beside `vimp-server` ([JAVASCRIPT.md](JAVASCRIPT.md)) |
-| `vimp_csharp` | `0` | `1` runs the resources' server C#, in the .NET of the `dotnet` folder beside `vimp-server`, with the C# host of its `cs` folder ([CSHARP.md](CSHARP.md)) |
 
 VI:MP itself gives players no commands to make cars or teleport, and the `empty` world has no traffic: a freeroam
 server that wants them adds a resource (`CreateVehicle`, `SetEntityCoords`), for example the trainer, `vimp-trainer`.
@@ -386,22 +386,19 @@ scripts: keep secrets in server scripts, which never leave your machine.
 ### JavaScript and C# resources
 
 Most resources are Lua, which needs nothing. A resource can also have JavaScript or C# (see
-[RESOURCES.md](RESOURCES.md#lua-javascript-and-c)); both are off until you turn them on:
+[RESOURCES.md](RESOURCES.md#lua-javascript-and-c)). The server runs them as soon as it has their runtimes:
 
 1. **Get the runtimes.** Download `VI-MP-runtimes-v<version>-x64.zip` from the same release page as VI:MP and
    extract it into the server's VI:MP folder, so `node`, `dotnet` and `v8` sit beside `vimp-server`. Updates keep
    them; take the zip again only when a release's notes say the runtimes changed. (Or install Node.js 18+ or the
    .NET 10 runtime yourself and point `vimp_js_node` / `vimp_dotnet` at them.)
-2. **Turn them on** in `server.cfg`, before the `ensure` lines: `set vimp_js 1` for server JavaScript,
-   `set vimp_csharp 1` for server C#. The console then says `[js] Node.js ... runs the resources' server JavaScript`
-   (or `[cs] .NET ...`). Without them, a resource's JS or C# is skipped and its Lua still runs.
+2. **Start the resource** as any other. The console says `[js] Node.js ... runs the resources' server JavaScript`
+   (or `[cs] .NET ...`). Without the runtime, a line says what is missing and only the resource's Lua runs.
 3. **Tell your players** if your resources have client JavaScript or C#: each player needs the runtimes zip too, and
-   `js=1` in `vimp.ini`; client C# also needs your server's address in their `cs=`. A player without them still
-   joins, and gets only the Lua part.
+   client JavaScript also needs `js=1` in `vimp.ini`. A player without them still joins, and gets only the Lua part.
 
 Server JavaScript and C# run with the server's rights on your machine (files, network), as a Lua resource with
-`io` would: install them only from authors you trust. Client C# is not sandboxed in the players' games, which is why
-each player has to name your server before it runs there.
+`io` would: install them only from authors you trust.
 
 ## 7. Versions and updates
 

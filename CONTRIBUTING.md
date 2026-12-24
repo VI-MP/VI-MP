@@ -17,7 +17,8 @@ rules, plus the technical ones in [AGENTS.md](AGENTS.md).
 
 | You want to... | Do this |
 |---|---|
-| Report a bug | Open an [issue](https://github.com/VI-MP/VI-MP/issues/new/choose) with your VI:MP version, your game layer and `vimp.log` |
+| Report a bug | Open an [issue](https://github.com/VI-MP/VI-MP/issues/new/choose) with your VI:MP version, your game layer and the log lines around it, without private data |
+| Test how other players look in the game | No code needed: [docs/SYNC-TESTING.md](docs/SYNC-TESTING.md) has rounds with bots on your own PC, and how to send what you saw without private data. One round is already useful |
 | Suggest something | Open an issue, or talk it over on [Discord](https://discord.gg/PAAVfqVw6M) first |
 | Report a security problem | **Not** in a public issue: follow [docs/SECURITY.md](docs/SECURITY.md) |
 | Translate the launcher | One JSON file: [docs/TRANSLATING.md](docs/TRANSLATING.md) |
@@ -85,6 +86,12 @@ The submodule (`server-data`) comes first: the server's tests read it and fail w
 (`proto`, `server`, `bot`) also test on Linux; the client (`client/`, C++) and the launcher need Windows. A pull
 request runs the Linux tests and the launcher's on Windows by itself; nothing runs the game, so write in the pull
 request what you tested there.
+
+A change to the sync is also checked with bots ([docs/SYNC-TESTING.md](docs/SYNC-TESTING.md)):
+
+- **Without the game:** `vimp-bot --synctest --check` against a private `vimp-server --max 64` must pass every lane.
+- **In the game:** watch the rounds of the IDs you changed, before and after the change, and say in the pull request
+  what you saw and how many times. If you cannot, say so: someone else can run the same rounds.
 
 ## New options and switches
 

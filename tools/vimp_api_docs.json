@@ -228,6 +228,98 @@
       "example": "exports('doWork', function()\n    print('called by:', GetInvokingResource() or 'self')\nend)"
     },
     {
+      "name": "RegisterServerCallback",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback name in this resource, 1 to 128 bytes."},
+        {"name": "fn", "type": "function", "desc": "Handler receiving (playerId, ...). May yield and return multiple values."}
+      ],
+      "returns": [],
+      "summary": "Registers a Lua callback that the client can call in this resource.",
+      "notes": "Validate all input on the server.",
+      "example": "RegisterServerCallback('ready', function(playerId, ...) return true end)"
+    },
+    {
+      "name": "TriggerClientCallback",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "target", "type": "integer|string", "desc": "One connected player ID. Broadcasting is not supported."},
+        {"name": "fn", "type": "function", "desc": "Receives the returned values or nil and an error code."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [],
+      "summary": "Calls a client Lua callback and passes the result to fn. Timeout and cooldown are optional.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "TriggerClientCallback('ready', source, function(ready, err) print(ready, err) end)"
+    },
+    {
+      "name": "TriggerClientCallbackAwait",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "target", "type": "integer|string", "desc": "One connected player ID. Broadcasting is not supported."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [
+        {"name": "result", "type": "any", "desc": "Returned values, or nil and an error code."}
+      ],
+      "summary": "Calls a client Lua callback with optional timeout and cooldown, waiting in the current coroutine.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "local ready, err = TriggerClientCallbackAwait({ name = 'ready', timeout = 1500, cooldown = 300 }, source)"
+    },
+    {
+      "name": "RegisterClientCallback",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback name in this resource, 1 to 128 bytes."},
+        {"name": "fn", "type": "function", "desc": "Handler receiving (...). May yield and return multiple values."}
+      ],
+      "returns": [],
+      "summary": "Registers a Lua callback that the server can call in this resource.",
+      "notes": "The server must treat client results as untrusted.",
+      "example": "RegisterClientCallback('ready', function(...) return true end)"
+    },
+    {
+      "name": "TriggerServerCallback",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "fn", "type": "function", "desc": "Receives the returned values or nil and an error code."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [],
+      "summary": "Calls a server Lua callback and passes the result to fn. Timeout and cooldown are optional.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "TriggerServerCallback('ready', function(ready, err) print(ready, err) end)"
+    },
+    {
+      "name": "TriggerServerCallbackAwait",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [
+        {"name": "result", "type": "any", "desc": "Returned values, or nil and an error code."}
+      ],
+      "summary": "Calls a server Lua callback with optional timeout and cooldown, waiting in the current coroutine.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "local ready, err = TriggerServerCallbackAwait({ name = 'ready', timeout = 1500, cooldown = 300 })"
+    },
+    {
       "name": "TriggerClientEvent",
       "category": "Events",
       "side": "server",
@@ -622,6 +714,45 @@
       "summary": "Executes a command string as the current resource.",
       "notes": "On the server, runs as principal 'resource.<name>' and requires matching ACE permissions (e.g. add_ace resource.myadmin command.restart allow). Execution is deferred until after the calling script returns.",
       "example": "ExecuteCommand('ensure my-resource')"
+    },
+    {
+      "name": "SetHttpHandler",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "handler", "type": "function", "desc": "Callback(req, res) for each web request, or nil to stop answering. It runs in a thread, so it may Wait before it answers."}
+      ],
+      "returns": [],
+      "summary": "Answers the web requests to http://<server>:<port>/<resource>/... on the server's TCP port.",
+      "notes": "req: address, method, path (what follows the resource's name, with the query), headers, setDataHandler(function(body) end), setCancelHandler(function() end). res: writeHead(status, headers), write(data), send(data). sv_password does not cover these pages and behind a proxy req.address is the proxy's: check a secret header or a signature. Limits are in docs/SERVER-API.md.",
+      "example": "SetHttpHandler(function(req, res)\n    res.writeHead(200, { ['Content-Type'] = 'application/json' })\n    res.send(json.encode({ players = #GetPlayers() }))\nend)"
+    },
+    {
+      "name": "RegisterConsoleListener",
+      "category": "Commands & ACE",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "listener", "type": "function", "desc": "Callback(channel, message): 'script:<resource>' or 'server', and the line ending with a newline."}
+      ],
+      "returns": [],
+      "summary": "Calls listener with every line the server's console prints, from the next server tick on.",
+      "notes": "Values of convars whose name says they are secret (password, key, token, secret, connection, webhook, license) are replaced by ***. What the listeners print is not given back to them.",
+      "example": "RegisterConsoleListener(function(channel, message)\n    if channel == 'server' then table.insert(lines, message) end\nend)"
+    },
+    {
+      "name": "GetConsoleBuffer",
+      "category": "Commands & ACE",
+      "side": "server",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "text", "type": "string", "desc": "The console's last lines (1000 at most, 256 KiB), one per newline."}
+      ],
+      "summary": "Returns what the server's console printed lately.",
+      "notes": "Secret convar values are hidden as in RegisterConsoleListener.",
+      "example": "local recent = GetConsoleBuffer()"
     },
     {
       "name": "ExecutePlayerCommand",
@@ -1055,7 +1186,7 @@
         {"name": "ped", "type": "integer", "desc": "Server: entity ID equal to player ID. Client: integer ped handle (0 if out of range / not spawned)."}
       ],
       "summary": "Returns the ped entity handle for a player.",
-      "notes": "On the client, remote players outside vimp_range (default 300 m) have no local ped and return 0.",
+      "notes": "On the client, remote players outside the current scope have no local ped and return 0.",
       "example": "local ped = GetPlayerPed(PlayerId())\nlocal pos = GetEntityCoords(ped)"
     },
     {
@@ -1111,7 +1242,7 @@
         {"name": "players", "type": "table", "desc": "Array of client player indices including the local player."}
       ],
       "summary": "Returns all active player indices known to the client.",
-      "notes": "Only includes remote players currently in scope (within vimp_range, default 300 m).",
+      "notes": "Only includes remote players currently in scope.",
       "example": "for _, p in ipairs(GetActivePlayers()) do\n    print(GetPlayerServerId(p), GetPlayerName(p))\nend"
     },
     {
@@ -1271,6 +1402,34 @@
       "summary": "Returns the network ID for a server entity handle.",
       "notes": "Server-only.",
       "example": "local netId = NetworkGetNetworkIdFromEntity(ent)"
+    },
+    {
+      "name": "SetPlayerCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer|string", "desc": "Observer's server ID."},
+        {"name": "radius", "type": "number", "desc": "Radius in metres, or 0 to restore vimp_range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far this player sees synced players, vehicles and NPCs in the same routing bucket.",
+      "notes": "An entity's own radius takes precedence. Entities leave scope 50 m beyond the entry radius.",
+      "example": "SetPlayerCullingRadius(source, 600.0)"
+    },
+    {
+      "name": "SetEntityDistanceCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity network ID."},
+        {"name": "radius", "type": "number", "desc": "Radius in metres, or 0 to use each observer's range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far away observers in the same routing bucket can see this entity.",
+      "notes": "Overrides SetPlayerCullingRadius for this entity until reset or removal.",
+      "example": "SetEntityDistanceCullingRadius(vehNetId, 800.0)"
     },
     {
       "name": "SetPlayerRoutingBucket",
@@ -1637,6 +1796,127 @@
       "example": "RegisterNuiCallbackType('buy')\nAddEventHandler('__cfx_nui:buy', function(data, cb) cb({ ok = true }) end)"
     },
     {
+      "name": "RegisterRawNuiCallback",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback type or first path segment."},
+        {"name": "cb", "type": "function", "desc": "Handler called with the raw request and a response callback."}
+      ],
+      "returns": [],
+      "summary": "Registers a raw NUI HTTP callback.",
+      "notes": "The request includes method, path with query, headers, rawHeaders, body bytes and optional resource. Reply with a table containing optional status, headers and body. Requires an updated NUI helper.",
+      "example": "RegisterRawNuiCallback('api', function(req, cb)\n    cb({ status = 200, headers = { ['content-type'] = 'text/plain' }, body = req.body })\nend)"
+    },
+    {
+      "name": "UnregisterRawNuiCallback",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback type to remove."}
+      ],
+      "returns": [],
+      "summary": "Removes every NUI callback registered for a type.",
+      "notes": "This also removes normal callbacks and callback types under the same name.",
+      "example": "UnregisterRawNuiCallback('api')"
+    },
+    {
+      "name": "SetDiscordAppId",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "id", "type": "string", "desc": "Public decimal application ID. Pass it as a string to preserve precision."}
+      ],
+      "returns": [],
+      "summary": "Selects the Discord application for this resource's Rich Presence.",
+      "notes": "The launcher must have started the game. Private and Off always win. Never pass a token.",
+      "example": "SetDiscordAppId(Config.ApplicationId)"
+    },
+    {
+      "name": "SetRichPresence",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Up to 128 characters. An empty string releases this resource's activity."},
+        {"name": "state", "type": "string", "optional": true, "desc": "Optional second line, up to 128 characters. Omit to clear the previous state."}
+      ],
+      "returns": [],
+      "summary": "Sets the activity text shown by Discord.",
+      "notes": "Only the most recently updated resource is shown. Stopping it restores the previous activity.",
+      "example": "SetRichPresence('At the racetrack', 'Lap 2/3')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAsset",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "key", "type": "string", "desc": "Asset key in this Discord application."}
+      ],
+      "returns": [],
+      "summary": "Sets the large Discord image for this activity.",
+      "notes": "Use an uploaded image key. An empty string clears the image.",
+      "example": "SetDiscordRichPresenceAsset('race')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetText",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Tooltip, up to 128 characters."}
+      ],
+      "returns": [],
+      "summary": "Sets the hover text for the large Discord image.",
+      "notes": "Shown only when the corresponding image is set.",
+      "example": "SetDiscordRichPresenceAssetText('Race in progress')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetSmall",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "key", "type": "string", "desc": "Asset key in this Discord application."}
+      ],
+      "returns": [],
+      "summary": "Sets the small Discord image for this activity.",
+      "notes": "Use an uploaded image key. An empty string clears the image.",
+      "example": "SetDiscordRichPresenceAssetSmall('race')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetSmallText",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Tooltip, up to 128 characters."}
+      ],
+      "returns": [],
+      "summary": "Sets the hover text for the small Discord image.",
+      "notes": "Shown only when the corresponding image is set.",
+      "example": "SetDiscordRichPresenceAssetSmallText('Race in progress')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAction",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "index", "type": "integer", "desc": "Button slot, 0 or 1."},
+        {"name": "label", "type": "string", "desc": "Button label, up to 32 characters."},
+        {"name": "url", "type": "string", "desc": "HTTPS link, up to 512 bytes."}
+      ],
+      "returns": [],
+      "summary": "Sets one of two Discord activity buttons.",
+      "notes": "Use an empty label or URL to clear the slot. Only other viewers see the buttons.",
+      "example": "SetDiscordRichPresenceAction(0, 'Community', 'https://example.org')"
+    },
+    {
       "name": "SetNuiFocus",
       "category": "NUI",
       "side": "client",
@@ -1649,6 +1929,19 @@
       "summary": "Controls keyboard and mouse focus for the resource's NUI page.",
       "notes": "Does not work in exclusive fullscreen; use windowed or borderless mode. Call SetNuiFocus(false, false) to return control to the game.",
       "example": "SetNuiFocus(true, true)"
+    },
+    {
+      "name": "SetNuiZindex",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "index", "type": "integer", "desc": "Signed 32-bit drawing layer."}
+      ],
+      "returns": [],
+      "summary": "Sets the calling resource's NUI drawing layer without changing input focus.",
+      "notes": "Higher layers draw above lower ones; unset pages use layer 0 and ties follow creation order. While no page has an explicit layer, the focused page draws on top. The layer is cleared when the resource stops. Guard the function on older clients.",
+      "example": "if SetNuiZindex then SetNuiZindex(10) end"
     },
     {
       "name": "SetNuiFocusKeepInput",
@@ -1754,8 +2047,170 @@
         {"name": "reason", "type": "string|nil", "desc": "Failure reason ('unknown weapon', 'refused', 'not allowed') when ok is false."}
       ],
       "summary": "Adds a GTA VI weapon item to the local player's inventory.",
-      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.",
+      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none.",
       "example": "local ok, err = GiveWeaponToPed(PlayerPedId(), 'WEAPONSPEC_PISTOL', 120)"
+    },
+    {
+      "name": "RemoveWeaponFromPed",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."},
+        {"name": "weapon", "type": "string|integer", "desc": "GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to take the weapon out, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('not carried', 'refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Takes a GTA VI weapon item out of the local player's inventory.",
+      "notes": "Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save, so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.",
+      "example": "local ok, err = RemoveWeaponFromPed(PlayerPedId(), 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT')"
+    },
+    {
+      "name": "DrawPedWeapon",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."},
+        {"name": "weapon", "type": "string|integer", "desc": "GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to put the weapon in the hand, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('not carried', 'refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Puts a weapon the local player carries in the hand, by the inventory item itself.",
+      "notes": "For an item that is in the inventory but on no place of the body, for which SetCurrentPedWeapon does nothing. True means the game was asked: read GetCurrentPedWeapon a moment later. With several items of the weapon each call starts at the next one. Not defined in older clients.",
+      "example": "local ok, err = DrawPedWeapon(PlayerPedId(), 'WEAPONSPEC_SPORTS_FISHINGROD_DEFAULT')"
+    },
+    {
+      "name": "RemoveAllPedWeapons",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to take every weapon out (or there was none), false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Takes every GTA VI weapon item but the hands out of the local player's inventory.",
+      "notes": "FiveM's second argument is not used. As RemoveWeaponFromPed, the game keeps the weapons that came with the save.",
+      "example": "RemoveAllPedWeapons(PlayerPedId())"
+    },
+    {
+      "name": "SetPlayerActionLabelText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."},
+        {"name": "text", "type": "string", "desc": "1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Sets a literal UTF-8 label on a 3D interaction prompt.",
+      "notes": "The label stays on the action until it is set again or the action goes. Set it on actions your resource made.",
+      "example": "SetPlayerActionLabelText(action, 'Open the shop')"
+    },
+    {
+      "name": "GetPlayerActionInput",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."}
+      ],
+      "returns": [
+        {"name": "input", "type": "integer|nil", "desc": "First input id, or nil when there is no such action."},
+        {"name": "input2", "type": "integer|nil", "desc": "Second input id."}
+      ],
+      "summary": "Reads the two input ids of a 3D interaction prompt.",
+      "notes": "Input ids belong to the game build. On 1.0.2.1: 109 is E, 155 is Q, 205 is F, 268 is R and 416 is G.",
+      "example": "local input, input2 = GetPlayerActionInput(action)"
+    },
+    {
+      "name": "SetPlayerActionInput",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."},
+        {"name": "input", "type": "integer", "desc": "First input id (0 to 65535)."},
+        {"name": "input2", "type": "integer|nil", "desc": "Second input id. The first one when left out."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Changes the key a 3D interaction prompt answers to.",
+      "notes": "The ids the game had go back when the resource that set them last stops, unless the game changed them since.",
+      "example": "SetPlayerActionInput(action, 109) -- E"
+    },
+    {
+      "name": "SetPlayerActionsByNameHidden",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "nameHash", "type": "integer", "desc": "32-bit name hash of the built-in actions."},
+        {"name": "hidden", "type": "boolean|nil", "desc": "True (default) hides them, false shows them again."}
+      ],
+      "returns": [
+        {"name": "count", "type": "integer", "desc": "Actions with that name now, or -1 when unsupported."}
+      ],
+      "summary": "Hides the game's own 3D interaction prompts of one name.",
+      "notes": "Only actions that exist now are changed: call it again for ones the game makes later. When the last resource that hides a name stops, what it hid is shown again.",
+      "example": "SetPlayerActionsByNameHidden(0x5D040C4D, true) -- the coffee vending machine"
+    },
+    {
+      "name": "InsertListMenuItemText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "text", "type": "string", "desc": "1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName."},
+        {"name": "visible", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "enabled", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "selectable", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "index", "type": "integer|nil", "desc": "Position in the list, or -1 (default) for the end."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Adds a literal UTF-8 item to the game's 3D list menu.",
+      "notes": "Open the menu first with OpenListMenuAtCoords.",
+      "example": "InsertListMenuItemText('Withdraw $100')"
+    },
+    {
+      "name": "SetIdleCamEnabled",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "enabled", "type": "boolean", "desc": "True lets the camera circle an idle player."}
+      ],
+      "returns": [],
+      "summary": "Turns the game's idle camera on or off for the local player.",
+      "notes": "Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.",
+      "example": "SetIdleCamEnabled(true)"
+    },
+    {
+      "name": "IsIdleCamEnabled",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "enabled", "type": "boolean", "desc": "Whether a resource turned the idle camera on."}
+      ],
+      "summary": "Says whether the idle camera is allowed.",
+      "example": "local on = IsIdleCamEnabled()"
     },
     {
       "name": "SetPlayerModel",
@@ -1814,6 +2269,20 @@
       "summary": "VI:MP extension: returns the status of the latest SetPlayerOutfitRefs() request.",
       "notes": "If -1 is returned, check vimp.log for the failure reason.",
       "example": "local st = GetPlayerOutfitRefsState()"
+    },
+    {
+      "name": "RebuildPlayerOutfit",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "started", "type": "boolean", "desc": "True once the game started the build."},
+        {"name": "reason", "type": "string", "desc": "Why not, when false."}
+      ],
+      "summary": "VI:MP extension: builds what the local player wears again as a whole.",
+      "notes": "For pieces put on one by one with SetPlayerOutfitPiece(): a hair colour on an NPC model shows only after the build. Once a second at most ('busy' before that, or while a piece is loading). Not defined in older clients.",
+      "example": "if SetPlayerOutfitPiece(0x88F3B695) then\n    Wait(1000)\n    if RebuildPlayerOutfit then RebuildPlayerOutfit() end\nend"
     },
     {
       "name": "SetPlayerOutfit",
@@ -1926,6 +2395,421 @@
       "example": "for _, item in ipairs(GetPlayerOutfit()) do\n    print(('0x%X cat=%d var=%d'):format(item.hash, item.category, item.variant))\nend"
     },
     {
+      "name": "CreateColshapeCircle",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "radius", "type": "number", "units": "meters", "desc": "Radius."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a flat circular zone.",
+      "notes": "Any height is inside. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeCircle(215.0, -810.0, 6.0)"
+    },
+    {
+      "name": "CreateColshapeSphere",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "World Z coordinate."},
+        {"name": "radius", "type": "number", "units": "meters", "desc": "Radius."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a spherical zone.",
+      "notes": "It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeSphere(215.0, -810.0, 30.0, 6.0)"
+    },
+    {
+      "name": "CreateColshapeCylinder",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "Middle of the height."},
+        {"name": "radius", "type": "number", "units": "meters", "desc": "Radius."},
+        {"name": "height", "type": "number", "units": "meters", "desc": "Whole height."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a cylindrical zone.",
+      "notes": "It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeCylinder(215.0, -810.0, 30.0, 6.0, 4.0)"
+    },
+    {
+      "name": "CreateColshapeCuboid",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "Middle of the height."},
+        {"name": "width", "type": "number", "units": "meters", "desc": "Whole size along x."},
+        {"name": "depth", "type": "number", "units": "meters", "desc": "Whole size along y."},
+        {"name": "height", "type": "number", "units": "meters", "desc": "Whole height."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a box zone that is not turned.",
+      "notes": "The coordinates are its middle. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeCuboid(215.0, -810.0, 30.0, 10.0, 6.0, 4.0)"
+    },
+    {
+      "name": "CreateColshapeRectangle",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "Kept, but any height is inside."},
+        {"name": "width", "type": "number", "units": "meters", "desc": "Whole width."},
+        {"name": "depth", "type": "number", "units": "meters", "desc": "Whole depth, the way an entity with that heading looks."},
+        {"name": "heading", "type": "number", "units": "radians", "desc": "Turned as GetEntityHeading."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a flat rectangular zone that can be turned.",
+      "notes": "Any height is inside. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeRectangle(215.0, -810.0, 30.0, 10.0, 6.0, 1.57)"
+    },
+    {
+      "name": "CreateColshapePolygon",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "minZ", "type": "number", "units": "meters", "desc": "Lowest height inside."},
+        {"name": "maxZ", "type": "number", "units": "meters", "desc": "Highest height inside."},
+        {"name": "points", "type": "table", "units": "meters", "desc": "Flat list { x1, y1, x2, y2, x3, y3, ... } of 3 points or more."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a polygonal zone between two heights.",
+      "notes": "It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapePolygon(28.0, 34.0, { 210.0, -815.0, 220.0, -815.0, 215.0, -805.0 })"
+    },
+    {
+      "name": "IsColshapeCircle",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a circle."}
+      ],
+      "summary": "Checks whether a colshape is a circle.",
+      "notes": "",
+      "example": "if IsColshapeCircle(zone) then print('circle') end"
+    },
+    {
+      "name": "IsColshapeSphere",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a sphere."}
+      ],
+      "summary": "Checks whether a colshape is a sphere.",
+      "notes": "",
+      "example": "if IsColshapeSphere(zone) then print('sphere') end"
+    },
+    {
+      "name": "IsColshapeCylinder",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a cylinder."}
+      ],
+      "summary": "Checks whether a colshape is a cylinder.",
+      "notes": "",
+      "example": "if IsColshapeCylinder(zone) then print('cylinder') end"
+    },
+    {
+      "name": "IsColshapeCuboid",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a cuboid."}
+      ],
+      "summary": "Checks whether a colshape is a cuboid.",
+      "notes": "",
+      "example": "if IsColshapeCuboid(zone) then print('cuboid') end"
+    },
+    {
+      "name": "IsColshapeRectangle",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a rectangle."}
+      ],
+      "summary": "Checks whether a colshape is a rectangle.",
+      "notes": "",
+      "example": "if IsColshapeRectangle(zone) then print('rectangle') end"
+    },
+    {
+      "name": "IsColshapePolygon",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a polygon."}
+      ],
+      "summary": "Checks whether a colshape is a polygon.",
+      "notes": "",
+      "example": "if IsColshapePolygon(zone) then print('polygon') end"
+    },
+    {
+      "name": "GetColshapeCircleData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no circle with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "radius", "type": "number|nil", "units": "meters", "desc": "Radius."}
+      ],
+      "summary": "Returns the numbers a circle colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, radius = GetColshapeCircleData(zone)"
+    },
+    {
+      "name": "GetColshapeSphereData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no sphere with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number|nil", "units": "meters", "desc": "World Z coordinate."},
+        {"name": "radius", "type": "number|nil", "units": "meters", "desc": "Radius."}
+      ],
+      "summary": "Returns the numbers a sphere colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, z, radius = GetColshapeSphereData(zone)"
+    },
+    {
+      "name": "GetColshapeCylinderData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no cylinder with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number|nil", "units": "meters", "desc": "Middle of the height."},
+        {"name": "radius", "type": "number|nil", "units": "meters", "desc": "Radius."},
+        {"name": "height", "type": "number|nil", "units": "meters", "desc": "Whole height."}
+      ],
+      "summary": "Returns the numbers a cylinder colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, z, radius, height = GetColshapeCylinderData(zone)"
+    },
+    {
+      "name": "GetColshapeCuboidData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no cuboid with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number|nil", "units": "meters", "desc": "Middle of the height."},
+        {"name": "width", "type": "number|nil", "units": "meters", "desc": "Whole size along x."},
+        {"name": "depth", "type": "number|nil", "units": "meters", "desc": "Whole size along y."},
+        {"name": "height", "type": "number|nil", "units": "meters", "desc": "Whole height."}
+      ],
+      "summary": "Returns the numbers a cuboid colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, z, width, depth, height = GetColshapeCuboidData(zone)"
+    },
+    {
+      "name": "GetColshapeRectangleData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no rectangle with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number|nil", "units": "meters", "desc": "Kept, but any height is inside."},
+        {"name": "width", "type": "number|nil", "units": "meters", "desc": "Whole width."},
+        {"name": "depth", "type": "number|nil", "units": "meters", "desc": "Whole depth, the way an entity with that heading looks."},
+        {"name": "heading", "type": "number|nil", "units": "radians", "desc": "Turned as GetEntityHeading."}
+      ],
+      "summary": "Returns the numbers a rectangle colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, z, width, depth, heading = GetColshapeRectangleData(zone)"
+    },
+    {
+      "name": "GetColshapePolygonData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no polygon with that id."},
+        {"name": "minZ", "type": "number|nil", "units": "meters", "desc": "Lowest height inside."},
+        {"name": "maxZ", "type": "number|nil", "units": "meters", "desc": "Highest height inside."}
+      ],
+      "summary": "Returns the numbers a polygon colshape was made with.",
+      "notes": "The points are not returned.",
+      "example": "local found, minZ, maxZ = GetColshapePolygonData(zone)"
+    },
+    {
+      "name": "DeleteColshape",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [],
+      "summary": "Deletes a colshape.",
+      "notes": "onColshapeExit does not fire for what was inside.",
+      "example": "DeleteColshape(zone)"
+    },
+    {
+      "name": "DoesColshapeExist",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "exists", "type": "boolean", "desc": "True when the colshape exists."}
+      ],
+      "summary": "Checks whether a colshape exists.",
+      "notes": "",
+      "example": "if DoesColshapeExist(zone) then DeleteColshape(zone) end"
+    },
+    {
+      "name": "IsPointInsideColshape",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."},
+        {"name": "x", "type": "number|vector3", "units": "meters", "desc": "World X coordinate or a vector3 position."},
+        {"name": "y", "type": "number", "units": "meters", "optional": true, "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "optional": true, "desc": "World Z coordinate."}
+      ],
+      "returns": [
+        {"name": "inside", "type": "boolean", "desc": "True when the point is inside."}
+      ],
+      "summary": "Checks whether a position is inside a colshape.",
+      "notes": "Answers at once, whatever entity types the colshape sees.",
+      "example": "local inside = IsPointInsideColshape(zone, vector3(215.0, -810.0, 30.0))"
+    },
+    {
+      "name": "SetColshapeEntityType",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."},
+        {"name": "entityType", "type": "integer", "desc": "11 a player, 6 an NPC, 0 a vehicle of any class. Others up to 13 are kept and match nothing."},
+        {"name": "on", "type": "boolean", "desc": "False leaves the type out."}
+      ],
+      "returns": [],
+      "summary": "Chooses whether a colshape sees an entity type.",
+      "notes": "A new colshape sees every type.",
+      "example": "SetColshapeEntityType(zone, 0, false) -- no vehicles"
+    },
+    {
+      "name": "IsColshapeEntityTypeSet",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."},
+        {"name": "entityType", "type": "integer", "desc": "11 a player, 6 an NPC, 0 a vehicle of any class. Others up to 13 are kept and match nothing."}
+      ],
+      "returns": [
+        {"name": "on", "type": "boolean", "desc": "True when the colshape sees that type."}
+      ],
+      "summary": "Checks whether a colshape sees an entity type.",
+      "notes": "",
+      "example": "local vehicles = IsColshapeEntityTypeSet(zone, 0)"
+    },
+    {
+      "name": "GetEntitiesInRadius",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "World Z coordinate."},
+        {"name": "radius", "type": "number", "units": "meters", "desc": "Radius."},
+        {"name": "entityType", "type": "integer", "desc": "1 people, 2 vehicles. Any other type gives an empty list."},
+        {"name": "sort", "type": "any", "optional": true, "desc": "Ignored: the nearest always comes first."},
+        {"name": "models", "type": "table", "optional": true, "desc": "Only these models, as GetEntityModel gives them."}
+      ],
+      "returns": [
+        {"name": "entities", "type": "table", "desc": "Entity handles, the nearest first."}
+      ],
+      "summary": "Lists the people or vehicles around a position.",
+      "notes": "No colshape needed.",
+      "example": "local vehicles = GetEntitiesInRadius(215.0, -810.0, 30.0, 20.0, 2)"
+    },
+    {
       "name": "DeleteEntity",
       "aliases": ["DeleteVehicle", "DeletePed", "DeleteObject"],
       "category": "Game Helpers",
@@ -1998,7 +2882,7 @@
         {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle on the client or vehicle network ID on the server."}
       ],
       "returns": [
-        {"name": "text", "type": "string|nil", "desc": "Plate text, or nil if the vehicle or its plate is unavailable."}
+        {"name": "text", "type": "string|nil", "desc": "Plate text, empty for a blank plate, or nil if the vehicle or its plate is unavailable."}
       ],
       "summary": "Reads the local vehicle plate or the last plate known to the server.",
       "notes": "A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.",
@@ -2011,7 +2895,7 @@
       "origin": "wrapper",
       "params": [
         {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle on the client or vehicle network ID on the server."},
-        {"name": "text", "type": "string", "desc": "1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters."}
+        {"name": "text", "type": "string", "desc": "1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters. An empty string leaves the plate on the car without characters."}
       ],
       "returns": [
         {"name": "ok", "type": "boolean", "desc": "True for a successful local write or a server request accepted for the current vehicle."}
@@ -2019,6 +2903,176 @@
       "summary": "Sets a locally controlled vehicle's plate or pins the text from a server resource.",
       "notes": "A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.",
       "example": "local ok = SetVehicleNumberPlateText(vehicle, 'VIMP 42')"
+    },
+    {
+      "name": "GetVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "snapshot", "type": "table|nil", "desc": "Model key as a hex string, kit, preset, installed hashes, pending flag, slots and optional linkedOnly hashes."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the read failed."}
+      ],
+      "summary": "Reads the vehicle's fitted parts and available tuning options.",
+      "notes": "Each slot has a hash, current item and options. Check pending before comparing installed parts."
+    },
+    {
+      "name": "GetVehicleTuningSlot",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "slot", "type": "integer", "desc": "Nonzero 32-bit slot hash from GetVehicleTuning."}
+      ],
+      "returns": [
+        {"name": "item", "type": "integer|nil", "desc": "Fitted item hash, 0 for an empty slot or nil on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the read failed."}
+      ],
+      "summary": "Reads one tuning slot without enumerating its options."
+    },
+    {
+      "name": "SetVehicleTuningPart",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Locally controlled vehicle handle."},
+        {"name": "slot", "type": "integer", "desc": "Nonzero 32-bit slot hash from GetVehicleTuning."},
+        {"name": "item", "type": "integer", "desc": "Offered 32-bit item hash or 0 to remove the current part."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean|nil", "desc": "True if the slot already matched or the client submitted the request."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the request failed."}
+      ],
+      "summary": "Requests a change to one vehicle tuning slot.",
+      "notes": "Fitting is asynchronous and can change other slots. Check GetVehicleTuning after pending clears."
+    },
+    {
+      "name": "GetTuningPartSlot",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "item",
+          "type": "integer",
+          "desc": "32-bit item hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "slot",
+          "type": "integer|nil",
+          "desc": "Hash of the slot the item fits in, or nil if this game has no such item."
+        }
+      ],
+      "summary": "Finds the slot a tuning item fits in, without a vehicle.",
+      "notes": "Whether a vehicle offers the item is in its GetVehicleTuning.",
+      "example": "SetVehicleTuningPart(vehicle, GetTuningPartSlot(item), item)"
+    },
+    {
+      "name": "GetVehicleTuningParts",
+      "category": "Game Helpers",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Vehicle network ID."
+        }
+      ],
+      "returns": [
+        {
+          "name": "items",
+          "type": "table|nil",
+          "desc": "Hash of every item fitted, or nil while its owner has not reported any."
+        }
+      ],
+      "summary": "Reads the parts fitted on a vehicle, as its owner's game reported them.",
+      "notes": "An owner's report is untrusted: check what a player bought on the server."
+    },
+    {
+      "name": "SetVehicleTuningParts",
+      "category": "Game Helpers",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Vehicle network ID."
+        },
+        {
+          "name": "items",
+          "type": "table|nil",
+          "desc": "Item hashes or names to fit."
+        },
+        {
+          "name": "emptied",
+          "type": "table|nil",
+          "desc": "Slot hashes or names to empty first.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "False for an unknown vehicle or an invalid list. True means asked, not fitted."
+        }
+      ],
+      "summary": "Asks the game that owns a vehicle to fit parts on it; the rest stays.",
+      "notes": "At most 64 items and slots in all. The request waits up to 10 seconds for an owner that can fit them and follows the vehicle to a new one. Read GetVehicleTuningParts to know what was fitted.",
+      "example": "SetVehicleTuningParts(vehicle, { wing }, { hood_slot })"
+    },
+    {
+      "name": "CaptureVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "token", "type": "integer|nil", "desc": "Token for this resource instance on this client or nil on failure."},
+        {"name": "snapshotOrReason", "type": "table|string", "desc": "A GetVehicleTuning snapshot on success or an error message on failure."}
+      ],
+      "summary": "Captures settled equipment for RestoreVehicleTuning.",
+      "notes": "The resource can hold eight captures. Editing the returned table leaves the capture unchanged."
+    },
+    {
+      "name": "RestoreVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Locally controlled vehicle with the captured model, kit and preset."},
+        {"name": "token", "type": "integer", "desc": "Token from CaptureVehicleTuning in this resource instance."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean|nil", "desc": "True if the equipment already matched or the refit was submitted."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the request failed."}
+      ],
+      "summary": "Requests removal of extra parts and installation of missing captured parts.",
+      "notes": "The game may fit only some of the parts. Verify the installed hashes with GetVehicleTuning after pending clears."
+    },
+    {
+      "name": "ReleaseVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "token", "type": "integer", "desc": "Token from CaptureVehicleTuning in this resource instance."}
+      ],
+      "returns": [
+        {"name": "released", "type": "boolean", "desc": "True if the capture existed and was released."}
+      ],
+      "summary": "Frees a tuning capture without changing the vehicle."
     },
     {
       "name": "GetVehicleSignText",
@@ -2049,6 +3103,192 @@
       "summary": "Writes the number on a police car: roof, sides and plate.",
       "notes": "Call it before the vehicle gets a livery that shows the number: the game draws it once. Only in this game: send the text to every client with an event.",
       "example": "SetVehicleSignText(vehicle, '041')"
+    },
+    {
+      "name": "GetVehicleDrivetrain",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "drivetrain",
+          "type": "table|nil",
+          "desc": "gear, nextGear (-1 reverse), gears, hasReverse, ratios, finalDrive, clutch, rpm, idleRpm, maxRpm, load, temperature, electric, turbo; nil on failure."
+        },
+        {
+          "name": "reason",
+          "type": "string|nil",
+          "desc": "Reason if the read failed."
+        }
+      ],
+      "summary": "Reads a vehicle's engine and gearbox.",
+      "notes": "Read-only, build 1.0.2.1. turbo is the level of its sound, not a pressure."
+    },
+    {
+      "name": "GetVehicleCurrentGear",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "gear",
+          "type": "integer",
+          "desc": "The gear engaged; 0 is reverse."
+        }
+      ],
+      "summary": "Reads the gear a vehicle is in.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleNextGear",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "gear",
+          "type": "integer",
+          "desc": "The gear asked for; 0 is reverse."
+        }
+      ],
+      "summary": "Reads the gear a vehicle is changing to.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleHighGear",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "gears",
+          "type": "integer",
+          "desc": "Number of forward gears."
+        }
+      ],
+      "summary": "Reads how many forward gears a vehicle has.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleCurrentRpm",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "rpm",
+          "type": "number",
+          "desc": "0.0 to 1.0 of the engine's maximum rpm."
+        }
+      ],
+      "summary": "Reads the engine speed as a fraction of its maximum.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleClutch",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "clutch",
+          "type": "number",
+          "desc": "1.0 engaged, 0.0 open."
+        }
+      ],
+      "summary": "Reads a vehicle's clutch.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleEngineTemperature",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "temperature",
+          "type": "number",
+          "desc": "Celsius."
+        }
+      ],
+      "summary": "Reads the engine's temperature.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleGearRatio",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        },
+        {
+          "name": "gear",
+          "type": "integer",
+          "desc": "Forward gear, from 1."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ratio",
+          "type": "number",
+          "desc": "Ratio without the final drive; 0.0 for a gear it does not have."
+        }
+      ],
+      "summary": "Reads the ratio of a forward gear.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
     },
     {
       "name": "GetVehicleFuelState",
@@ -2178,6 +3418,319 @@
       "example": "if IsPauseMenuActive() then return end"
     },
     {
+      "name": "CreateDui",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "url", "type": "string", "desc": "nui://<resource>/<file>, https://cfx-nui-<resource>/<file>, or any http(s) address."},
+        {"name": "width", "type": "integer", "desc": "Pixels, 16 to 4096."},
+        {"name": "height", "type": "integer", "desc": "Pixels, 16 to 4096."}
+      ],
+      "returns": [
+        {"name": "dui", "type": "integer", "desc": "The DUI, or 0 when it could not be made (the reason is in vimp.log)."}
+      ],
+      "summary": "Opens a web page that is not on the screen, to be shown on an object of the world.",
+      "notes": "Up to 8 at once for all the resources together. It goes with the resource that made it. GTA VI has no runtime textures: put it on an object with SetVimpDuiOnEntity.",
+      "example": "local dui = CreateDui('nui://tv/html/index.html', 1280, 720)\nwhile not IsDuiAvailable(dui) do Wait(50) end"
+    },
+    {
+      "name": "DestroyDui",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."}
+      ],
+      "returns": [],
+      "summary": "Closes the page of a DUI.",
+      "notes": "Call it before you delete the object that shows it: the game frees the object's texture with it.",
+      "example": "DestroyDui(dui)"
+    },
+    {
+      "name": "IsDuiAvailable",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."}
+      ],
+      "returns": [
+        {"name": "available", "type": "boolean", "desc": "True once its page has loaded and draws."}
+      ],
+      "summary": "Whether a DUI has a picture to show.",
+      "notes": "Messages sent earlier wait for the page.",
+      "example": "while not IsDuiAvailable(dui) do Wait(50) end"
+    },
+    {
+      "name": "GetDuiHandle",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."}
+      ],
+      "returns": [
+        {"name": "handle", "type": "string", "desc": "'dui_' and the number."}
+      ],
+      "summary": "FiveM's name for the picture of a DUI.",
+      "notes": "In FiveM it goes to CreateRuntimeTextureFromDuiHandle, which VI:MP does not have; use SetVimpDuiOnEntity.",
+      "example": "local handle = GetDuiHandle(dui)"
+    },
+    {
+      "name": "SetDuiUrl",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "url", "type": "string", "desc": "As in CreateDui."}
+      ],
+      "returns": [],
+      "summary": "Opens another address in a DUI.",
+      "notes": "An address that is not allowed changes nothing.",
+      "example": "SetDuiUrl(dui, 'https://example.com')"
+    },
+    {
+      "name": "SendDuiMessage",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "jsonString", "type": "string", "desc": "JSON text. VI:MP also takes a table."}
+      ],
+      "returns": [],
+      "summary": "Sends a message event to the page of a DUI.",
+      "notes": "The page receives it as window's 'message' event, with the value in event.data.",
+      "example": "SendDuiMessage(dui, json.encode({ channel = 3 }))"
+    },
+    {
+      "name": "SendDuiMouseMove",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "x", "type": "integer", "desc": "Pixels from the left of the DUI."},
+        {"name": "y", "type": "integer", "desc": "Pixels from its top."}
+      ],
+      "returns": [],
+      "summary": "Moves the mouse of a DUI.",
+      "notes": "The page sees a mouse of its own; the player's cursor does not move.",
+      "example": "SendDuiMouseMove(dui, 640, 360)"
+    },
+    {
+      "name": "SendDuiMouseDown",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "button", "type": "string", "desc": "'left', 'right' or 'middle'."}
+      ],
+      "returns": [],
+      "summary": "Presses a mouse button in a DUI, where its mouse is.",
+      "notes": "A click is a SendDuiMouseDown and a SendDuiMouseUp.",
+      "example": "SendDuiMouseDown(dui, 'left')"
+    },
+    {
+      "name": "SendDuiMouseUp",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "button", "type": "string", "desc": "'left', 'right' or 'middle'."}
+      ],
+      "returns": [],
+      "summary": "Lets go of a mouse button in a DUI.",
+      "notes": "A click is a SendDuiMouseDown and a SendDuiMouseUp.",
+      "example": "SendDuiMouseUp(dui, 'left')"
+    },
+    {
+      "name": "SendDuiMouseWheel",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "deltaY", "type": "integer", "desc": "Vertical: 120 is a step up."},
+        {"name": "deltaX", "type": "integer", "desc": "Horizontal."}
+      ],
+      "returns": [],
+      "summary": "Turns the mouse wheel in a DUI, where its mouse is.",
+      "notes": "120 is one step of a wheel.",
+      "example": "SendDuiMouseWheel(dui, -120, 0)"
+    },
+    {
+      "name": "SetVimpDuiOnEntity",
+      "category": "DUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "entity", "type": "integer", "desc": "An object with a screen, such as a television made with CreateObject."},
+        {"name": "target", "type": "integer", "optional": true, "desc": "Which of the object's screens (default 0)."},
+        {"name": "perSecond", "type": "integer", "optional": true, "desc": "New pictures a second (default 30)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when it is set."},
+        {"name": "error", "type": "string", "desc": "Why not, when ok is false."}
+      ],
+      "summary": "Shows a DUI on the screen of an object, in place of FiveM's runtime textures.",
+      "notes": "The object's model must have a screen the game can draw on (_GET_RENDERTARGET_HASH_OF_ENTITY). One DUI can be on several objects. Before you delete the object call SetVimpDuiTexture(dui) or DestroyDui(dui).",
+      "example": "local ok, err = SetVimpDuiOnEntity(dui, tv)"
+    },
+    {
+      "name": "SetVimpDuiTexture",
+      "category": "DUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "texWidth", "type": "integer", "optional": true, "desc": "Width in pixels of the game textures to fill; nothing takes the DUI off every texture."},
+        {"name": "texHeight", "type": "integer", "optional": true, "desc": "Height in pixels of the game textures to fill."},
+        {"name": "perSecond", "type": "integer", "optional": true, "desc": "New pictures a second (default 30)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when it is set."},
+        {"name": "error", "type": "string", "desc": "Why not, when ok is false."}
+      ],
+      "summary": "Shows a DUI in every game texture of the given size, for a render target the script made itself.",
+      "notes": "Use a size nothing else in the game has (not 1280x720, for one). The whole DUI is shown, scaled to it. Without a size it takes the DUI off, which is needed before the object that shows it is deleted.",
+      "example": "SetVimpDuiTexture(dui, 1022, 574)"
+    },
+    {
+      "name": "SetVimpPageTexture",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "x", "type": "number", "optional": true, "desc": "Left edge of the page rectangle, a fraction of the screen width."},
+        {"name": "y", "type": "number", "optional": true, "desc": "Top edge, a fraction of the screen height."},
+        {"name": "w", "type": "number", "optional": true, "desc": "Width, a fraction of the screen width."},
+        {"name": "h", "type": "number", "optional": true, "desc": "Height, a fraction of the screen height."},
+        {"name": "texWidth", "type": "integer", "optional": true, "desc": "Width in pixels of the game textures to fill."},
+        {"name": "texHeight", "type": "integer", "optional": true, "desc": "Height in pixels of the game textures to fill."},
+        {"name": "perSecond", "type": "integer", "optional": true, "desc": "New pictures a second into a texture the game only reads (default 30, 0 none)."},
+        {"name": "slot", "type": "integer", "optional": true, "desc": "1 to 4 (default 1): rectangles at once, each with textures of a size no other slot has (a television each)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the rectangle is now shown in the textures."},
+        {"name": "error", "type": "string", "desc": "Why not, when ok is false."}
+      ],
+      "summary": "Shows a rectangle of the resource pages inside every game texture of the given size instead of over the screen.",
+      "notes": "Meant for a render target a script allocated and put on an entity (a phone, a TV): the page is copied into it when the game renders it and at the start of the game's command lists while it only reads it. No arguments: the pages go back over the screen. One resource at a time; cleared when it stops.",
+      "example": "SetVimpPageTexture(0.4, 0.2, 0.2, 0.6, 760, 1328)"
+    },
+    {
+      "name": "PressVimpGameKey",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vk", "type": "integer", "desc": "Windows virtual-key code: a letter (0x41-0x5A), a digit (0x30-0x39), an arrow (0x25-0x28) or Enter (0x0D)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "False for any other key, or when no module of the game reads the keyboard through VI:MP's filter."}
+      ],
+      "summary": "The game sees a key held for a moment, as if the player pressed it.",
+      "notes": "For a game screen that waits for a key while a resource page holds the keyboard: R leaves the game's ATM after the page shown on its screen closes. Escape and the mouse are not allowed.",
+      "example": "PressVimpGameKey(0x52) -- R"
+    },
+    {
+      "name": "SetVimpPhonePose",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "state", "type": "integer", "desc": "The game's phone state to show (0 takes it out, 9 holds it up in front of the camera), or -1 to put it away."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the game took the request."},
+        {"name": "error", "type": "string", "desc": "Why not; 'loading' means the phone model is still loading: ask again in a moment."}
+      ],
+      "summary": "Puts the game's own phone in the local player's hand in one of the game's phone states, or away.",
+      "notes": "Done in the client because the game's phone creation takes a 64-bit model key that Lua arguments would cut. Pair with SetVimpPageTexture to show a resource's phone on the game's phone screen.",
+      "example": "SetVimpPhonePose(0) Wait(2200) SetVimpPhonePose(9)"
+    },
+    {
+      "name": "SetVimpEntityScreen",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "The object, such as a television made with CreateObject."},
+        {"name": "nameHash", "type": "integer", "desc": "Its screen target: _GET_RENDERTARGET_HASH_OF_ENTITY(entity, 0)."},
+        {"name": "height", "type": "integer", "desc": "Texture height in pixels (16 to 4096). The game reads the height first."},
+        {"name": "width", "type": "integer", "desc": "Texture width in pixels (16 to 4096)."},
+        {"name": "flagA", "type": "boolean", "optional": true, "desc": "Passed to the game as is; false works."},
+        {"name": "flagB", "type": "boolean", "optional": true, "desc": "Passed to the game as is; false works."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the game took the call."}
+      ],
+      "summary": "Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame.",
+      "notes": "Script render targets (_ALLOCATE_RENDER_TARGET) are one texture for every object of a script; this one is the object's. With SetVimpPageTexture slots of the same sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it.",
+      "example": "SetVimpEntityScreen(tv, N_0x0966bc4a9f574fc6(tv, 0), 574, 1022)"
+    },
+    {
+      "name": "ClearVimpPageTexture",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "slot", "type": "integer", "optional": true, "desc": "The slot to clear (1 to 4, default 1)."}
+      ],
+      "returns": [],
+      "summary": "Puts one slot of SetVimpPageTexture back over the screen; the other slots go on.",
+      "notes": "SetVimpPageTexture() with no arguments clears every slot. Only the resource that set the slots can clear them.",
+      "example": "ClearVimpPageTexture(2)"
+    },
+    {
+      "name": "PauseVimpPageTexture",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "paused", "type": "boolean", "desc": "true while another page of the resource is in front; false to go on."},
+        {"name": "slot", "type": "integer", "optional": true, "desc": "One slot (1 to 4); every slot when not given."}
+      ],
+      "returns": [],
+      "summary": "Pauses SetVimpPageTexture without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture.",
+      "notes": "For a screen that is always on, such as a television: while the player has a menu open, the rectangle left out of the pages would cut a hole in it. Resuming needs no new render of the texture. Only the resource that set the texture can pause it.",
+      "example": "PauseVimpPageTexture(IsNuiFocused())"
+    },
+    {
+      "name": "GetVimpPageTextureInfo",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "info", "type": "string", "desc": "Counters of the page texture copies, for debugging."}
+      ],
+      "summary": "Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped.",
+      "notes": "Empty on a client without the feature.",
+      "example": "print(GetVimpPageTextureInfo())"
+    },
+    {
+      "name": "GetVimpPageTextureCopies",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "slot", "type": "integer", "optional": true, "desc": "The slot (1 to 4, default 1)."}
+      ],
+      "returns": [
+        {"name": "copies", "type": "integer", "desc": "Pictures copied into game textures since the rectangle was set."}
+      ],
+      "summary": "Counts the page pictures copied into game textures, so a script can tell the page really shows.",
+      "notes": "0 on a client without the feature.",
+      "example": "if GetVimpPageTextureCopies() > 0 then print('shown') end"
+    },
+    {
       "name": "GetRenderingCam",
       "category": "Game Helpers",
       "side": "client",
@@ -2251,6 +3804,171 @@
       "summary": "Registers press/release callbacks directly on a Windows virtual-key code.",
       "notes": "Callbacks run in coroutines and are cleaned up when the resource stops.",
       "example": "RegisterRawKeymap('my_toggle', function() print('pressed') end, function() print('released') end, 0x4B)"
+    },
+    {
+      "name": "IsRawKeyDown",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "Whether a key is held, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyDown(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyPressed",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key went down this frame."}
+      ],
+      "summary": "Whether a key went down this frame, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyPressed(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyReleased",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key was let go this frame."}
+      ],
+      "summary": "Whether a key was let go this frame, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyReleased(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyUp",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is not held."}
+      ],
+      "summary": "Whether a key is not held, while the game has the keyboard.",
+      "notes": "A key DisableRawKeyThisFrame hid this frame is up here. An index out of range gives false.",
+      "example": "if IsRawKeyUp(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyDown",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "As IsRawKeyDown, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyDown(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyPressed",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key went down this frame."}
+      ],
+      "summary": "As IsRawKeyPressed, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyPressed(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyReleased",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key was let go this frame."}
+      ],
+      "summary": "As IsRawKeyReleased, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyReleased(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyUp",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is not held."}
+      ],
+      "summary": "As IsRawKeyUp, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyUp(0x45) then print('E') end"
+    },
+    {
+      "name": "DisableRawKeyThisFrame",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "down", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "Hides a key from the IsRawKey* functions until the next frame, and says whether it is held.",
+      "notes": "Only scripts are affected: the game still gets the key (SetGameKeyboardBlocked blocks the whole keyboard). The IsDisabledRawKey* functions still see it.",
+      "example": "if DisableRawKeyThisFrame(0x47) then -- G, for this resource only\nend"
+    },
+    {
+      "name": "GetGamepadAxes",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "leftX", "type": "number|nil", "desc": "Left stick horizontal axis, positive right."},
+        {"name": "leftY", "type": "number|nil", "desc": "Left stick vertical axis, positive up."},
+        {"name": "rightX", "type": "number|nil", "desc": "Right stick horizontal axis, positive right."},
+        {"name": "rightY", "type": "number|nil", "desc": "Right stick vertical axis, positive up."}
+      ],
+      "summary": "Reads the two controller sticks from ViceHook in the range -1 to 1.",
+      "notes": "Returns nil when the game lacks focus, no controller is connected or ViceHook lacks pad support. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients."
+    },
+    {
+      "name": "GetVimpMovementInput",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code registered with RegisterRawKeymap in this resource. Supports W, A, S, D, Q, E, Space and the generic Ctrl, Shift and Alt codes."}
+      ],
+      "returns": [
+        {"name": "held", "type": "boolean", "desc": "Whether the movement key is down."},
+        {"name": "tapMs", "type": "integer", "desc": "Total duration in milliseconds of completed taps between polls, capped at 100. Zero while held."}
+      ],
+      "summary": "Reads a movement key and short taps that would otherwise fall between client script ticks.",
+      "notes": "Read after Wait(0) in a frame loop. Use tapMs in place of the frame duration for a tap. Taps require the in-game window message path. Unsupported, unbound or blocked keys return false, 0. Check for the function on older clients."
     },
     {
       "name": "Citizen.InvokeNative",
@@ -2353,6 +4071,34 @@
       "summary": "Places the local player into a voice channel.",
       "notes": "Handed to vimp.asi's Opus voice engine once per frame when changed.",
       "example": "MumbleSetVoiceChannel(10)"
+    },
+    {
+      "name": "MumbleDoesChannelExist",
+      "category": "Voice (Mumble)",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "channel", "type": "integer", "desc": "Voice channel number."}
+      ],
+      "returns": [
+        {"name": "exists", "type": "boolean", "desc": "True for every channel from 0 up."}
+      ],
+      "summary": "Whether a voice channel exists.",
+      "notes": "VI:MP's channels are numbers that need no making, so every one from 0 up exists.",
+      "example": "while not MumbleDoesChannelExist(ch) do Wait(100) end"
+    },
+    {
+      "name": "MumbleCreateChannel",
+      "category": "Voice (Mumble)",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "channel", "type": "integer", "desc": "Voice channel number."}
+      ],
+      "returns": [],
+      "summary": "Does nothing: VI:MP's voice channels need no making.",
+      "notes": "Kept so FiveM voice resources that call it run.",
+      "example": "MumbleCreateChannel(5)"
     },
     {
       "name": "MumbleClearVoiceChannel",
@@ -2604,6 +4350,36 @@
       "example": "local res = GetCurrentResourceName()"
     },
     {
+      "name": "StartResource",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Resource to start."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if it is started or will be; false if it is not installed or the caller may not."}
+      ],
+      "summary": "Starts a resource, as ExecuteCommand('start <name>').",
+      "notes": "Runs as principal 'resource.<name>' and needs command.start (add_ace resource.myadmin command.start allow). The resource starts once the calling handler has returned, so GetResourceState still says 'stopped' until then. onResourceStarting can cancel it.",
+      "example": "if not StartResource('mapmanager') then print('mapmanager is missing') end"
+    },
+    {
+      "name": "StopResource",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Resource to stop."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if it is started and will be stopped; false otherwise."}
+      ],
+      "summary": "Stops a resource, as ExecuteCommand('stop <name>').",
+      "notes": "Needs command.stop for principal 'resource.<name>'. The resource stops once the calling handler has returned.",
+      "example": "StopResource('race-map')"
+    },
+    {
       "name": "GetResourceState",
       "category": "Resources",
       "side": "shared",
@@ -2721,6 +4497,32 @@
       "example": "if IsVimp and IsVimp() then\n    print('Running on VI:MP (GTA VI)')\nend"
     },
     {
+      "name": "GetCurrentServerEndpoint",
+      "category": "Utilities",
+      "side": "client",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "endpoint", "type": "string|nil", "desc": "Numeric UDP address and port, or nil when disconnected."}
+      ],
+      "summary": "Returns the current game server's endpoint.",
+      "notes": "IPv6 addresses use brackets, as in [::1]:7788. The address may be private, so avoid sending it to telemetry.",
+      "example": "local connected = GetCurrentServerEndpoint() ~= nil"
+    },
+    {
+      "name": "GetGameBuildNumber",
+      "category": "Utilities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "build", "type": "integer", "desc": "Unsigned PE timestamp, or 0 on the server or when the timestamp is unavailable."}
+      ],
+      "summary": "Returns the build stamp of the loaded GTA VI executable.",
+      "notes": "The stamp is not a GTA V build number or a semantic version.",
+      "example": "local build = GetGameBuildNumber()"
+    },
+    {
       "name": "GetGameName",
       "category": "Utilities",
       "side": "shared",
@@ -2827,7 +4629,7 @@
     },
     {
       "name": "FormatStackTrace",
-      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
+      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
       "category": "Utilities",
       "side": "shared",
       "origin": "stub",
@@ -2849,10 +4651,10 @@
       "params": [
         {"name": "playerName", "type": "string", "desc": "Display name the connecting client sent in HELLO."},
         {"name": "setKickReason", "type": "function", "desc": "Function(reason) to set a rejection message if canceling synchronously."},
-        {"name": "deferrals", "type": "table", "desc": "Object with .defer(), .update(msg), .presentCard(card), .done(rejectReason?), .handover()."}
+        {"name": "deferrals", "type": "table", "desc": "Object with .defer(), .update(msg), .presentCard(card, function(data, rawData)), .done(rejectReason?), .handover()."}
       ],
       "summary": "Fired when a player initiates connection, before joining the session.",
-      "notes": "Call deferrals.defer() synchronously to hold the connection for async checks (whitelist, DB lookup, queue), then finish with deferrals.done() to allow or deferrals.done('reason') to reject. GetPlayerIdentifiers(source) works during this event. Adaptive Card presentCard() extracts and displays TextBlock text only.",
+      "notes": "Call deferrals.defer() synchronously to hold the connection for async checks (whitelist, DB lookup, queue), then finish with deferrals.done() to allow or deferrals.done('reason') to reject. GetPlayerIdentifiers(source) works during this event. presentCard() shows an Adaptive Card and runs its function with the player's answer: data has each input by its id, and submitId.",
       "example": "AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)\n    local src = source\n    deferrals.defer()\n    Wait(0)\n    local lic = GetPlayerIdentifierByType(src, 'license')\n    if not lic then\n        deferrals.done('Missing VI:MP identity key')\n        return\n    end\n    deferrals.done()\nend)"
     },
     {
@@ -2892,6 +4694,19 @@
       "summary": "Fired for non-command chat lines sent by a player; cancelable to filter or replace chat routing.",
       "notes": "Call CancelEvent() to prevent VI:MP from broadcasting the line globally (for example, to implement proximity RP chat or mute filtering). Built-in PvP/admin/registered commands do not raise chatMessage.",
       "example": "AddEventHandler('chatMessage', function(id, name, msg)\n    CancelEvent()\n    -- re-broadcast only to players within 20 m\nend)"
+    },
+    {
+      "name": "gameEventTriggered",
+      "side": "client",
+      "source": "none",
+      "cancelable": false,
+      "params": [
+        {"name": "name", "type": "string", "desc": "CEventNetworkEntityDamage or CEventNetworkPlayerEnteredVehicle."},
+        {"name": "args", "type": "table", "desc": "Damage: [1] victim ped, [2] attacker (-1 if none or not known), [6] 1 if it died, [7] weapon hash (signed; 0 a vehicle or not known), [12] 1 for melee, [14] health points lost (VI:MP only), the rest 0. Entered vehicle: [1] player index, [2] vehicle."}
+      ],
+      "summary": "FiveM's game events for damage, deaths and getting into a vehicle, made by VI:MP from what it knows.",
+      "notes": "Vehicles and objects raise no damage event, and no other CEvent exists. See the client API's Game events for the differences from FiveM.",
+      "example": "AddEventHandler('gameEventTriggered', function(name, args)\n    if name == 'CEventNetworkEntityDamage' and args[6] == 1 and args[1] == PlayerPedId() then\n        print('killed by', args[2], 'with', args[7])\n    end\nend)"
     },
     {
       "name": "weaponDamageEvent",
@@ -2954,7 +4769,7 @@
         {"name": "player", "type": "integer", "desc": "Player server ID who entered scope."},
         {"name": "forPlayer", "type": "integer", "desc": "Observer player server ID."}
       ],
-      "summary": "Fired when one player enters another player's visibility scope (vimp_range, default 300 m, same routing bucket).",
+      "summary": "Fired when one player enters another player's visibility scope in the same routing bucket.",
       "notes": "Paired with playerLeftScope.",
       "example": "AddEventHandler('playerEnteredScope', function(player, forPlayer)\n    print(player, 'visible to', forPlayer)\nend)"
     },
@@ -2984,6 +4799,21 @@
       "summary": "Fired when a player claims a synced vehicle or shared NPC.",
       "notes": "Extends FiveM's entityCreated by passing owner and kind as 2nd and 3rd arguments.",
       "example": "AddEventHandler('entityCreated', function(ent, owner, kind)\n    print(('entity %d (kind=%d) claimed by %d'):format(ent, kind, owner))\nend)"
+    },
+    {
+      "name": "entityRemoved",
+      "side": "server",
+      "source": "last owner player ID (integer), nil when the server kept the entity",
+      "cancelable": false,
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity network ID (it may be reused afterwards)."},
+        {"name": "owner", "type": "integer", "desc": "Player server ID whose game had the entity last; 0 when the server kept it."},
+        {"name": "kind", "type": "integer", "desc": "Entity kind: 2 = vehicle, 3 = NPC ped."},
+        {"name": "reason", "type": "string", "desc": "Why it went: 'gone', 'deleted' (DeleteEntity), 'released', 'left', 'silent', 'expired' (vimp_vehicle_keep) or 'limit'."}
+      ],
+      "summary": "Fired when a synced vehicle or shared NPC is removed, before the server forgets it.",
+      "notes": "Extends FiveM's entityRemoved by passing owner, kind and reason as 2nd to 4th arguments. GetEntityCoords, GetEntityModel and Entity(entity).state still read the entity inside the handler. Not fired for a player's own entity (see playerDropped).",
+      "example": "AddEventHandler('entityRemoved', function(ent, owner, kind, reason)\n    local c = GetEntityCoords(ent)\n    print(('entity %d (kind=%d) removed (%s) at %.1f, %.1f'):format(ent, kind, reason, c.x, c.y))\nend)"
     },
     {
       "name": "playerModelChanged",
@@ -3316,6 +5146,574 @@
       "summary": "Creates a map/minimap blip at world coordinates.",
       "notes": "GTA VI uses RDR3/VI-style BlipAddFor* natives rather than GTA V's AddBlipFor*.",
       "example": "local blip = BlipAddForCoords(styleHash, vector3(0.0, 0.0, 20.0))"
+    },
+    "ReleasePedVisibilityTracking": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        }
+      ],
+      "returns": [],
+      "summary": "Clears the visibility tracking of a ped.",
+      "notes": "RequestPedVisibilityTracking does nothing in game build 1.0.2.1; this one does clear what IsPedVisibilityTracked reads.",
+      "example": "ReleasePedVisibilityTracking(ped)\nprint(IsPedVisibilityTracked(ped)) -- false"
+    },
+    "ClearPedTargetActionDisableFlag": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        },
+        {
+          "name": "flag",
+          "type": "int",
+          "desc": "Target-action disable flag index to clear."
+        }
+      ],
+      "returns": [],
+      "summary": "Clears a target-action disable flag previously set with SetPedTargetActionDisableFlag.",
+      "notes": "Counterpart to SetPedTargetActionDisableFlag for controlling which player target actions are allowed on an NPC.",
+      "example": "SetPedTargetActionDisableFlag(npc, 1)\n-- later re-enable:\nClearPedTargetActionDisableFlag(npc, 1)"
+    },
+    "IsPedIncapacitated": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "incapacitated",
+          "type": "bool",
+          "desc": "True if the ped is incapacitated."
+        }
+      ],
+      "summary": "Returns whether the ped is currently in an incapacitated (bleed-out/downed) state.",
+      "notes": "Pair with SetPedCanBeIncapacitated for downed-state, EMS, or combat scripts. Not seen returning true in game yet: a knocked out or dead ped returns false.",
+      "example": "if IsPedIncapacitated(npc) then\n  -- show revive / medical interaction\nend"
+    },
+    "GetDoorFromHash": {
+      "params": [
+        {
+          "name": "doorHash",
+          "type": "int",
+          "desc": "Door hash identifier."
+        }
+      ],
+      "returns": [
+        {
+          "name": "doorHandle",
+          "type": "any",
+          "desc": "Door handle (0 if not found)."
+        }
+      ],
+      "summary": "Resolves a runtime door handle from a door hash.",
+      "notes": "The id is 64-bit: keep it as it comes. IsDoorClosed and SetDoorFlagEnabled take it.",
+      "example": "local door = GetDoorFromHash(doorHash)\nif door ~= 0 and IsDoorClosed(door) then\n  print('Door is closed')\nend"
+    },
+    "DoesTextBlockExist": {
+      "params": [
+        {
+          "name": "textBlockHash",
+          "type": "int",
+          "desc": "Text block hash (e.g. 0x8321A1B0 for 'ie_pracq')."
+        }
+      ],
+      "returns": [
+        {
+          "name": "exists",
+          "type": "bool",
+          "desc": "True if the text block exists."
+        }
+      ],
+      "summary": "Checks whether a localized text block hash exists in the game's text database.",
+      "notes": "Check before calling TextBlockRequest to avoid requesting nonexistent blocks.",
+      "example": "local blk = 0x8321A1B0\nif DoesTextBlockExist(blk) then\n  TextBlockRequest(blk)\nend"
+    },
+    "TextBlockRequest": {
+      "params": [
+        {
+          "name": "textBlockHash",
+          "type": "int",
+          "desc": "Text block hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "requested",
+          "type": "bool",
+          "desc": "True if the request was accepted."
+        }
+      ],
+      "summary": "Requests a localized text block to be streamed into memory.",
+      "notes": "Poll TextBlockIsLoaded until ready, and release with TextBlockDelete when finished.",
+      "example": "local blk = 0x8321A1B0\nTextBlockRequest(blk)\nwhile not TextBlockIsLoaded(blk) do Wait(50) end"
+    },
+    "TextBlockIsLoaded": {
+      "params": [
+        {
+          "name": "textBlockHash",
+          "type": "int",
+          "desc": "Text block hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "loaded",
+          "type": "bool",
+          "desc": "True once the text block is loaded."
+        }
+      ],
+      "summary": "Returns whether a requested localized text block is currently loaded.",
+      "notes": "Use in a wait loop after TextBlockRequest.",
+      "example": "if TextBlockIsLoaded(0x8321A1B0) then\n  -- safe to read labels from this block\nend"
+    },
+    "TextBlockDelete": {
+      "params": [
+        {
+          "name": "textBlockHash",
+          "type": "int",
+          "desc": "Text block hash."
+        }
+      ],
+      "returns": [],
+      "summary": "Unloads a previously requested localized text block.",
+      "notes": "Call once your script no longer needs the text block to free memory.",
+      "example": "TextBlockDelete(0x8321A1B0)"
+    },
+    "TaskGoToCoordWhileAimingAtEntity": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        },
+        {
+          "name": "coords",
+          "type": "vector3",
+          "desc": "Destination world coordinates."
+        },
+        {
+          "name": "aimEntity",
+          "type": "entity",
+          "desc": "Entity to aim at while moving."
+        },
+        {
+          "name": "moveSpeed",
+          "type": "float",
+          "desc": "Movement blend speed (e.g. 1.0 walk, 2.0 run)."
+        },
+        {
+          "name": "p4",
+          "type": "float",
+          "desc": "Arrival tolerance / distance."
+        },
+        {
+          "name": "p5",
+          "type": "int",
+          "desc": "Task flags."
+        },
+        {
+          "name": "p6",
+          "type": "int",
+          "desc": "Additional flags."
+        },
+        {
+          "name": "firingPattern",
+          "type": "uint",
+          "desc": "Firing pattern hash (0 for none)."
+        },
+        {
+          "name": "p8",
+          "type": "entity",
+          "desc": "Optional extra entity (0 for none)."
+        }
+      ],
+      "returns": [],
+      "summary": "Tasks a ped to walk/run to world coordinates while aiming at a target entity.",
+      "notes": "Ideal for tactical NPC guards, police approaches, or robbery AI.",
+      "example": "TaskGoToCoordWhileAimingAtEntity(guardPed, vector3(x, y, z), PlayerPedId(), 2.0, 1.0, 0, 0, 0, 0)"
+    },
+    "TaskGotoEntityOffsetXyAiming": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        },
+        {
+          "name": "target",
+          "type": "entity",
+          "desc": "Target entity handle."
+        },
+        {
+          "name": "p2",
+          "type": "bool",
+          "desc": "Flag."
+        },
+        {
+          "name": "duration",
+          "type": "int",
+          "desc": "Duration in ms (-1 for indefinite)."
+        },
+        {
+          "name": "radius",
+          "type": "float",
+          "desc": "Stop radius in meters."
+        },
+        {
+          "name": "xOffset",
+          "type": "float",
+          "desc": "X offset from target."
+        },
+        {
+          "name": "yOffset",
+          "type": "float",
+          "desc": "Y offset from target."
+        },
+        {
+          "name": "zOffset",
+          "type": "float",
+          "desc": "Z offset from target."
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "desc": "Task flags."
+        }
+      ],
+      "returns": [],
+      "summary": "Tasks a ped to move to an XY offset relative to a target entity while aiming.",
+      "notes": "Useful for flanking or escorting AI peds that keep aiming at a moving target. In the only test so far, an unarmed ped did not move.",
+      "example": "TaskGotoEntityOffsetXyAiming(npc, PlayerPedId(), false, 5000, 1.0, 3.0, 0.0, 0.0, 0)"
+    },
+    "ActivateGoalContext": {
+      "params": [
+        {
+          "name": "contextHash",
+          "type": "int",
+          "desc": "Goal context hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "result",
+          "type": "int",
+          "desc": "Returns contextHash when newly activated, or 0 if already active."
+        }
+      ],
+      "summary": "Adds a goal context hash to the current script thread's active set.",
+      "notes": "Pair with DeactivateGoalContext to toggle thread-scoped goal contexts.",
+      "example": "local h = GetHashKey('my_goal_ctx')\nif ActivateGoalContext(h) ~= 0 then\n  -- context newly activated\nend\nDeactivateGoalContext(h)"
+    },
+    "DeactivateGoalContext": {
+      "params": [
+        {
+          "name": "contextHash",
+          "type": "int",
+          "desc": "Goal context hash."
+        }
+      ],
+      "returns": [],
+      "summary": "Removes a goal context hash from the current script thread's active set.",
+      "notes": "Counterpart to ActivateGoalContext.",
+      "example": "DeactivateGoalContext(GetHashKey('my_goal_ctx'))"
+    },
+    "IsStuntJumpInProgress": {
+      "params": [],
+      "returns": [
+        {
+          "name": "inProgress",
+          "type": "bool",
+          "desc": "True while a stunt jump is active."
+        }
+      ],
+      "summary": "Returns whether the player is currently in the middle of a stunt jump.",
+      "notes": "Useful for stunt-jump tracking or preventing HUD/camera conflicts during jumps. Not seen returning true in game yet.",
+      "example": "if IsStuntJumpInProgress() then\n  -- disable conflicting HUD or camera effects\nend"
+    },
+    "SetEntityCoordsNoOffsetDeferred": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        },
+        {
+          "name": "coords",
+          "type": "vector3",
+          "units": "meters",
+          "desc": "Target world coordinates (vector3 or x, y, z)."
+        },
+        {
+          "name": "p2",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p3",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p4",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p5",
+          "type": "float",
+          "desc": "Optional float parameter (usually 0.0)."
+        }
+      ],
+      "returns": [],
+      "summary": "Queues a deferred no-offset teleport for an entity, flushed by the engine on the next update.",
+      "notes": "Moves the entity directly to the target coordinates without altering heading. Useful when repositioning multiple entities safely in a single frame.",
+      "example": "SetEntityCoordsNoOffsetDeferred(npc, vector3(100.0, -200.0, 25.0), false, false, false, 0.0)"
+    },
+    "GetEntityLabelHash": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "labelHash",
+          "type": "int",
+          "desc": "Text-label hash for the entity/item, or 0 if none."
+        }
+      ],
+      "summary": "Resolves the localized text-label hash associated with an entity or world item prop.",
+      "notes": "Returns a non-zero label hash for props/items that carry an item label and 0 for entities without one. Useful for custom interaction prompts or item inspection.",
+      "example": "local labelHash = GetEntityLabelHash(propObj)\nif labelHash ~= 0 then print(string.format('0x%X', labelHash & 0xFFFFFFFF)) end"
+    },
+    "ReleaseEntityVisibilityTracking": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        }
+      ],
+      "returns": [],
+      "summary": "Releases an entity visibility tracking request previously created with RequestEntityVisibilityTracking.",
+      "notes": "Exact counterpart to RequestEntityVisibilityTracking. Call when you no longer need visibility tracking on an entity.",
+      "example": "RequestEntityVisibilityTracking(entity)\n-- later:\nReleaseEntityVisibilityTracking(entity)"
+    },
+    "OverrideVehicleMaxSpeed": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Land or boat vehicle handle."
+        },
+        {
+          "name": "maxSpeed",
+          "type": "float",
+          "units": "m/s",
+          "desc": "Target maximum speed in meters per second (clamped to -99%..+100% of base max speed)."
+        }
+      ],
+      "returns": [],
+      "summary": "Overrides a vehicle's maximum top speed in m/s (reflected immediately by GetVehicleEstimatedMaxSpeed).",
+      "notes": "The engine clamps the multiplier between -99% and +100% (up to 2x the vehicle's base max speed). Useful for speed limiters, cruise control, tuning/performance upgrades, or job vehicles.",
+      "example": "OverrideVehicleMaxSpeed(veh, 15.0) -- cap vehicle top speed to 15 m/s (~54 km/h)"
+    },
+    "GetNumAvailableVehicleSeats": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        },
+        {
+          "name": "includeOccupied",
+          "type": "bool",
+          "desc": "True to count all usable seats, false to count only unoccupied seats."
+        }
+      ],
+      "returns": [
+        {
+          "name": "seatCount",
+          "type": "int",
+          "desc": "Number of matching seats."
+        }
+      ],
+      "summary": "Returns the number of usable (or currently unoccupied) seats in a vehicle.",
+      "notes": "Skips seats marked unusable. Ideal for checking if a vehicle has free space before warping passengers or spawning AI.",
+      "example": "local freeSeats = GetNumAvailableVehicleSeats(veh, false)\nlocal totalSeats = GetNumAvailableVehicleSeats(veh, true)"
+    },
+    "GetIsRightVehicleHeadlightDamaged": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "damaged",
+          "type": "bool",
+          "desc": "True if the right headlight is broken."
+        }
+      ],
+      "summary": "Returns whether the vehicle's right headlight is damaged.",
+      "notes": "Useful for vehicle repair scripts, traffic-stop checks, or damage sync.",
+      "example": "if GetIsRightVehicleHeadlightDamaged(veh) then\n  print('Right headlight is broken')\nend"
+    },
+    "GetIsLeftVehicleHeadlightDamaged": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "damaged",
+          "type": "bool",
+          "desc": "True if the left headlight is broken."
+        }
+      ],
+      "summary": "Returns whether the vehicle's left headlight is damaged.",
+      "notes": "Useful for vehicle repair scripts, traffic-stop checks, or damage sync.",
+      "example": "if GetIsLeftVehicleHeadlightDamaged(veh) then\n  print('Left headlight is broken')\nend"
+    },
+    "GetVehicleNameHash": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "nameHash",
+          "type": "int",
+          "desc": "Display-name hash for the vehicle, or 0 for invalid handles."
+        }
+      ],
+      "summary": "Returns the display-name hash of a vehicle.",
+      "notes": "Useful for vehicle HUD overlays, garage UIs, or looking up localized vehicle names.",
+      "example": "local hash = GetVehicleNameHash(veh)\nprint(string.format('0x%X', hash & 0xFFFFFFFF))"
+    },
+    "GetVehicleWheelCount": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "wheelCount",
+          "type": "int",
+          "desc": "Number of wheels (e.g. 2 for bikes, 4 for cars, 0 for invalid handles)."
+        }
+      ],
+      "summary": "Returns the number of wheels on a vehicle.",
+      "notes": "Useful for iterating per-wheel damage/tyre natives or distinguishing bikes from cars/trucks.",
+      "example": "local wheels = GetVehicleWheelCount(veh)\nprint('Wheel count:', wheels)"
+    },
+    "ResetAllVehicleDirt": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [],
+      "summary": "Resets all dirt layers on a vehicle back to 0.0.",
+      "notes": "Clears exterior and secondary dirt layers in a single call. Ideal for car-wash or mechanic repair scripts.",
+      "example": "ResetAllVehicleDirt(veh)"
+    },
+    "GetDriverSeatIndex": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "seatIndex",
+          "type": "int",
+          "desc": "Driver seat index (typically -1)."
+        }
+      ],
+      "summary": "Returns the driver seat index of a vehicle.",
+      "notes": "Pass directly to GetPedInVehicleSeat(veh, GetDriverSeatIndex(veh)) to query the driver.",
+      "example": "local driver = GetPedInVehicleSeat(veh, GetDriverSeatIndex(veh))"
+    },
+    "GetVehicleWheelsCanBreak": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "canBreak",
+          "type": "bool",
+          "desc": "True if the vehicle's wheels are allowed to break off."
+        }
+      ],
+      "summary": "Returns whether a vehicle's wheels can currently break off.",
+      "notes": "Getter counterpart to SetVehicleWheelsCanBreak.",
+      "example": "if GetVehicleWheelsCanBreak(veh) then\n  SetVehicleWheelsCanBreak(veh, false)\nend"
+    },
+    "IsVehicleGoingBackwards": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "reversing",
+          "type": "bool",
+          "desc": "True if the vehicle is moving backwards."
+        }
+      ],
+      "summary": "Returns whether a vehicle is currently moving in reverse.",
+      "notes": "Checks whether the vehicle's velocity opposes its forward vector above a speed threshold. Useful for custom speedometers, reverse cameras, or backup-beeper scripts.",
+      "example": "if IsVehicleGoingBackwards(veh) then\n  -- show reverse gear 'R' on HUD\nend"
+    },
+    "SetPlayerTargetabilityOfEntity": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Target entity handle (e.g. a ped)."
+        },
+        {
+          "name": "mode",
+          "type": "int",
+          "desc": "Targetability mode: 0 or 1 = allow lock-on, 2 = disable lock-on (free-aim still works), 3 (or > 2) = reset to default."
+        }
+      ],
+      "returns": [],
+      "summary": "Overrides whether players can lock onto an entity when aiming.",
+      "notes": "Verified in game: mode 2 disables lock-on targeting (IsPlayerTargettingEntity returns false and lock-on skips to other valid targets) while leaving free-aim (IsPlayerFreeAimingAtEntity / GetEntityPlayerIsFreeAimingAt) intact. Passing 3 (or any value > 2) clears the override and restores default targetability. Useful for shopkeepers, quest NPCs, or protected entities.",
+      "example": "-- Prevent players from locking onto a shop clerk NPC\nSetPlayerTargetabilityOfEntity(clerkPed, 2)\n-- Restore default targetability later:\nSetPlayerTargetabilityOfEntity(clerkPed, 3)"
     }
   }
 }

@@ -223,7 +223,7 @@ impl Watch {
                 c.want(lo < -0.95 && hi > 0.95, || format!("the wheel only goes from {lo:.2} to {hi:.2}"));
                 c.want(self.car_of(k).is_some_and(|(_, s)| s.top_speed() < 0.1), || "its parked car moves".into());
             }
-            Kind::Hazards | Kind::Ambulance | Kind::Engine | Kind::Doors | Kind::Lights | Kind::VehHealth | Kind::Detach | Kind::TyreWindow | Kind::Dirt => {
+            Kind::Hazards | Kind::Ambulance | Kind::Engine | Kind::Doors | Kind::Burnout | Kind::Lights | Kind::VehHealth | Kind::Detach | Kind::TyreWindow | Kind::Dirt => {
                 c.seated(me, self.car_of(k), -1);
                 c.car_shows(k, self.car_of(k));
             }
@@ -675,6 +675,10 @@ impl Check {
                     want(is(&|s| s[0] == 1 << slot), &format!("door {slot} open"));
                 }
                 want(is(&|s| s[0] == 0), "all doors shut");
+            }
+            Kind::Burnout => {
+                want(is(&|s| s[6] & 1 != 0), "a burnout");
+                want(is(&|s| s[6] & 1 == 0), "the wheels still");
             }
             Kind::Detach => {
                 want(is(&|s| s[1] == 1), "a door gone");

@@ -1,10 +1,57 @@
 {
-  "_about": "Names VI:MP gives to GTA VI natives. 'natives': natives the NativeDB leaves unnamed (_0x...), used instead of N_0x<hash>. 'corrections': natives the NativeDB names wrongly, with their right name, or null to leave them unnamed; 'was' is the NativeDB's name. tools/natives_vimp.py applies both for tools/gen_fivem_natives.py and tools/gen_docs_catalog.py. Only add one when the game's code, or the hash rule below, shows what it is; say how in 'how'. Hash rule: a GTA VI id is the GTA V or RDR2 id with its two 32-bit halves swapped and every bit inverted (1,802 of the NativeDB's names agree with it). 'contributors': people outside VI:MP who brought names, credited on vimp.app/natives. 'sources': the projects those names come from, credited there too. 'community': names a contributor brought for natives the NativeDB leaves unnamed; 'by' is the contributor, 'from' the sources that give the name, 'via' the index they were collected from, 'source_confidence' that index's own confidence. They are not tested in game by VI:MP. They are callable by their name and still as N_0x<hash>. 'community_not_taken': names a contributor gave that VI:MP's own use of the native in the game contradicts.",
+  "_about": "Names VI:MP gives to GTA VI natives. 'natives': natives the NativeDB leaves unnamed (_0x...), used instead of N_0x<hash>. 'corrections': natives the NativeDB names wrongly, with their right name, or null to leave them unnamed; 'was' is the NativeDB's name. tools/natives_vimp.py applies both for tools/gen_fivem_natives.py and tools/gen_docs_catalog.py. Only add one when the game's code, or the hash rule below, shows what it is; say how in 'how'. Hash rule: a GTA VI id is the GTA V or RDR2 id with its two 32-bit halves swapped and every bit inverted (1,802 of the NativeDB's names agree with it). 'contributors': people outside VI:MP who brought names, credited on vimp.app/natives. 'sources': the projects those names come from, credited there too. 'community': names a contributor brought for natives the NativeDB leaves unnamed; 'by' is the contributor, 'from' the sources that give the name, 'via' the index they were collected from, 'source_confidence' that index's own confidence. They are not tested in game by VI:MP. They are callable by their name and still as N_0x<hash>. 'param_types': parameters the NativeDB has wrong for a native it names. 'aliases': a second name for a native the NativeDB names. 'community_not_taken': names a contributor gave that VI:MP's own use of the native in the game contradicts.",
   "result_types": {
     "GET_ENTITY_MODEL": {
       "id": "0x6DEF2C9A2589560C",
       "ret": "uint64",
       "how": "Client modelOf and the GetEntityModel script wrapper use the whole 64-bit result on build 1.0.2.1; see client/vimp.cpp and client/scripts.cpp. Unlike GetHashKey this is a game model key, not a 32-bit name hash."
+    },
+    "_0xB8F41C8FCC445A9F": {
+      "id": "0xB8F41C8FCC445A9F",
+      "ret": "uint64",
+      "how": "_GET_DOOR_FROM_HASH (below). Read in the exe, build 1.0.2.1: its handler returns the door record's 64-bit id, the one IS_DOOR_CLOSED reads as 64 bits."
+    }
+  },
+  "param_types": {
+    "GET_ENTITY_ROTATION_VELOCITY": {
+      "id": "0x9749C5EA51F1FB46",
+      "params": [
+        "entity"
+      ],
+      "how": "Called in game with a vehicle's two entity cells. On two vehicle models the returned Z component tracked the change in heading per frame divided by the frame time (correlation above 0.996 on 500 and 1007 consecutive frame pairs)."
+    },
+    "GET_ENTITY_SPEED_VECTOR": {
+      "id": "0x95BE623A0D24F67E",
+      "params": [
+        "entity",
+        "bool"
+      ],
+      "how": "guardedSpeedVec and guardedPedVelocity in client/vimp.cpp pass an entity and FALSE. On two vehicles the returned vector's length matched GET_ENTITY_SPEED within 0.000003 m/s. A vector3 parameter packs the script handle as a float and consumes the boolean."
+    },
+    "_GET_SCENARIO_POINT_TYPE": {
+      "id": "0x5197855056DBAF4A",
+      "params": [
+        "entity"
+      ],
+      "how": "ShibaJr-EXE's pull request #530: the scenario point is a 128-bit handle, one entity and not (any, int). Tried in the game there on points made with CREATE_SCENARIO_POINT_HASH."
+    },
+    "_IS_SCENARIO_POINT_FLAG_SET": {
+      "id": "0xD047F9AF7A963C72",
+      "params": [
+        "entity",
+        "int"
+      ],
+      "how": "ShibaJr-EXE's pull request #530: the scenario point is a 128-bit handle, one entity and not (any, int), then the flag. Tried in the game there."
+    }
+  },
+  "aliases": {
+    "_UI_PROMPT_CONTEXT_SET_ENTITY": {
+      "id": "0x998BDC41B2EF8BF9",
+      "how": "ShibaJr-EXE's pull request #530: the NativeDB's _UI_PROMPT_CONTEXT_SET_VOLUME takes (prompt, entity) and binds the prompt to that entity. Tried in the game there on spawned props."
+    },
+    "CLOSE_PATROL_ROUTE": {
+      "id": "0x147BAA06E0592E15",
+      "how": "The name 0.3.8-beta.1 gave this native, from the community list. It closes the list menu (CLOSE_LIST_MENU, pull request #531); the old name stays callable."
     }
   },
   "corrections": {
@@ -69,7 +116,7 @@
         "entity",
         "bool"
       ],
-      "how": "Game build 1.0.2.1, read in the exe (2026-12-16, client/vehsync.h putBurnout): its handler sets bit 1 of the vehicle's word at +0xFC, next to the bit 2 that IS_VEHICLE_IN_BURNOUT reads. VI:MP's client uses it for a copy's burnout."
+      "how": "Game build 1.0.2.1, read in the exe (2026-12-16, client/vehsync.h putBurnout): its handler sets bit 1 of the vehicle's word at +0xFC, next to the bit 2 that IS_VEHICLE_IN_BURNOUT reads. With bit 1 set the game's own burnout (game+0x3D1F570) refuses to start (2026-12-23), so VI:MP's client no longer calls it."
     },
     "0x720E1FEEB8C2F549": {
       "name": "IS_SYSTEM_PAUSED",
@@ -171,12 +218,423 @@
         "bool"
       ],
       "how": "Game build 1.0.2.1, disassembled: takes (doorId64, flagMask64, enabled) and sets/clears script flag bits on the door record (+0x38). Checked in game."
+    },
+    "0x4C941FA2C85614FE": {
+      "name": "REGISTER_INTERACTION_GROUP",
+      "namespace": "PLAYER",
+      "params": [
+        "uint",
+        "vector3",
+        "entity",
+        "vector3",
+        "bool",
+        "bool",
+        "int",
+        "bool",
+        "bool"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4504DD0): registers a 3D world/entity interaction group and returns its group handle. Tested in game on ATM, branch, and vending prompts; matches rage.tools (_REGISTER_INTERACTION_GROUP).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x2BE0C75F0255927C": {
+      "name": "GRANT_INTERACTION_GROUP",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x45024E0): grants a registered 3D interaction group to the local player. Tested in game; matches rage.tools (_GRANT_INTERACTION_GROUP).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD3A9B7AF2AB611C6": {
+      "name": "INCLUDE_INTERACTION_GROUP",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x45028E0): includes a registered 3D interaction group in active player evaluation. Tested in game; matches rage.tools (_INCLUDE_INTERACTION_GROUP).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xA484B343073ABC02": {
+      "name": "ADD_INTERACTION_OPTION",
+      "namespace": "PLAYER",
+      "params": [
+        "int",
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x44FBFC0): adds a player action option (type hash) to an interaction group and returns its action handle. Tested in game; matches rage.tools (_ADD_INTERACTION_OPTION).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x9D6986B2C94D16FD": {
+      "name": "INCLUDE_INTERACTION",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4502930): includes a player action handle in active evaluation. Tested in game; matches rage.tools (_INCLUDE_INTERACTION).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x1E2183CFA8476A5B": {
+      "name": "GRANT_INTERACTION",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4502530): grants a player action handle to the local player. Tested in game; matches rage.tools (_GRANT_INTERACTION).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD54B365970D5FA20": {
+      "name": "HOLD_INTERACTION_CLEAR",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x45027F0): clears the hold-suppression flag (bit 2 of +0x8C) on a player action handle. Tested in game; matches rage.tools (_HOLD_INTERACTION_CLEAR).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x485EF7B40D5F9D9C": {
+      "name": "CLEAR_INTERACTION_FLAG",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x44FD180): clears the suppression flag on a player action handle so it becomes active. Tested in game; matches rage.tools (_CLEAR_INTERACTION_FLAG).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x15233839FD942F2F": {
+      "name": "SET_PLAYER_ACTION_PAUSED",
+      "namespace": "PLAYER",
+      "params": [
+        "int",
+        "bool"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4507300): sets or clears the paused state on a player action handle. Tested in game; matches rage.tools (_SET_PLAYER_ACTION_PAUSED).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x930F936E10AE013E": {
+      "name": "IS_INTERACTION_GROUP_VALID",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4502EE0): returns true if a 3D interaction group handle is currently registered. Tested in game; matches rage.tools (_IS_INTERACTION_GROUP_VALID).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD00BBC05BA38C563": {
+      "name": "UNREGISTER_INTERACTION_GROUP",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x450A780): unregisters and removes a 3D interaction group handle. Tested in game; matches rage.tools (_UNREGISTER_INTERACTION_GROUP).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xBB8CF52675D3F118": {
+      "name": "GLOBALLY_BLOCK_INTERACTION_BY_NAME",
+      "namespace": "PLAYER",
+      "params": [
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4502490): globally blocks a built-in player interaction by its name hash (e.g. 0x5D040C4D on vending machines). Tested in game; matches rage.tools (_GLOBALLY_BLOCK_INTERACTION_BY_NAME).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x147BAA06E0592E15": {
+      "name": "CLOSE_LIST_MENU",
+      "namespace": "TASK",
+      "params": [],
+      "how": "Game build 1.0.2.1 (RVA 0x44BD8F0): closes the active 3D vertical list menu opened by OPEN_LIST_MENU_AT_COORDS. Tested in game; matches rage.tools (_CLOSE_LIST_MENU).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x868B9264EC2C9BAA": {
+      "name": "TASK_CLEAR_LIST_MENU_ITEMS",
+      "namespace": "TASK",
+      "params": [],
+      "how": "Game build 1.0.2.1 (RVA 0x44BD260): clears queued items from the 3D list menu before populating new entries. Tested in game; matches rage.tools (_TASK_CLEAR_LIST_MENU_ITEMS).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x2C6E0E183E98C78F": {
+      "name": "SET_ENTITY_LIST_MENU_HIGHLIGHT",
+      "namespace": "TASK",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x44C2FB0): sets the highlighted 0-based row index in the active 3D list menu. Tested in game; matches rage.tools (_SET_ENTITY_LIST_MENU_HIGHLIGHT).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x99E3B31A96BBCDB7": {
+      "name": "OPEN_LIST_MENU_AT_COORDS",
+      "namespace": "TASK",
+      "params": [
+        "vector3",
+        "float",
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x44C1310): opens the 3D vertical list menu anchored at world coordinates. Tested in game; matches rage.tools (_OPEN_LIST_MENU_AT_COORDS).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x19A22EB794602C16": {
+      "name": "CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH",
+      "namespace": "CAM",
+      "params": [
+        "float",
+        "float"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x3CD0020): snaps the gameplay camera to a relative heading and pitch without interpolation. Tested in game to restore camera angle on list menu close; matches rage.tools (_CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x07956039D15A7F34": {
+      "name": "RELEASE_PED_VISIBILITY_TRACKING",
+      "namespace": "PED",
+      "params": [
+        "entity"
+      ],
+      "how": "Game build 1.0.2.1 (257 story script calls; counterpart to REQUEST_PED_VISIBILITY_TRACKING 0x67DFC8F39FF4422D). Checked in game on player and NPC peds. Pull request #604. Read in the exe: it empties the ped's list of tracked points and sets its state to -1. REQUEST_PED_VISIBILITY_TRACKING does nothing in this build.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:context+layout"
+    },
+    "0xE938BD84E5FBA373": {
+      "name": "CLEAR_PED_TARGET_ACTION_DISABLE_FLAG",
+      "namespace": "PED",
+      "params": [
+        "entity",
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (164 story script calls; clears the flag bit set by SET_PED_TARGET_ACTION_DISABLE_FLAG 0x66E4AFB22913D6D9). Checked in game. Pull request #604. Read in the exe: it calls the function SET_PED_TARGET_ACTION_DISABLE_FLAG calls, with false for true.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list"
+    },
+    "0x2BFDD4D201674F42": {
+      "name": "IS_PED_INCAPACITATED",
+      "namespace": "PED",
+      "params": [
+        "entity"
+      ],
+      "ret": "bool",
+      "how": "Game build 1.0.2.1 (15 story script calls; counterpart to SET_PED_CAN_BE_INCAPACITATED 0x2753BEA2BB08AA07). Checked in game on healthy, damaged, and dead peds. Pull request #604. Read in the exe: it returns one state bit of the ped. Nobody has seen it return true yet.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-ghidra-consensus-3"
+    },
+    "0xB8F41C8FCC445A9F": {
+      "name": "_GET_DOOR_FROM_HASH",
+      "namespace": "OBJECT",
+      "how": "Game build 1.0.2.1 (9823 story script calls): resolves a door handle from a door hash, feeding IS_DOOR_CLOSED and SET_DOOR_FLAG_ENABLED. Checked in game. Pull request #605. Read in the exe: it looks the hash up and returns the 64-bit door id IS_DOOR_CLOSED takes. In game only the hash 0 was tried, and it gave 0.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour-medium"
+    },
+    "0xCF71285B5BAF0D63": {
+      "name": "DOES_TEXT_BLOCK_EXIST",
+      "namespace": "HUD",
+      "how": "Game build 1.0.2.1 (88 story script calls). Checked in game across 3 runs: returned true for valid text block 0x8321A1B0 (ie_pracq) and false for invalid 0x12345678. Pull request #607.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list"
+    },
+    "0x0AEFBBF666EBA88C": {
+      "name": "TEXT_BLOCK_REQUEST",
+      "namespace": "HUD",
+      "how": "Game build 1.0.2.1 (227 story script calls). Checked in game across 3 full load/unload cycles on 0x8321A1B0 (ie_pracq): returned true and caused TEXT_BLOCK_IS_LOADED to flip false -> true within 50ms. Pull request #607.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list-signature-differs"
+    },
+    "0xDBAB40D05DCF1C47": {
+      "name": "TEXT_BLOCK_IS_LOADED",
+      "namespace": "HUD",
+      "how": "Game build 1.0.2.1 (112 story script calls). Checked in game across 3 full cycles on 0x8321A1B0 (ie_pracq): false before request, true after TEXT_BLOCK_REQUEST, false after TEXT_BLOCK_DELETE; false for invalid 0x12345678. Pull request #607.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:model-verified-medium"
+    },
+    "0xB256518B77DAB261": {
+      "name": "TEXT_BLOCK_DELETE",
+      "namespace": "HUD",
+      "how": "Game build 1.0.2.1 (174 story script calls). Checked in game across 3 full cycles on 0x8321A1B0 (ie_pracq): caused TEXT_BLOCK_IS_LOADED to flip true -> false within 50ms. Pull request #607.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:model-verified-medium"
+    },
+    "0x152651B84D5E9BBB": {
+      "name": "TASK_GO_TO_COORD_WHILE_AIMING_AT_ENTITY",
+      "namespace": "TASK",
+      "how": "Hash rule: swapped+inverted GTA V id 0xB2A16444EAD9AE47 (TASK_GO_TO_COORD_WHILE_AIMING_AT_ENTITY), 485 story script calls. Verified live in game across 2 runs: spawned NPC walked directly to target coord (6.00m -> 0.92m in run 1; 6.00m -> 2.06m in run 2). Pull request #612.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:model-listed"
+    },
+    "0x7BBFF09D6FE42966": {
+      "name": "TASK_GOTO_ENTITY_OFFSET_XY_AIMING",
+      "namespace": "TASK",
+      "how": "Hash rule: swapped+inverted RDR2 id 0x901BD69984400F62 (TASK_GOTO_ENTITY_OFFSET_XY_AIMING). Checked in game across 2 runs on a spawned NPC without error. Pull request #612. The unarmed NPC of that test did not move.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-ghidra-consensus-3"
+    },
+    "0xA2BD4F18E965537B": {
+      "name": "ACTIVATE_GOAL_CONTEXT",
+      "namespace": "MISC",
+      "how": "Game build 1.0.2.1 (3969 story script calls): adds a goal context hash to the current script thread's active set, returning the hash when newly inserted and 0 if already active. Verified live in game across 3 cycles on 0x6BF475D4 (1st=0x6BF475D4, 2nd=0, after DEACTIVATE_GOAL_CONTEXT=0x6BF475D4). Pull request #614.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list-signature-differs"
+    },
+    "0xEB6E2CA502645108": {
+      "name": "DEACTIVATE_GOAL_CONTEXT",
+      "namespace": "MISC",
+      "how": "Game build 1.0.2.1 (4383 story script calls): removes a goal context hash from the current script thread's active set. Verified live in game across 3 cycles paired with ACTIVATE_GOAL_CONTEXT (re-enabling 0x6BF475D4 to return non-zero). Pull request #614.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list"
+    },
+    "0xDF426314DCD4B02A": {
+      "name": "IS_STUNT_JUMP_IN_PROGRESS",
+      "namespace": "MISC",
+      "how": "Game build 1.0.2.1 (4 story script calls): returns whether a stunt jump is currently active in the stunt jump manager. Checked in game across 3 runs (returned false outside stunt jumps). Pull request #614. Read in the exe: it returns a state of one global manager, false when there is none. Nobody has seen it return true yet.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x8A3BB2FCB3507760": {
+      "name": "SET_ENTITY_COORDS_NO_OFFSET_DEFERRED",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (1297 story script calls): queues a deferred no-offset entity teleport (entity, coords, p2, p3, p4, p5). Verified live in game across 3 cycles on a spawned NPC ped: moved accurately to all 3 target coordinates (-2974.4,-565.6,5.5 -> -2976.3,-566.3,5.5 -> -2978.2,-566.9,5.5).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x2DAD857725B788D7": {
+      "name": "GET_ENTITY_LABEL_HASH",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (8 story script calls): resolves an entity's localized text-label hash from item/entity components. Verified live in game: returned 0 for invalid handle 0 and 0x8330BF4F for a nearby world item prop (obj=3).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x1F0EAFD4F24BE2A6": {
+      "name": "RELEASE_ENTITY_VISIBILITY_TRACKING",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (778 story script calls): exact inverse of REQUEST_ENTITY_VISIBILITY_TRACKING (0xC5B54E29C0F739E9). Checked in game across 3 request/release cycles on a spawned NPC ped without error.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x91C3DD274DB23C2B": {
+      "name": "GET_IS_LEFT_VEHICLE_HEADLIGHT_DAMAGED",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (handler 0x04A838A0): Verified live in game (2026-12-22, build 1.0.2.1 under VODKA): returns false on undamaged car, flips to true immediately after shooting bone headlight_l while 0xBC956B2BF73179A5 (right) stays false.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xBC956B2BF73179A5": {
+      "name": "GET_IS_RIGHT_VEHICLE_HEADLIGHT_DAMAGED",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (handler 0x04A83900): Verified live in game (2026-12-22, build 1.0.2.1 under VODKA): returns false on undamaged car, flips to true immediately after shooting bone headlight_r while 0x91C3DD274DB23C2B (left) stays false.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD592797508A108A0": {
+      "name": "GET_NUM_AVAILABLE_VEHICLE_SEATS",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (107 story script calls): counts usable vehicle seats; when includeOccupied is true counts all usable seats, when false counts only unoccupied seats. Verified live in game across 2 cycles on a 1-seat forklift: empty(true=1,false=1) -> 1 ped seated(true=1,false=0) -> cleared(true=1,false=1).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x065EEE33E7F82B83": {
+      "name": "IS_VEHICLE_GOING_BACKWARDS",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (48 story script calls): returns true when the vehicle is moving backwards (velocity dot forward < 0 above speed threshold). Verified live in game across 3 cycles: stopped=false, forward 10m/s=false, backward -10m/s=true, stopped=false.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xA647587907CCC565": {
+      "name": "OVERRIDE_VEHICLE_MAX_SPEED",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (49 story script calls): overrides land/boat vehicle max speed in m/s (clamped to -99%..+100% of base max speed). Verified live in game across 2 cycles against GetVehicleEstimatedMaxSpeed on a forklift (base=5.85 -> set 3.0=3.00 -> set 15.0=11.70 [2x clamp] -> restore 5.85=5.85).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x3FFEBA819F9FD60A": {
+      "name": "GET_VEHICLE_WHEEL_COUNT",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (6 story script calls): returns the wheel count from the vehicle wheels component (+0x94). Verified live in game: invalid(0)=0, forklift=4, sanchez=2.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xB2A7B40FB307E3DD": {
+      "name": "GET_VEHICLE_WHEELS_CAN_BREAK",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (2 story script calls): getter counterpart to SET_VEHICLE_WHEELS_CAN_BREAK (0xFD8A04887C6EC83B). Verified live in game across 3 round-trip cycles: after false -> false, after true -> true.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x64F3F1110638A77E": {
+      "name": "RESET_ALL_VEHICLE_DIRT",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (2 story script calls): clears all dirt layers on the vehicle dirt component. Verified live in game across 3 cycles with SetVehicleDirtLevel/GetVehicleDirtLevel: dirty=1.000 -> after reset=0.000.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x6CAB093019D8AB2F": {
+      "name": "GET_DRIVER_SEAT_INDEX",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (28 story script calls): returns the vehicle's driver seat index (byte +0x40 minus 1 on seat component). Verified live in game on forklift: returned -1.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x987CB4E695EEC1BF": {
+      "name": "GET_VEHICLE_NAME_HASH",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (37 story script calls): returns the vehicle's localized display-name hash (or 0 for invalid handles). Verified live in game: invalid(0)=0x0, forklift=0x58E49664.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xE62D59D72E80E65E": {
+      "name": "SET_PLAYER_TARGETABILITY_OF_ENTITY",
+      "namespace": "PLAYER",
+      "how": "Game build 1.0.2.1: overrides player lock-on targetability on an entity (0..2, values > 2 reset to default 3). Verified live in game on spawned NPCs (s_m_m_dirtycops_00, a_m_m_aa_bigshot_beachpop_mixed_high_00) while aiming with RMB both armed and unarmed: mode 2 disables lock-on completely (IsPlayerTargettingEntity drops from ~22-26/60 ticks to 0/60, and in a 2-NPC side-by-side test forces lock-on onto the other NPC) while keeping free-aim (IsPlayerFreeAimingAtEntity / GetEntityPlayerIsFreeAimingAt) active; modes 0 and 1 allow lock-on; mode 3 restores default lock-on immediately.",
+      "by": "ShibaJr-EXE"
     }
   },
   "contributors": {
     "Schrubbdiwupp": {
       "url": "https://discord.com/users/271359742511808512",
       "what": "natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game."
+    },
+    "ShibaJr-EXE": {
+      "url": "https://github.com/ShibaJr-EXE",
+      "what": "names of natives called in the game first, with what each one did (2026-12-22, pull requests #604, #605, #607, #612 and #614)."
     }
   },
   "sources": {
@@ -3543,17 +4001,6 @@
       "via": "nothgm",
       "source_confidence": "openrage:context+layout"
     },
-    "0x147BAA06E0592E15": {
-      "name": "CLOSE_PATROL_ROUTE",
-      "namespace": "TASK",
-      "by": "Schrubbdiwupp",
-      "calls": 2,
-      "from": [
-        "openrage"
-      ],
-      "via": "nothgm",
-      "source_confidence": "openrage:layout"
-    },
     "0x31226DE2E6DC2476": {
       "name": "GET_ITEM_INTERACTION_PROMPT_PROGRESS",
       "namespace": "TASK",
@@ -4547,6 +4994,16 @@
       ],
       "via": "nothgm",
       "source_confidence": "openrage:exe-behaviour+list-medium"
+    },
+    "0x147BAA06E0592E15": {
+      "name": "CLOSE_PATROL_ROUTE",
+      "by": "Schrubbdiwupp",
+      "why": "it closes the 3D vertical list menu opened by OPEN_LIST_MENU_AT_COORDS (tested in game on build 1.0.2.1; rage.tools also names it _CLOSE_LIST_MENU), not CLOSE_PATROL_ROUTE",
+      "from": [
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:layout"
     }
   }
 }

@@ -1,11 +1,11 @@
-//! The server's own commands to put players out: `kick`, `ban`, `unban`, `banlist`. From the
+//! The server's own commands to put players out: `kick`, `ban`, `unban`, `banlist`, `quit`. From the
 //! console, or from a player or a resource with ACE `command.<name>` (script.rs checks it). A
 //! resource that registers a command of one of these names takes its place. `record` writes what one player's game
 //! sends into `recordings/` for `vimp-bot --replay` (recorder.rs, docs/RECORDING.md).
 
 use crate::Core;
 
-pub const COMMANDS: &[&str] = &["kick", "ban", "unban", "banlist", "worldtime", "worldweather", "worldscale", "license_links", "license_link", "license_unlink", "record"];
+pub const COMMANDS: &[&str] = &["kick", "ban", "unban", "banlist", "worldtime", "worldweather", "worldscale", "license_links", "license_link", "license_unlink", "record", "quit"];
 
 /// Runs `words` (the command and its arguments) for `by`; the lines to answer with.
 pub fn run(core: &mut Core, words: &[String], by: &str) -> Vec<String> {
@@ -82,6 +82,13 @@ pub fn run_from(core: &mut Core, words: &[String], by: &str, src: u16) -> Vec<St
                     }
                 }
             }
+        }
+        // quit [reason]: as FXServer's, every player is put out with the reason, the resources stop (onResourceStop, so
+        // they can save), then the server exits. main.rs does it, after this pass.
+        Some("quit") => {
+            let reason = args.join(" ");
+            core.request_quit(&reason);
+            vec![format!("stopping the server{}", if reason.trim().is_empty() { String::new() } else { format!(": {}", reason.trim()) })]
         }
         Some("kick") => {
             let Some(first) = args.first() else { return vec!["usage: kick <id|uid:n> [reason]".into()] };

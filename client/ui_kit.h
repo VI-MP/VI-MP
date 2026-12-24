@@ -347,8 +347,12 @@ inline void slant(float x, float y, float w, float h, uint32_t rgb, float a = 1.
 // A dark plate whose right end is slanted; `w` includes the slant.
 inline void plate(float x, float y, float w, float h, uint32_t rgb, float a) {
     x = std::round(x); y = std::round(y); w = std::round(w); h = std::round(h);
+    if (w <= 0 || h <= 0) return;
     float l = lean(h);
-    int id = shapeTex(1, static_cast<int>(l), static_cast<int>(h), rgb);
+    if (w < l) { rect(x, y, w, h, rgb, a); return; }
+    // Bound the cached bitmap size even when a resource requests a very tall plate.
+    int texH = static_cast<int>(std::min(h, 512.0f));
+    int id = shapeTex(1, static_cast<int>(lean(static_cast<float>(texH))), texH, rgb);
     if (id < 0) { rect(x, y, w, h, rgb, a); return; }
     rect(x, y, w - l, h, rgb, a);
     drawImage(id, (x + w - l) / W, y / H, l / W, h / H, a);
@@ -807,11 +811,14 @@ struct LostView {
     int left = 0;            // whole seconds to go
     float frac = 1.0f;       // the time left, 1 to 0 (the bar)
     bool dropped = false;    // the countdown ran out: disconnected
+    bool chosen = false;     // dropped because the player left (the pause menu's Disconnect)
 };
 
 inline void lostBox(const LostView& v) {
     const std::string title = v.dropped ? "DISCONNECTED" : "CONNECTION LOST";
-    const std::string line = v.dropped
+    const std::string line = v.dropped && v.chosen
+        ? "You left " + v.server + ". Pick a server to play on again."
+        : v.dropped
         ? v.server + " stopped answering. Join again from the launcher."
         : "No answer from " + v.server + ". " + std::string("Disconnecting") + " in " +
               std::to_string(v.left) + " s unless it comes back.";
@@ -1365,6 +1372,55 @@ inline void voiceCorner(const VoiceView& v) {
     }
 }
 
+// A resource's page asks for the microphone or the webcam (nui_media.h), top centre: what it wants, the key that
+// opens the answer, and the time left. Resource names go through plain(): they are the server's text.
+struct MediaAskView {
+    std::string resource, wants, key;  // "your microphone and webcam"
+    float left = 1.0f;                 // the time left, 1 to 0
+};
+
+inline void mediaAsk(const MediaAskView& v) {
+    const float size = u(21), pad = u(22), edge = u(8), h = u(92), gap = u(7);
+    const std::string wants = "wants to use " + v.wants, before = "Press", after = "to allow or block it";
+    const float wName = plainMeasure(v.resource, size), wKey = measure(v.key, u(15), BOLD, 60) + u(12);
+    const float wAsk = wName + gap + measure(wants, size, SEMI, 15);
+    const float wHow = measure(before, u(18), SEMI, 15) + gap + wKey + gap + measure(after, u(18), SEMI, 15);
+    const float w = std::max(wAsk, wHow) + edge + 2 * pad + lean(h), x = std::round((W - w) / 2), y = u(64);
+    slant(x, y, w, h, kNight0, 0.92f);
+    slant(x, y, edge + lean(h), h, kSun, 1);
+    float tx = x + edge + pad + lean(h) * 0.5f;
+    plain(v.resource, tx, y + u(14), size, kSun);
+    text(wants, tx + wName + gap, y + u(14), size, SEMI, kSand, 1, 0, false, 15);
+    const float ky = y + u(48);
+    tx += text(before, tx, ky, u(18), SEMI, kMist, 1, 0, false, 15) + gap;
+    rect(tx, ky + u(1), wKey, u(20), kMist, 1);
+    text(v.key, tx + wKey / 2, ky + u(1), u(15), BOLD, kNight0, 1, 1, false, 60);
+    text(after, tx + wKey + gap, ky, u(18), SEMI, kMist, 1, 0, false, 15);
+    rect(x + edge + pad, y + h - u(8), std::round((w - edge - 2 * pad - lean(h)) * std::clamp(v.left, 0.0f, 1.0f)), u(3), kSun, 0.9f);
+}
+
+// The sign while a page uses them, top centre, over everything: "MICROPHONE  phone".
+struct MediaLiveView { std::string device, resource; };
+
+inline void mediaLive(const std::vector<MediaLiveView>& all) {
+    const float h = u(28), size = u(15), y = u(16), gap = u(8), dotD = u(9);
+    auto wide = [&](const MediaLiveView& v) {
+        return u(14) + dotD + gap + measure(v.device, size, BOLD, 80) + gap + plainMeasure(v.resource, size) + u(14);
+    };
+    float total = -gap;
+    for (const auto& v : all) total += wide(v) + gap;
+    float x = std::round((W - total) / 2);
+    for (const auto& v : all) {
+        const float w = wide(v), ty = y + (h - size * 1.2f) / 2;
+        plate(x, y, w, h, kNight0, 0.9f);
+        dot(x + u(14) + dotD / 2, y + h / 2, dotD, kDanger, 1);
+        float tx = x + u(14) + dotD + gap;
+        tx += text(v.device, tx, ty, size, BOLD, kSand, 1, 0, false, 80) + gap;
+        plain(v.resource, tx, ty, size, kMist);
+        x += w + gap;
+    }
+}
+
 // The settings menu, in the middle of the screen: groups of rows, each a label and its value; the chosen
 // row has a flamingo edge and arrows around its value. Every string here is one of a few, so `text` is fine.
 struct MenuRow {
@@ -1375,6 +1431,7 @@ struct MenuRow {
     float meter = -1;            // 0..1: a live meter instead of the value (the microphone)
     float mark = -1;             // 0..1: a tick on the meter (where the open microphone starts talking)
     bool button = false;         // the value is a button ("Play"): Enter presses it
+    bool plain = false;          // resource-provided strings must not create persistent text textures
 };
 struct MenuView {
     std::string title = "SETTINGS", keyName, status;
@@ -1428,7 +1485,10 @@ inline void menu(const MenuView& v) {
         const MenuRow& r = v.rows[i];
         if (i == first || r.group != last) {
             last = r.group;
-            text(upper(r.group), x + pad, ry + u(12), u(15), BOLD, kMist, 1, 0, false, 140);
+            if (r.plain) {
+                auto lines = plainWrap(r.group, u(15), u(460), u(460));
+                if (!lines.empty()) plain(lines.front(), x + pad, ry + u(12), u(15), kMist);
+            } else text(upper(r.group), x + pad, ry + u(12), u(15), BOLD, kMist, 1, 0, false, 140);
             rect(x + pad, ry + groupH - u(5), w - 2 * pad, u(1), kMist2, 0.5f);
             ry += groupH;
         }
@@ -1438,7 +1498,10 @@ inline void menu(const MenuView& v) {
             plate(x + u(8), ry + u(2), w - u(16), rowH - u(4), 0xFFFFFF, 0.08f);
             slant(x + u(8) - lean(rowH - u(4)) * 0.5f, ry + u(2), u(6) + lean(rowH - u(4)), rowH - u(4), kFlamingo, 1);
         }
-        text(r.label, x + pad + u(8), cy - u(21) * 0.62f, u(21), SEMI, on ? kSand : 0xD9D2E9, 1, 0, false);
+        if (r.plain) {
+            auto lines = plainWrap(r.label, u(21), u(360), u(360));
+            if (!lines.empty()) plain(lines.front(), x + pad + u(8), cy - u(21) * 0.62f, u(21), on ? kSand : 0xD9D2E9);
+        } else text(r.label, x + pad + u(8), cy - u(21) * 0.62f, u(21), SEMI, on ? kSand : 0xD9D2E9, 1, 0, false);
         float vx = x + w - pad - u(8);
         if (r.meter >= 0) {
             meterBar(vx - u(240), cy - u(7), u(240), u(14), r.meter, r.mark);

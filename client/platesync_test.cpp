@@ -188,8 +188,46 @@ int main() {
     cars[42] = "READY";
     step(124600);
     CHECK(cars[42] == "P" && state.errors == 4);
+
+    // A blank plate: refused for a shared car on a server that does not know it, sent without text on one that does.
     reset();
-    CHECK(!state.active);
+    ready();
+    sent.clear();
+    cars[42] = "A";
+    onNode(91, 1, {0, 'A'});
+    CHECK(!script({42}, " ", actual, pending) && cars[42] == "A");
+    blanksReady();
+    CHECK(script({42}, " ", actual, pending) && cars[42] == " ");
+    step(200000);
+    CHECK(sent.size() == 1 && sent[0].version == 2 && sent[0].data == std::vector<uint8_t>({0}));
+    onNode(91, 2, sent[0].data);
+    cars[42] = "RESET";
+    afterPreset(91, 200000);
+    step(200500);
+    CHECK(cars[42] == " " && sent.size() == 1);
+    onNode(91, 3, {0, ' '});  // a blank has no text on the wire
+    CHECK(state.cars.at(91).version == 2 && state.errors == 1);
+    CHECK(script({42}, "B", actual, pending));
+    step(200600);
+    CHECK(sent.size() == 2 && sent[1].data == std::vector<uint8_t>({0, 'B'}));
+    onNode(91, 3, {1});
+    step(200700);
+    CHECK(cars[42] == " " && !script({42}, "BAD", actual, pending));
+
+    // Blanked before the car was shared: reported to a server that knows it, kept local on an older one.
+    for (bool known : {false, true}) {
+        reset();
+        ready();
+        if (known) blanksReady();
+        sent.clear();
+        cars[42] = " ";
+        step(300000);
+        step(310000);
+        CHECK(cars[42] == " " && state.errors == 0 && sent.size() == (known ? 2u : 0u));
+        CHECK(!known || sent[0].data == std::vector<uint8_t>({0}));
+    }
+    reset();
+    CHECK(!state.active && !state.blanks);
     std::puts("vehicle plate sync passed");
     return 0;
 }

@@ -60,6 +60,14 @@ impl Lane {
         self.mark();
         self.inner.push(item)
     }
+    pub(super) fn push_ahead(&mut self, item: Item) {
+        self.mark();
+        self.inner.push_ahead(item)
+    }
+    pub(super) fn void_blobs(&mut self, kind: u8) {
+        self.mark();
+        self.inner.void_blobs(kind)
+    }
     pub(super) fn push_bulk(&mut self, items: Vec<Item>) {
         self.mark();
         self.inner.push_bulk(items)
@@ -123,6 +131,7 @@ impl Player {
 
 impl Core {
     pub(super) fn flush_reliable(&mut self, now: u64, from: Option<u16>) {
+        self.hurt_queued = false;
         let start = self.sample_network.then(Instant::now);
         let s = &mut self.reliable;
         // Collect only the lanes with work. Keep the original player order even
@@ -249,11 +258,11 @@ mod tests {
                 name: "replacement".into(),
             }
             .encode(),
-            wait + 3,
+            wait + 3 + super::super::ID_RESTS_MS,
         );
         assert_eq!(c.player_ids(), vec![1]);
         c.take_out();
-        c.poll(1000);
+        c.poll(1000 + super::super::ID_RESTS_MS);
         assert!(c.take_out().is_empty());
     }
 }

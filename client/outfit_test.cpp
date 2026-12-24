@@ -185,6 +185,59 @@ int main() {
         d.released(13016);
         check(d.next(13016) == DONE && d.ok() && d.pass == 1, "one pass, everything on");
     }
+    // The turn: free once the outfit was read back, needed again for another pass.
+    {
+        Dress d;
+        check(d.waits() && !d.settled(), "a dressing starts with the turn");
+        d.built(true, 0);
+        check(!d.waits() && !d.settled(), "it has it while it loads");
+        d.polled(true);
+        d.applied(true, 200);
+        check(!d.settled(), "and until it is read back");
+        d.verified(3);
+        check(d.settled() && !d.waits() && d.next(1700) == NOTHING, "then it only keeps its outfit: the next copy starts");
+        d.released(200 + Dress::kKeep);
+        check(d.waits() && d.next(200 + Dress::kKeep) == BUILD, "its next pass needs the turn again");
+    }
+    // Who is next.
+    {
+        check(turn(5, 0, false) < turn(60, 0, false), "the nearest first");
+        check(turn(150, 0, false) < turn(5, 0, true), "a copy never dressed before one that changes clothes");
+        check(turn(150, 40000, true) < turn(5, 0, false), "but none waits forever");
+        check(itemsOn(14, 21) == 0 && itemsOn(24, 9) == 15 && itemsOn(24, 0) == 24 && itemsOn(5, -1) == 5, "items on, never below 0");
+    }
+    // Twenty copies, 200 ms to load each: all dressed in the time of loading and reading back, not of keeping.
+    {
+        std::vector<Dress> all(20);
+        int active = -1, most = 0;
+        uint64_t firstOn = 0, now = 0;
+        for (; now < 200000; now += 16) {
+            int kept = 0, on = 0;
+            for (int i = 0; i < 20; ++i) {
+                Dress& d = all[static_cast<size_t>(i)];
+                if (d.phase == Dress::FINISHED) { ++on; continue; }
+                if (i != active && d.waits()) {
+                    if (active >= 0 || kept >= kMaxKept) continue;
+                    active = i;
+                }
+                switch (d.next(now)) {
+                case BUILD: d.built(true, now); break;
+                case POLL: d.polled(now - d.at >= 200); break;
+                case APPLY: d.applied(true, now); break;
+                case VERIFY: d.verified(0); break;
+                case RELEASE: d.released(now); break;
+                default: break;
+                }
+                if (active == i && (d.settled() || d.phase == Dress::FINISHED)) active = -1;
+                if (d.phase == Dress::APPLIED || d.phase == Dress::STREAMING) ++kept;
+                if (d.pass) ++on;
+            }
+            most = most > kept ? most : kept;
+            if (on == 20) { firstOn = now; break; }
+        }
+        check(firstOn > 0 && firstOn < 45000, "20 copies dressed in under 45 s (it was 190 s)");
+        check(most <= kMaxKept, "never more outfits kept than the limit");
+    }
     // Not loaded in 10 s: released and tried again 2 s later, three attempts in all.
     {
         Dress d;

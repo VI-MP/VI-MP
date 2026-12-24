@@ -2,6 +2,7 @@
 //
 //   vimp-server --bind 127.0.0.1:7799        (and, optionally, vimp-bot --server 127.0.0.1:7799 ...)
 //   wire_test [127.0.0.1:7799] [loss 0.3]
+//   wire_test --tuning-test [127.0.0.1:7799] [loss 0]  (two peers, requires the tuning handshake)
 //
 // Two clients, A and B, in this process, each on its own socket, and datagrams dropped at random
 // both ways (`loss`). A says its model, walks and jumps 10 times; B must learn A's name and model,
@@ -65,6 +66,9 @@ struct Client {
     // Vehicles the server hands over (blob kinds 10 HELLO_VEHICLES, 11 OWNER, 13 SEAT): only with a server that
     // answers; an older one ignores our HELLO_VEHICLES and the rest of the test runs as before.
     bool vehicles = false, plates = false;
+    bool tuningReady = false, badTuning = false;
+    std::vector<uint8_t> tuningPart;
+    std::vector<std::vector<uint8_t>> tuningIn;
     // C12 (blob kinds 68 HELLO_VEH_HITS, 69 VEH_HIT): the server answered, and the hits it passed us.
     bool vehHits = false;
     std::vector<std::vector<uint8_t>> vehHitsIn;
@@ -135,11 +139,18 @@ struct Client {
     }
 
     void blob(uint8_t kind, const std::vector<uint8_t>& b) {
-        Item it;
-        it.kind = ITEM_BLOB;
-        it.blobKind = kind;
-        it.data = b;
-        tx.push(it);
+        // Same fragment size and empty hello as vimp.cpp's sendBlob.
+        size_t off = 0;
+        do {
+            const size_t end = std::min(off + kMaxData, b.size());
+            Item it;
+            it.kind = ITEM_BLOB;
+            it.blobKind = kind;
+            it.more = end != b.size();
+            it.data.assign(b.begin() + off, b.begin() + end);
+            tx.push(it);
+            off = end;
+        } while (off < b.size());
     }
     uint16_t epochOf(uint16_t net) const {
         auto f = owners.find(net);
@@ -208,9 +219,26 @@ struct Client {
                 f->second.events.push_back({it.t, static_cast<uint8_t>(it.data.empty() ? 0 : it.data[0])});
             break;
         }
-        case ITEM_BLOB: {  // the vehicle blobs are one piece each
+        case ITEM_BLOB: {
             const auto& d = it.data;
             auto u16 = [&](size_t at) { return static_cast<uint16_t>(d[at] | d[at + 1] << 8); };
+            if (it.blobKind == KIND_HELLO_TUNING && d.empty() && !it.more) tuningReady = true;
+            if (it.blobKind == KIND_TUNING) {
+                if (!tuningReady || tuningPart.size() + d.size() > kMaxTuning) {
+                    badTuning = true;
+                    break;
+                }
+                tuningPart.insert(tuningPart.end(), d.begin(), d.end());
+                if (it.more) break;
+                uint16_t net, epoch;
+                uint32_t revision;
+                tuning::Equipment kit;
+                if (!readVehicleTuning(tuningPart, net, epoch, revision, kit) ||
+                    vehicleTuning(net, epoch, revision, kit) != tuningPart) badTuning = true;
+                tuningIn.emplace_back();
+                tuningPart.swap(tuningIn.back());
+                break;
+            }
             if (it.blobKind == 10) vehicles = true;
             if (it.blobKind == KIND_HELLO_VEH_HITS && d.empty()) vehHits = true;
             if (it.blobKind == KIND_VEH_HIT) vehHitsIn.push_back(d);
@@ -562,6 +590,16 @@ void phase0AndPolishChecks() {
               std::fabs(entries[0].pose.pos[0] - 12.345f) < 0.002f && std::fabs(entries[0].pose.heading - 90.0f) < 0.02f,
           "N3: SNAPSHOT_QUANT full quantized decode");
 
+    // Same two-entry fixture as the Rust encoder test.
+    const uint8_t packed[] = {'V', 'M', SNAPSHOT_PACKED, 8, 0, 0, 0, 2, 0,
+                              0x45, 0, 0, 0, 7, 42, 29, 1, 0, 0, 0, 8};
+    QuantDecoder packedDec;
+    check(packedDec.decode(packed, sizeof(packed), tickOut, hasAck, au, am, entries) &&
+              tickOut == 8 && !hasAck && entries.size() == 2 && entries[0].net == 7 &&
+              entries[1].net == 8 && entries[1].t == 42, "packed snapshot");
+    for (size_t n = 0; n < sizeof(packed); ++n)
+        check(!packedDec.decode(packed, n, tickOut, hasAck, au, am, entries), "truncated packed snapshot");
+
     Writer q2(SNAPSHOT_QUANT);
     q2.put<uint32_t>(11u);
     q2.put<uint8_t>(1);
@@ -599,6 +637,22 @@ void phase0AndPolishChecks() {
               std::fabs(p7.pos[0] - 13.845f) < 0.003f && std::fabs(p8.pos[0] - 2.0f) < 0.003f,
           "N4: multi-chunk same-tick SNAPSHOT_QUANT preserves both chunks in history");
 
+    // D2: a door counts as open from a third of the way, and as shut again only when nearly closed.
+    check(!vehstate::doorOpen(0.29f, false) && vehstate::doorOpen(0.3f, false) && vehstate::doorOpen(0.11f, true) &&
+              !vehstate::doorOpen(0.1f, true),
+          "D2: a door's two thresholds");
+    {
+        const uint8_t trunk = 1 << 5;
+        vehstate::DoorWatch d;
+        check(!d.look(0, 0, 0) && !d.look(trunk, 0, 0) && d.look(trunk, 0, 0) == trunk && !d.look(trunk, 0, 0),
+              "D2: a trunk we open on a copy is told on the second look, once");
+        check(!d.look(trunk, trunk, 0) && !d.look(0, trunk, 0) && d.look(0, trunk, 0) == trunk, "D2: and shut again");
+        vehstate::DoorWatch late;
+        check(!late.look(0, trunk, 0) && !late.look(0, trunk, 0) && !late.look(0, trunk, 0),
+              "D2: a door its owner opened that did not move here yet is not ours");
+        vehstate::DoorWatch off;
+        check(!off.look(0, 0, 0) && !off.look(1, 0, 1) && !off.look(1, 0, 1), "D2: a door broken off is not told");
+    }
     // S6/S7/S8: vehstate flags2 + radioStation round-trip and backwards compatibility.
     vehstate::State vs, vsBack;
     vs.flags2 = vehstate::kHorn | vehstate::kEngineOn | vehstate::kDoorsLocked | vehstate::kRadioKnown;
@@ -722,17 +776,135 @@ void latentChecks() {
     check(p.size() > 2 && !in.push(p[0], got) && !in.push(p[2], got) && !in.push(p[1], got), "latent: a gap drops the transfer");
 }
 
+// A two-socket round trip dedicated to tuning. B delays its hello until A has
+// a confirmed revision, then takes the wheel without changing the network ID.
+void tuningTest(Client& a, Client& b) {
+    tuning::Equipment kit{0x4892BE1F9E76DE37ull, 0x03033181u, 0, {0xAFF3DE1Bu, 0x6AB34D2Du, 0x97D0038Bu}};
+    // Synthetic payloads. Exercise high-bit IDs, strict lengths and the 2048-part limit.
+    for (uint32_t i = 1; kit.installed.size() < tuning::kMaxInstalled; ++i) kit.installed.push_back(i);
+    auto packet = vehicleTuning(12, 0, 1, kit);
+    uint16_t net, epoch;
+    uint32_t revision;
+    tuning::Equipment decoded;
+    auto parse = [&] { return readVehicleTuning(packet, net, epoch, revision, decoded); };
+    check(packet.size() == 8218 && parse() && net == 12 && epoch == 0 && revision == 1 &&
+          decoded.installed == kit.installed, "tuning: maximum packet preserves part order");
+    packet.pop_back();
+    check(!parse(), "tuning: truncated packet rejected");
+    kit.installed.resize(153);
+    packet = vehicleTuning(12, 0, 1, kit);
+    std::memcpy(packet.data() + 30, packet.data() + 26, 4);
+    check(!parse(), "tuning: duplicate installed hash rejected");
+
+    uint64_t lastMove = 0;
+    auto waitFor = [&](const char* description, auto ready) {
+        const uint64_t deadline = nowMs() + 7000;
+        while (!ready() && nowMs() < deadline) {
+            const uint64_t now = nowMs();
+            a.receive(now);
+            b.receive(now);
+            if (now - lastMove >= 50) {
+                Pose p{};
+                p.pos[0] = -2023; p.pos[1] = -5686; p.pos[2] = 3;
+                a.move(p, now);
+                b.move(p, now);
+                if (a.car) {
+                    Client& owner = b.owners.count(a.car) && b.owners.at(a.car).first == b.id ? b : a;
+                    owner.move(p, now, a.car);
+                }
+                lastMove = now;
+            }
+            a.tick(now);
+            b.tick(now);
+            Sleep(5);
+        }
+        bool ok = ready() && !a.badTuning && !b.badTuning;
+        check(ok, description);
+        return ok;
+    };
+    if (!waitFor("tuning: both clients joined", [&] { return a.id >= 0 && b.id >= 0; })) return;
+    for (Client* peer : {&a, &b}) {
+        if (g_phase0) peer->blob(41, {static_cast<uint8_t>(NET_BATCH | NET_QUANT | NET_DELTA | NET_TOKEN)});
+        peer->blob(10, {}); // HELLO_VEHICLES
+    }
+    if (!waitFor("tuning: both negotiated vehicles", [&] { return a.vehicles && b.vehicles; })) return;
+    a.blob(KIND_HELLO_TUNING, {});
+    Item claim;
+    claim.kind = ITEM_CLAIM;
+    claim.local = 1;
+    claim.entityKind = ENTITY_VEHICLE;
+    a.tx.push(claim);
+    if (!waitFor("tuning: owner negotiated and claimed car", [&] { return a.tuningReady && a.car; })) return;
+    Item appearance;
+    appearance.kind = ITEM_NODE;
+    appearance.net = a.car;
+    appearance.node = NODE_APPEARANCE;
+    appearance.version = 1;
+    appearance.data.resize(16);
+    std::memcpy(appearance.data.data(), &kit.model, 8);
+    a.tx.push(appearance);
+    if (!waitFor("tuning: B sees the car before negotiation", [&] {
+        auto it = b.remotes.find(a.car);
+        return it != b.remotes.end() && it->second.model == kit.model && !it->second.samples.empty();
+    })) return;
+
+    const auto first = vehicleTuning(a.car, 0, 1, kit);
+    a.blob(KIND_TUNING, first);
+    if (!waitFor("tuning: owner received the 153-part echo", [&] {
+        return !a.tuningIn.empty() && a.tuningIn.back() == first;
+    })) return;
+    check(b.tuningIn.empty() && b.tuningPart.empty(), "tuning: no unsolicited data for a legacy peer");
+    b.blob(KIND_HELLO_TUNING, {});
+    if (!waitFor("tuning: delayed negotiation replays the current revision", [&] {
+        return b.tuningReady && !b.tuningIn.empty() && b.tuningIn.back() == first;
+    })) return;
+
+    b.blob(KIND_TUNING, vehicleTuning(a.car, 0, 2, kit)); // not the owner
+    a.blob(KIND_TUNING, vehicleTuning(a.car, 1, 2, kit)); // wrong epoch
+    a.blob(KIND_TUNING, vehicleTuning(a.car, 0, 3, kit)); // skipped revision
+    auto other = kit;
+    other.model ^= 1;
+    a.blob(KIND_TUNING, vehicleTuning(a.car, 0, 2, other));
+    if (!waitFor("tuning: server acknowledged rejected inputs", [&] {
+        return a.tx.pending.empty() && b.tx.pending.empty();
+    })) return;
+    for (uint32_t i = 1000; kit.installed.size() < 512; ++i) kit.installed.push_back(i);
+    const auto large = vehicleTuning(a.car, 0, 2, kit);
+    a.blob(KIND_TUNING, large);
+    if (!waitFor("tuning: only the valid 512-part revision reached both peers", [&] {
+        return a.tuningIn.back() == large && b.tuningIn.back() == large;
+    })) return;
+    for (Client* peer : {&a, &b})
+        check(std::all_of(peer->tuningIn.begin(), peer->tuningIn.end(),
+                          [&](const auto& m) { return m == first || m == large; }),
+              "tuning: no invalid revision entered the stream");
+
+    b.blob(12, {static_cast<uint8_t>(a.car), static_cast<uint8_t>(a.car >> 8), 0xFF, 1}); // driver seat
+    if (!waitFor("tuning: new owner gets equipment before publishing", [&] {
+        return b.epochOf(a.car) && b.owners.at(a.car).first == b.id &&
+               b.tuningIn.back() == vehicleTuning(a.car, b.epochOf(a.car), 2, kit);
+    })) return;
+    kit.installed.resize(152);
+    const auto finalState = vehicleTuning(a.car, b.epochOf(a.car), 3, kit);
+    b.blob(KIND_TUNING, finalState);
+    waitFor("tuning: new owner's removal reaches previous owner and echoes back", [&] {
+        return a.tuningIn.back() == finalState && b.tuningIn.back() == finalState;
+    });
+}
+
 }  // namespace
 
 constexpr uint64_t kPistol = 0x1B06D571;
 
 int main(int argc, char** argv) {
     std::string addr = "127.0.0.1:7799";
+    bool testTuning = false, explicitLoss = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--phase0") g_phase0 = true;
+        else if (arg == "--tuning-test") testTuning = true;
         else if (arg.find(':') != std::string::npos) addr = arg;
-        else g_loss = atof(arg.c_str());
+        else if (arg != "loss") { g_loss = atof(arg.c_str()); explicitLoss = true; }
     }
     std::string host = addr.substr(0, addr.find(':')), port = addr.substr(addr.find(':') + 1);
 #ifdef _WIN32
@@ -742,7 +914,15 @@ int main(int argc, char** argv) {
     Client a, b, joiner;  // C joins at 10 s
     a.label = "A", b.label = "B", joiner.label = "C";
     if (!open(a, host.c_str(), port.c_str()) || !open(b, host.c_str(), port.c_str()) || !open(joiner, host.c_str(), port.c_str())) return 2;
+    if (testTuning && !explicitLoss) g_loss = 0;
     printf("wire_test against %s, %.0f %% loss each way\n", addr.c_str(), g_loss * 100);
+    if (testTuning) {
+        tuningTest(a, b);
+        for (Client* peer : {&a, &b}) {
+            if (peer->id >= 0) peer->sendRaw(Writer(BYE));
+        }
+        return fails ? 1 : 0;
+    }
     latentChecks();
     vehStateChecks();
     spinChecks();
@@ -927,6 +1107,8 @@ int main(int argc, char** argv) {
                 me.phase = phase;
                 me.target = static_cast<uint16_t>(b.id);
                 me.weapon = 0xA2719263ull;
+                me.action = phase ? 0x25DB9DECu : 0;  // the blow, and the animations its game plays it from
+                me.clips = phase ? 0x74B3B3EFu : 0;
                 Item ev;
                 ev.kind = ITEM_EVENT;
                 ev.net = static_cast<uint16_t>(a.id);
@@ -1051,6 +1233,9 @@ int main(int argc, char** argv) {
         check(r.melee.size() == 2 && r.melee[0].phase == 1 && r.melee[1].phase == 0 && r.melee[0].target == b.id &&
                   r.melee[0].weapon == 0xA2719263ull,
               "B got A's punch, start and end (EVENT_MELEE)");
+        check(r.melee.size() == 2 && r.melee[0].action == 0x25DB9DECu && r.melee[0].clips == 0x74B3B3EFu && !r.melee[1].action &&
+                  !r.melee[1].clips,
+              "with the move and its animations as they were sent");
         int32_t worst = 0;
         for (size_t i = 0; i < r.events.size() && i < jumpTimes.size(); ++i)
             worst = std::max(worst, std::abs(tdiff(r.events[i].first, jumpTimes[i])));

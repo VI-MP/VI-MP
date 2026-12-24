@@ -106,8 +106,9 @@ inline float heading(float radians) {
 // PLAY_ENTITY_SCRIPTED_ANIM's parameter block for a clip on the whole body, after play_block in FasterMP's
 // mods/sixm/src/anim.rs (traidy2222, GPL-3.0; THIRD_PARTY.md), which saw it work in the game: dictionary +0x08,
 // clip +0x0C, 1.0 at +0x18 and +0x1C, duration +0x28 (ms; all ones: until stopped, a clip that does not loop then holds
-// its last frame), flags +0x38 (0x4000). The game reads it while the clip plays, so the caller keeps it. The held upper
-// body gesture (gear.h, pointParams) is another way to fill it.
+// its last frame), flags +0x38 (0x4000). Rate +0x14: 0 holds the first frame, as gear.h's pointParams wants; a clip here
+// is to play. The game reads the block while the clip plays, so the caller keeps it. The held upper body gesture
+// (gear.h, pointParams) is another way to fill it.
 constexpr size_t kAnimBlock = 0x200;
 inline void animParams(uint8_t* b, uint32_t dict, uint32_t clip, int durationMs) {
     std::memset(b, 0, kAnimBlock);
@@ -115,6 +116,7 @@ inline void animParams(uint8_t* b, uint32_t dict, uint32_t clip, int durationMs)
     auto f = [&](size_t off, float v) { std::memcpy(b + off, &v, 4); };
     u32(0x08, dict);
     u32(0x0C, clip);
+    f(0x14, 1.0f);
     f(0x18, 1.0f);
     f(0x1C, 1.0f);
     u32(0x28, durationMs > 0 ? static_cast<uint32_t>(durationMs) : 0xFFFFFFFFu);

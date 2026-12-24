@@ -195,7 +195,8 @@ fn a_fight_whose_other_side_leaves() {
         let xs = [0.0, 1.1, 5.0];
         let mut w = players(Conditions::bad(0.30), seed, &xs);
         let ids = [w.id(0), w.id(1)];
-        let blow = |n: u32| melee(1, 0, 0, [0.0; 3], 0x1000 + n);
+        // The same move twice each time: the second is a blow too, not a repeat of the first.
+        let blow = |n: u32| melee(1, 0, 0, [0.0; 3], 0x1000 + n / 2);
         for n in 0..8 {
             for i in 0..2 {
                 let mut data = blow(n);
@@ -208,7 +209,7 @@ fn a_fight_whose_other_side_leaves() {
         stand(&mut w, &xs, 4_000);
         for i in 0..2 {
             let moves: Vec<(u16, u32)> = events(&w.cl[2], ids[i], EVENT_MELEE).iter().filter_map(|e| vimp_proto::read_melee(&e.1)).map(|m| (m.1, m.4)).collect();
-            assert_eq!(moves, (0..8).map(|n| (ids[1 - i], 0x1000 + n)).collect::<Vec<_>>(), "seed {seed}: fighter {i}");
+            assert_eq!(moves, (0..8).map(|n| (ids[1 - i], 0x1000 + n / 2)).collect::<Vec<_>>(), "seed {seed}: fighter {i}");
             assert_eq!(hurts(&w.cl[i]).len(), 8, "seed {seed}: fighter {i}");
         }
         let bye = w.cl[1].bye();

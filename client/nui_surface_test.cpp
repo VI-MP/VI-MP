@@ -229,6 +229,25 @@ int main() {
         check(uploadFor(Rect{5, 5, 5, 9}, 64).empty() && uploadFor(Rect{}, 64).empty(), "upload: nothing for an empty rectangle");
         check(alignUp(0, 512) == 0 && alignUp(1, 512) == 512 && alignUp(512, 512) == 512 && alignUp(513, 512) == 1024, "alignUp");
 
+        // Waiting for the GPU: the event may still be signalled for an older wait that ran out.
+        {
+            uint64_t clock = 1000, finished = 1008;
+            int waits = 0;
+            bool stale = true;
+            const auto done = [&] { return clock >= finished; };
+            const auto now = [&] { return clock; };
+            const auto wait = [&](uint32_t left) {
+                ++waits;
+                if (stale) stale = false;  // returns at once
+                else clock = std::min(clock + left, finished);
+            };
+            check(waitDone(100, done, wait, now) && waits == 2, "a stale signal does not end the wait");
+            check(waitDone(100, done, wait, now) && waits == 2, "no wait when it is done already");
+            finished = 5000;
+            check(!waitDone(100, done, wait, now) && clock == 1108, "a wait that runs out takes its whole time, once");
+            check(!waitDone(0, done, wait, now) && waits == 3, "no time: only a look");
+        }
+
         // copyRows: only the rectangle, at the pitch.
         const uint32_t W = 70, H = 9, stride = W * 4;
         std::vector<uint8_t> slot(stride * H);

@@ -12,6 +12,7 @@ the same everywhere. Only `vimp.exe` needs to know which layer it starts (`cli/s
 | minixs and any other larp fork that renamed its program | `minixs.exe`, or any program that reads `LARP_DATA_DIR` (`bin\`, the folder or `target\release\`) | `LARP_*` | `mods` by the program | no |
 | an older larp without its own mods loader | `bin\larp.exe` | `LARP_*` | `<folder>\mods` + ViceHook's loader `bin\xinput1_4.dll` | no |
 | VIctory and its forks (VIctory Raptor, VIcious Scarlett...) | `victory.exe` (the folder, `bin\` or `target\release\`) | `VICTORY_*` | `mods` by the program + ViceHook's loader beside it | no |
+| [VIctory Suspect](https://github.com/DKSus17/Suspect) (NVIDIA Edition) | `victory-suspect.exe` | `SUSPECT_*` | `mods` next to the engine, using its built-in loader | no |
 | Darner | `bin\darner.exe` | `DARNER_*` | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | no |
 | anything else | `runtime_command` | - | `runtime_mods` | no |
 
@@ -37,6 +38,26 @@ AmericasLauncher installed (the `Cnf*Folder` paths of `%LOCALAPPDATA%\AmericasLa
 
 All three programs start the game the same way: `<program> run <game> --console series-x --execute`.
 
+## VIctory Suspect on Windows
+
+Install the engine in the SUSPECT launcher first. In VI:MP, pick **VIctory Suspect** from the detected builds.
+For manual setup, browse to `victory-suspect.exe` in `%LOCALAPPDATA%\VIctorySuspect\versions\<version>`.
+The configuration program `VIctory-Suspect-Launcher.exe` is not the engine. From the command line the family
+name is `suspect`.
+
+VI:MP reads the game folder and preferred installed version from `launcher\config.json`.
+Set `VICTORY_SUSPECT_HOME` to an absolute path for a custom installation. The launcher's
+`suspect-install.json` identifies which settings format each engine uses.
+
+- **2.0.0** uses `suspect-cache-2` and passes `data\suspect.toml` with `--config` if present.
+  An explicit engine `--config` takes precedence. Run the SUSPECT launcher first to save your settings.
+- **1.2.0 and the original 2.0.0-beta** keep their `settings.ini` and `suspect-cache`.
+  Both cache generations respect the parent directory chosen in `cache-folder.txt`.
+
+Freeroam still uses separate player data. VI:MP puts its client in the engine's own `mods`
+folder. The engine can also load plugins from other folders. Turn off SUSPECT Menu (VISE)
+in the launcher and remove story-only mods from the load paths before playing multiplayer.
+
 ## Picking one
 
 - The quick setup asks only for the folder: it lists the builds it found on the PC (and fills in the first),
@@ -44,7 +65,7 @@ All three programs start the game the same way: `<program> run <game> --console 
 - Settings > Game folder: the layer's folder (Browse: pick its program). Settings > Build: found by itself, or
   pick one when a folder holds more than one.
 - From a terminal: `vimp config larp <folder>` (the key keeps its old name) and `vimp config runtime
-  auto|larp|victory|darner|custom`, or `--larp` and `--runtime` on `install`, `status`, `remove` and `play`.
+  auto|larp|victory|bogdy|suspect|darner|custom`, or `--larp` and `--runtime` on `install`, `status`, `remove` and `play`.
 - Custom: `vimp config runtime custom`, `vimp config runtime_command "C:\X\x.exe run {game} --execute"` (`{game}`
   is the game exe) and `vimp config runtime_mods C:\X\mods` (where that layer, or ViceHook's loader, loads
   `ViceHook.dll` from). VI:MP only adds its own `VIMP_*` variables there.
@@ -56,7 +77,10 @@ All three programs start the game the same way: `<program> run <game> --console 
   off. A game build that does not know the switch plays them; other layers get nothing.
 - **Graphics and controls**: the layer's own. VI:MP sets none of them: the game plays with what the
   layer's menu (larp's F10) and its settings.ini say, as when it starts by itself. In freeroam without a save game,
-  every start takes the layer's settings.ini files over VI:MP's copy of its data folder. VI:MP only points the layer
+  every start takes the layer's settings.ini files over VI:MP's copy of its data folder. One thing is changed in that copy: VODKA's own
+  "Crowd density" and "Traffic density" sliders (`crowd_density`, `traffic_density`) go to 100 %, because the server
+  decides how many people and cars there are (`vimp_npc_dense`, `vimp_traffic_dense`) and a slider at 0 % would empty
+  it for that player. The layer's own file is not touched, and a start from your own save plays with it as it is. VI:MP only points the layer
   at its own files, as its own launcher does: `<prefix>DLSS_PATH` (its `bin\dlss`), `LARP_FSR_PATH` (its `bin\fsr`), and, for larp, `LARP_CONTROLS_INI`
   (its `controls.ini`). Settings > Console profile (or `vimp config console auto|x|s`) follows the layer's launcher by default and can override it. `vimp play --set KEY=VALUE` still passes any of the layer's variables for one start.
 - **Saves**: freeroam without a save game copies the layer's data folder (without the saves) to a folder of VI:MP's
@@ -65,7 +89,9 @@ All three programs start the game the same way: `<program> run <game> --console 
   VODKA): VIctory and newer larp builds refuse game data inside their source tree. A custom layer plays from your
   save.
 - **The game exe**: `--game`, `vimp config game`, else the one the layer knows (larp's `game-dir.txt`, Raptor's
-  `game-path.txt`).
+  `game-path.txt`), else the one chosen in AmericasLauncher
+  (`GameExe`, else `GameFolder`, in its `config.json`: two folders above the build in a portable copy, or in
+  `%LOCALAPPDATA%\AmericasLauncher`).
 - **ViceHook's loader** (`xinput1_4.dll`): for a layer that loads no mods by itself. The layer's program imports
   `xinput1_4.dll` and Windows takes the copy beside it first; the loader hands XInput on to the system's and loads
   `ViceHook.dll` from the `mods` folder above the program, else beside it. VI:MP brings it in `loader\` beside

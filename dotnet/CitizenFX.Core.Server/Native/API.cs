@@ -45,13 +45,13 @@ namespace CitizenFX.Core.Native
         public static bool DoesEntityExist(int entity) => Get<bool>("DoesEntityExist", entity);
         public static Vector3 GetEntityCoords(int entity) => Get<Vector3>("GetEntityCoords", entity);
         public static float GetEntityHeading(int entity) => Get<float>("GetEntityHeading", entity);
-        // Compatibility with existing compiled CitizenFX resources: keep this 32-bit signature.
-        public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
+        // Hashes are an int here, as in FiveM's API: a resource built against it looks for that signature.
+        public static int GetEntityModel(int entity) => Get<int>("GetEntityModel", entity);
         public static ulong GetEntityModelKey(int entity) => Get<ulong>("GetEntityModel", entity);
         public static int GetEntityType(int entity) => Get<int>("GetEntityType", entity);
         public static int GetEntityHealth(int entity) => Get<int>("GetEntityHealth", entity);
         public static bool IsPedAPlayer(int ped) => Get<bool>("IsPedAPlayer", ped);
-        public static uint GetSelectedPedWeapon(int ped) => Get<uint>("GetSelectedPedWeapon", ped);
+        public static int GetSelectedPedWeapon(int ped) => Get<int>("GetSelectedPedWeapon", ped);
         public static int GetVehiclePedIsIn(int ped, bool lastVehicle) => Get<int>("GetVehiclePedIsIn", ped, lastVehicle);
         public static int GetPedInVehicleSeat(int vehicle, int seatIndex) => Get<int>("GetPedInVehicleSeat", vehicle, seatIndex);
         public static int NetworkGetEntityOwner(int entity) => Get<int>("NetworkGetEntityOwner", entity);
@@ -60,7 +60,7 @@ namespace CitizenFX.Core.Native
         public static float GetEntitySpeed(int entity) => Get<float>("GetEntitySpeed", entity);
         public static bool IsPedInAnyVehicle(int ped) => Get<bool>("IsPedInAnyVehicle", ped);
         public static bool IsPedRagdoll(int ped) => Get<bool>("IsPedRagdoll", ped);
-        public static uint GetPedCauseOfDeath(int ped) => Get<uint>("GetPedCauseOfDeath", ped);
+        public static int GetPedCauseOfDeath(int ped) => Get<int>("GetPedCauseOfDeath", ped);
         public static int GetPedSourceOfDeath(int ped) => Get<int>("GetPedSourceOfDeath", ped);
         public static float GetVehicleEngineHealth(int vehicle) => Get<float>("GetVehicleEngineHealth", vehicle);
         public static float GetVehicleBodyHealth(int vehicle) => Get<float>("GetVehicleBodyHealth", vehicle);
@@ -119,6 +119,7 @@ namespace CitizenFX.Core.Native
         public static string LoadResourceFile(string resourceName, string fileName) => Get<string>("LoadResourceFile", resourceName, fileName);
         public static bool SaveResourceFile(string resourceName, string fileName, string data, int dataLength) => Get<bool>("SaveResourceFile", resourceName, fileName, data, dataLength);
 
+        public static void SetHttpHandler(InputArgument handler) => Run("SetHttpHandler", handler);
         public static void SetResourceKvp(string key, string value) => Run("SetResourceKvp", key, value);
         public static void SetResourceKvpInt(string key, int value) => Run("SetResourceKvpInt", key, value);
         public static void SetResourceKvpFloat(string key, float value) => Run("SetResourceKvpFloat", key, value);
@@ -142,7 +143,7 @@ namespace CitizenFX.Core.Native
         public static int AddStateBagChangeHandler(string keyFilter, string bagFilter, InputArgument handler) => Get<int>("AddStateBagChangeHandler", keyFilter, bagFilter, handler);
         public static void RemoveStateBagChangeHandler(int cookie) => Run("RemoveStateBagChangeHandler", cookie);
 
-        public static int GetGameTimer() => Get<int>("GetGameTimer");
+        public static long GetGameTimer() => Get<long>("GetGameTimer");
         /// <summary>VI:MP extension: the server's clock in ms (since vimp-server started), the one every client
         /// follows. Never null here; the type matches the client's.</summary>
         public static long? GetVimpServerTime()
@@ -153,7 +154,7 @@ namespace CitizenFX.Core.Native
         public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
         public static void ProfilerExitScope() => Run("ProfilerExitScope");
         public static bool ProfilerIsRecording() => Get<bool>("ProfilerIsRecording");
-        public static uint GetHashKey(string model) => Get<uint>("GetHashKey", model);
+        public static int GetHashKey(string model) => Get<int>("GetHashKey", model);
         public static string GetGameName() => Get<string>("GetGameName");
         public static int GetGameBuildNumber() => Get<int>("GetGameBuildNumber");
         public static bool IsDuplicityVersion() => Get<bool>("IsDuplicityVersion");

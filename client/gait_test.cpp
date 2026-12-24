@@ -1,7 +1,9 @@
 // gait_test: the gait from the buttons and the speed, and a running copy's order horizon (gait.h), no game.
 #include "gait.h"
+#include "turns.h"
 
 #include <cstdio>
+#include <initializer_list>
 
 static int g_checks = 0, g_failed = 0;
 static void check(bool ok, const char* what) {
@@ -11,6 +13,8 @@ static void check(bool ok, const char* what) {
         std::printf("FAIL: %s\n", what);
     }
 }
+
+static bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
 
 int main() {
     using namespace gait;
@@ -68,13 +72,34 @@ int main() {
     check(walkCap(1.4f, 0.3f, 1.25f) < 1.8f && walkCap(1.4f, 1.0f, 1.25f) > 2.0f, "a walk well behind goes half as fast again");
     check(leaves(0.0f, 0.2f, 0.7f) && !leaves(0.0f, 0.4f, 0.2f) && !leaves(1.4f, 0.4f, 0.9f), "a standing copy leaves with the newest pose");
     check(easesInPlace(0.0f, 0.0f) && !easesInPlace(0.0f, 0.4f) && !easesInPlace(0.2f, 0.0f), "eased to its spot only while its player stands");
-    check(lettingGo(STILL, 3.8f, 0) && lettingGo(RUN, 4.0f, 6) && !lettingGo(RUN, 5.0f, 0), "a player lets go of the stick: its gait, or it slows down");
+    check(lettingGo(STILL, 3.8f, 0, false) && lettingGo(RUN, 4.0f, 6, true) && !lettingGo(RUN, 5.0f, 0, false), "a player lets go of the stick: its gait, or it slows down");
+    {
+        // Speeds every 60 ms, the newest last, as lettingGo sees them.
+        const auto goes = [](std::initializer_list<float> v) {
+            Peaks p;
+            int ago = static_cast<int>(v.size() - 1) * 60;
+            for (float s : v) p.add(ago, s), ago -= 60;
+            const float* e = v.end();
+            return lettingGo(RUN, e[-1], (e[-3] - e[-1]) / 0.12f, slowsDown(p, e[-1]));
+        };
+        check(!goes({3.8f, 3.9f, 3.8f, 3.9f, 3.0f}) && !goes({3.9f, 3.8f, 3.9f, 3.0f, 3.3f}), "a runner's step is no stop (recorded)");
+        check(!goes({5.6f, 6.1f, 5.4f, 5.1f, 5.7f, 5.2f}), "nor a sprinter's");
+        check(goes({5.5f, 5.5f, 5.5f, 5.3f, 4.9f, 4.6f, 4.2f, 3.9f}), "a stop at 6 m/s2 is, about 0.3 s into it");
+        check(goes({5.5f, 5.5f, 5.5f, 3.2f}), "a hard stop is at once");
+        check(easedPace(7.0f, 5.0f, 4.6f) == 4.6f && easedPace(4.0f, 5.0f, 4.6f) == 4.0f && easedPace(7.0f, 5.0f, 1.0f) == 3.0f,
+              "until it is known, the copy only drops to its player's pace");
+        check(lettingGo(RUN, 0.2f, 0, false), "and so is a player who stands");
+    }
+    check(placesAtNewest(5.5f, 5.4f, 1.4f), "a running copy is placed at its player's newest pose");
+    check(!placesAtNewest(5.5f, 1.0f, 1.0f) && !placesAtNewest(1.4f, 1.4f, 0.3f) && !placesAtNewest(5.5f, 5.5f, 9.0f), "not when its player stops, walks or was moved");
     check(!brakeNow(5.0f, 3.0f, true) && brakeNow(5.0f, 2.4f, true) && brakeNow(5.0f, 2.4f, false), "a copy brakes once its own way to stop is all that is left");
     check(!goesOn(4.0f, 3.6f, RUN, 5.0f) && goesOn(4.0f, 3.0f, RUN, 0.0f), "one uneven pose does not end a brake");
     check(goesOn(1.75f, 1.75f, WALK, 0.2f) && !goesOn(2.5f, 2.5f, WALK, 5.0f), "a run that became a walk ends the brake, once its pace is steady");
     check(!goesOn(1.75f, 1.75f, STILL, 0.2f), "a player letting go does not");
     check(brakeNow(1.7f, 0.9f, true) && !brakeNow(0.8f, 0.1f, true), "a walk brakes as soon as its player lets go, a crawl does not");
     check(!brakeNow(2.2f, 0.1f, false), "a run slowing down to a walk is not stopped");
+    check(brakeTooLate(4.86f, 0.53f) && brakeTooLate(2.5f, 0.09f) && brakeTooLate(5.5f, -0.4f), "a spot it cannot stop at, or that it ran past, is no order to stop");
+    check(!brakeTooLate(4.8f, 1.9f) && !brakeTooLate(2.9f, 0.7f) && !brakeTooLate(0.6f, -0.1f), "one that brakes in time is left to it, and one that hardly moves");
     check(!orderDead(0.0f, 700, true) && orderDead(0.0f, 1400, true), "a copy setting off has time to turn and go");
     check(orderDead(0.0f, 700, false) && !orderDead(1.0f, 5000, false), "an order that no longer moves a copy is given again");
     check(goToRepeats(200, 0.05f) && !goToRepeats(200, 1.0f) && !goToRepeats(1400, 0.05f), "a go-to its spot is not asked again at once");
@@ -93,6 +118,40 @@ int main() {
     check(orderPace(0.8f, WALK, false) == 0.8f, "walking keeps its pace");
     check(orderSpeed(0.8f, RUN) == 4.0f && orderSpeed(0.8f, SPRINT) == 6.5f, "look past acceleration");
     check(orderSpeed(7.0f, SPRINT) == 7.0f, "do not shorten a faster sprint");
+    {
+        // A walk at 1.4 m/s and its turns (turns.h).
+        using namespace turns;
+        const float north[2] = {0.0f, 1.4f}, south[2] = {0.0f, -1.4f}, east[2] = {1.4f, 0.0f}, slight[2] = {0.2f, 1.4f};
+        const float up[2] = {0.0f, 1.0f}, none[2] = {0.0f, 0.0f}, bad[2] = {NAN, NAN};
+        check(newestLeads(north, south) && newestLeads(north, east) && !newestLeads(north, slight), "the newest pose leads once it goes another way");
+        check(!newestLeads(north, none) && !newestLeads(none, south) && !newestLeads(north, bad), "not when its player stands, nor on a bad pose");
+        check(leavesOrder(up, south, 60) && leavesOrder(up, east, 200) && !leavesOrder(up, slight, 200), "a turned player gets a new order at once");
+        check(!leavesOrder(up, south, 59) && !leavesOrder(up, none, 200) && !leavesOrder(up, bad, 200), "not one every frame, none for a player who stands");
+
+        const Way on = wayTo(none, north);
+        check(near(on.mps, 1.4f) && near(on.dir[1], 1.0f) && !on.bends, "on its spot: its player's own way and pace");
+        const float right[2] = {1.0f, 0.0f}, behind[2] = {0.0f, 1.0f}, ahead[2] = {0.0f, -5.0f}, farOff[2] = {30.0f, 0.0f};
+        const Way side = wayTo(right, north);
+        check(side.bends && side.dir[0] > 0.3f && side.dir[1] > 0.8f && side.mps > 1.4f, "1 m to the side: it closes in while it goes on");
+        check(!wayTo(behind, north).bends && near(wayTo(behind, north).mps, 2.0f), "1 m behind: straight on, faster");
+        check(near(wayTo(farOff, north).mps, gait::kWalkCatchFar * 1.4f), "never faster than a walk catches up");
+        check(near(std::hypot(wayTo(ahead, north).dir[0], wayTo(ahead, north).dir[1]), 1.0f), "far ahead: still a way");
+        const float level[2] = {0.0f, -1.4f / kCloseGain};
+        check(near(wayTo(level, north).dir[1], 1.0f) && near(wayTo(level, north).mps, kSlowest * 1.4f), "ahead by just its player's pace: slowly on, its player's way");
+        check(wayTo(right, none).mps == 0.0f && wayTo(right, bad).mps == 0.0f && !wayTo(bad, north).bends, "its player stands, or a bad pose: no way of its own");
+
+        const float before[2] = {0.0f, 1.2f}, past[2] = {0.0f, -0.3f};
+        check(shortOfCorner(up, before, south, 1.4f), "its player turned back 1.2 m on: the copy walks to the corner first");
+        check(!shortOfCorner(up, past, south, 1.4f), "at the corner it turns");
+        check(!shortOfCorner(up, before, north, 1.4f) && !shortOfCorner(up, before, south, 0.0f) && !shortOfCorner(up, before, none, 1.4f),
+              "no corner without a turn back, a copy that stands or a player who does");
+
+        check(near(walkLimit(1.4f, 0.0f), 1.4f) && walkLimit(1.4f, 1.0f) > 2.3f && walkLimit(1.4f, 9.0f) < 3.5f, "the limit grows with the gap, up to a top");
+        check(near(walkLimit(1.4f, -9.0f), kSlowest * 1.4f), "ahead it slows, it does not stop");
+        check(near(slowTo(3.5f, 1.4f, false), 0.4f) && slowTo(1.6f, 1.4f, false) == 1.0f, "out of a pivot at 3.5 m/s: back to its limit; a step's own swing is left");
+        check(slowTo(3.5f, 1.4f, true) == 1.0f && slowTo(0.0f, 1.4f, false) == 1.0f && slowTo(NAN, 1.4f, false) == 1.0f, "not one about to turn, nor on a bad speed");
+        check(slowTo(3.5f, 0.0f, false) > 0.14f, "never stopped dead");
+    }
     std::printf("gait_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

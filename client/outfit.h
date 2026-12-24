@@ -512,8 +512,28 @@ struct Dress {
         again = false;
         phase = FINISHED;
     }
+    // Its outfit is on and was read back: all that is left is to keep it (kKeep), so the next copy can have the turn.
+    bool settled() const { return phase == APPLIED && checked; }
+    // Waiting for the turn: it starts, or has a pass left once the outfit of the pass before was released.
+    bool waits() const { return phase == START; }
     // After DONE: whether every item was put on (or, if it could not be read, the outfit was applied).
     bool ok() const { return succeeded; }
 };
+
+// How many copies keep an outfit of the game's pool at once: the one being put on and those only kept.
+constexpr int kMaxKept = 6;
+
+// Which copy is dressed next: the lowest. A copy never dressed goes before one that changes clothes, and a near one
+// before a far one; each second of waiting counts as 10 m nearer, so none waits on the others forever.
+inline float turn(float dist, uint64_t waitedMs, bool dressedBefore) {
+    return dist - static_cast<float>(waitedMs) * 0.01f + (dressedBefore ? 200.0f : 0.0f);
+}
+
+// How many of `total` items are on, with `missing` of them not (never below 0: `missing` may count more items than the
+// ones that were put in).
+inline size_t itemsOn(size_t total, int missing) {
+    const size_t off = missing > 0 ? static_cast<size_t>(missing) : 0;
+    return off < total ? total - off : 0;
+}
 
 }  // namespace outfit

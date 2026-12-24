@@ -356,13 +356,13 @@ static void wireTests() {
     me.pos[0] = 1.5f;
     me.pos[2] = -2.f;
     d = meleeData(me);
-    CHECK(d.size() == 23);
+    CHECK(d.size() == 31);
     Melee rm;
     CHECK(readMelee(d, rm) && rm.phase == 1 && rm.target == 3 && rm.weapon == me.weapon && rm.pos[0] == 1.5f && rm.pos[2] == -2.f);
     CHECK(rm.action == 0);
     me.action = 0x6762E804u;
     d = meleeData(me);
-    CHECK(d.size() == 27);
+    CHECK(d.size() == 31);
     CHECK(readMelee(d, rm) && rm.action == 0x6762E804u && rm.weapon == me.weapon && rm.pos[2] == -2.f);
     d.resize(23);  // what an older reader looks at
     CHECK(readMelee(d, rm) && rm.action == 0 && rm.target == 3);
@@ -465,7 +465,66 @@ void downTests() {
     d = downStart(0.2f, 9.0f);  // run over: thrown with its player's speed
     CHECK(!d.place && d.thrown);
     d = downStart(kDownPlaceM, kDownThrowMps);  // at the limits: neither
+    {
+        using G = GetUp;
+        G g;
+        g.start(1000, 5, 5);
+        CHECK(g.step(1016, true, false, false, 5, 5) == G::WAIT);   // still lies
+        CHECK(g.step(1100, false, false, false, 5, 5) == G::WAIT);  // between lying and getting up
+        CHECK(g.step(1150, true, true, false, 5, 5) == G::WAIT && g.played);
+        CHECK(g.step(2600, false, true, false, 5.5f, 5) == G::WAIT);  // the animation is left alone
+        // Said to be over with its head half way up: left until the head is up, and a moment more.
+        CHECK(g.step(2616, false, false, false, 5.5f, 5) == G::WAIT && g.step(3100, false, false, false, 5.5f, 5) == G::WAIT);
+        CHECK(g.step(3116, false, false, true, 5.5f, 5) == G::STOOD);
+        g.start(1000, 5, 5);
+        CHECK(g.step(2000, false, true, true, 5, 5) == G::WAIT && g.step(2016, false, false, true, 5, 5) == G::WAIT);
+        CHECK(g.step(2415, false, false, true, 5, 5) == G::WAIT && g.step(2416, false, false, true, 5, 5) == G::STOOD);
+        g.start(1000, 5, 5);  // its head never comes up
+        CHECK(g.step(2000, false, true, false, 5, 5) == G::WAIT && g.step(2016, false, false, false, 5, 5) == G::WAIT);
+        CHECK(g.step(3515, false, false, false, 5, 5) == G::WAIT && g.step(3516, false, false, false, 5, 5) == G::STOOD);
+        g.start(1000, 5, 5);  // never gets up
+        CHECK(!g.played && g.step(3499, true, false, false, 5, 5) == G::WAIT && g.step(3500, true, false, false, 5, 5) == G::NONE);
+        g.start(1000, 5, 5);
+        CHECK(g.step(1016, false, false, true, 5, 5) == G::WAIT && g.step(1215, false, false, true, 5, 5) == G::WAIT);
+        CHECK(g.step(1216, false, false, true, 5, 5) == G::NONE);  // it stands already
+        g.start(1000, 5, 5);  // its player walks off
+        CHECK(g.step(1500, false, true, false, 6.4f, 5) == G::WAIT && g.step(1600, false, true, false, 6.6f, 5) == G::LEFT);
+        g.start(1000, 5, 5);
+        CHECK(g.step(7499, false, true, false, 5, 5) == G::WAIT && g.step(7500, false, true, false, 5, 5) == G::LONG);
+    }
     CHECK(!d.place && !d.thrown);
+}
+
+// A copy's parachute is asked for until the game says it is open, a few times at most, and its end is said once.
+void chuteOpenTests() {
+    using C = ChuteOpen;
+    C c;
+    CHECK(c.step(500, 0) == C::WAIT);  // not asked yet
+    CHECK(c.frees(0.0f) && !c.frees(kChuteFarM));  // free fall: steered, unless far off
+    CHECK(steer(-5.0f, 0.0f) == -5.0f && steer(-5.0f, 1.0f) < -5.0f && steer(-5.0f, -1.0f) > -5.0f);
+    c.start(1000);
+    CHECK(c.tries == 1 && c.step(1016, 0) == C::WAIT && c.step(999 + kChuteAgainMs, -1) == C::WAIT);
+    CHECK(c.frees(0.0f) && c.frees(kChuteFarM - 1.0f) && !c.frees(kChuteFarM));  // falling by itself while it opens
+    CHECK(c.step(1000 + kChuteAgainMs, 0) == C::ASK && c.tries == 2 && c.step(1016 + kChuteAgainMs, 0) == C::WAIT);
+    CHECK(c.step(3000, 1) == C::OPEN && c.over && !c.frees(0.0f));
+    CHECK(c.left(3000) == 0.0f);  // not held yet
+    c.heldAt = 3000;
+    CHECK(c.left(3000) == 1.0f && c.left(3000 + kChuteEaseMs / 2) == 0.5f && c.left(3000 + kChuteEaseMs) == 0.0f);
+    CHECK(c.step(3016, 1) == C::WAIT && c.step(9000, 0) == C::WAIT);  // over: never asked again
+    for (int open : {1, 2, 3}) {
+        c.start(1000);
+        CHECK(c.step(1050, open) == C::OPEN);
+    }
+    c.start(1000);
+    int asked = 1;
+    uint64_t now = 1000;
+    C::Do d = C::WAIT;
+    while (now < 20000 && d != C::REFUSED) {
+        d = c.step(now += 50, -1);
+        asked += d == C::ASK;
+    }
+    CHECK(d == C::REFUSED && asked == kChuteTries && now == 1000 + kChuteTries * kChuteAgainMs);
+    CHECK(c.step(now + 5000, -1) == C::WAIT);
 }
 
 // A car shared as parked becomes driven traffic once someone drives it or it moves.
@@ -482,20 +541,21 @@ void meleeLeashTests() {
     CHECK(meleeLeashed(false, 1.6f));
     CHECK(meleeLeashed(true, 1.0f));   // walking back: not yet
     CHECK(!meleeLeashed(true, 0.5f));  // back: fights again
-    // The fighting AI only plays its player's moves; one whose moves never come gets it after a while.
-    CHECK(meleeAiFights(true, true, 0));
-    CHECK(meleeAiFights(false, true, 0));
-    CHECK(!meleeAiFights(true, false, 60000));
-    CHECK(!meleeAiFights(false, false, kMeleeAiAfterMs - 1));
-    CHECK(meleeAiFights(false, false, kMeleeAiAfterMs));
-    CHECK(meleeAtUsSafe(kMeleeSafeHealth + 1));
-    CHECK(!meleeAtUsSafe(kMeleeSafeHealth));
-    CHECK(!meleeAtUsSafe(0));
+    // The fighting AI is only for a player whose moves never come (an older client), after a while.
+    CHECK(!meleeAiFights(true, 60000));
+    CHECK(!meleeAiFights(false, kMeleeAiAfterMs - 1));
+    CHECK(meleeAiFights(false, kMeleeAiAfterMs));
+    CHECK(meleeAtUsSafe(false, kMeleeSafeHealth + 1));
+    CHECK(!meleeAtUsSafe(false, kMeleeSafeHealth));
+    CHECK(!meleeAtUsSafe(false, 0));
+    CHECK(meleeAtUsSafe(true, 1));  // proof against blows: shown to the last point of health
+    CHECK(grabStops(false, 0) && !grabStops(true, 0) && !grabStops(true, 600) && grabStops(true, kGrabMaxMs));
 }
 int main() {
     meleeLeashTests();
     parkedCarTests();
     downTests();
+    chuteOpenTests();
     bailTests();
     leaveSignalTests();
     timelineTests();

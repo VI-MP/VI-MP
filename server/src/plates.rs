@@ -1,5 +1,6 @@
 //! Vehicle plates use the entity's reliable NODE history. The owner proposes one revision at a
 //! time. A server assignment pins the text until another server assignment or entity removal.
+//! A blank plate goes only to clients that said HELLO_BLANK_PLATES. The others keep the last text they were sent.
 
 use super::{Core, Entity, Player};
 use std::collections::BTreeMap;
@@ -21,8 +22,26 @@ impl Player {
             return;
         }
         self.plates = PlateSync::Ready;
+        // First, so the client knows it may report a blank plate before it reports any.
+        if self.blank_plates {
+            super::push_blob(&mut self.tx, blob::KIND_HELLO_BLANK_PLATES, &[]);
+        }
         super::push_blob(&mut self.tx, blob::KIND_HELLO_PLATES, &[]);
         self.replay_plates(id, entities);
+    }
+
+    /// Answered with HELLO_PLATES, or at once when that was answered already.
+    pub(super) fn hello_blank_plates(&mut self, id: u16, entities: &BTreeMap<u16, Entity>) {
+        self.blank_plates = true;
+        if self.plates == PlateSync::Ready {
+            super::push_blob(&mut self.tx, blob::KIND_HELLO_BLANK_PLATES, &[]);
+            self.replay_plates(id, entities);
+        }
+    }
+
+    /// Whether this client negotiated what this NODE_PLATE holds.
+    pub(super) fn takes_plate(&self, data: &[u8]) -> bool {
+        self.plates == PlateSync::Ready && (self.blank_plates || read_plate(data).is_some_and(|plate| !plate.is_blank()))
     }
 
     pub(super) fn replay_plates(&mut self, id: u16, entities: &BTreeMap<u16, Entity>) {
@@ -37,10 +56,10 @@ impl Player {
     }
 
     pub(super) fn send_plate(&mut self, net: u16, e: &Entity) {
-        if self.plates != PlateSync::Ready || self.bucket != e.bucket {
+        if self.bucket != e.bucket {
             return;
         }
-        if let Some((version, data)) = e.nodes.get(&NODE_PLATE) {
+        if let Some((version, data)) = e.nodes.get(&NODE_PLATE).filter(|(_, data)| self.takes_plate(data)) {
             self.tx.push(Item::Node { net, node: NODE_PLATE, version: *version, data: data.clone() });
         }
     }
@@ -69,7 +88,7 @@ impl Core {
     pub(super) fn on_plate(&mut self, id: u16, net: u16, version: u16, data: Vec<u8>) {
         let Some(e) = self.entities.get_mut(&net) else { return };
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.plates != PlateSync::Ready || p.bucket != e.bucket || e.kind != ENTITY_VEHICLE {
+        if !p.takes_plate(&data) || p.bucket != e.bucket || e.kind != ENTITY_VEHICLE {
             return;
         }
         if read_plate(&data).is_none_or(|plate| plate.pinned) {
@@ -133,7 +152,7 @@ mod tests {
     fn plate_message(msg: Msg) -> Option<Item> {
         match msg {
             Msg::Rel { item: item @ Item::Node { node: NODE_PLATE, .. }, .. }
-            | Msg::Rel { item: item @ Item::Blob { kind: blob::KIND_HELLO_PLATES, .. }, .. } => Some(item),
+            | Msg::Rel { item: item @ Item::Blob { kind: blob::KIND_HELLO_PLATES | blob::KIND_HELLO_BLANK_PLATES, .. }, .. } => Some(item),
             _ => None,
         }
     }
@@ -198,7 +217,9 @@ mod tests {
         assert_eq!(collect(&mut core, a), [plate(car, 2, b"\x01NEW")]);
         core.on_item(a, Item::Gone { net: car });
         assert!(!core.set_vehicle_plate(car, "GONE"));
-        core.next_id = car - 1; // Exercise id reuse without waiting for 65,000 claims.
+        // Exercise id reuse without waiting for 65,000 claims, nor for the id to rest.
+        core.next_id = car - 1;
+        core.given_back.clear();
         core.on_item(a, Item::Claim { local: 2, kind: ENTITY_VEHICLE });
         let fresh = core.entity_view(car).unwrap();
         assert_ne!(fresh.generation, generation);
@@ -225,6 +246,54 @@ mod tests {
         core.on_item(b, plate(car, 2, b"\0OTHER"));
         assert_eq!(collect(&mut core, b), [fixed]);
         assert!(collect(&mut core, a).is_empty(), "the original owner never negotiated plates");
+    }
+
+    #[test]
+    fn a_blank_plate_reaches_only_clients_that_negotiated_it() {
+        let blank_hello = || Item::Blob { kind: blob::KIND_HELLO_BLANK_PLATES, more: false, data: vec![] };
+        let (mut core, a, b, car) = setup();
+        core.on_item(a, hello());
+        core.on_item(b, blank_hello());
+        assert!(collect(&mut core, b).is_empty(), "answered together with HELLO_PLATES");
+        core.on_item(b, hello());
+        assert_eq!(collect(&mut core, b), [blank_hello(), hello()]);
+        core.on_item(a, plate(car, 1, b"\0"));
+        assert_eq!(core.entity_view(car).unwrap().plate, None, "not from a client that did not say it");
+        core.on_item(a, plate(car, 1, b"\0A"));
+        assert_eq!(collect(&mut core, a), [hello(), plate(car, 1, b"\0A")]);
+        // The older owner is not sent the blank, and cannot write over it.
+        assert!(core.set_vehicle_plate(car, ""));
+        core.on_item(a, plate(car, 2, b"\0B"));
+        assert!(collect(&mut core, a).is_empty());
+        assert_eq!(core.entity_view(car).unwrap().plate.unwrap().text(), "");
+        core.hand_over(car, b, blob::OWNER_DRIVER);
+        assert_eq!(collect(&mut core, b), [plate(car, 2, b"\x01")]);
+        core.on_item(b, plate(car, 3, b"\0B"));
+        assert_eq!(collect(&mut core, b), [plate(car, 2, b"\x01")], "pinned like any other text");
+        // Text again reaches both.
+        assert!(core.set_vehicle_plate(car, "back"));
+        assert_eq!(collect(&mut core, b), [plate(car, 3, b"\x01BACK")]);
+        core.hand_over(car, a, blob::OWNER_DRIVER);
+        assert_eq!(collect(&mut core, a), [plate(car, 3, b"\x01BACK")]);
+        // A client that says it late gets the blank then.
+        assert!(core.set_vehicle_plate(car, ""));
+        assert!(collect(&mut core, a).is_empty());
+        core.on_item(a, blank_hello());
+        core.on_item(a, blank_hello());
+        assert_eq!(collect(&mut core, a), [blank_hello(), plate(car, 4, b"\x01")]);
+    }
+
+    #[test]
+    fn an_owner_blanks_its_plate_and_writes_it_again() {
+        let (mut core, a, _, car) = setup();
+        core.on_item(a, Item::Blob { kind: blob::KIND_HELLO_BLANK_PLATES, more: false, data: vec![] });
+        core.on_item(a, hello());
+        collect(&mut core, a);
+        for (version, data, text) in [(1, &b"\0A"[..], "A"), (2, b"\0", ""), (3, b"\0C", "C")] {
+            core.on_item(a, plate(car, version, data));
+            assert_eq!(collect(&mut core, a), [plate(car, version, data)]);
+            assert_eq!(core.entity_view(car).unwrap().plate.unwrap().text(), text);
+        }
     }
 
     #[test]

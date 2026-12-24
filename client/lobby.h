@@ -197,10 +197,47 @@ std::string status(uint64_t now) {
     return g_error;
 }
 
+void join(const serverlist::Server& s);
+
+// The game closes for the server picked, once its time has come: only with the launcher still running (else the player
+// would be left with no game), and with the mark that tells the next start it was a switch and not a crash. From step()
+// and from join()'s own thread: whichever comes first does it, once.
+void finishSwitch(uint64_t now) {
+    uint64_t quitAt = g_quitAt;
+    if (!quitAt || now < quitAt || !g_quitAt.compare_exchange_strong(quitAt, 0)) return;
+    const auto fail = [](const char* why) {
+        std::lock_guard<std::mutex> lk(g_failMu);
+        g_fail = why;
+    };
+    HANDLE process = g_switchProcess.exchange(nullptr);
+    const DWORD state = process ? WaitForSingleObject(process, 0) : WAIT_FAILED;
+    if (state == WAIT_TIMEOUT) {
+        CloseHandle(process);
+        logf("%s", crashlog::switchCloseMessage);
+        markServerSwitchIntent();
+        if (!TerminateProcess(GetCurrentProcess(), 0)) {
+            const DWORD error = GetLastError();
+            logf("lobby: server-switch close failed (Windows error %lu); see vimp-switch.log", error);
+            fail("Could not close this game. See vimp-switch.log.");
+        }
+        return;
+    }
+    DWORD code = 0;
+    if (state == WAIT_OBJECT_0 && GetExitCodeProcess(process, &code))
+        logf("lobby: launcher exited before the switch (code %lu); see vimp-switch.log", code);
+    else
+        logf("lobby: could not confirm the launcher was still running; see vimp-switch.log");
+    if (process) CloseHandle(process);
+    fail("The restart did not start. See vimp-switch.log beside vimp.asi.");
+}
+
+// The server we are on now (not one we left: that one can be picked again).
+bool onServer(const serverlist::Server& s) { return !g_on && !g_lost.dropped && s.addr == g_cfg.server; }
+
 // Enter on a server row: once arms it, twice (within 5 s) starts the game on it (vimp.exe checks first).
 void press(const serverlist::Server& s, uint64_t now) {
     const std::string name = serverlist::title(s);
-    if (!lobby::g_on && s.addr == g_cfg.server) {
+    if (onServer(s)) {
         g_armed.clear();
         ui::notice("Servers", "You are on this server", kit::kAqua);
         return;
@@ -214,7 +251,22 @@ void press(const serverlist::Server& s, uint64_t now) {
         g_armedAt = now;
         return;
     }
+    join(s);
+}
+
+// Starts the game on the server (once vimp.exe says it can); this one then closes. The game's pause menu
+// (pausemenu_rows.h) comes here on one select, from a thread of its own (no script runs under that menu offline):
+// it leaves out the rows that would only give a notice (this server, a password).
+void join(const serverlist::Server& s) {
     g_armed.clear();
+    if (onServer(s)) {
+        ui::notice("Servers", "You are on this server", kit::kAqua);
+        return;
+    }
+    if (s.locked) {
+        ui::notice("Servers", serverlist::title(s) + " has a password: join it from the VI:MP window", kit::kWarn);
+        return;
+    }
     if (g_starting || g_quitAt) return;
     std::wstring host = hostExe();
     if (host.empty()) {
@@ -246,6 +298,10 @@ void press(const serverlist::Server& s, uint64_t now) {
             logf("lobby: %s picked: launcher started; check vimp-switch.log for its next steps", addr.c_str());
             g_switchProcess.store(process);
             g_quitAt = GetTickCount64() + 1500;
+            // Closed from here too: under the game's pause menu offline no script runs, so step() would wait for it
+            // to close.
+            Sleep(1600);
+            finishSwitch(GetTickCount64());
         } else {
             logf("lobby: cannot start the game on %s: %s", addr.c_str(), why.c_str());
             std::lock_guard<std::mutex> lk(g_failMu);
@@ -264,30 +320,7 @@ void step(bool worldUp, uint64_t now) {
             g_fail.clear();
         }
     }
-    const uint64_t quitAt = g_quitAt;
-    if (quitAt && now >= quitAt) {
-        HANDLE process = g_switchProcess.exchange(nullptr);
-        g_quitAt = 0;
-        const DWORD state = process ? WaitForSingleObject(process, 0) : WAIT_FAILED;
-        if (state == WAIT_TIMEOUT) {
-            CloseHandle(process);
-            logf("%s", crashlog::switchCloseMessage);
-            markServerSwitchIntent();
-            if (!TerminateProcess(GetCurrentProcess(), 0)) {
-                const DWORD error = GetLastError();
-                logf("lobby: server-switch close failed (Windows error %lu); see vimp-switch.log", error);
-                ui::notice("Servers", "Could not close this game. See vimp-switch.log.", kit::kDanger);
-            }
-        } else {
-            DWORD code = 0;
-            if (state == WAIT_OBJECT_0 && GetExitCodeProcess(process, &code))
-                logf("lobby: launcher exited before the switch (code %lu); see vimp-switch.log", code);
-            else
-                logf("lobby: could not confirm the launcher was still running; see vimp-switch.log");
-            if (process) CloseHandle(process);
-            ui::notice("Servers", "The restart did not start. See vimp-switch.log beside vimp.asi.", kit::kDanger);
-        }
-    }
+    finishSwitch(now);
     if (!g_on) return;
     if (!g_readAt && !g_reading) refresh();
     if (worldUp && !g_autoOpened) {

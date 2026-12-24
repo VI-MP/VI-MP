@@ -327,6 +327,7 @@ jobs:
           cmake --build build/client --config Release --parallel --target vimp vimp_stream
           if ($LASTEXITCODE) { throw 'vimp.asi build failed' }
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll)) { throw 'the client C# API was not built' }
+          if (-not (Test-Path build/client/Release/cs/vimp-cs.exe)) { throw 'the box client C# runs in was not built' }
           dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -v q -o target/release/cs
           if ($LASTEXITCODE) { throw 'the server C# host build failed' }
 
@@ -413,6 +414,7 @@ jobs:
           $files = @(
             'target/release/vimp.exe', 'target/release/vimp-server.exe', 'target/release/vimp-bot.exe',
             'build/client/Release/vimp.asi', 'build/client/Release/vimp_stream.dll',
+            'build/client/Release/cs/vimp-cs.exe',
             "$env:VICEHOOK_DIR/build/Release/ViceHook.dll", "$env:VICEHOOK_DIR/build/Release/xinput1_4.dll"
           )
           $files | ForEach-Object { if (-not (Test-Path $_)) { throw "missing: $_" } }
@@ -463,6 +465,7 @@ jobs:
             dist/VI-MP-*/*.dll
             dist/VI-MP-*/loader/*.dll
             dist/VI-MP-*/cs/*.dll
+            dist/VI-MP-*/cs/*.exe
 
       - uses: actions/upload-artifact@v4
         with:
@@ -508,6 +511,20 @@ jobs:
           }
           [IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.txt'), (($lines -join "`r`n") + "`r`n"))
 
+      # The signature the updater asks of a release that does not come from GitHub (RELEASE_KEYS in cli/src/update.rs;
+      # docs/UPDATES.md, "The release key"). Without the secret the release comes out unsigned: GitHub's still installs.
+      - name: Sign SHA256SUMS.txt
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then echo '::notice::no RELEASE_SIGNING_KEY: SHA256SUMS.txt is not signed'; exit 0; fi
+          set -euo pipefail
+          pub=$(openssl pkey -in <(printf '%s\n' "$RELEASE_SIGNING_KEY") -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+          grep -q "^const RELEASE_KEYS.*\"$pub\"" cli/src/update.rs || { echo '::error::RELEASE_SIGNING_KEY is not the private half of any of RELEASE_KEYS: launchers would refuse this release'; exit 1; }
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$RELEASE_SIGNING_KEY") -in dist/SHA256SUMS.txt -out "$RUNNER_TEMP/sums.sig"
+          od -An -v -tx1 "$RUNNER_TEMP/sums.sig" | tr -d ' \n' > dist/SHA256SUMS.txt.sig
+
       - uses: actions/upload-artifact@v4
         with:
           name: VI-MP-${{ needs.version.outputs.tag }}-windows-x64
@@ -515,7 +532,7 @@ jobs:
             dist/*.zip
             dist/*.tar.gz
             dist/VI-MP-Setup-*.exe
-            dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt*
 
       - name: Publish release
         env:
@@ -530,6 +547,7 @@ jobs:
           # The server alone, for hosts without the launcher.
           $servers = @("dist/VI-MP-server-v$ver-win64.zip", "dist/VI-MP-server-v$ver-linux-x64.tar.gz", "dist/VI-MP-server-v$ver-linux-arm64.tar.gz")
           $sumsFile = 'dist/SHA256SUMS.txt'
+          $sumsFiles = @($sumsFile) + @("$sumsFile.sig" | Where-Object { Test-Path $_ })
           $notes = Join-Path $env:RUNNER_TEMP 'notes.md'
           $own = "docs/releases/$tag.md"
           if (Test-Path $own) {
@@ -547,12 +565,12 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag already exists: replacing its platform assets and SHA256SUMS.txt only."
-            gh release upload $tag $zip $setup $runtimes @servers $sumsFile --clobber
+            gh release upload $tag $zip $setup $runtimes @servers @sumsFiles --clobber
           } else {
             $flags = @('--title', "VI:MP v$ver", '--notes-file', $notes)
             if ('${{ github.ref_type }}' -eq 'tag') { $flags += '--verify-tag' } else { $flags += @('--target', '${{ github.sha }}') }
             if ('${{ needs.version.outputs.prerelease }}' -eq 'true') { $flags += @('--prerelease', '--latest=false') } else { $flags += '--latest' }
-            gh release create $tag $zip $setup $runtimes @servers $sumsFile @flags
+            gh release create $tag $zip $setup $runtimes @servers @sumsFiles @flags
           }
           if ($LASTEXITCODE) { throw 'publishing the release failed' }
 

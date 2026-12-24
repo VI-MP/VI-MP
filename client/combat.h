@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <vector>
 
 namespace combat {
 
@@ -75,6 +76,11 @@ inline bool isMelee(uint32_t weapon) {
     for (uint32_t w : kMeleeWeapons)
         if (w == weapon) return true;
     return false;
+}
+
+// What a blow is told with: the melee weapon in hand, else fists (0 is a car's, which its player does not feel as a blow).
+inline uint64_t blowWeapon(uint64_t inHand) {
+    return inHand && isMelee(static_cast<uint32_t>(inHand)) ? inHand : 0xA2719263u;
 }
 
 inline float dist2(const float a[3], const float b[3]) {
@@ -133,6 +139,7 @@ struct Me {
     float carPos[3] = {};
     float carSpeed = 0;
     bool melee = false;       // in a melee fight this frame (IS_PED_IN_MELEE_COMBAT)
+    bool blow = false;        // throwing a blow this frame, whatever is in hand (a gun's butt, a kick)
 };
 
 // What the local player did lately that can hurt a copy.
@@ -142,7 +149,7 @@ struct Blame {
     bool ped = false, inVehicle = false;
     float pos[3] = {};
     uint32_t weapon = 0;
-    uint64_t meleeAt = 0;     // when we were last in a melee fight on foot, fists or a melee weapon in hand (0: never)
+    uint64_t meleeAt = 0;     // when we last fought on foot with fists or a melee weapon, or threw any blow (0: never)
     std::deque<Shot> shots;
     std::deque<Trail> trail;
 
@@ -151,7 +158,7 @@ struct Blame {
         inVehicle = me.inVehicle;
         std::copy(me.pos, me.pos + 3, pos);
         weapon = me.weapon;
-        if (me.melee && me.ped && !me.inVehicle && isMelee(me.weapon)) meleeAt = now ? now : 1;
+        if (me.ped && !me.inVehicle && (me.blow || (me.melee && isMelee(me.weapon)))) meleeAt = now ? now : 1;
         if (me.shot) {
             Shot s{now, {}, {}};
             std::copy(me.from, me.from + 3, s.from);
@@ -177,11 +184,14 @@ struct Blame {
     }
     // Our ped, on foot, fists or a melee weapon in hand, is within reach of `at`.
     bool withinReach(const float at[3]) const {
-        return ped && !inVehicle && isMelee(weapon) && dist2(pos, at) <= kMeleeReachM * kMeleeReachM;
+        return isMelee(weapon) && inReach(at);
     }
-    // We were in a melee fight within the last kMeleeBlameMs and `at` is within reach: a drop there is our blow.
+    bool inReach(const float at[3]) const { return ped && !inVehicle && dist2(pos, at) <= kMeleeReachM * kMeleeReachM; }
+    // We were in a melee fight, or threw a blow, within the last kMeleeBlameMs and `at` is within reach: a drop there is
+    // our blow. With a gun in hand only a blow counts: every one of them (70 health each) was given back to the copy
+    // and never told to its player.
     bool meleeHit(const float at[3], uint64_t now) const {
-        return meleeAt && now >= meleeAt && now - meleeAt <= kMeleeBlameMs && withinReach(at);
+        return meleeAt && now >= meleeAt && now - meleeAt <= kMeleeBlameMs && inReach(at);
     }
     // A car we drive passed within kRamRangeM of `at`, moving, in the last kRamBlameMs.
     bool rammed(const float at[3], uint64_t now) const {
@@ -191,17 +201,60 @@ struct Blame {
     }
 };
 
+// What the game says of a copy's wounds (combatsync.h, readWound). `marked`: it takes no script orders. `out`: it is
+// knocked out, and gets up by itself; the mark stays on it after that.
+struct Wound {
+    bool marked = false, out = false;
+};
+// The mark is taken off a copy whose player is alive and on their feet (`ownerHealth` 0: not known), not while it lies
+// knocked out here.
+inline bool endsWound(Wound w, int ownerHealth, bool ownerDead, bool ownerDown) {
+    return w.marked && !w.out && ownerHealth > 0 && !ownerDead && !ownerDown;
+}
+
+// Which life a hit was thrown at. HEALTH ends with the number of the life its player is in, one more each time they come
+// back; a HIT ends with the one its copy was in, and the server passes that on at the end of the HURT. One of another life
+// was on its way while its player died and came back: it is not taken. Older games and servers say none: then as before.
+struct Lives {
+    uint8_t life = 0;
+    bool wasDead = false;
+    // Our ped, looked at before each use: a hurt may come before the first HEALTH of the new life has gone out.
+    uint8_t look(bool dead) {
+        if (wasDead && !dead) ++life;
+        wasDead = dead;
+        return life;
+    }
+};
+constexpr size_t kHealthLifeAt = 3, kHitLifeAt = 12;  // where it is in HEALTH, and in HIT and HURT
+// The life a message says; -1: none.
+inline int lifeSaid(const std::vector<uint8_t>& b, size_t at) { return b.size() > at ? b[at] : -1; }
+inline void sayLife(std::vector<uint8_t>& b, int life) {
+    if (life >= 0) b.push_back(static_cast<uint8_t>(life));
+}
+
+// Whether the game may be asked who hurt a ped, by the parts it has. A ped with a health part and a flags part answers right
+// without a damage part (measured 2026-12-24 on people a script made). Without this our copies were not asked (all 40 hits
+// logged that night said "named us: no"). A simplified far ped has no flags part, and asking about it takes the game down.
+inline bool recordReadable(bool damagePart, bool healthPart, bool flagsPart) { return damagePart || (healthPart && flagsPart); }
+
 // What HealthTrack asks the game about one copy (combatsync.h; a stub in combat_test.cpp).
 struct CopyView {
     virtual bool health(int& h) = 0;          // false: not known
     virtual bool dead() = 0;
     virtual bool damagedByMe() = 0;           // the game's damage record names our ped
     virtual bool damagedByMyCar() = 0;        // ... or the car we sit in
+    virtual bool damagedByOther() = 0;        // ... or another player's copy (two of them fight each other here)
     virtual void clearDamage() = 0;
     virtual void setHealth(int h) = 0;        // may be refused (no health part): read it back
+    virtual void kill() { setHealth(0); }     // its player died: also for a copy whose health may not be set
     virtual bool pos(float out[3]) = 0;
+    virtual bool knockedOut() = 0;            // it lies knocked out (Wound::out)
+    virtual bool goesDown() = 0;              // told to lie down as its player does, it does not lie yet
+    virtual int maxHealth() = 0;
     virtual ~CopyView() = default;
 };
+
+constexpr int kKnockedOutHealth = 10;  // the game sets it on a ped it knocks out
 
 struct Config {
     bool report = true;   // damage we do to a copy is sent (damage_sync and the server takes hits)
@@ -232,11 +285,15 @@ struct Outcome {
     bool melee = false;      // a blow of ours in a melee fight did some of it (sent as fists when no weapon is in hand)
     bool unheld = false;     // its player's health was set on it and did not hold
     bool killed = false;     // its player is dead: health 0 was set on it this frame
+    bool stands = false;     // ... and has been for kStandsMs without it dying (said once per death)
     bool respawn = false;    // dead here kRespawnMs while its player lives: make it again
+    bool nextLife = false;   // its player is in another life than at our last look
     // A drop the rule from before (damage_by_me=0) would have called ours, left out this frame by damage_by_me:
     int underMin = 0;        // under kMinDrop
     int unconfirmed = 0;     // the game's damage record did not name us (nor, in mode 1, did our shot pass by it)
 };
+
+constexpr uint64_t kStandsMs = 1000;  // a dead player's copy still alive here after this long is told of
 
 // A copy's health as we last left it, and its player's.
 struct HealthTrack {
@@ -251,24 +308,49 @@ struct HealthTrack {
     bool dying = false;     // dead here while its player lives, since deadSince
     uint64_t deadSince = 0;
     bool ownerWasDead = false;  // its player was seen dead: the next life is a respawn
+    bool wasOut = false;        // it lay knocked out at our last look
+    uint64_t killSince = 0;     // its player died: the first try at killing it, this death (ownerWasDead)
+    bool standsSaid = false;
     uint64_t oursAt = 0;    // the last drop here that was ours (the game played its own reaction to it here)
+    int life = -1;          // which life of its player's it is in (Lives; -1: not said)
 
-    // One frame: damage we did (see Blame) noted and put back; its player's health (`ownerHealth`, 0 unknown) and
-    // death (`ownerDead`) followed.
-    Outcome update(CopyView& g, const Config& cfg, const Blame& me, int ownerHealth, bool ownerDead, uint64_t now) {
+    // Its copy can be made again now: a blow of ours not told yet would be forgotten with it.
+    bool settled() const { return !owing; }
+
+    // One frame: damage we did (see Blame) noted and put back; its player's health (`ownerHealth`, 0 unknown), death
+    // (`ownerDead`) and life (`ownerLife`, -1 not said) followed.
+    Outcome update(CopyView& g, const Config& cfg, const Blame& me, int ownerHealth, bool ownerDead, uint64_t now, int ownerLife = -1) {
         Outcome out;
+        // What it lost before the news of another life, told or not, was done to the one before. Told now it would name this.
+        out.nextLife = life >= 0 && ownerLife >= 0 && ownerLife != life;
+        if (ownerLife >= 0) life = ownerLife;
+        if (out.nextLife) {
+            owed = owedByCar = 0;
+            owedRecorded = owing = owedMelee = haveExpected = false;
+            g.clearDamage();
+        }
         int here = 0;
         bool haveHere = g.health(here);
-        if (haveHere && haveExpected && here < expected) {
+        // A ped knocked out has its health set to half of its most when it wakes (game+0x2B82940): no hit. Ours was put
+        // back to more before that, so it read as 75 more of our blow (23-12).
+        const bool isOut = g.knockedOut(), woke = wasOut && !isOut;
+        wasOut = isOut;
+        // A copy told to lie down as its player does is knocked out too: its health goes to 10, and it falls a frame or more
+        // later. That is no blow of ours (in a fight its player was told a hit of 180 or 190), and put back before it lies,
+        // the copy stayed on its feet (24 of 164 falls, 23-12).
+        const bool falls = haveHere && here <= kKnockedOutHealth && g.goesDown();
+        if (!falls && haveHere && haveExpected && here < expected) {
             bool byPed = me.ped && g.damagedByMe();
             bool byCar = me.inVehicle && g.damagedByMyCar();
             float at[3];
             bool haveAt = g.pos(at);
             bool shot = haveAt && me.shotAt(at, now);
             bool close = haveAt && me.withinReach(at);
-            bool blow = cfg.meleeBlame && haveAt && me.meleeHit(at, now);
-            bool weapon = shot || byPed || close;
+            // Next to us in a brawl, a blow the record puts on another player's copy is that player's to report, not ours.
+            bool blow = cfg.meleeBlame && haveAt && me.meleeHit(at, now) && (byPed || !g.damagedByOther());
+            bool weapon = shot || byPed || close || blow;
             bool rammed = !weapon && (byCar || (haveAt && me.rammed(at, now)));
+            if (woke) weapon = rammed = false;
             if (cfg.byMe > 0 && (weapon || rammed)) {
                 // Only what the game says we did (and, in mode 1, our shots), never a point or so.
                 bool sure = byPed || (cfg.byMe == 1 && (shot || blow));
@@ -287,10 +369,14 @@ struct HealthTrack {
             if ((weapon || rammed) && cfg.report) {
                 oursAt = now;
                 uint32_t d = static_cast<uint32_t>(std::max(1, expected - here));
-                owed += d;
+                // A blow that wounds or knocks out does not take an amount: the game sets the health to a third of its
+                // most, or to 10. 0x003280C0 does it in two frames running: the second takes nothing more from a ped
+                // whose health was not put back in between. (150 to 50 twice was told as 200; it is 100.)
+                const bool levelled = blow && !(shot && !isMelee(me.weapon)) && here <= g.maxHealth() / 3 + 1;
+                owed = levelled ? std::max(owed, d) : owed + d;
                 if (rammed) owedByCar += d;
                 owedRecorded = owedRecorded || byPed || byCar;
-                owedMelee = owedMelee || (weapon && (blow || (close && !shot)));
+                owedMelee = owedMelee || (weapon && ((blow && (!shot || isMelee(me.weapon))) || (close && !shot)));
                 if (!owing) owedSince = now;
                 owing = true;
             }
@@ -313,7 +399,7 @@ struct HealthTrack {
         // Its player's health (alive only), set when it changes and again while this one differs; with death_sync, at
         // least copy_health_floor.
         int want = cfg.death && cfg.floor > ownerHealth ? cfg.floor : ownerHealth;
-        if (cfg.mirror && ownerHealth > 0 && !ownerDead && haveHere && here != want &&
+        if (cfg.mirror && ownerHealth > 0 && !ownerDead && haveHere && !falls && here != want &&
             (!haveApplied || applied != want || now >= retryAt) && !g.dead()) {
             haveApplied = true;
             applied = want;
@@ -333,9 +419,14 @@ struct HealthTrack {
         bool deadHere = g.dead();
         if (ownerDead) {
             dying = false;
+            if (!ownerWasDead) {
+                killSince = now;
+                standsSaid = false;
+            }
             ownerWasDead = true;
             if (!deadHere) {
-                g.setHealth(0);
+                if (!standsSaid && now - killSince >= kStandsMs) out.stands = standsSaid = true;
+                g.kill();
                 out.killed = true;
                 int back = 0;
                 haveExpected = g.health(back);
@@ -358,6 +449,12 @@ struct HealthTrack {
         return out;
     }
 };
+
+// A blow felt pushes only a body on its feet. Ours, pushed by a hurt of 4 as it lay in a ragdoll, slid 2 m and lost 9 of
+// health to the ground, which nobody had told (2026-12-23). One that is seated, climbs or swims is not moved by it either.
+constexpr bool blowPushes(bool seated, bool ragdoll, bool climbing, bool swimming) {
+    return !seated && !ragdoll && !climbing && !swimming;
+}
 
 // C5: a copy feels its player's hits. Its player's health (NODE_HEALTH) dropping by kReactMinDrop or more
 // is played on the copy as a cry and a small push (combatsync.h), as melee_react plays a blow on our own ped. Not a
@@ -418,13 +515,15 @@ struct HurtCheck {
         waiting = true;
         amount += dmg;
     }
-    // >= 0: set our health to this now (the damage did not take); -1: nothing to do.
-    int due(int health, bool dead, uint64_t now) {
+    // >= 0: set our health to this now (the damage did not take); -1: nothing to do. What that takes from us is added to
+    // `real`: it is the server's, as the hurt was, and not a copy's blow to be given back (copyHitGuard).
+    int due(int health, bool dead, uint64_t now, int& real) {
         if (!waiting || now - at < kWaitMs) return -1;
         waiting = false;
-        if (dead) return -1;
-        int want = std::max(0, before - amount);
-        return health > before - (amount + 1) / 2 ? want : -1;
+        if (dead || health <= before - (amount + 1) / 2) return -1;
+        const int want = std::max(0, before - amount);
+        real += health - want;
+        return want;
     }
 };
 

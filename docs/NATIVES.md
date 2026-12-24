@@ -7,16 +7,16 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **190** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **301** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 190 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
-| Built-in events | 20 | Server & client lifecycle, player, combat, entity, and NUI events |
-| Confirmed GTA VI natives | 1,514 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 19 named by VI:MP |
-| Community-named GTA VI natives | 361 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
+| CFX / VI:MP scripting API | 301 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
+| Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
+| Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
 | Guide-named GTA VI natives | 551 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
-| Unnamed GTA VI natives | 4,403 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
+| Unnamed GTA VI natives | 4,360 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
 
 ## How GTA VI natives work in VI:MP
 
@@ -45,6 +45,9 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 
 | Function | Why VI:MP wraps/extends it |
 |---|---|
+| `RegisterClientCallback` | Registers a Lua callback that the server can call in this resource. |
+| `TriggerServerCallback` | Calls a server Lua callback and passes the result to fn. Timeout and cooldown are optional. |
+| `TriggerServerCallbackAwait` | Calls a server Lua callback with optional timeout and cooldown, waiting in the current coroutine. |
 | `GetEntityHandleFromStateBagName` | Resolves an entity state bag name against the current entity registry. |
 | `GetEntityStateBagNameFromHandle` | Resolves the state bag name for a live entity without creating a bag. |
 | `PlayerId` | Returns the local player's client-side player index. |
@@ -52,10 +55,21 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `VimpIsLoadingScreenShown` | Whether the server's loading screen page still covers the game. |
 | `CreateVehicle` | Spawns a GTA VI vehicle asynchronously and yields the script thread until ready. |
 | `GiveWeaponToPed` | Adds a GTA VI weapon item to the local player's inventory. |
+| `RemoveWeaponFromPed` | Takes a GTA VI weapon item out of the local player's inventory. |
+| `DrawPedWeapon` | Puts a weapon the local player carries in the hand, by the inventory item itself. |
+| `RemoveAllPedWeapons` | Takes every GTA VI weapon item but the hands out of the local player's inventory. |
+| `SetPlayerActionLabelText` | Sets a literal UTF-8 label on a 3D interaction prompt. |
+| `GetPlayerActionInput` | Reads the two input ids of a 3D interaction prompt. |
+| `SetPlayerActionInput` | Changes the key a 3D interaction prompt answers to. |
+| `SetPlayerActionsByNameHidden` | Hides the game's own 3D interaction prompts of one name. |
+| `InsertListMenuItemText` | Adds a literal UTF-8 item to the game's 3D list menu. |
+| `SetIdleCamEnabled` | Turns the game's idle camera on or off for the local player. |
+| `IsIdleCamEnabled` | Says whether the idle camera is allowed. |
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |
 | `GetPlayerModelChangeState` | VI:MP extension: returns the status of the latest SetPlayerModel() request. |
 | `SetPlayerOutfitRefs` | VI:MP extension: dresses the local player in the model's look a snapshot was taken in. |
 | `GetPlayerOutfitRefsState` | VI:MP extension: returns the status of the latest SetPlayerOutfitRefs() request. |
+| `RebuildPlayerOutfit` | VI:MP extension: builds what the local player wears again as a whole. |
 | `SetPlayerOutfit` | VI:MP extension: dresses the local player using GTA VI MetaPed item database hashes. |
 | `SetPedBodyShape` | VI:MP extension: holds a ped's body shape on this client, as offsets on its own values. |
 | `GetPedBodyShape` | VI:MP extension: the body offsets held on a ped. |
@@ -68,15 +82,42 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GetGroundZFor_3dCoord` | Finds the ground Z elevation beneath a 3D world position. |
 | `GetVehicleNumberPlateText` | Reads the local vehicle plate or the last plate known to the server. |
 | `SetVehicleNumberPlateText` | Sets a locally controlled vehicle's plate or pins the text from a server resource. |
+| `GetVehicleTuning` | Reads the vehicle's fitted parts and available tuning options. |
+| `GetVehicleTuningSlot` | Reads one tuning slot without enumerating its options. |
+| `SetVehicleTuningPart` | Requests a change to one vehicle tuning slot. |
+| `GetTuningPartSlot` | Finds the slot a tuning item fits in, without a vehicle. |
+| `CaptureVehicleTuning` | Captures settled equipment for RestoreVehicleTuning. |
+| `RestoreVehicleTuning` | Requests removal of extra parts and installation of missing captured parts. |
+| `ReleaseVehicleTuning` | Frees a tuning capture without changing the vehicle. |
 | `GetVehicleSignText` | Reads the number on a police car. |
 | `SetVehicleSignText` | Writes the number on a police car: roof, sides and plate. |
+| `GetVehicleDrivetrain` | Reads a vehicle's engine and gearbox. |
+| `GetVehicleCurrentGear` | Reads the gear a vehicle is in. |
+| `GetVehicleNextGear` | Reads the gear a vehicle is changing to. |
+| `GetVehicleHighGear` | Reads how many forward gears a vehicle has. |
+| `GetVehicleCurrentRpm` | Reads the engine speed as a fraction of its maximum. |
+| `GetVehicleClutch` | Reads a vehicle's clutch. |
+| `GetVehicleEngineTemperature` | Reads the engine's temperature. |
+| `GetVehicleGearRatio` | Reads the ratio of a forward gear. |
 | `GetVehicleFuelState` | Reads tank capacity, fuel level and fraction from a local vehicle. |
 | `GetVehicleFuelLevel` | Reads litres of fuel; a valid empty tank returns zero. |
 | `SetVehicleFuelLevel` | Sets litres in a locally controlled tank and verifies the result. |
 | `SetVehicleFuelFraction` | Sets a locally controlled tank to a fraction of its capacity. |
 | `GetVehiclePedIsIn` | Returns the vehicle a ped is currently inside (or last used). |
 | `IsPauseMenuActive` | Returns whether the GTA VI pause menu is currently open. |
+| `SetVimpDuiOnEntity` | Shows a DUI on the screen of an object, in place of FiveM's runtime textures. |
+| `SetVimpDuiTexture` | Shows a DUI in every game texture of the given size, for a render target the script made itself. |
+| `SetVimpPageTexture` | Shows a rectangle of the resource pages inside every game texture of the given size instead of over the screen. |
+| `PressVimpGameKey` | The game sees a key held for a moment, as if the player pressed it. |
+| `SetVimpPhonePose` | Puts the game's own phone in the local player's hand in one of the game's phone states, or away. |
+| `SetVimpEntityScreen` | Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame. |
+| `ClearVimpPageTexture` | Puts one slot of SetVimpPageTexture back over the screen; the other slots go on. |
+| `PauseVimpPageTexture` | Pauses SetVimpPageTexture without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture. |
+| `GetVimpPageTextureInfo` | Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped. |
+| `GetVimpPageTextureCopies` | Counts the page pictures copied into game textures, so a script can tell the page really shows. |
 | `SetControlNormal` | Partial wrapper supporting control 249 (INPUT_PUSH_TO_TALK) for voice resources such as pma-voice. |
+| `GetGamepadAxes` | Reads the two controller sticks from ViceHook in the range -1 to 1. |
+| `GetVimpMovementInput` | Reads a movement key and short taps that would otherwise fall between client script ticks. |
 | `IsVimp` | VI:MP extension: reliably detects that a resource is running on VI:MP. |
 | `GetVimpServerTime` | VI:MP extension: returns the shared server clock, the same on the server and on every connected client. |
 | `UiPromptSetText` | Named by VI:MP (`0x62CFE87AB90C8339`). Accepts either a game label hash **or** a plain Lua string (`UiPromptSetText(p, 'Open shop')`). `vimp.asi` also registers script prompts into its frame-drawn group automatically. |
@@ -85,19 +126,19 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 
 | Namespace | Named | Confirmed | Guide (`_`) | Unnamed (`N_0x`) | Total |
 |---|---:|---:|---:|---:|---:|
-| `PED` | 422 | 262 | 121 | 310 | 732 |
-| `VEHICLE` | 317 | 196 | 16 | 184 | 501 |
-| `TASK` | 273 | 205 | 43 | 138 | 411 |
-| `ENTITY` | 180 | 133 | 34 | 133 | 313 |
+| `PED` | 425 | 265 | 121 | 308 | 733 |
+| `VEHICLE` | 327 | 206 | 16 | 182 | 509 |
+| `TASK` | 278 | 211 | 43 | 134 | 412 |
+| `ENTITY` | 183 | 136 | 34 | 132 | 315 |
+| `PLAYER` | 116 | 72 | 20 | 373 | 489 |
 | `GRAPHICS` | 106 | 63 | 24 | 64 | 170 |
-| `PLAYER` | 103 | 59 | 20 | 384 | 487 |
-| `MISC` | 89 | 57 | 20 | 98 | 187 |
+| `MISC` | 92 | 60 | 20 | 98 | 190 |
 | `AUDIO` | 86 | 53 | 11 | 152 | 238 |
-| `CAM` | 83 | 65 | 6 | 59 | 142 |
+| `CAM` | 84 | 66 | 6 | 58 | 142 |
 | `WEAPON` | 81 | 43 | 26 | 23 | 104 |
-| `HUD` | 67 | 19 | 37 | 9 | 76 |
+| `HUD` | 71 | 23 | 37 | 9 | 80 |
+| `OBJECT` | 58 | 46 | 7 | 54 | 112 |
 | `STREAMING` | 58 | 40 | 3 | 32 | 90 |
-| `OBJECT` | 57 | 45 | 7 | 54 | 111 |
 | `NETWORK` | 48 | 35 | 3 | 34 | 82 |
 | `PATHFIND` | 43 | 28 | 15 | 23 | 66 |
 | `ITEMDATABASE` | 41 | 4 | 36 | 17 | 58 |
@@ -138,7 +179,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `AICOVERPOINT` | 1 | 1 | 0 | 0 | 1 |
 | `LOCALIZATION` | 1 | 1 | 0 | 0 | 1 |
 | `UIAPPS` | 1 | 0 | 1 | 0 | 1 |
-| `_UNNAMED` | 0 | 0 | 0 | 2639 | 2639 |
+| `_UNNAMED` | 0 | 0 | 0 | 2617 | 2617 |
 
 ## Confidence levels
 
@@ -157,10 +198,11 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 
 GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0, via ViceHook. VI:MP scripting layer and docs are GPL-3.0-or-later.
 
-- **361** native names brought by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game.
-- **360** of them from [NotHGM/gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) (MIT): the index the names were collected from (data/natives/natives.tsv)
-- **360** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
-- **339** of them from [OnlyMoisties](https://github.com/OnlyMoisties/gta6-native-db) (none stated: names and hashes only): native names of the PS5 build 01.002.001
+- **360** native names brought by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game.
+- **44** native names brought by [ShibaJr-EXE](https://github.com/ShibaJr-EXE): names of natives called in the game first, with what each one did (2026-12-22, pull requests #604, #605, #607, #612 and #614).
+- **371** of them from [NotHGM/gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) (MIT): the index the names were collected from (data/natives/natives.tsv)
+- **371** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
+- **351** of them from [OnlyMoisties](https://github.com/OnlyMoisties/gta6-native-db) (none stated: names and hashes only): native names of the PS5 build 01.002.001
 - **2** of them from [RAGEngineer](https://github.com/RAGEngineer/GTAVI-Native-Database) (MIT): native names by namespace
 
 No game files, binary RVAs, or disassembled game code are included in these catalogs.

@@ -28,7 +28,13 @@ fn a_vehicle_a_script_deletes_is_gone_for_all() {
         let player = w.id(a);
         assert!(!w.core.delete_entity(cars[0], generation + 1), "another one has its number");
         assert!(!w.core.delete_entity(player, w.core.entity_view(player).unwrap().generation), "a player");
+        w.core.take_script_in();
         assert!(w.core.delete_entity(cars[0], generation));
+        let gone: Vec<_> = w.core.take_script_in().into_iter().filter_map(|i| match i {
+            vimp_server::ScriptIn::EntityRemoved { net, reason, .. } => Some((net, reason)),
+            _ => None,
+        }).collect();
+        assert_eq!(gone, vec![(cars[0], "deleted")], "the scripts hear why");
         assert!(!w.core.delete_entity(cars[0], generation), "gone already");
         drive(&mut w, &cars, 4_000);  // its game goes on sending it, as an older one does
         assert!(!w.cl[b].remotes.contains_key(&cars[0]) && w.cl[b].remotes.contains_key(&cars[1]), "seed {seed}");

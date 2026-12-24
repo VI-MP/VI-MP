@@ -90,6 +90,106 @@ pub fn join_url(addr: &str) -> Option<String> {
     Some(format!("{JOIN_PAGE}{addr}"))
 }
 
+/// Only a game started by this launcher gets this mailbox. No socket or persistent state.
+/// The client writes one complete snapshot (client/discord_presence.h), never raw RPC JSON.
+#[cfg(windows)]
+#[derive(Clone)]
+pub struct Mailbox(std::sync::Arc<std::sync::Mutex<crate::nui_surface::Shm>>);
+
+#[cfg(windows)]
+impl Mailbox {
+    pub fn create(name: &str) -> Option<Self> {
+        let map = crate::nui_surface::Shm::create_new(name, 8192).ok()?;
+        Some(Self(std::sync::Arc::new(std::sync::Mutex::new(map))))
+    }
+
+    pub fn read(&self) -> Option<ScriptActivity> {
+        use std::sync::atomic::Ordering;
+        let map = self.0.lock().ok()?;
+        let word = map.u32_at(0);
+        word.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).ok()?;
+        let snapshot = map.payload(4, map.len - 4).to_vec();
+        word.store(0, Ordering::Release);
+        ScriptActivity::decode(&snapshot)
+    }
+}
+
+#[derive(Debug)]
+pub struct ScriptActivity {
+    app: String,
+    details: String,
+    state: String,
+    assets: Vec<(&'static str, String)>,
+    buttons: Vec<(String, String)>,
+}
+
+impl ScriptActivity {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut fields = bytes.split(|&b| b == 0);
+        let mut next = || std::str::from_utf8(fields.next()?).ok();
+        let app = next()?;
+        if !app.is_empty() && (!app.bytes().all(|b| b.is_ascii_digit()) || app.parse::<u64>().ok()? == 0) {
+            return None;
+        }
+        let details = next()?;
+        let mut assets = Vec::new();
+        for (image, hover) in [("large_image","large_text"), ("small_image","small_text")] {
+            let (key, hint) = (next()?, next()?);
+            // Use this application's asset keys only. A server cannot provide an external image URL.
+            if !key.is_empty() && key.len() <= 256 && key.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c)) {
+                assets.push((image, key.to_string()));
+                if !hint.is_empty() {
+                    assets.push((hover, text(hint)));
+                }
+            }
+        }
+        let mut buttons = Vec::new();
+        for _ in 0..2 {
+            let (label, url) = (next()?, next()?);
+            let host = url.strip_prefix("https://").and_then(|s| s.split(['/', '?', '#']).next()).unwrap_or("");
+            if (1..=32).contains(&label.chars().count()) && !label.chars().any(char::is_control)
+                && host.contains('.') && !host.starts_with('.') && !host.ends_with('.')
+                && host.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-')
+                && url.len() <= 512 && url.bytes().all(|c| c.is_ascii_graphic() && c != b'\\') {
+                buttons.push((label.to_string(), url.to_string()));
+            }
+        }
+        if app.is_empty() && details.is_empty() && assets.is_empty() && buttons.is_empty() {
+            return None;
+        }
+        // Old snapshots end after the buttons. The new field is appended to preserve their layout.
+        let state = std::str::from_utf8(fields.next().unwrap_or_default()).ok()?;
+        Some(Self { app: app.into(), details: details.into(), state: state.into(), assets, buttons })
+    }
+
+    fn json(&self, since: u64) -> String {
+        let details = if self.details.is_empty() { "Playing" } else { &self.details };
+        let mut out = format!("{{\"type\":0,\"details\":{},\"timestamps\":{{\"start\":{since}}}", js(&text(details)));
+        if self.state.chars().any(|c| !c.is_control() && !c.is_whitespace()) {
+            out.push_str(&format!(",\"state\":{}", js(&text(&self.state))));
+        }
+        if !self.assets.is_empty() {
+            let fields: Vec<_> = self.assets.iter().map(|(key,value)| format!("{}:{}", js(key), js(value))).collect();
+            out.push_str(&format!(",\"assets\":{{{}}}", fields.join(",")));
+        }
+        if !self.buttons.is_empty() {
+            let links: Vec<_> = self.buttons.iter().map(|(label,url)| format!("{{\"label\":{},\"url\":{}}}", js(label), js(url))).collect();
+            out.push_str(&format!(",\"buttons\":[{}]", links.join(",")));
+        }
+        out.push('}');
+        out
+    }
+}
+
+/// A resource must never override Private, the launcher screen or a hosting status.
+pub fn select(p: &Presence, custom: Option<&ScriptActivity>, default_app: &str) -> (String, String) {
+    if let (Presence::Playing { hide_server: false, since, .. }, Some(activity)) = (p, custom) {
+        let app = if activity.app.is_empty() { default_app } else { &activity.app };
+        return (app.to_owned(), activity.json(*since));
+    }
+    (default_app.to_owned(), activity_json(p))
+}
+
 /// The SET_ACTIVITY activity for a presence.
 pub fn activity_json(p: &Presence) -> String {
     let assets = format!("\"assets\":{{\"large_image\":{},\"large_text\":\"VI:MP\"}}", js(ICON));
@@ -251,6 +351,47 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resources_cannot_replace_private_or_launcher_status() {
+        let bytes = b"123456\0Race \"A\"\0race\0Big\0car\0Small\0First\0https://example.com/a\0Second\0https://example.org\0";
+        let custom = ScriptActivity::decode(bytes).unwrap();
+        let mut game = Presence::Playing { addr: "127.0.0.1:1234".into(), name: None, players: None, since: 9, hide_server: false };
+        let (app, body) = select(&game, Some(&custom), APP_ID);
+        assert_eq!(app, "123456");
+        assert_eq!(body, r#"{"type":0,"details":"Race \"A\"","timestamps":{"start":9},"assets":{"large_image":"race","large_text":"Big","small_image":"car","small_text":"Small"},"buttons":[{"label":"First","url":"https://example.com/a"},{"label":"Second","url":"https://example.org"}]}"#);
+        assert_eq!(select(&game, None, APP_ID), (APP_ID.into(), activity_json(&game)));
+        if let Presence::Playing { hide_server, .. } = &mut game { *hide_server = true; }
+        for state in [game, Presence::Launcher { since: 1 }] {
+            assert_eq!(select(&state, Some(&custom), APP_ID), (APP_ID.into(), activity_json(&state)));
+        }
+    }
+
+    #[test]
+    fn script_state_is_optional_and_independently_bounded() {
+        let payload = |state: &str| format!("123456\0Freeroam\0\0\0\0\0\0\0\0\0{state}\0");
+        let body = |s: &str| ScriptActivity::decode(payload(s).as_bytes()).unwrap().json(10);
+        assert_eq!(body("Southside"), r#"{"type":0,"details":"Freeroam","timestamps":{"start":10},"state":"Southside"}"#);
+        assert_eq!(body(" \r\n"), body(""));
+        assert!(!body("").contains("\"state\""));
+        assert!(body(&"é".repeat(150)).contains(&format!("\"state\":\"{}\"", "é".repeat(128))));
+        assert!(body("A \"B\"\nC").contains(r#""state":"A \"B\"C""#));
+    }
+
+    #[test]
+    fn invalid_fields_are_not_forwarded_to_discord() {
+        let payload = |id: &str, url: &str| format!("{id}\0Race\0https://example.org/logo\0Alt\0\0\0Open\0{url}\0\0\0");
+        for bad in ["12x", "0", "99999999999999999999"] {
+            assert!(ScriptActivity::decode(payload(bad, "").as_bytes()).is_none());
+        }
+        for bad in ["file:///C:/", "javascript:test", "https://a.com@b.com", "https://bad.org/\n", "https://a.b/ x"] {
+            let item = ScriptActivity::decode(payload("", bad).as_bytes()).unwrap();
+            assert!(item.buttons.is_empty() && item.assets.is_empty(), "{bad:?}");
+        }
+        assert!(ScriptActivity::decode(&[0; 10]).is_none());
+        assert!(ScriptActivity::decode(&[255; 10]).is_none());
+        assert!(ScriptActivity::decode(b"123\0partial").is_none());
+    }
 
     #[test]
     fn frames_are_opcode_length_json() {

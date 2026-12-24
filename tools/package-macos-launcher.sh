@@ -204,9 +204,6 @@ if [[ -n "$client" ]]; then
       fi
     fi
   done
-  mkdir -p "$tmp/base"
-  unzip -q "$client" "$prefix/base-save/*" -d "$tmp/base"
-  ditto "$tmp/base/$prefix/base-save" "$app/Contents/Resources/PlayBaseSave"
   mkdir -p "$app/Contents/Resources/PlayLicenses"
   unzip -j -q "$client" "$prefix/licenses/*.*" -d "$app/Contents/Resources/PlayLicenses"
 fi

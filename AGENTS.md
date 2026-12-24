@@ -53,7 +53,7 @@ branch, so a merge there is live for players within minutes.
 | `bot/` | `vimp-bot`, fake players for tests |
 | `dotnet/` | The C# API for resources |
 | `server-data/` | Submodule. To change a default resource: commit in `VI-MP/server-data`, then move the pointer here |
-| `packaging/` | What a release adds: `server.cfg.example`, `README-RELEASE.txt`, `installer.iss`, and for the server-only archives `README-SERVER.txt`, `start-server.*`, `server-resources.txt` |
+| `packaging/` | What a release adds: `server.cfg.example`, `README-RELEASE.txt`, `installer.iss`, and for the server-only archives `README-SERVER.txt`, `start-server.*`, `server-resources.txt`; `sync-test.cfg` is the private server of `docs/SYNC-TESTING.md` |
 | `tools/` | Build, install, fetch dependencies, package a release, netbench, test scripts, doc generators |
 | `testdata/`, `examples/` | Test servers and recordings; other ways to run the server (Pterodactyl) |
 | `docs/` | Documentation, indexed in `docs/README.md`. `docs/releases/` holds the notes of every release |
@@ -63,6 +63,8 @@ Docs to open before you work in an area:
 
 - `docs/BUILDING.md`: build, test, what runs on Linux and what needs Windows.
 - `docs/PROTOCOL.md`: every message on the wire. Read it before touching `proto/`, `server/` or `client/` networking.
+- `docs/SYNC-TESTING.md`: checking the sync with bots, with and without the game. A new `vimp-bot --synctest` lane gets a place in
+  its rounds.
 - `docs/HOSTING.md`: running a server (also published as vimp.app/host).
 - `docs/SECURITY.md`: what the launcher and the client trust, and why.
 - `docs/UPDATES.md`: how releases and the updater work.
@@ -156,7 +158,7 @@ to `main` first so the workflow tags that commit, then merge `main` into `develo
 ## 4. Rules that must not be broken
 
 **The updater's trusted repos.** Installed launchers only download updates from the GitHub releases of the repos
-listed in `cli/src/update.rs` (`REPO`, `REPO_OLD`, `REPO_MOVED`, `REPO_FINAL`, checked by `trusted_url`). The repo
+listed in `cli/src/update.rs` (`REPO`, `REPO_OLD`, `REPO_MOVED`, `REPO_FINAL`, checked by `origin`). The repo
 used to be `bcortezf/VI-MP` (`REPO_OLD`) and now lives at `VI-MP/VI-MP` (`REPO`, the one asked); GitHub redirects the
 old name. Never create a new repo named `bcortezf/VI-MP`: it would take over that redirect and break updates for
 everyone on an old version. Do not remove names from that list, and do not rename or move this repo without adding
@@ -192,5 +194,5 @@ Known open items, so you do not start them by accident. Ask the VI-MP team befor
 - A sync plan for players, vehicles and NPCs, worked through in batches. The first batch is in `develop`; the
   rest is paused.
 - Server-controlled time and weather (`vimp_world` and friends): in `develop`, not finished.
-- A base save so a server can open the map without each player's own savegame.
+- Freeroam with the pause map open, without shipping a save game (a save is a game file: never add one).
 - In-game testing of what 0.3.0 brought.

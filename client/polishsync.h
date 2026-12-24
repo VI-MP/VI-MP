@@ -27,6 +27,14 @@ constexpr uint64_t kGetParachuteState = 0x833686498630267Dull;      // GET_PED_P
 constexpr uint64_t kIsParachuteFreeFall = 0xF0E3EDFF82317425ull;    // IS_PED_IN_PARACHUTE_FREE_FALL
 constexpr uint64_t kTaskParachute = 0x68117E542D0E3AC3ull;          // TASK_PARACHUTE
 constexpr uint64_t kForceOpenParachute = 0xF4B8DDDEE91BD17Full;     // FORCE_PED_TO_OPEN_PARACHUTE
+// Gives a ped a parachute: (ped, BOOL put it on its back, int how it looks, 0 the plain one). The community's name for it
+// is GIVE_PED_HASH_COMMAND, but read from the exe (game+0xD30540) it puts the parachute item in the ped's inventory
+// when it has none, then on the attach point the parachute task takes it from (0xE7D84DD3).
+constexpr uint64_t kGiveParachute = 0xECDECAA4EBA97F19ull;
+// Takes it off again, and the open canopy with it: (ped, TRUE, TRUE), as the game's scripts call it (game+0xD2FF80).
+constexpr uint64_t kTakeParachute = 0x85733301156C236Full;
+constexpr uint64_t kEntityAttached = 0x40A63F48119529C5ull;         // IS_ENTITY_ATTACHED
+constexpr uint64_t kEntityAttachedTo = 0x75A99B7EA928EC77ull;       // GET_ENTITY_ATTACHED_TO
 constexpr uint64_t kProjectileLaunchedBy = 0x45C31B9F8782A497ull;   // _GET_PROJECTILE_LAUNCHED_BY_PED (rage.tools; game+0x4A857D0)
 constexpr uint64_t kSkyDive = 0x1AC94F5F9FE8C930ull;                // TASK_SKY_DIVE (corroborated)
 constexpr uint64_t kTaskDriveBy = 0xD88C5E8ED0750F17ull;            // TASK_DRIVE_BY (corroborated)
@@ -200,10 +208,14 @@ inline void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d) {
 }
 
 // S31: the copy's parachute, from its stance (animsync.h): 1 free fall (TASK_SKY_DIVE), 2 the chute open
-// (TASK_PARACHUTE, which gives it a parachute, then FORCE_PED_TO_OPEN_PARACHUTE). False if the game faulted.
+// (TASK_PARACHUTE, then FORCE_PED_TO_OPEN_PARACHUTE). TASK_PARACHUTE only reads the ped in this build (its handler,
+// game+0x44C7670): it gives no parachute, and without one worn the game opens nothing. So the copy is given one first,
+// already for the free fall, as its player wears it. False if the game faulted.
 inline bool guardedDriveby(Ped me, bool& out);
 inline bool chute(Ped copy, int state) {
+    static const bool give = nativeExists(kGiveParachute) != FALSE;
     __try {
+        if (give) vh::invoke<void>(kGiveParachute, copy, TRUE, 0);
         if (state == 1) {
             vh::invoke<void>(kSkyDive, copy, TRUE);
         } else if (state == 2) {
@@ -216,6 +228,53 @@ inline bool chute(Ped copy, int state) {
         ++g.errors;
         return false;
     }
+}
+
+// What GET_PED_PARACHUTE_STATE says of a copy: -1 none (or it cannot be read), 0 free fall, 1 to 3 the chute open.
+inline int chuteState(Ped copy) {
+    __try {
+        return vh::invoke<int>(kGetParachuteState, copy);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+// A copy in the air at its pose. Under an open chute it hangs from the canopy: the canopy is what is moved then, by as
+// much as the copy is off, or the copy would be pulled out of it. `canopy` is kept between frames (a reference is only
+// asked for when it starts to hang). True: it hangs from a canopy.
+inline bool chutePlace(Ped copy, Entity& canopy, const float pos[3], float heading, const float vel[3]) {
+    __try {
+        if (vh::invoke<BOOL>(kEntityAttached, copy)) {
+            if (!canopy.valid()) canopy = vh::invoke<Entity>(kEntityAttachedTo, copy);
+        } else {
+            canopy = Entity{};
+        }
+        const bool hangs = canopy.valid() && ENTITY::DOES_ENTITY_EXIST(canopy);
+        if (!hangs) canopy = Entity{};
+        float x = pos[0], y = pos[1], z = pos[2];
+        if (hangs) {
+            const Vector3 c = ENTITY::GET_ENTITY_COORDS(copy, FALSE), k = ENTITY::GET_ENTITY_COORDS(canopy, FALSE);
+            x += k.x - c.x;
+            y += k.y - c.y;
+            z += k.z - c.z;
+        }
+        const Entity e = hangs ? canopy : copy;
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(e, vec(x, y, z), FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_HEADING(e, heading);
+        ENTITY::SET_ENTITY_VELOCITY(e, vec(vel[0], vel[1], vel[2]));
+        return hangs;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++g.errors;
+        canopy = Entity{};
+        return false;
+    }
+}
+
+// Down again: the parachute off its back, and what is left of the canopy gone.
+inline void chuteOff(Ped copy) {
+    static const bool have = nativeExists(kTakeParachute) != FALSE;
+    if (!have) return;
+    __try {
+        vh::invoke<void>(kTakeParachute, copy, TRUE, TRUE);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { ++g.errors; }
 }
 
 inline bool guardedLocoInjured(Ped copy, bool on) {

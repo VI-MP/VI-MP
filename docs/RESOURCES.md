@@ -20,12 +20,12 @@ resources there, then move the submodule to the new commit.
 ## Lua, JavaScript and C#
 
 Lua is the language every VI:MP server runs. A resource may also have JavaScript and C#, as in FiveM, with FiveM's
-APIs; both are **off by default** on servers and in games until they have been tried with real resources.
+APIs. Servers always run them. In players' games C# is always on too, and JavaScript is **off by default** for now.
 
 | | Lua | JavaScript | C# |
 |---|---|---|---|
-| Server | always | `set vimp_js 1` (Node.js) | `set vimp_csharp 1` (.NET 10) |
-| Players' games | always | the player's `js=1` (V8) | only for the servers the player names in `cs=` |
+| Server | always | always (Node.js) | always (.NET 10) |
+| Players' games | always | the player's `js=1` (V8) | always (.NET 10, in a locked process) |
 | Needs | nothing | the release's runtimes zip, on the server and for client JS on each player's PC | the same zip |
 
 A resource names its files in `fxmanifest.lua` the same way, whatever the language:
@@ -41,11 +41,11 @@ client_scripts { 'client.lua', 'client.js', 'MyResource.Client.net.dll' }
 - **One resource, one state.** JavaScript and C# run on top of the resource's Lua: the same events, exports,
   commands, state bags and KVP. A JS `on('x')` sees a Lua `TriggerEvent('x')`, and a C# export is called from Lua
   like any other (`exports.myres:triple(5)`).
-- **Where it is off, it is skipped, not broken.** A server with `vimp_js 0` starts the resource's Lua and says in the
-  console that its JavaScript was left out; the same in a game with `js=0`. So keep what a server cannot do without
+- **Where it cannot run, it is skipped, not broken.** A server without Node.js starts the resource's Lua and says in
+  the console what its JavaScript needs; a game with `js=0` runs the Lua only. So keep what a server cannot do without
   (checks, saving, permissions) in Lua or on the server side, and let JS or C# add to it.
-- **Client C# is not sandboxed**: a `.net.dll` in the game can read the player's files. That is why it runs only for
-  servers each player names, and why most players will not run it. Prefer Lua or JavaScript for client code.
+- **Client C# is locked up**: it has no files, network or programs of the player's PC, only what the game gives it
+  ([SECURITY.md](SECURITY.md)). It needs the runtimes zip and Windows: a player without them gets the Lua only.
 - **Publishing on resources.vimp.app:** a server resource may hold `.js` files. Compiled C# (`.dll`) is not accepted
   there, nor installed from there by the launcher, for now: share C# resources as source, or from your own site.
 - The guides: [JAVASCRIPT.md](JAVASCRIPT.md) (Node and npm packages, the client's V8, what is supported) and
@@ -126,8 +126,8 @@ to do without one.
 | `oxmysql` | FiveM's `MySQL.*` (oxmysql's and mysql-async's names) and `exports.oxmysql`, on the server's own database (below). Ensure it before the resources that use it |
 | `vimp-speedometer` | A speedometer for whoever drives, bottom right: the speed, a rev counter with shift lights and the gear (worked out from the speed and the car's top speed, like an automatic: GTA VI has no natives for either), and the engine's and body's health. `config.lua`: units, place, size, colour, passengers. A page (NUI): not in exclusive fullscreen |
 | `mysql-async` | Not ensured: only there so that `@mysql-async/lib/MySQL.lua` is found. The same as `oxmysql` |
-| `spawnmanager` | FiveM's exports (`addSpawnPoint`, `spawnPlayer`, `setAutoSpawn`...) for gamemodes that call them. It does nothing until a script uses it. A spawn point's `model` (a 64-bit key, `'0x...'`) is applied with `SetPlayerModel` |
-| `basic-gamemode` | The server's say on where players start (`Config.spawn`), which body they get (`Config.model`) and that they come back there after dying (`Config.respawn`), through `spawnmanager`. `config.lua`; with both nil that part does nothing and `vimp_spawn` alone places players. A player the game brings back on a hospital's roof after dying is put at that hospital's door (`Config.hospitals`). A server with its own spawn logic stops it |
+| `spawnmanager` | FiveM's exports (`addSpawnPoint`, `spawnPlayer`, `setAutoSpawn`...) for gamemodes that call them. It does nothing until a script uses it. A spawn point's `model` (a 64-bit key, `'0x...'`) is applied with `SetPlayerModel`. With auto-spawn on, a player who dies, also in a vehicle or in the water, is brought back at the spawn point after `Config.RespawnDelay` (`config.lua`, 2 s) instead of waiting for the game's hospital; a body that is still falling is brought back once it is at rest |
+| `basic-gamemode` | The server's say on where players start (`Config.spawn`), which body they get (`Config.model`) and that they come back there after dying (`Config.respawn`), through `spawnmanager`. The player is moved as soon as the world is up, and the body follows about 4 s later. `config.lua`; with both nil that part does nothing and `vimp_spawn` alone places players. A player the game brings back on a hospital's roof after dying is put at that hospital's door (`Config.hospitals`). A server with its own spawn logic stops it |
 
 `playerblips`, `hardcap`, `sessionmanager` and `spawnmanager` are adapted from vimp (gecko-vimp), GPL-3.0-or-later
 (`THIRD_PARTY.md`). Its other resources are not included: `chat` and `playernames` are part of VI:MP itself;
@@ -340,7 +340,6 @@ oxmysql in place of VI:MP's:
 2. In `server.cfg`, before the resources that use it:
 
    ```
-   set vimp_js 1
    set mysql_connection_string "mysql://user:password@127.0.0.1:3306/database"
    ensure oxmysql
    ```
@@ -503,6 +502,7 @@ but should not pay out or punish on them alone.
 | `vehicleDamageEvent` | sender, a table (vehicle, windows, tyres) | a player broke windows or tyres of someone else's vehicle; `CancelEvent()` keeps them whole |
 | `propAttachEvent` | sender, a table (prop, target) | a player's script attaches a shared prop to another player or someone else's vehicle; `CancelEvent()` keeps it from the others |
 | `entityCreated` | entity, owner, kind | a player claims a vehicle or a shared person (FiveM gives only the entity) |
+| `entityRemoved` | entity, last owner (0: the server kept it), kind, reason (`gone`, `deleted` (a script's DeleteEntity), `released`, `left`, `silent`, `expired`, `limit`) | a vehicle or a shared person goes; the entity and its state bag can still be read in the handler (FiveM gives only the entity) |
 | `playerDied` | player, killer (0: nobody credited), weapon hash (0: a vehicle) | a player's health says they died |
 | `playerRevived` | player | alive again after that |
 | `playerMoveSuspicious` | player, speed (m/s), from (vector3), to (vector3) | An accepted player pose exceeds `vimp_move_max_speed` (150 m/s by default), measured over at least one second of server time. Detection only: the pose is still relayed; no kick or correction is applied. |
@@ -569,13 +569,48 @@ end)
   A resource that stops while it defers a player refuses that player.
 - The player sees `update`'s text above the connection badge, and the reason when refused. A client of VI:MP 0.2
   keeps showing "Connecting..." and reads only the first 32 bytes of a reason.
-- `presentCard`: VI:MP draws no Adaptive Cards. It shows a non-blank
-  [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card) as plain text,
-  or the card's TextBlocks when no fallback was supplied. It logs this limitation once and never calls the
-  callback: a resource that waits for a card submission keeps the player waiting until the deferral times out.
-  Use fallback text to explain how to proceed; it may not depend on submitting the card.
+- `presentCard(card, function(data, rawData) ... end)` shows an [Adaptive Card](https://adaptivecards.io/), as a table
+  or a JSON string, and runs the function with the player's answer ([below](#forms-before-the-player-is-in)).
 - `handover` does nothing (there is no loading screen that would read it).
 - `set vimp_deferral_timeout 300` in `server.cfg` gives a long queue more time (seconds; 120 by default).
+
+### Forms before the player is in
+
+```lua
+AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
+    deferrals.defer()
+    Wait(0)
+    local card = {
+        type = 'AdaptiveCard', version = '1.5',
+        body = {
+            { type = 'TextBlock', text = 'This server is private', size = 'large', weight = 'bolder' },
+            { type = 'Input.Text', id = 'password', label = 'Password', style = 'password', isRequired = true },
+        },
+        actions = { { type = 'Action.Submit', id = 'enter', title = 'Come in' } },
+    }
+    deferrals.presentCard(card, function(data, rawData)
+        if data.password == Config.Password then deferrals.done() else deferrals.done('Wrong password.') end
+    end)
+end)
+```
+
+- `data` is a table: the button's own `data`, over it each input by its `id`, and `submitId`, the `id` of the button.
+  An input's value is text, as in FiveM (`'20'`, a toggle's `valueOn` or `valueOff`, the chosen values of a
+  multi-select with commas between them). `rawData` is the same as JSON. In the function `source` is the player's
+  temporary id, and `Wait` works.
+- The answer comes from the player's game: check it as you would a net event. `isRequired`, `regex`, `min` and `max`
+  only help the player; a modified game can send anything, up to 16 KB.
+- `presentCard` again shows another card, `update` puts text in its place, `done` ends it. If the function does none
+  of these the card stays up, and the player can send it again after a moment.
+- The player has 5 minutes for a card (or `vimp_deferral_timeout`, when that is longer).
+- What is drawn: TextBlock, RichTextBlock, Image, ImageSet, Container, ColumnSet, FactSet, Table, ActionSet, every
+  Input, and Action.Submit, Action.Execute (as Submit), Action.OpenUrl, Action.ShowCard and Action.ToggleVisibility.
+  An element of another kind shows its `fallback`, or is left out. Text takes `**bold**`, `_italic_` and
+  `[links](https://...)`. No Media.
+- Pictures come from `https:` or `data:` addresses. A card has at most 256 KB, pictures in it included.
+- A link opens in the player's browser after the player has seen its address and agreed.
+- A client older than this one shows [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card),
+  or the card's TextBlocks, as plain text, and cannot answer: say there what to do.
 
 ## On the wire
 

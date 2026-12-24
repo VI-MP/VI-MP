@@ -60,7 +60,7 @@ changed, so this comparison does not isolate detector overhead or establish a pe
 Jitter reorders datagrams. Bandwidth counts 28 bytes of IP and UDP headers per datagram.
 
 With `--npcs/--traffic/--parked` the players claim and move them (around the middle, 10-150 m, so they are in range of
-everyone): 24 people at most for each (`vimp_npc_max`). Parked cars are stationary with `NODE_TRAFFIC` kind 2. `--churn`
+everyone): 255 people, cars and parked cars in all at most for each. Parked cars are stationary with `NODE_TRAFFIC` kind 2. `--churn`
 makes every player and every moving entity change its CONTROLS node at 10 Hz and its MOTION node as they do in play, so
 the reliable lane carries what it does with a world to sync.
 

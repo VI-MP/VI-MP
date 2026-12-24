@@ -238,7 +238,7 @@ void run(HWND window, const std::string& helper) {
             shotId = 0;
             if (++shots == 1) nui::page("viewtest", "index.html", {{"index.html", kPage}});
         }
-        nui::poll([&](const auto&, const auto& name, const auto& body, uint32_t id) {
+        nui::poll([&](const auto&, const auto& name, const auto& body, uint32_t id, const auto&) {
             std::printf("viewtest: %s %s\n", name.c_str(), body.c_str());
             if (name == "failed") throw std::runtime_error(body);
             if (name == "resize") resize = true;

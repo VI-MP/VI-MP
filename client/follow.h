@@ -101,6 +101,7 @@ struct Params {
     uint32_t snapBehindMs = 1500;
     float snapStandM = 0.6f;
     uint32_t snapStandMs = 3000;
+    uint32_t snapHeldMs = 300;  // not stepped for this long: the copy was held back, and the gap's time starts again
     // ...and sooner behind a fast runner (13-12 Riviera logs of rp-sync-v2: a copy's sprint is slower than its
     // player's, 42-81 %, so it fell from 5 to 8 m in under 1.5 s and was placed 8 m at once). Its player faster than
     // snapFastSpeed: placed past snapFastM for snapFastMs, a 4 m jump instead of an 8 m one.
@@ -138,6 +139,14 @@ struct State {
     uint64_t offSince = 0;        // snap: since when the standing copy is more than snapStandM off
     int snaps = 0;                // snap: placings because a gap lasted (for the log)
     uint64_t lastFarPlace = 0;    // when it was last placed from further than teleportM
+    uint64_t goToAt = 0;          // the last go-to its player's spot, and where (gait::goToRepeats); 0 once it stands or is placed
+    float goToPos[2] = {};
+
+    // Its tasks were cleared, or it could not take them: whatever it was told is gone, and the next order goes at once.
+    void orderLost() {
+        lastIssued = lastTask = goToAt = 0;
+        standing = false;
+    }
 };
 
 struct Step {
@@ -202,6 +211,9 @@ inline Step step(Mode mode, const Params& k, State& s, const Target& t, const fl
     if (mode == LEAD && k.snap) {
         // snap: placed only when the gap lasts (see Params::snap); never slid.
         bool goes = speed > 0.5f;
+        // The time counts only while the copy may walk: held back (it reacts to a blow, it lies, it plays a move) this is
+        // not called, and what it was off before says nothing of whether it can get back by itself.
+        if (s.lastStep && now - s.lastStep > k.snapHeldMs) s.farSince = s.offSince = 0;
         // (not `far`: a macro of windef.h)
         bool fast = speed > k.snapFastSpeed;
         float gapM = fast ? k.snapFastM : k.snapBehindM;

@@ -1,4 +1,5 @@
-//! Updates from the GitHub releases of VI:MP (github.com/VI-MP/VI-MP, which was github.com/bcortezf/VI-MP).
+//! Updates of VI:MP: updates.vimp.app says which releases there are (VI-MP/web, updates/), and GitHub does when it
+//! does not answer (github.com/VI-MP/VI-MP, which was github.com/bcortezf/VI-MP).
 //!
 //! vimp.exe asks for the latest release, and when it is newer than itself, downloads its
 //! `*-windows-x64.zip` and puts the files beside vimp.exe. A running vimp.exe (or vimp-server.exe) cannot be
@@ -6,8 +7,9 @@
 //! place, and the `.old` files go at the next start. What the user made is never touched: config.ini,
 //! vimp.ini, and the server folder's files that are already there (server.cfg, resources).
 //!
-//! Std only: Windows' own curl.exe and tar.exe download and unzip (HTTPS only, and only release files of
-//! github.com/VI-MP/VI-MP, or of the names it had: `trusted_url`). Nothing is installed unless its SHA-256 (worked out here, `Sha256`) matches what
+//! Windows' own curl.exe and tar.exe download and unzip (HTTPS only). Whoever runs updates.vimp.app does not decide
+//! what is installed: a file comes from the releases of github.com/VI-MP/VI-MP (or of the names it had), or its
+//! SHA256SUMS.txt carries a signature by one of RELEASE_KEYS (`origin`, `signed`). Nothing is installed unless its SHA-256 (worked out here, `Sha256`) matches what
 //! the release publishes: GitHub's digest of the asset and the release's SHA256SUMS.txt, which must agree
 //! when both are there; a release with neither is refused. `auto_update` in config.ini: auto (default: install
 //! on opening the window), notify (only say so) or off. See docs/SECURITY.md.
@@ -33,6 +35,13 @@ pub const REPO_MOVED: &str = "VI-MP/VI-MP";
 /// A name the repo was going to take in the organization (VI-MP/vimp). It kept VI-MP/VI-MP, but versions out
 /// there trust this one too, so it stays trusted here: the list only grows.
 pub const REPO_FINAL: &str = "VI-MP/vimp";
+
+/// Where VI:MP asks first which releases there are. Released versions call it, so it never changes.
+const HOST: &str = "https://updates.vimp.app";
+/// The public keys (Ed25519, hex) that sign a release's SHA256SUMS.txt (docs/UPDATES.md, "The release key"). A release
+/// file that is not on GitHub is installed only with a signature by one of them. To change keys, a release signed with
+/// the old one adds the new one here.
+const RELEASE_KEYS: &[&str] = &["1a580cfa5da30432e79d58a92c3f0f53ec328f2563d3cac3a9ad005685750943"];
 
 /// The version of this vimp.exe. VIMP_FAKE_VERSION pretends another one (to test updates).
 pub fn current() -> String {
@@ -393,20 +402,73 @@ fn test_mode() -> bool {
     std::env::var("VIMP_UPDATE_URL").is_ok_and(|u| !u.trim().is_empty())
 }
 
-/// Whether a release file may be downloaded from `url`: HTTPS from this repo's releases on github.com (GitHub
-/// then redirects to its own download host, HTTPS too: curl is told to refuse anything else). In a test
-/// (`test_mode`) any address is allowed.
-pub fn trusted_url(url: &str, test: bool) -> bool {
+/// Whether `url` is a file of this repo's releases on github.com, over HTTPS (GitHub then redirects to its own
+/// download host, HTTPS too: curl is told to refuse anything else).
+fn on_github(url: &str) -> bool {
+    [REPO, REPO_OLD, REPO_MOVED, REPO_FINAL].iter().any(|repo| under(url, &format!("https://github.com/{repo}/releases/download/")))
+}
+
+fn under(url: &str, prefix: &str) -> bool {
+    !url.contains("..") && !url.contains('@') && url.len() > prefix.len() && url.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+}
+
+/// What makes a release's files acceptable.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Origin {
+    /// They are on this repo's GitHub releases.
+    GitHub,
+    /// They are on updates.vimp.app: SHA256SUMS.txt must be signed.
+    Signed,
+    /// A test (`test_mode`): any address.
+    Test,
+}
+
+/// Where a release's files are, or why they are refused. Its addresses must be those of the version it says it is:
+/// otherwise an old release could be passed off as a new one.
+fn origin(rel: &Release, test: bool) -> Result<Origin, String> {
     if test {
-        return true;
+        return Ok(Origin::Test);
     }
-    if url.contains("..") || url.contains('@') {
-        return false;
+    let refused = |what: &str| Err(format!("{what}: not installed"));
+    if !matches!(want(&rel.tag), Ok(Want::Exact(_))) {
+        return refused(&format!("\"{}\" is not a version", rel.tag));
     }
-    [REPO, REPO_OLD, REPO_MOVED, REPO_FINAL].iter().any(|repo| {
-        let prefix = format!("https://github.com/{repo}/releases/download/");
-        url.len() > prefix.len() && url[..prefix.len()].eq_ignore_ascii_case(&prefix)
-    })
+    let files = [(Some(rel.url.as_str()), rel.asset.as_str()), (rel.sums_url.as_deref(), SUMS)];
+    let files = || files.iter().filter_map(|(url, name)| url.map(|u| (u, *name)));
+    if let Some((url, name)) = files().find(|(u, name)| !u.ends_with(&format!("/{}/{name}", rel.tag))) {
+        return refused(&format!("{url} is not {name} of {}", rel.tag));
+    }
+    if files().all(|(u, _)| on_github(u)) {
+        return Ok(Origin::GitHub);
+    }
+    if let Some((url, name)) = files().find(|(u, _)| !under(u, &format!("{HOST}/download/"))) {
+        return refused(&format!("{name} is not on {REPO}'s releases or on {HOST} ({url})"));
+    }
+    // The signature covers the zip's name and hash, so the version in the name is what makes it this version's.
+    if rel.asset != format!("VI-MP-{}-windows-x64.zip", rel.tag) {
+        return refused(&format!("{} is not the Windows zip of {}", rel.asset, rel.tag));
+    }
+    Ok(Origin::Signed)
+}
+
+fn unhex<const N: usize>(h: &str) -> Option<[u8; N]> {
+    let h = h.trim();
+    if h.len() != N * 2 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0; N];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// Whether `sig` (hex, what SHA256SUMS.txt.sig holds) is a signature of `sums` by one of `keys`.
+fn signed(sums: &[u8], sig: &str, keys: &[&str]) -> bool {
+    let Some(sig) = unhex::<64>(sig).map(|s| ed25519_dalek::Signature::from_bytes(&s)) else { return false };
+    keys.iter()
+        .filter_map(|k| ed25519_dalek::VerifyingKey::from_bytes(&unhex(k)?).ok())
+        .any(|k| k.verify_strict(sums, &sig).is_ok())
 }
 
 /// The SHA-256 for `asset` in a SHA256SUMS.txt (`<hex>  <name>`, or `<hex> *<name>`), lowercase.
@@ -443,13 +505,25 @@ pub fn verify(have: &str, want: &str, asset: &str) -> Result<(), String> {
     }
 }
 
-/// Where to ask: VIMP_UPDATE_URL (another repo, or a file:// to test), else the repo's latest release
-/// (stable) or its last 30 releases, pre-releases included (beta).
-fn api_url(channel: &str) -> String {
-    std::env::var("VIMP_UPDATE_URL").ok().filter(|u| !u.trim().is_empty()).unwrap_or_else(|| match channel {
-        "beta" => format!("https://api.github.com/repos/{REPO}/releases?per_page=30"),
-        _ => format!("https://api.github.com/repos/{REPO}/releases/latest"),
-    })
+/// The releases at `path` of updates.vimp.app, read by `parse`; when it does not answer with any, the ones at `github`
+/// of the repo's API. VIMP_UPDATE_URL (another repo, or a file:// to test) is asked instead of both.
+fn ask<T>(path: &str, github: &str, none: &str, parse: impl Fn(&str) -> Result<T, String>) -> Result<T, String> {
+    if test_mode() {
+        return parse(&api_get(&std::env::var("VIMP_UPDATE_URL").unwrap_or_default(), none)?);
+    }
+    first_of(&[format!("{HOST}{path}"), format!("https://api.github.com/repos/{REPO}{github}")], |url| parse(&api_get(url, none)?))
+}
+
+/// The first answer of `urls`, else what went wrong with the last one.
+fn first_of<T>(urls: &[String], get: impl Fn(&str) -> Result<T, String>) -> Result<T, String> {
+    let mut last = Err("nowhere to ask".to_string());
+    for url in urls {
+        last = get(url);
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
 }
 
 pub(crate) fn tool(name: &str) -> Command {
@@ -476,10 +550,12 @@ fn curl(url: &str) -> Command {
     c
 }
 
-/// GitHub's API answer at `url` (10 s at most). `none`: what to say when it is a 404.
+/// The answer of updates.vimp.app or GitHub's API at `url` (10 s at most). `none`: what to say when it is a 404.
 fn api_get(url: &str, none: &str) -> Result<String, String> {
     let out = curl(url)
-        .args(["-H", "Accept: application/vnd.github+json", "--max-time", "10"])
+        .args(["-H", "Accept: application/vnd.github+json", "--connect-timeout", "5", "--max-time", "10"])
+        // GitHub is asked next: no waiting for updates.vimp.app to come back.
+        .args(if url.starts_with(HOST) { &["--retry", "0"][..] } else { &[] })
         .output()
         .map_err(|e| format!("cannot run curl.exe ({e}); it comes with Windows 10 and 11"))?;
     if !out.status.success() {
@@ -496,12 +572,15 @@ fn api_get(url: &str, none: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Asks GitHub for the latest release of a channel (10 s at most).
+/// The latest release of a channel (10 s at most for each place asked).
 pub fn latest(channel: &str) -> Result<Release, String> {
     crate::update_health::observe(&crate::config_path(), channel, crate::now_ms, || {
-        // /releases/latest skips pre-releases: 404 there can mean "only betas so far".
-        let body = api_get(&api_url(channel), &format!("{REPO} has no {channel} release yet"))?;
-        release_from(&body, channel)
+        let (path, github) = match channel {
+            "beta" => ("/v1/latest/beta", "/releases?per_page=30"),
+            // /releases/latest skips pre-releases: 404 there can mean "only betas so far".
+            _ => ("/v1/latest/stable", "/releases/latest"),
+        };
+        ask(path, github, &format!("{REPO} has no {channel} release yet"), |body| release_from(body, channel))
     })
 }
 
@@ -589,13 +668,11 @@ pub fn pick_for(list: &[Release], v: &str) -> Want {
         .unwrap_or_else(|| Want::Exact(v.trim_start_matches(['v', 'V']).to_string()))
 }
 
-/// The releases on GitHub that can be picked (its last 100), newest first.
+/// The releases that can be picked (GitHub's last 100), newest first.
 pub fn releases() -> Result<Vec<Release>, String> {
-    let url = std::env::var("VIMP_UPDATE_URL")
-        .ok()
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases?per_page=100"));
-    releases_from(&api_get(&url, &format!("{REPO} has no releases yet"))?)
+    ask("/v1/releases", "/releases?per_page=100", &format!("{REPO} has no releases yet"), |body| {
+        releases_from(body).and_then(|l| if l.is_empty() { Err(format!("{REPO} has no releases yet")) } else { Ok(l) })
+    })
 }
 
 // ---- download -----------------------------------------------------------------------------------
@@ -605,29 +682,37 @@ fn work_dir(tag: &str) -> PathBuf {
     std::env::temp_dir().join("vimp-update").join(tag)
 }
 
-/// The release's SHA256SUMS.txt, if it has one (1 MB at most).
-fn fetch_sums(rel: &Release) -> Result<Option<String>, String> {
-    let Some(url) = &rel.sums_url else { return Ok(None) };
-    if !trusted_url(url, test_mode()) {
-        return Err(format!("{SUMS} is not on {REPO}'s releases ({url}): not installed"));
+/// The release's SHA256SUMS.txt, if it has one, with its signature checked when `origin` asks for it.
+fn fetch_sums(rel: &Release, origin: Origin) -> Result<Option<String>, String> {
+    let Some(url) = &rel.sums_url else {
+        return if origin == Origin::Signed { Err(format!("{} has no {SUMS}: not installed", rel.tag)) } else { Ok(None) };
+    };
+    let sums = fetch_small(url, SUMS)?;
+    if origin == Origin::Signed {
+        let sig = fetch_small(&format!("{url}.sig"), &format!("{SUMS}.sig"))?;
+        if !signed(&sums, &String::from_utf8_lossy(&sig), RELEASE_KEYS) {
+            return Err(format!("{SUMS} of {} is not signed by VI:MP's release key: not installed", rel.tag));
+        }
     }
+    Ok(Some(String::from_utf8_lossy(&sums).into_owned()))
+}
+
+/// A text file of a release (1 MB at most).
+fn fetch_small(url: &str, name: &str) -> Result<Vec<u8>, String> {
     let out = curl(url)
         .args(["--max-time", "30", "--max-filesize", "1048576"])
         .output()
         .map_err(|e| format!("cannot run curl.exe: {e}"))?;
     if !out.status.success() {
-        return Err(format!("cannot download {SUMS}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!("cannot download {name}: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
+    Ok(out.stdout)
 }
 
-/// Downloads the release's zip; `progress(done, total)` while it comes. Refuses an address outside the repo's
-/// releases, then checks size and SHA-256 (`expected_sha256`): a file that does not match is deleted.
+/// Downloads the release's zip; `progress(done, total)` while it comes. Refuses an address that `origin`
+/// does, then checks size and SHA-256 (`expected_sha256`): a file that does not match is deleted.
 pub fn download(rel: &Release, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
-    if !trusted_url(&rel.url, test_mode()) {
-        return Err(format!("{} is not on {REPO}'s releases ({}): not installed", rel.asset, rel.url));
-    }
-    let sums = fetch_sums(rel)?;
+    let sums = fetch_sums(rel, origin(rel, test_mode())?)?;
     let want = expected_sha256(rel.sha256.as_deref(), sums.as_deref(), &rel.asset)?;
     let dir = work_dir(&rel.tag);
     let _ = std::fs::remove_dir_all(&dir);
@@ -665,7 +750,7 @@ pub fn download(rel: &Release, mut progress: impl FnMut(u64, u64)) -> Result<Pat
     progress(got, rel.size.max(got));
     if rel.size > 0 && got != rel.size {
         let _ = std::fs::remove_dir_all(&dir);
-        return Err(format!("the download is {got} bytes, GitHub says {}", rel.size));
+        return Err(format!("the download is {got} bytes, the release says {}", rel.size));
     }
     let checked = sha256_file(&zip).and_then(|have| verify(&have, &want, &rel.asset));
     if checked.is_err() {
@@ -1294,14 +1379,14 @@ mod tests {
     fn downloads_only_from_the_repos_releases() {
         assert_eq!(REPO, "VI-MP/VI-MP", "the organization's repo is the one asked");
         let at = |repo: &str| format!("https://github.com/{repo}/releases/download/v0.2.5/VI-MP-v0.2.5-windows-x64.zip");
-        assert!(trusted_url(&at(REPO), false));
-        assert!(trusted_url(&at("vi-mp/vi-mp"), false), "GitHub names ignore case");
+        assert!(on_github(&at(REPO)));
+        assert!(on_github(&at("vi-mp/vi-mp")), "GitHub names ignore case");
         // The name it had before the move: GitHub redirects it, and older release pages still give it.
-        assert!(trusted_url(&at("bcortezf/VI-MP"), false), "the old name");
-        assert!(trusted_url(&at("BCortezF/vi-mp"), false), "the old name, any case");
+        assert!(on_github(&at("bcortezf/VI-MP")), "the old name");
+        assert!(on_github(&at("BCortezF/vi-mp")), "the old name, any case");
         // A name it was going to take in the organization stays trusted: the list only grows.
-        assert!(trusted_url(&at("VI-MP/vimp"), false), "VI-MP/vimp");
-        assert!(trusted_url(&at("vi-mp/VIMP"), false), "VI-MP/vimp, any case");
+        assert!(on_github(&at("VI-MP/vimp")), "VI-MP/vimp");
+        assert!(on_github(&at("vi-mp/VIMP")), "VI-MP/vimp, any case");
         for bad in [
             "https://github.com/VI-MP/resources/releases/download/v0.2.5/x.zip",
             "https://github.com/VI-MP/VI-MP-fork/releases/download/v0.2.5/x.zip",
@@ -1318,10 +1403,77 @@ mod tests {
             "https://evil.example/x.zip",
             "file:///C:/test/x.zip",
         ] {
-            assert!(!trusted_url(bad, false), "{bad}");
+            assert!(!on_github(bad), "{bad}");
         }
+    }
+
+    /// A release as updates.vimp.app gives it, with its files under `base`.
+    fn hosted(base: &str, tag: &str) -> Release {
+        let api = format!(
+            r#"{{"tag_name":"{tag}","assets":[
+            {{"name":"VI-MP-{tag}-windows-x64.zip","size":1,"browser_download_url":"{base}/{tag}/VI-MP-{tag}-windows-x64.zip"}},
+            {{"name":"SHA256SUMS.txt","size":1,"browser_download_url":"{base}/{tag}/SHA256SUMS.txt"}}]}}"#
+        );
+        release_from(&api, "stable").unwrap()
+    }
+
+    #[test]
+    fn files_off_github_need_a_signature() {
+        let (github, ours) = ("https://github.com/VI-MP/VI-MP/releases/download", "https://updates.vimp.app/download");
+        assert_eq!(origin(&hosted(github, "v0.4.0"), false), Ok(Origin::GitHub));
+        assert_eq!(origin(&hosted(ours, "v0.4.0"), false), Ok(Origin::Signed));
+        // A zip on GitHub does not vouch for a list from elsewhere, nor the other way round.
+        let mixed = Release { sums_url: hosted(ours, "v0.4.0").sums_url, ..hosted(github, "v0.4.0") };
+        assert!(origin(&mixed, false).unwrap_err().contains("not installed"));
+        for bad in ["https://evil.example/download", "http://updates.vimp.app/download", "https://updates.vimp.app.evil.example/download", "https://updates.vimp.app/download/.."] {
+            assert!(origin(&hosted(bad, "v0.4.0"), false).unwrap_err().contains("not installed"), "{bad}");
+        }
+        // Without its list there is nothing signed.
+        let bare = Release { sums_url: None, ..hosted(ours, "v0.4.0") };
+        assert_eq!(origin(&bare, false), Ok(Origin::Signed));
+        assert!(fetch_sums(&bare, Origin::Signed).unwrap_err().contains("not installed"));
         // A test (VIMP_UPDATE_URL) may use file:// and its own server.
-        assert!(trusted_url("file:///C:/test/x.zip", true));
+        assert_eq!(origin(&hosted("file:///C:/test", "v0.4.0"), true), Ok(Origin::Test));
+    }
+
+    #[test]
+    fn an_old_release_is_not_passed_off_as_a_new_one() {
+        for base in ["https://github.com/VI-MP/VI-MP/releases/download", "https://updates.vimp.app/download"] {
+            let old = hosted(base, "v0.2.5");
+            assert!(origin(&Release { tag: "v9.9.9".into(), ..old.clone() }, false).unwrap_err().contains("not installed"));
+            // The tag names the folder the download goes to.
+            assert!(origin(&Release { tag: "..".into(), ..old }, false).unwrap_err().contains("not a version"));
+        }
+        // The signed list names the zip with its version: another name for it is refused.
+        let mut r = hosted("https://updates.vimp.app/download", "v9.9.9");
+        r.asset = "VI-MP-v0.2.5-windows-x64.zip".into();
+        r.url = "https://updates.vimp.app/download/v9.9.9/VI-MP-v0.2.5-windows-x64.zip".into();
+        assert!(origin(&r, false).unwrap_err().contains("not the Windows zip"));
+    }
+
+    #[test]
+    fn signatures() {
+        // Made as the release does (docs/UPDATES.md), with a key made for this test: openssl pkeyutl -sign -rawin.
+        let key = "fe62eaee306de9e946f5cb121069357d2446e5c6c7d0f12dc63554ad97a622e4";
+        let sig = "ceae747c2e9a89d1e116e99e4ea9daf07fa4b3a2d8b50c144e4e15552cbf8ddeebb683935cfdd86049a143165a802d10a22e9aa80d582ca0d7bc267c11d94507\n";
+        let sums = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  VI-MP-v0.4.0-windows-x64.zip\r\n";
+        let other = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+        assert!(signed(sums, sig, &[key]));
+        assert!(signed(sums, sig, &[other, key]), "any of the keys");
+        assert!(!signed(sums, sig, &[other]));
+        assert!(!signed(sums, sig, &[]), "no key yet: nothing is signed");
+        assert!(!signed(b"another list", sig, &[key]));
+        assert!(!signed(sums, "", &[key]));
+        assert!(!signed(sums, &sig.replacen(&sig[..1], if sig.starts_with('0') { "1" } else { "0" }, 1), &[key]));
+        assert!(RELEASE_KEYS.iter().all(|k| unhex(k).is_some_and(|k| ed25519_dalek::VerifyingKey::from_bytes(&k).is_ok())), "RELEASE_KEYS");
+    }
+
+    #[test]
+    fn github_answers_when_updates_vimp_app_does_not() {
+        let urls = ["ours".to_string(), "github".to_string()];
+        assert_eq!(first_of(&urls, |u| Ok(u.to_string())), Ok("ours".into()));
+        assert_eq!(first_of(&urls, |u| if u == "ours" { Err("down".into()) } else { Ok(u.to_string()) }), Ok("github".into()));
+        assert_eq!(first_of(&urls, |u| Err::<(), _>(u.to_string())), Err("github".into()));
     }
 
     #[test]

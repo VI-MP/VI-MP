@@ -22,6 +22,7 @@
 #include "nui_frame_shaders.h"
 #include "nui_profile.h"
 #include "nui_surface.h"
+#include "page_texture.h"
 #include "frame_capture.h"
 #include "shot.h"
 #include "game_view.h"
@@ -265,6 +266,7 @@ struct Renderer {
     uint32_t texW = 0, texH = 0;
     D3D12_RESOURCE_STATES texState = D3D12_RESOURCE_STATE_COPY_DEST;
     bool texNeedFull = true;
+    uint32_t holeEpoch = 0;  // page_texture.h: the rectangle left out of the page, as last drawn
     ID3D12Resource* cursorTex = nullptr;
     bool cursorFilled = false;
 
@@ -400,8 +402,8 @@ void releaseShooter(bool done) {
 bool waitFence(Renderer& r, uint64_t value, DWORD ms) {
     if (!r.fence || r.fence->GetCompletedValue() >= value) return true;
     if (FAILED(r.fence->SetEventOnCompletion(value, r.fenceEvent))) return false;
-    WaitForSingleObject(r.fenceEvent, ms);
-    return r.fence->GetCompletedValue() >= value;
+    return waitDone(ms, [&] { return r.fence->GetCompletedValue() >= value; },
+                    [&](uint32_t left) { WaitForSingleObject(r.fenceEvent, left); }, [] { return GetTickCount64(); });
 }
 
 void closeSection(Renderer& r) {
@@ -1067,6 +1069,18 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
         sample->textureBegin = profileClock();
     }
     if (!ensureTexture(r, r.w, r.h)) return;
+    // The rectangle of the page shown in a texture of the game instead (page_texture.h).
+    const uint8_t* pixels = r.view + nuisurf::slotOffset(r.front, r.w, r.h);
+    const uint32_t holeEpoch = pagetex::epoch();
+    if (holeEpoch != r.holeEpoch) {
+        r.holeEpoch = holeEpoch;
+        r.texNeedFull = true;
+        pagetex::picture(pixels, r.w, r.h, nuisurf::Rect{0, 0, static_cast<int32_t>(r.w), static_cast<int32_t>(r.h)});
+    } else if (slot >= 0) {
+        nuisurf::Rect d;
+        std::memcpy(&d, r.view + nuisurf::kOffDirty + static_cast<size_t>(slot) * 16, 16);
+        pagetex::picture(pixels, r.w, r.h, nuisurf::clampDirty(d, r.w, r.h));
+    }
     if (sample) sample->textureEnd = profileClock();
 
     // A frame slot of ours whose last use the GPU is done with.
@@ -1126,7 +1140,12 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
             sample->bytes = static_cast<uint64_t>(page.rowBytes) * page.h;
             sample->copyBegin = profileClock();
         }
-        copyRows(r.view + nuisurf::slotOffset(r.front, r.w, r.h), r.w * 4, c.mapped, page);
+        copyRows(pixels, r.w * 4, c.mapped, page);
+        nuisurf::Rect holes[pagetex::kSlots];
+        const int n = pagetex::holes(r.w, r.h, holes);
+        for (int i = 0; i < n; ++i)
+            pagetex::punch(c.mapped, page.pitch, nuisurf::Rect{static_cast<int32_t>(page.x), static_cast<int32_t>(page.y),
+                                                               static_cast<int32_t>(page.x + page.w), static_cast<int32_t>(page.y + page.h)}, holes[i]);
         if (sample) sample->copyEnd = profileClock();
     }
     if (!cur.empty()) {

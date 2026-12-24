@@ -15,9 +15,9 @@
 //   everyone else sees it go. Ours: given to our ped with the inventory's own add (as GiveWeaponToPed does), and the
 //   game's give-weapon steps as a second way (weaponsync.h's giveInternal).
 //
-// What the game does not let us do (logged once): a weapon given away on death stays in our own inventory too (no
-// native or function is known that takes one weapon out of it), so a death drop is a copy of it, and the weapon is not
-// taken back when it respawns. MAKE_PED_DROP_WEAPON is RDR2's signature, called under a guard: if it faults or the
+// What this does not do yet (logged once): a weapon given away on death stays in our own inventory too, so a death drop
+// is a copy of it (weaponsync.h's removeWeaponItems, which RemoveWeaponFromPed uses, could take it out; not tried on
+// death yet). MAKE_PED_DROP_WEAPON is RDR2's signature, called under a guard: if it faults or the
 // weapon stays, weapon_drop_key does nothing and says so.
 //
 // Included by vimp.cpp inside its namespace, after ui.h. Log lines start "drops:". VI:MP's own.
@@ -213,7 +213,7 @@ void step(Ped me, uint64_t now) {
         if (g_held) {
             if (!said) {
                 said = true;
-                logf("drops: a weapon dropped on death stays in our own inventory too (no way known to take it out)");
+                logf("drops: a weapon dropped on death stays in our own inventory too (not taken out on death yet)");
             }
             sendDrop(g_held, 0, ENTITY::GET_ENTITY_COORDS(me, FALSE), "we died");
         }

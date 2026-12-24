@@ -776,6 +776,51 @@ mod tests {
     }
 
     #[test]
+    fn start_and_stop_resource_say_whether_it_will_be_done() {
+        let root = tmp("startstop");
+        write(&root, "boss/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(
+            &root,
+            "boss/s.lua",
+            "RegisterCommand('go', function(_, a) print(a[1] .. ' ' .. a[2] .. ': ' .. tostring(_G[a[1]](a[2]))) end, false)\n",
+        );
+        write(&root, "late/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "late/s.lua", "print('late up')\n");
+        let mut rt = Runtime::new(HashMap::new());
+        let mut core = Core::new(Config::default());
+        let mut m = Manager::new(root.clone(), Vec::new());
+        m.run(&mut rt, &mut core, "refresh", None);
+        m.run(&mut rt, &mut core, "start", Some("boss"));
+        prints(&mut rt);
+        let go = |m: &mut Manager, rt: &mut Runtime, core: &mut Core, line: &str| {
+            assert!(rt.command(&format!("go {line}"), 0));
+            pump(m, rt, core)
+        };
+        // Without `add_ace resource.boss command.start allow` it may not.
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StartResource late");
+        assert!(p.iter().any(|s| s == "[boss] StartResource late: false") && p.iter().any(|s| s == "boss: Access denied for command start."), "{p:#?}");
+        assert!(log.is_empty());
+        assert!(rt.command("add_ace resource.boss command.start allow", 0));
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StartResource late");
+        assert!(p.iter().any(|s| s == "[boss] StartResource late: true"), "{p:#?}");
+        assert!(log.iter().any(|l| l.starts_with("started late")) && p.iter().any(|s| s == "[late] late up"), "{p:#?} {log:#?}");
+        // Already started: true, and nothing to do.
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StartResource late");
+        assert!(p.iter().any(|s| s == "[boss] StartResource late: true") && log.is_empty(), "{p:#?} {log:#?}");
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StartResource nope");
+        assert!(p.iter().any(|s| s == "[boss] StartResource nope: false") && log.is_empty(), "{p:#?} {log:#?}");
+        // Stopping needs its own right.
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StopResource late");
+        assert!(p.iter().any(|s| s == "[boss] StopResource late: false") && log.is_empty(), "{p:#?}");
+        assert!(rt.command("add_ace resource.boss command.stop allow", 0));
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StopResource late");
+        assert!(p.iter().any(|s| s == "[boss] StopResource late: true") && log.iter().any(|l| l == "stopped late"), "{p:#?} {log:#?}");
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StopResource late");
+        assert!(p.iter().any(|s| s == "[boss] StopResource late: false") && log.is_empty(), "{p:#?} {log:#?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_resource_may_restart_itself_and_needs_the_right_to() {
         let root = tmp("self");
         write(&root, "me/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
@@ -832,7 +877,9 @@ server_script 's.lua'", "print('candidate ran')", "circular"),
             ("fx_version 'cerulean'
 server_script 'absent.lua'", "print('candidate ran')", "absent.lua"),
             ("fx_version 'cerulean'\nclient_script '@provider/lib.lua'", "print('candidate ran')", "external client scripts"),
-            ("fx_version 'cerulean'\nshared_script '@provider/lib.lua'", "print('candidate ran')", "external client scripts"),
+            // client_script and shared_script have the same length. Give the watcher a distinct
+            // file size even when both writes get the same modification time.
+            ("fx_version 'cerulean'\nshared_script '@provider/lib.lua'\n", "print('candidate ran')", "external client scripts"),
             (good, "SetConvar('bad_candidate', 'ran')
 local =", "s.lua"),
         ] {

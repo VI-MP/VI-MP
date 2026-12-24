@@ -32,9 +32,8 @@ the bot shows that too.
 
 ## Later
 
-- Pages drawn on surfaces in the world (DUI) (#349)
 - Loading screens for resources (#350)
-- A base save, so a server opens the map without each player's own savegame (#141)
+- Freeroam with the pause map open, without a save game (#141)
 
 ## Done
 

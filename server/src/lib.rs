@@ -45,8 +45,12 @@ pub mod script;
 pub mod stream;
 pub mod sync;
 pub mod traffic;
+mod trains;
+mod tuning;
 pub mod uids;
+pub mod udprecv;
 pub mod upnp;
+mod vehicle_snapshot;
 pub mod world;
 pub mod world_objects;
 
@@ -66,6 +70,8 @@ use vimp_proto::{
 pub const TICK_HZ: u16 = DEFAULT_TICK_HZ;
 /// Long enough for a game that stalls while it loads or makes a ped (the client pings from its own thread).
 pub const TIMEOUT_MS: u64 = 20_000;
+/// How long a network id rests after what had it is gone: longer than the hits of a player gone silent can still come.
+const ID_RESTS_MS: u64 = 30_000;
 /// The drop reason of a session replaced by the same player joining again (FiveM: "Reconnecting").
 pub const RECONNECTED: &str = "reconnecting";
 /// Session numbers of earlier starts remembered per address (a HELLO with one of them is ignored).
@@ -100,9 +106,10 @@ fn identifiers_of(from: SocketAddr, name: &str, license: Option<&str>) -> Vec<St
 pub const PER_PACKET: usize = 27;
 /// Entities a player may claim besides its own.
 pub const MAX_CLAIMS: usize = 16;
-/// People (ENTITY_PED) one player may share at once: vimp_npc_max, default and ceiling.
+/// People (ENTITY_PED) one player may share at once: vimp_npc_max, the least by default (`resources::shared_limit`) and
+/// the ceiling (a byte in HELLO_NPCS).
 pub const DEFAULT_NPC_CLAIMS: usize = 24;
-pub const MAX_NPC_CLAIMS: usize = 64;
+pub const MAX_NPC_CLAIMS: usize = 255;
 /// The most poses of one entity a snapshot carries besides its newest (those that came since the last tick).
 pub const FRESH_KEPT: usize = 3;
 /// Chat: at most this many lines from one player in `CHAT_WINDOW_MS`.
@@ -155,6 +162,10 @@ pub const PUSH_HOLD_MS: u64 = 3_000;
 /// most VEH_HITS_PER_S of them a second from one player (a car has at most 8 windows and 8 tyres).
 pub const VEH_HIT_REACH: f32 = 150.0;
 pub const VEH_HITS_PER_S: u32 = 8;
+/// A door a player opens or shuts on their copy of a vehicle (blob::KIND_VEH_DOORS) counts when the player is within
+/// VEH_DOORS_REACH metres of its last pose (a client tells it from 10 m), at most VEH_DOORS_PER_S a second.
+pub const VEH_DOORS_REACH: f32 = 15.0;
+pub const VEH_DOORS_PER_S: u32 = 8;
 /// What a client may write to its own state bag (KIND_STATE): the key, the packed value, and how often (a token
 /// bucket: STATE_RATE a second, STATE_BURST at once). Each write is rebroadcast to every client.
 pub const STATE_MAX_KEY: usize = 128;
@@ -210,11 +221,12 @@ pub struct Config {
     /// PER_PACKET poses), not one per pose. With 32 players a client got ~640 datagrams a second, the server ~20 000;
     /// 10 ms: at most ~100 a second per client, and no wait at all with a few players. 0: each at once.
     pub relay_batch_ms: u64,
-    /// Players whose game says HELLO_NPCS share the game's own people near them (ENTITY_PED claims) and see the
-    /// others'. Off for now, no server.cfg setting (2026-12-20, with the traffic: each game keeps a world of players
-    /// only): no answer to HELLO_NPCS, so no one shares any. true (tests only) is the old behaviour: where two players
-    /// meet, the client of the lower id makes the people and the other removes its own (client/npcowner.h).
-    pub npc_sync: bool,
+    /// vimp_worldsync (off by default): the game's own people, traffic and parked cars, shared between players or not
+    /// there at all; there is no world of each game's own. On, a game that says HELLO_NPCS and HELLO_TRAFFIC is answered,
+    /// shares those near it (ENTITY_PED and vehicle claims) and sees the others'; where two players meet, the client of
+    /// the lower id makes them and the other removes its own (client/npcowner.h). Off, neither gets an answer, and each
+    /// client keeps its world to players, their vehicles and what scripts make.
+    pub worldsync: bool,
     /// vimp_npc_max: the most people one player shares at once (1..=MAX_NPC_CLAIMS, default 24); apart from the
     /// MAX_CLAIMS vehicles.
     pub npc_max: usize,
@@ -273,13 +285,7 @@ pub struct Config {
     /// S10 (vimp_npc_handover, off by default): hand over shared NPCs to the nearest capable player when their
     /// owner disconnects or releases them instead of deleting them.
     pub npc_handover: bool,
-    /// S13–S15: shared traffic and parked cars, off for now (no server.cfg setting; 2026-12-20: a police car one player
-    /// saw stood in the other's game too, and the shared cars brought more trouble than they solved). Off, HELLO_TRAFFIC
-    /// gets no answer, so no client shares the game's own cars. true (tests only) is the old behaviour: where two
-    /// players meet, the client of the lower id makes the cars and the other removes its own (client/npcowner.h).
-    /// S16, handing a car over when its owner leaves, stays off.
-    pub traffic_sync: bool,
-    pub parked_sync: bool,
+    /// S16: handing a shared car over when its owner leaves; off, not available for now.
     pub traffic_handover: bool,
     /// vimp_traffic_max: shared traffic cars a player may own on top of its own vehicles.
     pub traffic_max: usize,
@@ -323,7 +329,7 @@ impl Default for Config {
             recv_batch: 64,
             min_client: None,
             server_keys: true,
-            npc_sync: false,
+            worldsync: false,
             npc_max: DEFAULT_NPC_CLAIMS,
             npc_damage: true,
             vehicle_keep_ms: DEFAULT_VEHICLE_KEEP_MS,
@@ -337,8 +343,6 @@ impl Default for Config {
             max_dgram_bytes: vimp_proto::SNAPSHOT_MAX_BYTES,
             net_budget_kbps: 512,
             npc_handover: false,
-            traffic_sync: false,
-            parked_sync: false,
             traffic_handover: false,
             traffic_max: traffic::DEFAULT_TRAFFIC_MAX,
             parked_max: traffic::DEFAULT_PARKED_MAX,
@@ -371,6 +375,8 @@ impl Config {
 struct TickScratch {
     ids: Vec<u16>,
     cand: Vec<u16>,
+    /// Entities with their own radius can be outside the observer's grid search.
+    custom_range: Vec<u16>,
     moved: Vec<Moved>,
     scope_in: Vec<u16>,
     scope_out: Vec<u16>,
@@ -493,9 +499,17 @@ struct Player {
     veh_hits: bool,
     /// Its KIND_VEH_HIT in the current second: (when the second began, how many).
     veh_hit_window: (u64, u32),
+    /// It said HELLO_VEH_DOORS (after HELLO_VEHICLES): it tells which doors it moves on a copy, and moves its own when told.
+    veh_doors: bool,
+    /// Its KIND_VEH_DOORS in the current second, as `veh_hit_window`.
+    veh_doors_window: (u64, u32),
     plates: PlateSync,
-    /// Negotiated only after HELLO_VEHICLES.
-    deformation: Option<deformation::Sync>,
+    /// Announced `KIND_HELLO_BLANK_PLATES`: may send and be sent a plate without text.
+    blank_plates: bool,
+    /// Negotiated independently after HELLO_VEHICLES.
+    tuning: Option<vehicle_snapshot::Sync>,
+    deformation: Option<vehicle_snapshot::Sync>,
+    vehicle_cursor: u16,
     /// The session number its HELLO carried (a random number per start of the client): a HELLO from the same
     /// address with another one is a client that started over. None: an older client.
     session: Option<u64>,
@@ -504,6 +518,8 @@ struct Player {
     replaced: Vec<u64>,
     /// It said it reports hits and takes hurts (HELLO_COMBAT): its hits are taken and it is sent KIND_HURT.
     combat: bool,
+    /// A script of its listens to gameEventTriggered (HELLO_DAMAGE): it is sent KIND_DAMAGE.
+    damage_told: bool,
     /// Its SHOOT events and HITs, rate limited (`combat`).
     shots: combat::Bucket,
     hits: combat::Bucket,
@@ -525,6 +541,8 @@ struct Player {
     watches: Option<u16>,
     /// Routing bucket (FiveM: SetPlayerRoutingBucket); only entities in the same bucket are visible.
     bucket: i32,
+    /// How far this player sees, independent of how far others see their ped.
+    culling_radius: Option<f32>,
     /// Dead, as its HEALTH node last said.
     dead: bool,
     /// vimp_client_logs: the file its log goes to (relative to client_logs_dir), once it offered it and was asked.
@@ -552,6 +570,7 @@ struct Player {
     objects_moves: bool,
     /// S13-S16: announced `KIND_HELLO_TRAFFIC`.
     traffic: bool,
+    trains: trains::TrainSync,
     /// S17-S21: announced `KIND_HELLO_CRIME`.
     crime: bool,
 }
@@ -583,9 +602,29 @@ impl Player {
     }
 }
 
+/// Why the server removed an entity: the `reason` scripts get with entityRemoved (docs/SERVER-API.md).
+pub mod removal {
+    /// The game that had it said it is gone (deleted, or out of its world).
+    pub const GONE: &str = "gone";
+    /// A script's DeleteEntity.
+    pub const DELETED: &str = "deleted";
+    /// Its game let it go (traffic, an NPC) and no other player could take it.
+    pub const RELEASED: &str = "released";
+    /// The player whose game had it left, and no one could take it.
+    pub const LEFT: &str = "left";
+    /// Its game sent no pose of it after a handover, and no other player could take it.
+    pub const SILENT: &str = "silent";
+    /// The server kept it longer than `vimp_vehicle_keep` with no one taking it.
+    pub const EXPIRED: &str = "expired";
+    /// The server already kept as many vehicles as it can: the one kept longest goes.
+    pub const LIMIT: &str = "limit";
+}
+
 /// What happened, for the script runtime to take (`Core::take_script_in`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptIn {
+    /// A vehicle's owner reported every part fitted on it, for the scripts' GetVehicleTuningParts.
+    VehicleParts { net: u16, parts: Vec<u32> },
     /// A weapon lies on the ground (drops.rs), for the scripts' weaponDropped.
     WeaponDropped { drop: u32, by: u16, weapon: u64, ammo: u16, pos: [f32; 3] },
     /// A weapon is off the ground, for the scripts' weaponPickedUp (`by`: who got it) and weaponDropGone
@@ -593,6 +632,8 @@ pub enum ScriptIn {
     WeaponDropGone { drop: u32, by: u16 },
     /// A player said HELLO and waits to be let in (FiveM: playerConnecting). `id` is temporary.
     Connecting { id: u16, name: String, endpoint: String, license: Option<String>, discord_pass: Option<String>, last_seen: LastSeen },
+    /// A connecting player answered the card it was shown (presentCard): the JSON its game sent.
+    CardAnswer { id: u16, card: u32, json: String },
     /// A connecting player will not join: it was refused, left or took too long.
     ConnectingGone { id: u16 },
     /// A player joined (FiveM: playerJoining). `old`: the id it was connecting with.
@@ -615,7 +656,7 @@ pub enum ScriptIn {
     Devtools { from: u16 },
     /// A hit that passed the caps and the PvP rule, for the scripts' weaponDamageEvent (FiveM: cancelable).
     /// Delivered with `Core::deliver_hurt` unless a handler cancelled it.
-    WeaponDamage { from: u16, target: u16, damage: u16, weapon: u64 },
+    WeaponDamage { from: u16, target: u16, damage: u16, weapon: u64, life: Option<u8> },
     /// An explosion a player's game had, for the scripts' explosionEvent (FiveM: cancelable). Told to the others with
     /// `Core::tell_explosion` unless a handler cancelled it (`Core::explosion_canceled`).
     Explosion { from: u16, t: u32, data: Vec<u8> },
@@ -643,8 +684,9 @@ pub enum ScriptIn {
     Life { id: u16, dead: bool, killer: Option<u16>, weapon: u64 },
     /// An accepted player pose exceeded the configured movement speed, for playerMoveSuspicious.
     MoveSuspicious { id: u16, speed: f64, from: [f32; 3], to: [f32; 3] },
-    /// An entity was removed: its state bag goes (its network id will be reused).
-    EntityRemoved { net: u16 },
+    /// An entity was removed, for the scripts' entityRemoved; then its state bag goes (its network id will be
+    /// reused). `owner`: the player whose game had it, 0 when the server kept it. `reason`: why (`Removal`).
+    EntityRemoved { net: u16, owner: u16, kind: u8, reason: &'static str },
     /// Send this eligible entity's replicated keys on script startup or scope entry.
     EntitySeen { for_player: u16, net: u16 },
 }
@@ -884,9 +926,13 @@ struct Entity {
     /// A MOVE from the owner came since it got the entity: `seq` is its own count.
     seq_known: bool,
     nodes: BTreeMap<u8, (u16, Vec<u8>)>,
+    /// A shared person: who hit it last, when and with what, and whether its owner says it is dead.
+    last_hurt: Option<(u16, u64, u64)>,
+    dead: bool,
     /// Vehicles: one more at every hand-over. A MOVE that carries another epoch is from an earlier owner.
     epoch: u16,
     /// Survives ownership changes and parking for the lifetime of this vehicle and model.
+    tuning: Option<Box<tuning::Snapshot>>,
     deformation: Option<deformation::Snapshot>,
     /// Handed over then, and no pose yet from the new owner (HANDOVER_MS).
     handed_at: Option<u64>,
@@ -904,6 +950,10 @@ struct Entity {
     kept_since: Option<u64>,
     /// Routing bucket; player entities use the same number as their [`Player::bucket`].
     bucket: i32,
+    /// How far away observers can see this entity. Goes away with the network ID.
+    culling_radius: Option<f32>,
+    /// A player's: the fight it is in, as the others are told of it.
+    fight: combat::Fight,
 }
 
 impl Entity {
@@ -920,7 +970,10 @@ impl Entity {
             seq: 0,
             seq_known: false,
             nodes,
+            last_hurt: None,
+            dead: false,
             epoch: 0,
+            tuning: None,
             deformation: None,
             handed_at: None,
             last_hand_at: None,
@@ -929,6 +982,8 @@ impl Entity {
             jacked: BTreeMap::new(),
             kept_since: None,
             bucket: entities::DEFAULT_BUCKET,
+            culling_radius: None,
+            fight: combat::Fight::default(),
         }
     }
 }
@@ -967,6 +1022,8 @@ pub struct Core {
     players: BTreeMap<u16, Player>,
     by_addr: HashMap<SocketAddr, u16>,
     entities: BTreeMap<u16, Entity>,
+    /// When each network id that nothing has now was given back.
+    given_back: HashMap<u16, u64>,
     next_id: u16,
     next_generation: u64,
     tick: u32,
@@ -985,6 +1042,8 @@ pub struct Core {
     rate_sent: u64,
     rate_held: u64,
     rate_log_at: u64,
+    /// relay_instant: a HURT was queued and nothing was flushed since.
+    hurt_queued: bool,
     /// Lines for the console, for the caller to take.
     pub log: Vec<String>,
     /// The client side of the started resources, in start order: their files, then they start.
@@ -999,6 +1058,7 @@ pub struct Core {
     /// HELLO_SEAL goes unanswered (the client takes KIND_FILE_KEY as from an older server).
     seal_rng: Option<SealRng>,
     script_in: Vec<ScriptIn>,
+    tuning_asks: Vec<tuning::Ask>,
     /// The Discord pass of the HELLO being handled, for `hold` (docs/DISCORD.md).
     hello_pass: Option<String>,
     /// The time of the datagram or tick being handled.
@@ -1032,6 +1092,8 @@ pub struct Core {
     /// one since may still be listed: check `sees`). Ascending.
     seers: HashMap<u16, Vec<u16>>,
     kicked: HashMap<SocketAddr, Kicked>,
+    /// `quit [reason]` was asked for (admin.rs): main.rs puts everyone out and stops the server.
+    quit: Option<String>,
     /// By player (see `far_seat_waits`).
     far_seats: BTreeMap<u16, FarSeat>,
     /// New players are asked about before they join (see `deferral`).
@@ -1138,6 +1200,7 @@ impl Core {
             players: BTreeMap::new(),
             by_addr: HashMap::new(),
             entities: BTreeMap::new(),
+            given_back: HashMap::new(),
             next_id: 0,
             next_generation: 0,
             tick: 0,
@@ -1151,6 +1214,7 @@ impl Core {
             rate_held: 0,
             rate_log_at: 0,
             relay_due: Default::default(),
+            hurt_queued: false,
             log: Vec::new(),
             client_resources: Vec::new(),
             files: Arc::new(FileIndex::default()),
@@ -1159,6 +1223,7 @@ impl Core {
             file_key: None,
             seal_rng: os_random().map(SealRng::new),
             script_in: Vec::new(),
+            tuning_asks: Vec::new(),
             hello_pass: None,
             now: 0,
             unix_at_zero: 0,
@@ -1177,6 +1242,7 @@ impl Core {
             grid_min: spatial::GRID_MIN_ENTITIES,
             seers: HashMap::new(),
             kicked: HashMap::new(),
+            quit: None,
             ask: false,
             pending: BTreeMap::new(),
             next_temp: deferral::TEMP_IDS,
@@ -1366,6 +1432,23 @@ impl Core {
             r => ("kicked from the server", format!("Kicked: {r}")),
         };
         self.put_out(id, short, &full, &full)
+    }
+
+    /// Asks main.rs to stop the server (`quit`): every player is put out with `reason`, then the resources stop.
+    pub fn request_quit(&mut self, reason: &str) {
+        self.quit = Some(reason.trim().to_string());
+    }
+
+    /// The `quit` asked for since the last call, with its reason (empty: none given).
+    pub fn take_quit(&mut self) -> Option<String> {
+        self.quit.take()
+    }
+
+    /// Puts every player out, joined or still connecting, with `reason` on their screen. How many.
+    pub fn put_out_all(&mut self, reason: &str) -> usize {
+        let ids: Vec<u16> = self.players.keys().chain(self.pending.keys()).copied().collect();
+        let why = format!("server stopping: {reason}");
+        ids.into_iter().filter(|&id| self.put_out(id, "the server is shutting down", reason, &why)).count()
     }
 
     /// Game files (integrity.rs): the releases to look up, for the caller to answer with `set_official`.
@@ -1604,7 +1687,7 @@ impl Core {
     }
 
     fn server_net_caps(&self) -> u8 {
-        blob::NET_BATCH | blob::NET_QUANT | blob::NET_TOKEN | blob::NET_PLAYER_BASELINE
+        blob::NET_BATCH | blob::NET_QUANT | blob::NET_TOKEN | blob::NET_PLAYER_BASELINE | blob::NET_PACKED
     }
 
     /// The datagrams to send, for the caller to take.
@@ -1898,7 +1981,7 @@ impl Core {
     /// the smoothed RTT the reliability layer already keeps. 0 while nothing has been measured
     /// yet, and for a player who is not connected.
     pub fn player_ping(&self, id: u16) -> i64 {
-        self.players.get(&id).and_then(|p| p.tx.srtt).map_or(0, |r| r.round() as i64)
+        self.players.get(&id).and_then(|p| p.tx.round_trip()).map_or(0, |r| r.round() as i64)
     }
 
     pub fn entity_count(&self) -> usize {
@@ -1911,6 +1994,26 @@ impl Core {
 
     pub fn entity_bucket(&self, net: u16) -> Option<i32> {
         self.entities.get(&net).map(|e| e.bucket)
+    }
+
+    /// SetPlayerCullingRadius: zero restores the server range on the next scope tick.
+    pub fn set_player_culling_radius(&mut self, id: u16, metres: f32) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if !metres.is_finite() || metres < 0.0 {
+            return false;
+        }
+        p.culling_radius = (metres > 0.0).then_some(metres);
+        true
+    }
+
+    /// SetEntityDistanceCullingRadius: zero lets each observer's range decide again.
+    pub fn set_entity_distance_culling_radius(&mut self, net: u16, metres: f32) -> bool {
+        let Some(e) = self.entities.get_mut(&net) else { return false };
+        if !metres.is_finite() || metres < 0.0 {
+            return false;
+        }
+        e.culling_radius = (metres > 0.0).then_some(metres);
+        true
     }
 
     pub fn set_player_routing_bucket(&mut self, id: u16, bucket: i32) -> bool {
@@ -2053,11 +2156,17 @@ impl Core {
         }
     }
 
-    /// Network ids are shared by players and entities: a player's entity has its id.
+    /// Network ids are shared by players and entities: a player's entity has its id. One that was given back rests first (if
+    /// any other is free): what is thrown at who had it may still be on its way.
     fn free_id(&mut self) -> (u16, u64) {
+        let mut tried = 0;
         loop {
             self.next_id = if self.next_id >= deferral::TEMP_IDS - 1 { 1 } else { self.next_id + 1 };
-            if !self.entities.contains_key(&self.next_id) && !self.players.contains_key(&self.next_id) {
+            let id = self.next_id;
+            tried += 1;
+            let rests = tried < deferral::TEMP_IDS && self.given_back.get(&id).is_some_and(|at| self.now.saturating_sub(*at) < ID_RESTS_MS);
+            if !rests && !self.entities.contains_key(&id) && !self.players.contains_key(&id) {
+                self.given_back.remove(&id);
                 self.next_generation = self.next_generation.wrapping_add(1);
                 return (self.next_id, self.next_generation);
             }
@@ -2101,6 +2210,12 @@ impl Core {
                 return;
             }
         }
+        if let Some((session, card)) = vimp_proto::card::CardMsg::decode(b) {
+            if let Some(waiting) = self.pending_at(from) {
+                self.on_card(waiting, session, card, now);
+            }
+            return;
+        }
         let decode = self.sample_network.then(Instant::now);
         let decoded = Msg::decode(b);
         if let Some(start) = decode { self.network.decode_us.elapsed(start); }
@@ -2119,6 +2234,9 @@ impl Core {
                     self.spoof_dropped += 1;
                     return;
                 }
+            } else if pkt_token.is_some() {
+                // This session was given no token yet: late, and of the one this address had before.
+                return;
             }
             // A HELLO from a replaced session is not activity on the current connection.
             if !late_hello {
@@ -2367,6 +2485,10 @@ impl Core {
         if self.relay_due.first().is_some_and(|&(d, _)| now >= d) {
             self.flush_relay(now);
         }
+        // The scripts had the hits after their datagrams were done with.
+        if self.cfg.relay_instant && self.hurt_queued {
+            self.flush_reliable(now, None);
+        }
         self.global_blips_step(now);
     }
 
@@ -2485,7 +2607,7 @@ impl Core {
             if use_quant {
                 p.quant_seq = p.quant_seq.wrapping_add(1).max(1);
                 let qseq = p.quant_seq;
-                let chunks = Msg::encode_snapshot_quant_cached(qseq, &moved, ack_opt.take(), max_dgram, Some(&mut self.quant_cache));
+                let chunks = Msg::encode_snapshot_quant_for_cached(p.net_caps, qseq, &moved, ack_opt.take(), max_dgram, Some(&mut self.quant_cache));
                 for dgram in chunks {
                     self.send_player_raw(a, tok, dgram);
                 }
@@ -2742,8 +2864,14 @@ impl Core {
                 vehicles: false,
                 veh_hits: false,
                 veh_hit_window: (0, 0),
+                veh_doors: false,
+                trains: Default::default(),
+                veh_doors_window: (0, 0),
                 plates: PlateSync::Legacy,
+                blank_plates: false,
+                tuning: None,
                 deformation: None,
+                vehicle_cursor: 0,
                 session,
                 replaced,
                 combat: false,
@@ -2757,8 +2885,10 @@ impl Core {
                 state_writes: combat::Bucket::new(STATE_BURST),
                 npcs: false,
                 bucket: entities::DEFAULT_BUCKET,
+                culling_radius: None,
                 dead: false,
                 last_hurt: None,
+                damage_told: false,
                 death: None,
                 log_file: None,
                 log_window: (0, 0),
@@ -2903,6 +3033,7 @@ impl Core {
                     let was = e.nodes.get(&node).and_then(|(_, d)| vimp_proto::read_appearance(d)).map_or(0, |a| a.0);
                     let model = vimp_proto::read_appearance(&data).map(|a| a.0);
                     if model != Some(was) {
+                        e.tuning = None;
                         e.deformation = None;
                     }
                     model.filter(|m| *m != was).map(|m| (e.kind, m, was))
@@ -2924,8 +3055,13 @@ impl Core {
                     self.log.push(if w == 0 { format!("weapon: {name} (id {id}) holds nothing") } else { format!("weapon: {name} (id {id}) holds 0x{w:08X}") });
                 }
                 let player_health = node == NODE_HEALTH && net == id && e.kind == ENTITY_PLAYER;
+                let person = e.kind == ENTITY_PED;
                 if player_health && data.len() >= 3 {
                     self.on_health_node(id, data[2] != 0);
+                }
+                let person_health = node == NODE_HEALTH && person && data.len() >= 3;
+                if person_health {
+                    self.on_person_health(net, data[2] != 0);
                 }
                 self.rec_node(id, net, node, &data);
                 self.to_seers(net, Item::Node { net, node, version, data });
@@ -2947,6 +3083,9 @@ impl Core {
                         if !taken {
                             return;
                         }
+                    }
+                    if event == vimp_proto::EVENT_MELEE && !self.blow_passes(id, net, &data) {
+                        return;
                     }
                     if event == vimp_proto::EVENT_EXPLOSION {
                         let from = self.player_pos(id);
@@ -2979,8 +3118,7 @@ impl Core {
                 let npc = kind == ENTITY_PED;
                 let claimed = self.entities.values().filter(|e| e.owner == id && e.kind != ENTITY_PLAYER && (e.kind == ENTITY_PED) == npc).count();
                 let extra_veh = if !npc && self.players.get(&id).is_some_and(|p| p.traffic) {
-                    (if self.cfg.traffic_sync { self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) } else { 0 })
-                        + (if self.cfg.parked_sync { self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) } else { 0 })
+                    self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) + self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS)
                 } else {
                     0
                 };
@@ -3001,7 +3139,7 @@ impl Core {
             }
             Item::Gone { net } => {
                 if net != id && self.entities.get(&net).is_some_and(|e| e.owner == id) {
-                    self.remove_entity(net);
+                    self.remove_entity(net, removal::GONE);
                 }
             }
             Item::Blob { kind, more, data } => {
@@ -3130,15 +3268,23 @@ impl Core {
                     blob::KIND_HELLO_PLATES if p.plates == PlateSync::Legacy && body.is_empty() => {
                         p.hello_plates(id, &self.entities);
                     }
+                    blob::KIND_HELLO_BLANK_PLATES if !p.blank_plates && body.is_empty() => {
+                        p.hello_blank_plates(id, &self.entities);
+                    }
                     blob::KIND_HELLO_VEHICLES if !p.vehicles => {
                         p.vehicles = true;
                         self.blob_to(id, blob::KIND_HELLO_VEHICLES, &[blob::VEHICLES_PARK | blob::VEHICLES_PUSH | blob::VEHICLES_RAM]);
                         // What it sees now, as it is (it learns of the others as they come into range).
-                        let seen: Vec<u16> = self.players[&id].sees.iter().copied().collect();
+                        let mut seen: Vec<u16> = self.players[&id].sees.iter().copied().collect();
+                        seen.sort_unstable();
                         for net in seen {
                             self.vehicle_state_to(id, net);
                         }
                     }
+                    blob::KIND_HELLO_TUNING if body.is_empty() && p.vehicles && p.tuning.is_none() => {
+                        p.hello_tuning(id, &self.entities);
+                    }
+                    blob::KIND_TUNING => self.on_tuning(id, &body),
                     blob::KIND_HELLO_DEFORMATION if body.is_empty() && p.vehicles && p.deformation.is_none() => {
                         p.hello_deformation(id, &self.entities);
                     }
@@ -3156,6 +3302,20 @@ impl Core {
                     blob::KIND_HELLO_VEH_HITS if p.vehicles && !p.veh_hits && body.is_empty() => {
                         p.veh_hits = true;
                         self.blob_to(id, blob::KIND_HELLO_VEH_HITS, &[]);
+                    }
+                    blob::KIND_HELLO_VEH_DOORS if p.vehicles && !p.veh_doors && body.is_empty() => {
+                        p.veh_doors = true;
+                        self.blob_to(id, blob::KIND_HELLO_VEH_DOORS, &[]);
+                    }
+                    blob::KIND_HELLO_TRAINS if !p.trains.on && self.cfg.worldsync && body.is_empty() => {
+                        p.trains.on = true;
+                        self.blob_to(id, blob::KIND_HELLO_TRAINS, &[]);
+                    }
+                    blob::KIND_TRAINS => self.on_trains(id, &body),
+                    blob::KIND_VEH_DOORS if p.veh_doors => {
+                        if let Some((net, moved, open)) = blob::read_veh_doors(&body) {
+                            self.on_veh_doors(id, net, moved, open);
+                        }
                     }
                     blob::KIND_VEH_HIT if p.veh_hits => {
                         if let Some((net, windows, tyres)) = blob::read_veh_hit(&body) {
@@ -3249,9 +3409,13 @@ impl Core {
                         let rule = self.pvp.rule.byte();
                         self.blob_to(id, blob::KIND_HELLO_COMBAT, &[rule]);
                     }
+                    blob::KIND_HELLO_DAMAGE if !p.damage_told => {
+                        p.damage_told = true;
+                        self.blob_to(id, blob::KIND_HELLO_DAMAGE, &[]);
+                    }
                     blob::KIND_HIT if p.combat => {
                         if let Some((target, damage, weapon)) = blob::read_hit(&body) {
-                            self.on_hit(id, target, damage, weapon);
+                            self.on_hit(id, target, damage, weapon, blob::hit_life(&body));
                         }
                     }
                     blob::KIND_HELLO_LOGS if p.log_file.is_none() && self.cfg.client_logs => {
@@ -3271,7 +3435,7 @@ impl Core {
                         self.log.push(format!("client log: {name} (id {id}) sends its log to {file}"));
                         self.chat_to(id, 0, "", "This server keeps your game's log (vimp.log) to fix problems. log_upload=0 in vimp.ini stops it.");
                     }
-                    blob::KIND_HELLO_NPCS if !p.npcs && self.cfg.npc_sync => {
+                    blob::KIND_HELLO_NPCS if !p.npcs && self.cfg.worldsync => {
                         p.npcs = true;
                         let name = p.name.clone();
                         let max = self.cfg.npc_max.min(MAX_NPC_CLAIMS) as u8;
@@ -3287,16 +3451,13 @@ impl Core {
                             self.on_npc_release(id, net);
                         }
                     }
-                    blob::KIND_HELLO_TRAFFIC if !p.traffic && (self.cfg.traffic_sync || self.cfg.parked_sync) => {
+                    blob::KIND_HELLO_TRAFFIC if !p.traffic && self.cfg.worldsync => {
                         p.traffic = true;
-                        let max_t = if self.cfg.traffic_sync { self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8 } else { 0 };
-                        let max_p = if self.cfg.parked_sync { self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8 } else { 0 };
-                        let mut flags = 0u8;
+                        let max_t = self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8;
+                        let max_p = self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8;
+                        let mut flags = blob::TRAFFIC_PARKED;
                         if self.cfg.traffic_handover {
                             flags |= blob::TRAFFIC_HANDOVER;
-                        }
-                        if self.cfg.parked_sync {
-                            flags |= blob::TRAFFIC_PARKED;
                         }
                         self.blob_to(id, blob::KIND_HELLO_TRAFFIC, &blob::hello_traffic(max_t, max_p, flags));
                     }
@@ -3309,7 +3470,7 @@ impl Core {
                                         self.traffic.handovers += 1;
                                         self.hand_over(net, to, blob::OWNER_NEAREST);
                                     } else {
-                                        self.remove_entity(net);
+                                        self.remove_entity(net, removal::RELEASED);
                                     }
                                 }
                             }
@@ -3662,47 +3823,58 @@ impl Core {
         self.log.extend(lines);
     }
 
-    /// A player's own SHOOT: within the caps of `combat` (rate, a finite target near the shooter).
+    /// Whether the SHOOT `data` of player `id` goes on to the others (`combat::judge_shot`).
     fn shot_passes(&mut self, id: u16, data: &[u8]) -> bool {
-        let from = self.player_pos(id);
-        let now = self.now;
-        let ok = read_shot(data).is_some_and(|t| combat::shot_ok(t, from))
-            && self.players.get_mut(&id).is_some_and(|p| p.shots.take(now, combat::SHOT_RATE, combat::SHOT_BURST));
-        if ok {
-            self.combat.shots_relayed += 1;
-        } else {
-            self.combat.shots_dropped += 1;
-        }
-        ok
+        let (at, now) = (self.player_pos(id), self.now);
+        let passes = match self.players.get_mut(&id) {
+            Some(shooter) => combat::judge_shot(read_shot(data), at, &mut shooter.shots, now),
+            None => false,
+        };
+        let counter = if passes { &mut self.combat.shots_relayed } else { &mut self.combat.shots_dropped };
+        *counter += 1;
+        passes
     }
 
-    /// A HIT from player `id`: the caps of `combat`, then the PvP rule; then to the scripts' weaponDamageEvent
-    /// (when scripts run) or straight to its victim.
-    fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64) {
+    /// Whether the MELEE `data` that player `id` sent of `net` goes on to the others (`combat::Fight`): it tells the fights
+    /// of the player alone.
+    fn blow_passes(&mut self, id: u16, net: u16, data: &[u8]) -> bool {
         let now = self.now;
-        let ok = target != id
-            && damage > 0
-            && self.players.get(&target).is_some_and(|p| p.combat)
-            && combat::hit_in_range(self.player_pos(id), self.player_pos(target))
-            && self.players.get_mut(&id).is_some_and(|p| p.hits.take(now, combat::HIT_RATE, combat::HIT_BURST));
-        if !ok {
+        let passes = net == id && self.entities.get_mut(&id).is_some_and(|e| e.fight.judge(data, now));
+        let counter = if passes { &mut self.combat.blows_relayed } else { &mut self.combat.blows_dropped };
+        *counter += 1;
+        passes
+    }
+
+    /// Player `id` says it hit player `target`. What is left of the damage goes to the scripts' weaponDamageEvent, or
+    /// to the target at once when no script listens.
+    fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64, life: Option<u8>) {
+        // Thrown at a life of theirs that is over: no one has heard of a newer one than we have.
+        let lives = self.entities.get(&target).and_then(|e| e.nodes.get(&NODE_HEALTH)).and_then(|(_, d)| vimp_proto::read_life(d));
+        let over = life.zip(lives).is_some_and(|(hit, now)| hit != now);
+        let Some(damage) = (!over).then(|| self.judge_player_hit(id, target, damage)).flatten() else {
             self.combat.hits_dropped += 1;
             return;
-        }
-        let (a, b) = (self.pvp_key(id), self.pvp_key(target));
-        if self.pvp.may_damage(&a, &b, now).is_err() {
-            self.combat.hits_dropped += 1;
-            return;
-        }
-        if damage > combat::DAMAGE_CAP {
-            self.combat.damage_capped += 1;
-        }
-        let damage = damage.min(combat::DAMAGE_CAP);
+        };
         if self.script_damage {
-            self.script_in.push(ScriptIn::WeaponDamage { from: id, target, damage, weapon });
+            self.script_in.push(ScriptIn::WeaponDamage { from: id, target, damage, weapon, life });
         } else {
-            self.deliver_hurt(id, target, damage, weapon);
+            self.deliver_hurt(id, target, damage, weapon, life);
         }
+    }
+
+    /// The damage a hit between two players may do; None: refused, by the limits of `combat` or by the PvP rule, or because
+    /// its target is dead.
+    fn judge_player_hit(&mut self, id: u16, target: u16, damage: u16) -> Option<u16> {
+        let takes_hits = self.players.get(&target).is_some_and(|p| p.combat && !p.dead);
+        if id == target || !takes_hits {
+            return None;
+        }
+        let claim = combat::HitClaim { damage, from: self.player_pos(id), to: self.player_pos(target) };
+        let verdict = combat::judge_hit(&claim, &mut self.players.get_mut(&id)?.hits, self.now)?;
+        let (shooter, victim) = (self.pvp_key(id), self.pvp_key(target));
+        self.pvp.may_damage(&shooter, &victim, self.now).ok()?;
+        self.combat.damage_capped += u64::from(verdict.capped);
+        Some(verdict.damage)
     }
 
     /// A hit on the copy of a shared person (KIND_NPC_HIT): to the person's owner as KIND_NPC_HURT, if the hitter sees
@@ -3711,37 +3883,78 @@ impl Core {
         let now = self.now;
         let target = self.entities.get(&npc).filter(|e| e.kind == ENTITY_PED).map(|e| (e.owner, e.pose.map(|(_, p)| p.pos)));
         let ok = self.cfg.npc_damage
-            && damage > 0
             && target.is_some_and(|(owner, _)| owner != id && self.players.get(&owner).is_some_and(|p| p.npcs))
-            && self.players.get(&id).is_some_and(|p| p.sees.contains(&npc))
-            && combat::hit_in_range(self.player_pos(id), target.and_then(|t| t.1))
-            && self.players.get_mut(&id).is_some_and(|p| p.hits.take(now, combat::HIT_RATE, combat::HIT_BURST));
-        let Some((owner, _)) = target.filter(|_| ok) else {
+            && self.players.get(&id).is_some_and(|p| p.sees.contains(&npc));
+        let claim = combat::HitClaim { damage, from: self.player_pos(id), to: target.and_then(|t| t.1) };
+        let verdict = match self.players.get_mut(&id) {
+            Some(p) if ok => combat::judge_hit(&claim, &mut p.hits, now),
+            _ => None,
+        };
+        let (Some((owner, _)), Some(verdict)) = (target, verdict) else {
             self.combat.npc_hits_dropped += 1;
             return;
         };
-        if damage > combat::DAMAGE_CAP {
-            self.combat.damage_capped += 1;
-        }
+        self.combat.damage_capped += u64::from(verdict.capped);
         self.combat.npc_hits_delivered += 1;
-        self.blob_to(owner, blob::KIND_NPC_HURT, &blob::npc_hurt(npc, id, damage.min(combat::DAMAGE_CAP), weapon));
+        self.blob_to(owner, blob::KIND_NPC_HURT, &blob::npc_hurt(npc, id, verdict.damage, weapon));
+        if let Some(e) = self.entities.get_mut(&npc) {
+            e.last_hurt = Some((id, now, weapon));
+        }
+        self.tell_damage(npc, id, verdict.damage, false, weapon);
     }
 
-    /// A hit the scripts let through (or any, with no scripts): to its victim, as KIND_HURT. The shooter may not
-    /// go passive for a while (`pvp`).
-    pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64) {
-        if !self.players.contains_key(&from) || !self.players.get(&target).is_some_and(|p| p.combat) {
+    /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone, or the target takes no hits or has
+    /// died since the hit was judged: it waited for the scripts. A script may have changed the damage, so the cap is
+    /// applied again. `life`: as the HIT said it.
+    pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64, life: Option<u8>) {
+        let shooter_on = self.players.contains_key(&from);
+        let now = self.now;
+        let Some(victim) = self.players.get_mut(&target).filter(|p| shooter_on && p.combat && !p.dead) else {
             self.combat.hits_dropped += 1;
             return;
-        }
-        let key = self.pvp_key(from);
-        self.pvp.hurt_someone(&key, self.now);
+        };
+        victim.last_hurt = Some((from, now, weapon));
+        let mut data = blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon);
+        data.extend(life);
+        // Ahead of the files that are on their way to them, if any.
+        victim.tx.push_ahead(Item::Blob { kind: blob::KIND_HURT, more: false, data });
+        self.hurt_queued = true;
         self.combat.hits_delivered += 1;
-        let now = self.now;
-        if let Some(p) = self.players.get_mut(&target) {
-            p.last_hurt = Some((from, now, weapon));
+        let shooter = self.pvp_key(from);
+        self.pvp.hurt_someone(&shooter, now);
+        self.tell_damage(target, from, damage.min(combat::DAMAGE_CAP), false, weapon);
+    }
+
+    /// Tells the players whose scripts listen (HELLO_DAMAGE) and who see `victim`, or hit it, that it was hurt or died.
+    /// Not the game that runs it: it knows.
+    fn tell_damage(&mut self, victim: u16, attacker: u16, damage: u16, fatal: bool, weapon: u64) {
+        let Some(e) = self.entities.get(&victim) else { return };
+        let (owner, bucket) = (e.owner, e.bucket);
+        let to: Vec<u16> = self
+            .players
+            .iter()
+            .filter(|(&i, p)| p.damage_told && i != owner && (i == attacker || (p.bucket == bucket && p.sees.contains(&victim))))
+            .map(|(&i, _)| i)
+            .collect();
+        if to.is_empty() {
+            return;
         }
-        self.blob_to(target, blob::KIND_HURT, &blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon));
+        let body = blob::damage(victim, attacker, damage, fatal, weapon);
+        for i in to {
+            self.blob_to(i, blob::KIND_DAMAGE, &body);
+        }
+    }
+
+    /// The HEALTH node of a shared person: when it says they died, who is told of it (KIND_DAMAGE).
+    fn on_person_health(&mut self, net: u16, dead: bool) {
+        let now = self.now;
+        let Some(e) = self.entities.get_mut(&net) else { return };
+        if std::mem::replace(&mut e.dead, dead) || !dead {
+            return;
+        }
+        let by = e.last_hurt.take().filter(|&(_, at, _)| now.saturating_sub(at) <= KILL_CREDIT_MS);
+        let (killer, weapon) = by.map_or((0, 0), |(k, _, w)| (k, w));
+        self.tell_damage(net, killer, 0, true, weapon);
     }
 
     /// A player's HEALTH node: when it says they died, the scripts' playerDied and the console's line.
@@ -3762,9 +3975,12 @@ impl Core {
         if was {
             return;
         }
+        // The hits still on their way to them were for this life: one that is lost and sent again could reach the next.
+        p.tx.void_blobs(blob::KIND_HURT);
         let victim = p.name.clone();
         let by = p.last_hurt.take().filter(|&(k, at, _)| k != id && now.saturating_sub(at) <= KILL_CREDIT_MS);
         p.death = Some(by.map_or((0, 0), |(k, _, w)| (k, w)));
+        self.tell_damage(id, by.map_or(0, |(k, _, _)| k), 0, true, by.map_or(0, |(_, _, w)| w));
         self.script_in.push(ScriptIn::Life { id, dead: true, killer: by.map(|(k, _, _)| k), weapon: by.map_or(0, |(_, _, w)| w) });
         let line = match by.and_then(|(k, _, w)| self.players.get(&k).map(|kp| (kp.name.clone(), w))) {
             Some((killer, 0)) => format!("{killer} ran over {victim}"),
@@ -3789,8 +4005,8 @@ impl Core {
         self.combat_logged = (self.combat, self.pvp.stats);
         let (c, p) = (self.combat, self.pvp.stats);
         self.log.push(format!(
-            "combat: shots relayed {} dropped {}; hits delivered {} dropped {} cancelled {} capped {}; on people {} dropped {} (pvp {}: refused off {}, passive {}, same team {})",
-            c.shots_relayed, c.shots_dropped, c.hits_delivered, c.hits_dropped, c.hits_canceled, c.damage_capped,
+            "combat: shots relayed {} dropped {}; blows relayed {} dropped {}; hits delivered {} dropped {} cancelled {} capped {}; on people {} dropped {} (pvp {}: refused off {}, passive {}, same team {})",
+            c.shots_relayed, c.shots_dropped, c.blows_relayed, c.blows_dropped, c.hits_delivered, c.hits_dropped, c.hits_canceled, c.damage_capped,
             c.npc_hits_delivered, c.npc_hits_dropped,
             self.pvp.rule.name(), p.refused_rule_off, p.refused_passive, p.refused_same_team
         ));
@@ -3985,22 +4201,21 @@ impl Core {
         let Some(e) = self.entities.get(&net).filter(|e| e.kind != ENTITY_PLAYER && e.generation == generation) else { return false };
         let owner = e.owner;
         self.log.push(format!("entity {net}: deleted by a script (it was {}'s)", self.who(owner)));
-        self.remove_entity(net);
+        self.remove_entity(net, removal::DELETED);
         if let Some(p) = self.players.get_mut(&owner) {
             p.tx.push(Item::Gone { net });
         }
         true
     }
 
-    fn remove_entity(&mut self, net: u16) {
-        if self.entities.remove(&net).is_some() {
-            self.script_in.push(ScriptIn::EntityRemoved { net });
+    fn remove_entity(&mut self, net: u16, reason: &'static str) {
+        if let Some(e) = self.entities.remove(&net) {
+            self.given_back.insert(net, self.now);
+            self.script_in.push(ScriptIn::EntityRemoved { net, owner: e.owner, kind: e.kind, reason });
         }
         self.traffic.remove(net);
         for p in self.players.values_mut() {
-            if let Some(sync) = &mut p.deformation {
-                sync.pending.remove(&net);
-            }
+            vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
             p.relay.forget(net);
             p.sampled_t.remove(&net);
             if p.sees.remove(&net) {
@@ -4187,14 +4402,22 @@ impl Core {
             self.seat_news(net, s, 0);
         }
         // Its vehicles go to the nearest player who can take them, else the server keeps them where they are,
-        // while someone could take them later. A stored shape also survives a solo reconnect,
+        // while someone could take them later. Stored equipment and shapes also survive a solo reconnect,
         // subject to the same parking lifetime and count limit as other server-held vehicles.
         let anyone = self.players.values().any(|p| p.vehicles);
         let owned: Vec<u16> = self.entities.iter().filter(|(_, e)| e.owner == id).map(|(&n, _)| n).collect();
         for net in owned {
             let e = &self.entities[&net];
+            // The street of its game (traffic, parked cars) goes with it, as its people do: the next player's game fills it.
+            // Handed over as players' cars, 80 parked ones flooded who got them (24 Dec 2026). A car a player drove is no
+            // longer traffic (driver_takes) and stays.
+            let street = e.kind == ENTITY_VEHICLE && self.traffic.kind(net) != traffic::TRAFFIC_PLAYER;
+            if street && !self.cfg.traffic_handover && e.seats.is_empty() {
+                self.remove_entity(net, removal::LEFT);
+                continue;
+            }
             match e.pose {
-                Some((_, pose)) if e.kind == ENTITY_VEHICLE && (anyone || e.deformation.is_some()) => {
+                Some((_, pose)) if e.kind == ENTITY_VEHICLE && (anyone || e.has_vehicle_snapshot()) => {
                     let to = self.nearest_capable(pose.pos, &[], net).unwrap_or(0);
                     self.hand_over(net, to, blob::OWNER_LEFT);
                 }
@@ -4202,10 +4425,10 @@ impl Core {
                     if let Some(to) = self.nearest_npc_capable(pose.pos, &[id], net) {
                         self.hand_over_npc(net, to, blob::OWNER_LEFT);
                     } else {
-                        self.remove_entity(net);
+                        self.remove_entity(net, removal::LEFT);
                     }
                 }
-                _ => self.remove_entity(net),
+                _ => self.remove_entity(net, removal::LEFT),
             }
         }
     }
@@ -4235,13 +4458,13 @@ impl Core {
     /// but those in `skip`.
     fn nearest_capable(&self, pos: [f32; 3], skip: &[u16], net: u16) -> Option<u16> {
         let bucket = self.bucket_of(net);
-        let dented = self.entities.get(&net).filter(|e| e.deformation.is_some());
+        let stored = self.entities.get(&net).filter(|e| e.has_vehicle_snapshot());
         let mut best: Option<(f32, u16)> = None;
         for (&id, p) in &self.players {
             if !p.vehicles || p.bucket != bucket || skip.contains(&id) {
                 continue;
             }
-            if dented.is_some_and(|e| e.owner != id && !p.sees.contains(&net)) {
+            if stored.is_some_and(|e| e.owner != id && !p.sees.contains(&net)) {
                 continue;
             }
             let Some(at) = self.player_pos(id) else { continue };
@@ -4328,7 +4551,7 @@ impl Core {
         if let Some(to) = pos.and_then(|p| self.nearest_npc_capable(p, &[id], net)) {
             self.hand_over_npc(net, to, blob::OWNER_NEAREST);
         } else {
-            self.remove_entity(net);
+            self.remove_entity(net, removal::RELEASED);
         }
     }
 
@@ -4359,9 +4582,7 @@ impl Core {
             p.relay.forget(net);
             p.sampled_t.remove(&net);
             p.sees.remove(&net);
-            if e.deformation.is_some() {
-                p.queue_deformation(net);
-            }
+            p.queue_vehicle_snapshots(net, e);
         }
         let line = format!("vehicle {net}: {} -> {} (epoch {epoch}: {})", self.who(from), self.who(to), owner_reason(reason));
         self.log.push(line);
@@ -4619,12 +4840,12 @@ impl Core {
         self.hand_over(net, id, blob::OWNER_PUSHED);
     }
 
-    /// Vehicle `net` is on the hitch of a truck another player than `id` drives (its NODE_TOW): it goes with that truck.
+    /// Vehicle `net` is on the hitch or the tow hook of a truck another player than `id` drives (its NODE_TOW): it goes with that truck.
     fn towed_by_another(&self, id: u16, net: u16) -> bool {
         self.entities.values().any(|e| {
             e.kind == ENTITY_VEHICLE
                 && e.seats.get(&-1).is_some_and(|s| s.0 != id)
-                && e.nodes.get(&vimp_proto::NODE_TOW).and_then(|(_, d)| vimp_proto::read_tow(d)) == Some(net)
+                && e.nodes.get(&vimp_proto::NODE_TOW).and_then(|(_, d)| vimp_proto::read_tow(d)).is_some_and(|t| t.0 == net)
         })
     }
 
@@ -4675,6 +4896,36 @@ impl Core {
         } else {
             self.deliver_veh_hit(id, net, generation, windows, tyres);
         }
+    }
+
+    /// `id` opened or shut the doors `moved` on its copy of vehicle `net` (KIND_VEH_DOORS): passed to the vehicle's owner,
+    /// whose game moves them and tells everyone in its next VEHSTATE. A vehicle no one owns needs no more: whoever comes
+    /// near one owns it within a second (hand_over). Only from the vehicle's routing bucket within VEH_DOORS_REACH of it, and fewer than VEH_DOORS_PER_S this second.
+    fn on_veh_doors(&mut self, id: u16, net: u16, moved: u8, open: u8) {
+        let now = self.now;
+        let Some(e) = self.entities.get(&net) else { return };
+        if e.kind != ENTITY_VEHICLE || e.owner == id {
+            return;
+        }
+        let (owner, bucket) = (e.owner, e.bucket);
+        let Some((_, pose)) = e.pose else { return };
+        if !self.players.get(&owner).is_some_and(|o| o.veh_doors) {
+            return;
+        }
+        let Some(at) = self.player_pos(id) else { return };
+        let d2 = (at[0] - pose.pos[0]).powi(2) + (at[1] - pose.pos[1]).powi(2) + (at[2] - pose.pos[2]).powi(2);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.bucket != bucket || d2 > VEH_DOORS_REACH * VEH_DOORS_REACH {
+            return;
+        }
+        if now.saturating_sub(p.veh_doors_window.0) >= 1000 {
+            p.veh_doors_window = (now, 0);
+        }
+        if p.veh_doors_window.1 >= VEH_DOORS_PER_S {
+            return;
+        }
+        p.veh_doors_window.1 += 1;
+        self.blob_to(owner, blob::KIND_VEH_DOORS, &blob::veh_doors(net, moved, open));
     }
 
     /// Windows and tyres the scripts let `id` break on someone else's vehicle (or any, with no scripts): to its owner.
@@ -4814,7 +5065,7 @@ impl Core {
                     continue;
                 }
                 // On reconnect wait for the copy's ENTITY, model and pose before promoting it.
-                if e.deformation.is_some() && !p.sees.contains(&net) {
+                if e.has_vehicle_snapshot() && !p.sees.contains(&net) {
                     continue;
                 }
                 let Some(at) = self.player_pos(id) else { continue };
@@ -4866,7 +5117,7 @@ impl Core {
                 if let Some(to) = pos.and_then(|p| self.nearest_npc_capable(p, &skip, net)) {
                     self.hand_over_npc(net, to, blob::OWNER_SILENT);
                 } else {
-                    self.remove_entity(net);
+                    self.remove_entity(net, removal::SILENT);
                 }
             } else {
                 let to = pos.and_then(|p| self.nearest_capable(p, &skip, net)).unwrap_or(0);
@@ -4893,14 +5144,16 @@ impl Core {
         let over = kept.len().saturating_sub(MAX_KEPT);
         for (i, &(since, net)) in kept.iter().enumerate() {
             let held = now.saturating_sub(since);
-            if i < over {
+            let reason = if i < over {
                 self.log.push(format!("vehicle {net}: the server keeps {MAX_KEPT} vehicles at most: the one kept longest removed"));
+                removal::LIMIT
             } else if keep > 0 && held > keep {
                 self.log.push(format!("vehicle {net}: kept {} s with no one taking it: removed", keep / 1000));
+                removal::EXPIRED
             } else {
                 continue;
-            }
-            self.remove_entity(net);
+            };
+            self.remove_entity(net, reason);
         }
     }
 
@@ -4918,6 +5171,7 @@ impl Core {
         self.kicked.retain(|_, k| now < k.until);
         self.connecting_step(now);
         self.integrity_step(now);
+        self.step_tuning_asks();
         if let Some((players, unauth)) = self.flood.report(now) {
             for (id, moves, nodes) in players {
                 let name = self.players.get(&id).map_or_else(|| "?".to_string(), |p| p.name.clone());
@@ -4969,7 +5223,6 @@ impl Core {
         }
 
         let scope = self.sample_network.then(Instant::now);
-        let (rin, rout) = (self.cfg.range_in * self.cfg.range_in, self.cfg.range_out * self.cfg.range_out);
         // The buffers of this tick are the last tick's, emptied: no allocation per player per tick.
         let mut sc = std::mem::take(&mut self.scratch);
         sc.ids.clear();
@@ -4977,7 +5230,16 @@ impl Core {
         // Entities by place, for who is in range of whom (a world of few entities is scanned as it was).
         let grid_on = self.entities.len() >= self.grid_min;
         if grid_on {
-            self.grid.rebuild(self.entities.iter().filter_map(|(&net, e)| e.pose.map(|(_, p)| (net, p.pos))));
+            // Check custom radii separately so one far-visible entity does not widen every grid search.
+            sc.custom_range.clear();
+            self.grid.rebuild(self.entities.iter().filter_map(|(&net, e)| {
+                let (_, pose) = e.pose?;
+                if e.culling_radius.is_some() {
+                    sc.custom_range.push(net);
+                    return None;
+                }
+                Some((net, pose.pos))
+            }));
         }
         for k in 0..sc.ids.len() {
             let id = sc.ids[k];
@@ -4988,7 +5250,7 @@ impl Core {
             if p.plates == PlateSync::Waiting && p.tx.bulk_waiting() == 0 {
                 p.hello_plates(id, &self.entities);
             }
-            let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, .. } = &mut sc;
+            let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, custom_range, .. } = &mut sc;
             moved.clear();
             scope_in.clear();
             scope_out.clear();
@@ -5000,11 +5262,17 @@ impl Core {
             // Who could be in range: from the grid cells around it (the same ones, in the same order, as all of them
             // would give), or scan small worlds. A session without a pose has no spatial subscriptions yet.
             cand.clear();
-            match (me, grid_on) {
+            let rin = p.culling_radius.unwrap_or(self.cfg.range_in);
+            let rout = p.culling_radius.map_or(self.cfg.range_out, |r| r + RANGE_HYSTERESIS);
+            // Resources can ask for map-wide ranges. A scan bounds the work by the entity count.
+            match (me, grid_on && rin <= MAX_RANGE) {
                 (Some(m), true) => {
-                    self.grid.near(m.pos, rout, cand);
+                    self.grid.near(m.pos, rout * rout, cand);
                     if let Some(w) = watched {
-                        self.grid.near(w.pos, rout, cand);
+                        self.grid.near(w.pos, rout * rout, cand);
+                    }
+                    if watched.is_some() || !custom_range.is_empty() {
+                        cand.extend_from_slice(custom_range);
                         cand.sort_unstable();
                         cand.dedup();
                     }
@@ -5024,7 +5292,12 @@ impl Core {
                 let Some(me) = me else { continue };
                 // Spectating adds a second center without moving the observer.
                 let dist_sq = me.dist2(&pose).min(watched.map_or(f32::INFINITY, |w| w.dist2(&pose)));
-                if !(dist_sq <= if p.sees.contains(&net) { rout } else { rin }) {
+                let radius = if p.sees.contains(&net) {
+                    e.culling_radius.map_or(rout, |r| r + RANGE_HYSTERESIS)
+                } else {
+                    e.culling_radius.unwrap_or(rin)
+                };
+                if !(dist_sq <= radius * radius) {
                     continue;
                 }
                 sees.insert(net);
@@ -5059,15 +5332,17 @@ impl Core {
                         p.tx.push(Item::Entity { net, owner: e.owner, kind: e.kind, local: 0 });
                     }
                     for (&node, (version, data)) in &e.nodes {
-                        if node == NODE_PLATE && p.plates != PlateSync::Ready {
+                        if node == NODE_PLATE && !p.takes_plate(data) {
                             continue;
                         }
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });
                     }
+                    // Fighting now: seen at once, not when its game next says so.
+                    if let Some(data) = e.fight.goes_on(now) {
+                        p.tx.push(Item::Event { net, t: now as u32, event: vimp_proto::EVENT_MELEE, data });
+                    }
                     if p.vehicles && e.kind == ENTITY_VEHICLE {
-                        if e.deformation.is_some() {
-                            p.queue_deformation(net);
-                        }
+                        p.queue_vehicle_snapshots(net, e);
                         let mut bodies = vec![(blob::KIND_OWNER, blob::owner(net, e.owner, e.epoch, 0))];
                         for (&s, &(h, _, _)) in &e.seats {
                             bodies.push((blob::KIND_SEAT, blob::seat(net, s, h, blob::SEAT_OK)));
@@ -5080,11 +5355,11 @@ impl Core {
                     }
                 }
             }
-            for &net in p.sees.difference(&sees) {
+            let mut gone: Vec<u16> = p.sees.difference(&sees).copied().collect();
+            gone.sort_unstable();
+            for net in gone {
                 p.tx.push(Item::Gone { net });
-                if let Some(sync) = &mut p.deformation {
-                    sync.pending.remove(&net);
-                }
+                vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
                 self.rate_next.remove(&(id, net));
                 p.relay.forget(net);
                 p.sampled_t.remove(&net);
@@ -5094,7 +5369,7 @@ impl Core {
                 }
             }
             p.sees_spare = std::mem::replace(&mut p.sees, sees);
-            p.send_deformations(id, &self.entities);
+            p.send_vehicle_snapshots(id, &self.entities);
             if !prio_cands.is_empty() {
                 let entry_bytes = if (p.net_caps & blob::NET_QUANT) != 0 { 24 } else { 43 };
                 let budget_bytes = if self.cfg.net_budget_kbps > 0 {
@@ -5136,7 +5411,7 @@ impl Core {
                 }
                 p.quant_seq = p.quant_seq.wrapping_add(1).max(1);
                 let qseq = p.quant_seq;
-                out.extend(Msg::encode_snapshot_quant_cached(qseq, moved, ack_opt.take(), max_dgram, Some(&mut self.quant_cache)));
+                out.extend(Msg::encode_snapshot_quant_for_cached(p.net_caps, qseq, moved, ack_opt.take(), max_dgram, Some(&mut self.quant_cache)));
             } else {
                 if moved.is_empty() {
                     if ack_opt.is_some() {
@@ -5175,4 +5450,64 @@ impl Core {
 /// A recording's file name, for the lines `record` answers with.
 fn file_of(p: &std::path::Path) -> String {
     p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addr(n: u16) -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], 10_000 + n))
+    }
+
+    fn blob(seq: u32, kind: u8, data: Vec<u8>) -> Vec<u8> {
+        Msg::Rel { seq, item: Item::Blob { kind, more: false, data } }.encode()
+    }
+
+    /// Player `n`, whose hits are taken and who takes them; its id.
+    fn join(core: &mut Core, n: u16, now: u64) -> u16 {
+        core.on_datagram(addr(n), &Msg::Hello { version: VERSION, name: format!("P{n}") }.encode(), now);
+        core.on_datagram(addr(n), &blob(1, blob::KIND_HELLO_COMBAT, vec![]), now);
+        core.by_addr[&addr(n)]
+    }
+
+    /// A hit that says it was thrown at a life that is over does nothing; one at this life, or that does not say, does.
+    #[test]
+    fn a_hit_at_an_earlier_life_is_refused() {
+        let mut core = Core::new(Config::default());
+        join(&mut core, 1, 0);
+        let victim = join(&mut core, 2, 0);
+        let hit = |life: Option<u8>| [blob::hit(victim, 50, 1), Vec::from_iter(life)].concat();
+        core.on_datagram(addr(1), &blob(2, blob::KIND_HIT, hit(Some(4))), 100);
+        assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), (1, 0), "its game does not say its lives");
+        let data = [vimp_proto::health(200, false), vec![5]].concat();
+        let alive = Msg::Rel { seq: 2, item: Item::Node { net: victim, node: NODE_HEALTH, version: 1, data } }.encode();
+        core.on_datagram(addr(2), &alive, 100);
+        for (seq, life, after) in [(3, Some(5), (2, 0)), (4, Some(4), (2, 1)), (5, None, (3, 1))] {
+            core.on_datagram(addr(1), &blob(seq, blob::KIND_HIT, hit(life)), 200);
+            assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), after, "{life:?}");
+        }
+    }
+
+    /// A player leaves in the middle of a fight, and the count of the ids comes round to theirs as someone else joins: the
+    /// hit still on its way to who left hurts no one.
+    #[test]
+    fn a_net_id_rests_before_someone_else_gets_it() {
+        let mut core = Core::new(Config::default());
+        join(&mut core, 1, 0);
+        let left = join(&mut core, 2, 0);
+        core.on_datagram(addr(2), &Msg::Bye.encode(), 100);
+        core.next_id = left - 1;
+        assert_ne!(join(&mut core, 3, 200), left);
+        core.on_datagram(addr(1), &blob(2, blob::KIND_HIT, blob::hit(left, 50, 1)), 300);
+        assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), (0, 1));
+
+        core.next_id = left - 1;
+        assert_eq!(join(&mut core, 4, 100 + ID_RESTS_MS), left, "free again");
+        // With every other one resting too, they are given out all the same.
+        for id in (1..deferral::TEMP_IDS).filter(|id| !core.players.contains_key(id)) {
+            core.given_back.insert(id, 100 + ID_RESTS_MS);
+        }
+        assert_eq!(join(&mut core, 5, 200 + ID_RESTS_MS), left + 2);
+    }
 }

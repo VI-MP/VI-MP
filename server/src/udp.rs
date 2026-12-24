@@ -13,14 +13,14 @@ type Packet = (SocketAddr, Vec<u8>);
 pub(super) struct Io {
     #[cfg(target_os = "linux")]
     batch: Option<linux::Batch>,
-    timeout: Duration,
+    receiver: vimp_server::udprecv::Receiver,
 }
 impl Io {
     pub fn new(_socket: &UdpSocket, _max: usize) -> Self {
         Self {
             #[cfg(target_os = "linux")]
             batch: Some(linux::Batch::new(_socket, _max)),
-            timeout: Duration::from_millis(5),
+            receiver: Default::default(),
         }
     }
     pub fn receive(
@@ -46,11 +46,8 @@ impl Io {
                 }
             }
         }
-        if wait != self.timeout && socket.set_read_timeout(Some(wait)).is_ok() {
-            self.timeout = wait;
-        }
         let mut buf = [0u8; MTU + 1];
-        let first = socket.recv_from(&mut buf);
+        let first = self.receiver.recv(socket, &mut buf, wait);
         let active = Instant::now();
         core.network.wait_us.duration(active - start);
         let mut got = 0;
@@ -81,14 +78,7 @@ impl Io {
             if got >= limit {
                 break;
             }
-            if got == 1 && socket.set_nonblocking(true).is_err() {
-                core.network.rx_errors += 1;
-                break;
-            }
-            next = socket.recv_from(&mut buf);
-        }
-        if got > 0 && limit > 1 && socket.set_nonblocking(false).is_err() {
-            core.network.rx_errors += 1;
+            next = self.receiver.recv(socket, &mut buf, Duration::ZERO);
         }
         (active, got)
     }

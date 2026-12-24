@@ -24,7 +24,9 @@ What is in this zip
   server.cfg.example  every server setting with its default, commented: copy it to server.cfg
   vimp-bot.exe      test players for a server
   server\           an example server.cfg with the default resources (player blips, admin commands, hardcap...)
-                    and two optional ones, off in server.cfg (a speedometer, and hello, an example)
+                    and three optional ones, off in server.cfg (a speedometer, hello, an example, and synctest);
+                    sync-test.cfg is a private server for checking with bots how other players look:
+                    https://github.com/VI-MP/VI-MP/blob/develop/docs/SYNC-TESTING.md
   licenses\, LICENSE, THIRD_PARTY.md   licences
 
 Play (join a friend's server)
@@ -46,14 +48,14 @@ Same from a terminal:
     vimp play 203.0.113.10:7788      (add --password P for a locked server)
 
 By default you start in online freeroam from a new game with its prologue ended: no story, the same
-for everyone, at the server's spawn point (the prologue locks the pause map, though). VI:MP uses a data
+for everyone, at the server's spawn point (M opens the full map). VI:MP uses a data
 folder of its own (larp\vimp\<name>\data, or %LOCALAPPDATA%\ViMP\<layer>\<name>\data for VIctory,
 Darner and a layer built from its source), cleared of saves before each start: your story save is not
-touched. Settings > "Start from" > Base save (or --base-save) starts from VI:MP's base save instead
-(past the prologue: the map opens, but the story's texts and objectives come with it). Use --save for
-freeroam from your own save, --story to play your story.
-The world has only players by default (no ambient people or traffic, which each game would make on
-its own): players_only=0 in vimp.ini brings them back.
+touched. Use --save for freeroam from your own save (past the prologue the map opens, but the story's
+texts and objectives come with it), --story to play your story.
+The world has only players by default. A server brings the game's own people and traffic with
+vimp_npc_dense and vimp_traffic_dense (0 to 100) in its server.cfg, and makes them the same for every
+player with vimp_worldsync "on".
 
 Admin commands (the example server.cfg has the lines that give them to you, commented out):
   /players, /tp <id or name>, /bring <id or name>, /announce <text>, /kick, /ban, /unban, /banlist

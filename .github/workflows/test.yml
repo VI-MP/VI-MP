@@ -41,6 +41,14 @@ jobs:
           shared-key: tests-linux
           save-if: ${{ github.event_name == 'push' }}
 
+      # The server runs resources' JavaScript in Node.js and their C# in .NET: without these two, their tests are skipped.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
       # The server's tests read the example server in server-data/ (the submodule above).
       - name: cargo test
         run: cargo test --release --locked -p vimp-proto -p vimp-server -p vimp-bot
@@ -109,6 +117,9 @@ jobs:
 
       - name: NUI callback bridge (offline)
         run: node --test tools/test-nui-callbacks.mjs
+
+      - name: The page of presentCard's cards, in Chrome
+        run: node --test tools/test-joincard-page.mjs
 
       - name: Local NUI preview (offline)
         run: |
@@ -292,7 +303,7 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'blast_test', 'burst_test', 'combat_test', 'crashlog_test', 'deformation_test', 'emote_test', 'freeroam_handoff_test', 'fuel_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'indoors_test', 'interp_test', 'jitter_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'moved_test', 'nui_profile_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'propshare_test', 'ride_test', 'scriptpeds_test', 'signtext_test', 'stun_test', 'syscursor_test', 'tow_test', 'voice_local_test')
+          $tests = @('aim_test', 'blast_test', 'burst_test', 'combat_test', 'crashlog_test', 'deformation_test', 'drivetrain_test', 'emote_test', 'freeroam_handoff_test', 'fuel_test', 'gameevents_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'indoors_test', 'interp_test', 'jitter_test', 'joincard_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'moved_test', 'nui_media_test', 'nui_profile_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'propshare_test', 'rawkeys_test', 'ride_test', 'scriptpeds_test', 'signtext_test', 'standin_test', 'stun_test', 'syscursor_test', 'tow_test', 'trains_test', 'tuningsync_test', 'voice_local_test')
           # Both targets build the same C# client project after linking; keep those builds separate.
           cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
@@ -315,10 +326,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "build/client/Release/scripts_test.exe" --session-test
           if ($LASTEXITCODE) { throw "Client session API test failed" }
+          & "build/client/Release/scripts_test.exe" --presence-test
+          if ($LASTEXITCODE) { throw "Client presence API test failed" }
           & "build/client/Release/scripts_test.exe" --voice-api-test
           if ($LASTEXITCODE) { throw "Client voice API test failed" }
           & "build/client/Release/scripts_test.exe" --plate-test
           if ($LASTEXITCODE) { throw "Vehicle plate API test failed" }
+          & "build/client/Release/scripts_test.exe" --tuning-test
+          if ($LASTEXITCODE) { throw "Vehicle tuning API test failed" }
           & "build/client/Release/scripts_test.exe" --ped-test
           if ($LASTEXITCODE) { throw "Client ped API test failed" }
           & "build/client/Release/scripts_test.exe" --prop-test
@@ -327,8 +342,30 @@ jobs:
           if ($LASTEXITCODE) { throw "Client blip name API test failed" }
           & "build/client/Release/scripts_test.exe" --network-test
           if ($LASTEXITCODE) { throw "Client network API test failed" }
+          & "build/client/Release/scripts_test.exe" --callback-test
+          if ($LASTEXITCODE) { throw "Client callback API test failed" }
           & "build/client/Release/scripts_test.exe" --vehicle-jobs-test
           if ($LASTEXITCODE) { throw "Client vehicle job lifecycle test failed" }
+          & "build/client/Release/scripts_test.exe" --weapon-remove-test
+          if ($LASTEXITCODE) { throw "Client weapon removal API test failed" }
+          & "build/client/Release/scripts_test.exe" --idle-cam-test
+          if ($LASTEXITCODE) { throw "Client idle camera API test failed" }
+          & "build/client/Release/scripts_test.exe" --game-event-test
+          if ($LASTEXITCODE) { throw "Client gameEventTriggered test failed" }
+
+      # A resource's C# that tries to read files, reach the network, start programs... must get nowhere. .NET is copied
+      # out of Program Files to where a player has it: a folder of their own.
+      - name: Client C# cannot get out of its box
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          cmake --build build/client --config Release --target cs_test
+          if ($LASTEXITCODE) { throw 'cs_test build failed' }
+          dotnet build dotnet/tests/BoxTest -c Release -nologo -v q -o build/boxtest
+          if ($LASTEXITCODE) { throw 'BoxTest build failed' }
+          New-Item -ItemType Directory -Force build/dotnet | Out-Null
+          Copy-Item "$env:ProgramFiles/dotnet/host", "$env:ProgramFiles/dotnet/shared" build/dotnet -Recurse
+          & build/client/Release/cs_test.exe build/boxtest/BoxTest.net.dll build/dotnet
+          if ($LASTEXITCODE) { throw 'cs_test failed' }
 
       - name: Test bounded NUI device-loss diagnostics (no game)
         if: steps.scope.outputs.changed == 'true'
@@ -337,3 +374,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'NUI device-loss diagnostic build failed' }
           & "build/client/Release/nui_device_diag_test.exe"
           if ($LASTEXITCODE) { throw 'NUI device-loss diagnostics failed' }
+
+      - name: Resource pages in the game's textures (Direct3D 12, no game)
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          # dui_test needs Windows' capture, which these machines refuse: it is only built here.
+          cmake --build build/client --config Release --parallel --target page_texture_test dui_test
+          if ($LASTEXITCODE) { throw 'Page texture tests build failed' }
+          & "build/client/Release/page_texture_test.exe"
+          if ($LASTEXITCODE) { throw 'page_texture_test failed' }

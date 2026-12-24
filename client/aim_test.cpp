@@ -146,6 +146,12 @@ int main() {
         check(decide(s, false, at, false, false, from, 5000) == END && !s.on, "decide: aiming over: END once");
         check(decide(s, false, at, false, false, from, 5016) == NONE, "decide: ... and nothing after");
         check(decide(s, true, at, true, true, from, 6000) == AIM_WALK, "decide: starts aiming while walking");
+        // A copy in cover whose player fires without aiming first (aimsync.h coverFrame).
+        State c;
+        c.fired = 7000;
+        check(decide(c, true, at, false, false, from, 7016) == NONE && !c.on, "decide: fires with no aim before: the shot plays");
+        check(decide(c, true, at, false, false, from, 7000 + kFireHoldMs) == AIM_STAND && c.on, "decide: ... then its weapon stays up");
+        check(decide(c, false, at, false, false, from, 7000 + kShotAimMs) == END && !c.on, "decide: ... and comes down when the shot is old");
     }
     {
         // Our own aim flag: drops of a frame or two are held over, a real release goes out 250 ms later.

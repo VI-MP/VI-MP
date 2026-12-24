@@ -43,6 +43,17 @@ fn status(t: &Table, key: &str) -> String {
     t.get::<Table>(key).unwrap().get("status").unwrap()
 }
 
+/// Runs a test that lets go of a port and needs it again: another test or program may take it in between, so it gets a
+/// few tries, each with a new port. A real fault fails every one of them.
+fn with_a_port_of_its_own(test: fn()) {
+    for _ in 0..4 {
+        if std::panic::catch_unwind(test).is_ok() {
+            return;
+        }
+    }
+    test();
+}
+
 #[test]
 fn effective_config_resources_no_start_or_secrets() {
     let lua = Lua::new();
@@ -146,72 +157,76 @@ fn bad_config_and_manifests_fail_without_disclosing_values() {
 
 #[test]
 fn distinguishes_udp_and_tcp_bind_conflicts_and_releases_sockets() {
-    let lua = Lua::new();
-    let f = Fixture::new("ports");
-    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let addr = udp.local_addr().unwrap().to_string();
-    let parsed = check(&lua, &f.0, &["--bind", &addr], 1);
-    assert_eq!(status(&parsed, "udp"), "address_in_use");
-    assert_eq!(status(&parsed, "tcp"), "bindable");
-    let tcp = TcpListener::bind(&addr).unwrap();
-    drop(udp);
-    let parsed = check(&lua, &f.0, &["--bind", &addr], 1);
-    assert_eq!(status(&parsed, "tcp"), "address_in_use");
-    assert_eq!(status(&parsed, "udp"), "bindable");
-    drop(tcp);
-    let parsed = check(&lua, &f.0, &["--bind", &addr], 0);
-    assert_eq!(status(&parsed, "config"), "defaults");
-    assert_eq!(
-        parsed.get::<String>("public_reachability").unwrap(),
-        "not_tested"
-    );
+    with_a_port_of_its_own(|| {
+        let lua = Lua::new();
+        let f = Fixture::new("ports");
+        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = udp.local_addr().unwrap().to_string();
+        let parsed = check(&lua, &f.0, &["--bind", &addr], 1);
+        assert_eq!(status(&parsed, "udp"), "address_in_use");
+        assert_eq!(status(&parsed, "tcp"), "bindable");
+        let tcp = TcpListener::bind(&addr).unwrap();
+        drop(udp);
+        let parsed = check(&lua, &f.0, &["--bind", &addr], 1);
+        assert_eq!(status(&parsed, "tcp"), "address_in_use");
+        assert_eq!(status(&parsed, "udp"), "bindable");
+        drop(tcp);
+        let parsed = check(&lua, &f.0, &["--bind", &addr], 0);
+        assert_eq!(status(&parsed, "config"), "defaults");
+        assert_eq!(
+            parsed.get::<String>("public_reachability").unwrap(),
+            "not_tested"
+        );
+    });
 }
 
 #[test]
 fn opt_in_health_bind_probe_detects_external_and_public_listener_collisions() {
-    let lua = Lua::new();
-    let f = Fixture::new("health");
-    let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = reserved.local_addr().unwrap();
-    let port = addr.port().to_string();
-    let public = addr.to_string();
+    with_a_port_of_its_own(|| {
+        let lua = Lua::new();
+        let f = Fixture::new("health");
+        let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = reserved.local_addr().unwrap();
+        let port = addr.port().to_string();
+        let public = addr.to_string();
 
-    let legacy = check(&lua, &f.0, &["--bind", "127.0.0.1:0"], 0);
-    assert!(matches!(legacy.get::<Value>("health").unwrap(), Value::Nil));
+        let legacy = check(&lua, &f.0, &["--bind", "127.0.0.1:0"], 0);
+        assert!(matches!(legacy.get::<Value>("health").unwrap(), Value::Nil));
 
-    let busy = check(
-        &lua,
-        &f.0,
-        &["--bind", "127.0.0.1:0", "--health-port", &port],
-        1,
-    );
-    assert_eq!(status(&busy, "tcp"), "bindable");
-    assert_eq!(status(&busy, "health"), "address_in_use");
-    drop(reserved);
+        let busy = check(
+            &lua,
+            &f.0,
+            &["--bind", "127.0.0.1:0", "--health-port", &port],
+            1,
+        );
+        assert_eq!(status(&busy, "tcp"), "bindable");
+        assert_eq!(status(&busy, "health"), "address_in_use");
+        drop(reserved);
 
-    let collision = check(&lua, &f.0, &["--bind", &public, "--health-port", &port], 1);
-    assert_eq!(status(&collision, "tcp"), "bindable");
-    assert_eq!(status(&collision, "health"), "address_in_use");
+        let collision = check(&lua, &f.0, &["--bind", &public, "--health-port", &port], 1);
+        assert_eq!(status(&collision, "tcp"), "bindable");
+        assert_eq!(status(&collision, "health"), "address_in_use");
 
-    let free = check(
-        &lua,
-        &f.0,
-        &["--bind", "127.0.0.1:0", "--health-port", &port],
-        0,
-    );
-    assert_eq!(status(&free, "health"), "bindable");
-    assert_eq!(
-        free.get::<Table>("health")
-            .unwrap()
-            .get::<String>("local_address")
-            .unwrap(),
-        public
-    );
-    assert!(
-        TcpListener::bind(addr).is_ok(),
-        "preflight never retains the listener"
-    );
-    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 0);
+        let free = check(
+            &lua,
+            &f.0,
+            &["--bind", "127.0.0.1:0", "--health-port", &port],
+            0,
+        );
+        assert_eq!(status(&free, "health"), "bindable");
+        assert_eq!(
+            free.get::<Table>("health")
+                .unwrap()
+                .get::<String>("local_address")
+                .unwrap(),
+            public
+        );
+        assert!(
+            TcpListener::bind(addr).is_ok(),
+            "preflight never retains the listener"
+        );
+        assert_eq!(fs::read_dir(&f.0).unwrap().count(), 0);
+    });
 }
 
 #[test]

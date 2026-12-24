@@ -77,6 +77,10 @@ const char* restore(Entity v, const char* bytes, size_t size) {
 }
 }
 namespace {
+namespace tuningsync {
+bool applying = false;
+bool blocked(uint16_t, uint64_t) { return applying; }
+}
 #include "deformationsync.h"
 }
 
@@ -162,13 +166,17 @@ int main() {
     g_remotes[9] = {ENTITY_VEHICLE, false, true, {23}};
     visual[23] = clean;
     CHECK(set({23}, a.data(), a.size()) != nullptr);
+    tuningsync::applying = true;
+    tick(900);
+    CHECK(restoring(9) && !deformationgeo::writes && visual[23] == clean);
+    tuningsync::applying = false;
     tick(100);
     deformationgeo::loaded = false;
     tick(450);
     CHECK(!deformationgeo::writes);
     deformationgeo::loaded = true;
     tick(350);
-    CHECK(visual[23] == b && deformationgeo::writes == 1);
+    CHECK(!restoring(9) && visual[23] == b && deformationgeo::writes == 1);
     visual[23] = drift;
     tick(400);
     visual[23] = a;  // A passenger-side collision after the local baseline has settled.

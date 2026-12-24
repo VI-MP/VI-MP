@@ -28,7 +28,7 @@ Use a working Apple Silicon VODKA cross-architecture setup and your existing cop
 GTA VI 1.0.2.1. On first Play, select the VODKA checkout and game directory if they are
 not already found. This preview uses windowed 30 FPS, no frame generation and a
 conservative HDR/shadow profile. MetalFX is optional in Settings; the default uses game rendering without MetalFX. It copies the current VODKA data into a per-launch
-session, can seed it with the bundled post-prologue base save through Settings → Start from, does not save over the original, and marks the session in-game only after
+session, does not save over the original, and marks the session in-game only after
 the client logs a server welcome. A compatible server must advertise a valid spawn for
 freeroam to start at the intended location.
 

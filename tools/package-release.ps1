@@ -48,10 +48,7 @@ Copy-Need "$ViceHook\build\Release\ViceHook.dll" $dir
 # ViceHook's loader, in its own folder: an xinput1_4.dll beside vimp.exe would be loaded by anything started from
 # there. vimp.exe copies it beside the program of a layer that loads no mods by itself (docs/RUNTIMES.md).
 Copy-Need "$ViceHook\build\Release\xinput1_4.dll" "$dir\loader"
-# The base save freeroam starts from (past the prologue, so the pause map opens): cli/src/main.rs put_base_save.
-if (-not (Get-ChildItem "$root\assets\base-save" -Directory -Filter 'SARC*' -ErrorAction SilentlyContinue)) { throw "missing: $root\assets\base-save\SARC*" }
-Copy-Item "$root\assets\base-save" "$dir\base-save" -Recurse
-foreach ($need in "$root\build\client\Release\v8\v8.dll", "$root\build\client\Release\cs\CitizenFX.Core.Client.dll",
+foreach ($need in "$root\build\client\Release\v8\v8.dll", "$root\build\client\Release\cs\CitizenFX.Core.Client.dll", "$root\build\client\Release\cs\vimp-cs.exe",
                   "$root\target\release\cs\CitizenFX.Core.Server.dll", "$root\third_party\node\node.exe", "$root\third_party\dotnet\dotnet.exe") {
   if (-not (Test-Path $need)) { throw "missing: $need" }
 }
@@ -100,6 +97,8 @@ foreach ($f in $copied) { Write-Crlf $f.FullName "$dir\licenses\$($f.Name)" }
 $cfg = [IO.File]::ReadAllText("$root\server-data\server.cfg") -replace "`r`n", "`n"
 $cfg = $cfg -replace '(?m)^# Example: .*$', '# Example: vimp-server --cfg server\server.cfg --bind 0.0.0.0:7788'
 [IO.File]::WriteAllText("$dir\server\server.cfg", ($cfg -replace "`n", "`r`n"), (New-Object Text.UTF8Encoding $false))
+# The private server for testing the sync with bots (docs/SYNC-TESTING.md).
+Write-Crlf "$root\packaging\sync-test.cfg" "$dir\server\sync-test.cfg"
 # The resources an example server ships (packaging\server-resources.txt, shared with tools/package-server.sh).
 $resources = @(Get-Content "$root\packaging\server-resources.txt" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
 if (-not $resources) { throw "no resources in $root\packaging\server-resources.txt" }

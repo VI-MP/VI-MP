@@ -30,7 +30,7 @@ Client scripts are downloaded from whichever server a player joins, so `vimp.asi
 - **Path & name guards:** resource names must be 1–64 chars of `A-Z a-z 0-9 _ -` (no Windows device names); resource file paths must be relative `/`-separated with no `..`, `\`, or `:`.
 - **Client KVP isolation:** `SetResourceKvp*` writes strictly inside the client data folder, separately for each server address and resource.
 - **Opt-out switch:** setting `scripts=0` in `vimp.ini` disables downloading and running all server scripts.
-- **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena. A few natives whose parameters in the table are wrong and hang the game are refused with a Lua error, by name and through `InvokeNative` alike: `SetAmmoInClip` (`client/scripts.cpp`, `kRefusedNatives`).
+- **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena. A few natives whose parameters in the table are wrong and hang the game are refused with a Lua error, by name and through `InvokeNative` alike: `SetAmmoInClip` (`client/scripts.cpp`, `kRefusedNatives`). `SetEntityHealth` does nothing on an animal that nothing has hurt yet: the game would hang. `ApplyDamageToPed(ped, damage, -1, 0, true, 0)` works on most of them.
 
 All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetVimpServerTime`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
 
@@ -80,6 +80,7 @@ print(('pos=(%.2f, %.2f, %.2f) h=%.2f'):format(pos.x, pos.y, pos.z, heading))
   - Output pointer markers (up to 8 per call; written values are returned as extra Lua results):
     `Citizen.PointerValueInt()`, `Citizen.PointerValueIntInitialized(v)`, `Citizen.PointerValueFloat()`, `Citizen.PointerValueFloatInitialized(v)`, `Citizen.PointerValueVector()`, `Citizen.PointerValueEntity()`.
   - `Citizen.PointerValueEntity()` is for a native that writes an entity through a pointer (GTA VI writes a 16-byte reference there, which `PointerValueInt()` would cut to 4 bytes): the result is the entity's handle, `0` for none. Example: `local found, ped = GetEntityPlayerIsFreeAimingAt(PlayerId(), Citizen.PointerValueEntity())`.
+  - `GetCurrentPedWeapon(ped, true)` needs no pointer: `local armed, weapon = GetCurrentPedWeapon(PlayerPedId(), true)`. Other natives with output pointers do (`local min, max = GetModelDimensions(model, Citizen.PointerValueVector(), Citizen.PointerValueVector())`): without them the call is safe, but its values are lost and the log names the native.
   - Untyped return markers: `Citizen.ResultAsString()`, `Citizen.ResultAsInteger()`, `Citizen.ResultAsFloat()`, `Citizen.ResultAsVector()`, `Citizen.ResultAsLong()`, `Citizen.ReturnResultAnyway()`.
 
 See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vimp.app/natives](https://vimp.app/natives)**.
@@ -96,6 +97,35 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `TriggerServerEventInternal(name, payload, len)` | `name`, `payload: string`, `len: integer` (**bytes**) | Pre-packed msgpack payload. |
 | `TriggerLatentServerEvent(name, bps, ...)` | `name`, `bps: integer` (**bytes/sec**, `0` = 25,000), `...: any` | Rate-limited chunked upload for large payloads. |
 | `TriggerLatentServerEventInternal(name, payload, len, bps)` | `name`, `payload`, `len` (**bytes**), `bps` (**bytes/sec**) | Pre-packed latent upload. |
+
+### Network callbacks (Lua)
+
+Use the [server example and failure codes](SERVER-API.md#network-callbacks-lua) with this client script in
+the same resource. A handler can yield and return multiple values. The completion function receives those
+values or `nil, reason` on failure.
+
+```lua
+-- client.lua
+RegisterClientCallback('displayMode', function()
+    return 'compact'
+end)
+
+TriggerServerCallback('myName', function(name, reason)
+    print(name or reason)
+end)
+
+CreateThread(function()
+    local name, reason = TriggerServerCallbackAwait({ name = 'myName', timeout = 1500, cooldown = 300 })
+    print(name or reason)
+end)
+```
+
+`TriggerServerCallback(name, fn, ...)` returns without waiting. `TriggerServerCallbackAwait(name, ...)`
+yields the current script thread, resuming on a script tick. Use it where `Wait` is allowed.
+Both accept a name or an options table as the first argument. The example waits up to 1,500 ms for
+a reply. During the first 300 ms, repeating the same call with a positive cooldown returns
+`nil, 'cooldown'` without sending another request. Omitting `cooldown` skips this check.
+The default timeout is 5,000 ms unless the server replicates `vimp_callback_timeout_ms`.
 
 ### Players & state
 
@@ -115,6 +145,12 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `IsPlayerDead(playerIdx)` | `playerIdx: integer` | `boolean` | Checks local player death (`IsEntityDead(GetPlayerPed(p))` for remote peds). |
 | `IsPauseMenuActive()` | — | `boolean` | **VI:MP wrapper:** detects Escape pause menu (GTA VI has no native for this). |
 | `PressVimpPhoneButton()` | — | `boolean` | **VI:MP extension:** the game sees its phone button (the arrow up) pressed for 150 ms, so the player takes out the game's own phone (or puts it away: it toggles, as the button does). `false` when the client cannot (no module of the game reads the keyboard through VI:MP's filter). `SET_CONTROL_VALUE_NEXT_FRAME` with `INPUT_PHONE` does not do it. Check `IsPedRunningMobilePhoneTask` before and after. |
+| `PressVimpGameKey(vk)` | `vk: integer` (Windows key code: letter, digit, arrow, Enter) | `boolean` | **VI:MP extension:** the game sees the key held for a moment, for a game screen that waits for it while a resource page holds the keyboard (R leaves the game's ATM). Escape and the mouse are not allowed. `false` when the client cannot. |
+| `SetVimpPhonePose(state)` | `state: integer` (`-1` puts it away) | `ok, error` | **VI:MP extension:** the game's own phone in the local player's hand, in one of the game's phone states: `0` takes it out, `9` holds it up in front of the camera (as the arrow up does in single player). `'loading'` while the phone model loads: ask again. Made in the client: the game's phone takes a 64-bit model key that Lua arguments would cut. |
+| `SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot)` | fractions of the screen; texture size in pixels; `perSecond` default 30; `slot` 1 to 4, default 1 | `ok, error` | **VI:MP extension:** a rectangle of the resource pages shown inside every game texture of `texWidth` x `texHeight` (a render target the script allocated and put on an entity, such as the phone's screen) instead of over the screen. Copied when the game renders the texture and, while the game only reads it, at the start of the game's command lists (at most `perSecond` times a second). No arguments: over the screen again. Cleared when the resource stops. Up to 4 slots at once, each its own rectangle and a texture size no other slot has (a television each); `ClearVimpPageTexture(slot)` clears one. |
+| `SetVimpEntityScreen(entity, nameHash, height, width)` | the object; its screen target (`_GET_RENDERTARGET_HASH_OF_ENTITY(entity, 0)`); pixels, height first | `boolean` | **VI:MP extension:** gives one object a screen texture of its own (`_SET_ENTITY_RENDER_TARGETS`, read in the game's code), rendered every frame. Script render targets are one texture for every object of a script; with `SetVimpPageTexture` slots of these sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it. |
+| `PauseVimpPageTexture(paused, slot)` | `paused: boolean`, `slot` optional (all when not given) | — | **VI:MP extension:** pauses `SetVimpPageTexture` without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture. For a screen that is always on (a television) while another page of the resource is in front. |
+| `GetVimpPageTextureCopies()` / `GetVimpPageTextureInfo()` | — | `integer` / `string` | **VI:MP extension:** pictures copied into game textures, and a line of counters for debugging. |
 | `DisableControlAction(pad, control, disable)` | `control: 199 \| 200` | — | **VI:MP wrapper:** keeps Escape (and the pad's pause) from the game for this frame, so a resource's own pause menu opens instead. Other controls: nothing. |
 | `ActivateFrontendMenu(menu, pause, component)` | `menu: hash` | — | **VI:MP wrapper:** opens GTA's settings screen for `FE_MENU_VERSION_LANDING_MENU` / `FE_MENU_VERSION_LANDING_KEYMAPPING_MENU`, and GTA's pause menu for any other menu. Game build 1.0.2.1 only. |
 
@@ -123,20 +159,25 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | Function | Arguments & units | Returns | Notes |
 |---|---|---|---|
 | `CreateVehicle(model, x, y, z [, heading [, plate]])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. An optional plate string goes after the heading, including in the vector form. The FiveM networking boolean is still ignored. Invalid text returns 0 before creation. If the plate visual is late, waits up to about three more seconds. A model without a usable plate still returns its handle. Check with the getter. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
-| `GetVehicleNumberPlateText(vehicle)` | local vehicle handle | `string` or `nil` | Reads the rendered vehicle's text without padding. Unavailable for invalid handles, a missing plate or unsupported builds. |
-| `SetVehicleNumberPlateText(vehicle, text)` | local vehicle handle, 1–8 ASCII letters, digits or internal spaces | `boolean` | Uppercases letters. True after local readback. For a shared vehicle only its network owner can propose a change, and a server assignment takes priority. |
+| `GetVehicleNumberPlateText(vehicle)` | local vehicle handle | `string` or `nil` | Reads the rendered vehicle's text without padding, `""` for a plate a script blanked. Unavailable for invalid handles, a missing plate or unsupported builds. |
+| `SetVehicleNumberPlateText(vehicle, text)` | local vehicle handle, 1–8 ASCII letters, digits or internal spaces, or `""` | `boolean` | Uppercases letters. `""` leaves the plate on the car without characters; for a shared vehicle that needs a server that knows blank plates. True after local readback. For a shared vehicle only its network owner can propose a change, and a server assignment takes priority. |
 | `GetVehicleSignText(vehicle)` | local vehicle handle | `string` or `nil` | The number on a police car, the game's own cars included. `nil` without one, or on an unsupported build. |
 | `SetVehicleSignText(vehicle, text)` | local vehicle handle, 1–3 letters, digits or `-` | `boolean` | Puts it on the roof, the sides and the plate (the plate starts with it and keeps its own ending). The game draws it once, with the first livery that shows it: call this first, then fit the livery (such as `0x7D06B144` on `lowline`) at least 400 ms later. Another text shows on a new vehicle. Works on any vehicle, another player's too, and only in this game: send the text to each client with an event. Up to 150 texts at once. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
 | `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | `ped`: `PlayerPedId()` or one `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). On `PlayerPedId()`, on foot, the other players see it too. Blends, flag, rate and locks are not used. See [Emotes](#emotes) and [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
 | `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. With `isNetwork` `true` the other players see it too, solid and where it is as it moves, until it is deleted or this player leaves; without it, it is in this game only. Attached to a player, a person or a vehicle (`AttachEntityToEntity`), it is attached there in the other games too. At most 64 shared a player. `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
-| `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
-| `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name; `0x0C5B4035` is the race chevron), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`; the object layout is from another mod's comment and not yet confirmed. |
+| `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. When the inventory refuses it with `ammo` rounds, it is asked again with no ammo, for an item that has none (a flashlight, binoculars, a fishing rod). Reasons: `unknown weapon`, `refused`, `not allowed`. |
+| `RemoveWeaponFromPed(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | Takes every item of that weapon out of the inventory: it leaves the weapon wheel and the hand, and can be given again later. Weapons a resource gave go; the game keeps the ones that came with the save, so check with `HasPedGotWeapon`. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. |
+| `RemoveAllPedWeapons(ped)` | `ped` (must be `PlayerPedId()`); FiveM's second argument is not used | `ok: bool, reason?: string` | Takes every weapon item but the hands out of the inventory, as `RemoveWeaponFromPed` (the save's own weapons stay). `true` also when there was none. Reasons: `refused`, `not allowed`. |
+| `DrawPedWeapon(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | **VI:MP extension:** puts a weapon the player carries in the hand, by the inventory item itself, when `SetCurrentPedWeapon` does nothing for it. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. See [Weapons in the inventory and on the body](#weapons-in-the-inventory-and-on-the-body). |
+| `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name: `'markertype_arrow'`, `'markertype_cylinder'` or `'markertype_ring'`, the three the game has), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`. See [World markers](#world-markers). |
 | `DeleteWorldMarker(handle)` | `handle` from `CreateWorldMarker` | `boolean` | **VI:MP extension:** removes one of this resource's markers (`0xAD5DE3C4D6CD6A2C`). |
+| `SetIdleCamEnabled(enabled)`, `IsIdleCamEnabled()` | `enabled: boolean` | — / `boolean` | **VI:MP extension:** the camera that circles an idle player. Off unless a resource turns it on, and off again when that resource stops. The slow-motion crash and kill cameras stay off either way. |
 | `SetPlayerModel(player, model)` | `player`, `model` (**64-bit hex key** `'0x...'` or int) | `started: boolean` | **On foot only.** Spawns target ped and transfers control over several frames. Poll with `GetPlayerModelChangeState()`. |
 | `GetPlayerModelChangeState()` | — | `integer` | **VI:MP extension:** `0` idle, `1` in progress, `2` done, `-1` failed (check `vimp.log`). |
 | `SetPlayerOutfitPiece(hash, variant?, remove?)` | nonzero uint32 item, uint32 variant (default 0), boolean remove (default false) | `ok, reason?` | Local player only. Loads one piece and puts it on; the rest of the outfit is left alone. On by default; a player turns it off with `outfit_edit=0` or `outfit_piece=0` in vimp.ini (it also needs `outfit_sync` and `outfit_body`, on by default): then `disabled`. True means accepted. Check GetPlayerOutfit after streaming. A second request can return busy. Removal requires one worn match by hash. Also takes the pieces of a person's model the game's catalog does not list (the beards, heads and eyes NPCs wear), and catalog items with no slot of their own (the barber's beards, the makeup) on a body whose catalog has them. `unknown item` means the game has no such piece for this body: the catalog's beards and makeup have none on an NPC model's body. |
+| `RebuildPlayerOutfit()` | none | `ok, reason?` | Local player only, once a second at most; `outfit_edit=0` in vimp.ini turns it off. Builds what the ped wears again as a whole, after pieces put on one by one with `SetPlayerOutfitPiece`. True means the build started. Check `GetPlayerOutfit` after it. |
 | `SetPlayerOutfitItem(hash, variant?)` | unsigned 32-bit integers, variant defaults to zero | `ok: bool, reason?: string` | On by default with outfit sync and body support; `outfit_edit=0` in the client's vimp.ini turns it off. Replaces one occupied non-body slot inferred from the item. Captures the current body and keeps unrelated item variants. True means the game accepted a build request. Check the appearance after streaming. Wait at least 1.5 seconds between requests. |
 | `SetPlayerOutfit(items, variants?)` | `items: (int\|string)[]` (max **64** MetaPed item hashes), `variants: int[]` (the style of each item, at the same place) | `ok: bool, reason?: string` | **VI:MP extension:** dresses local ped in GTA VI MetaPed items (unlisted items come off; without `variants` each in its plain style) and syncs to others within 1–2 s. Items the outfit leaves off (beards, heads and eyes outside the catalog; catalog beards and makeup, which have no slot) go on one by one about 2 s later, on the player and on the copies the others see, when the game has the piece for that body. |
 | `GetPlayerOutfit()` | — | `{hash, variant, category}[]` | **VI:MP extension:** last read MetaPed items worn by local ped (updated 1 Hz). |
@@ -154,6 +195,14 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
+| `GetVehicleTuning(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the current kit, fitted items and available parts](#vehicle-tuning). |
+| `GetVehicleTuningSlot(vehicle, slot)` | Handle, nonzero slot hash | Item hash, `0` for empty or `nil, reason` | Read one slot without enumerating all its alternatives. |
+| `SetVehicleTuningPart(vehicle, slot, item)` | Handle, slot hash, item hash or `0` to remove | `true` or `nil, reason` | Queue a local change. Read the slot back after the game has processed it. |
+| `GetTuningPartSlot(item)` | Item hash | Slot hash or `nil` | Find the slot an item fits in, without a vehicle. |
+| `CaptureVehicleTuning(vehicle)` | Vehicle handle | Integer token and snapshot, or `nil, reason` | Capture settled parts in this resource for a later refit. |
+| `RestoreVehicleTuning(vehicle, token)` | Target vehicle, capture token | `true` or `nil, reason` | Submit an equipment difference for the same model, kit and preset. |
+| `ReleaseVehicleTuning(token)` | Capture token | Boolean | Discard a capture. Returns false for an unknown token. |
+| `GetVehicleDrivetrain(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the engine and the gearbox](#vehicle-drivetrain): gear, ratios, maximum rpm, load, temperature. Read-only. |
 | `GetVehicleDeformationData(vehicle)` | Vehicle handle | Binary Lua string or `nil, reason` | Capture the current body shape in [VDF1](PROTOCOL.md#vehicle-deformation). |
 | `SetVehicleDeformationData(vehicle, data)` | Vehicle handle, binary string from the getter | `true` or `false, reason` | Restore the shape on a local vehicle or one this client controls. See [Vehicle deformation](#vehicle-deformation). |
 | `VimpBuildingDoor(entity [, mode [, expectedDoorId [, ratio]]])` | `entity: entity`, `mode?: 'read' \| 'unlock' \| 'lock' \| 'clear' \| 'move'` (default `'read'`), `expectedDoorId?: integer` (64-bit door ID filter, `0` = any), `ratio?: number` (target open ratio for `'move'`, default `0.0`) | `doorId: integer, locked: boolean, openRatio: number` (or nothing if entity is not a building door) | **VI:MP extension:** inspects or controls a GTA VI building door purely via game natives (`GetDoorFromEntity`, `RequestSetDoorFlags`, `ClearDoorFlagsRequest`, `IsLockedDoor`, `GetDoorOpenRatio`, `SetDoorOpenRatio`, `CloseDoor`). Local to this client. |
@@ -241,6 +290,92 @@ were installed may go undetected. Check colors on the target display.
 
 The API keeps the image local. A resource controls what happens to it next. Tell players before sharing
 photos and avoid logging the data URI. For more details see [Security](SECURITY.md#mod-loading-into-the-game).
+
+### Vehicle drivetrain
+
+`GetVehicleDrivetrain` reads what the game keeps for a vehicle's engine and gearbox. It changes nothing. It
+returns `nil` and a reason for a vehicle too far away to be simulated in full, one with no engine or gearbox, or another
+game build.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `gear`, `nextGear` | integer | The gear engaged and the one asked for: `1` is first, `-1` reverse. Neutral is not a gear: see `clutch` |
+| `gears`, `hasReverse` | integer, boolean | Forward gears, and whether there is a reverse |
+| `ratios`, `finalDrive` | array of numbers, number | Ratio of each forward gear, and the final drive |
+| `clutch` | number | `1` engaged, `0` open |
+| `rpm`, `idleRpm`, `maxRpm` | number | Engine speed now, at idle, and its maximum |
+| `load` | number | Engine load as the game keeps it, about -0.9 at idle and 1 at full throttle; the sum when there is more than one engine |
+| `temperature` | number | Engine temperature in Celsius; the mean when there is more than one engine |
+| `turbo` | number or `nil` | Level of the turbo's **sound**, 0 to 1 in what we saw: not a pressure, and no proof of a turbo. `nil`: no such sound now, which includes a stopped engine |
+| `electric` | boolean | No combustion engine |
+
+The same data under FiveM's names, `0` when the vehicle cannot be read:
+
+| Function | Returns |
+|---|---|
+| `GetVehicleCurrentGear(vehicle)`, `GetVehicleNextGear(vehicle)` | The gear; `0` is reverse |
+| `GetVehicleHighGear(vehicle)` | How many forward gears |
+| `GetVehicleCurrentRpm(vehicle)` | `rpm / maxRpm`, `0.0` to `1.0`. Idle depends on the vehicle (0.11 to 0.14 in the four cars we read), not GTA V's fixed 0.2 |
+| `GetVehicleClutch(vehicle)` | `clutch` |
+| `GetVehicleEngineTemperature(vehicle)` | `temperature` |
+| `GetVehicleGearRatio(vehicle, gear)` | Ratio of a forward gear, without the final drive; `0.0` for any other |
+
+`GetVehicleTurboPressure` is not offered: the game keeps the level of the turbo's sound, not a pressure.
+
+### Vehicle tuning
+
+These client Lua functions run on the game script thread. They use the current vehicle's own mod shop.
+Query on demand when opening a shop or verifying a change.
+A full read enumerates every available slot and its alternatives, so avoid running it every frame.
+
+On a server that acknowledges HELLO_TUNING the client also synchronizes fitted equipment for
+shared vehicles automatically. The owner publishes changes after they settle. This includes
+changes made outside Lua. A resource does not have to send any events. See [the vehicle
+tuning protocol](PROTOCOL.md#vehicle-tuning) for scope, retention and compatibility.
+
+`GetVehicleTuning` returns the following fields. All hashes except the model are unsigned 32-bit Lua
+integers. Use hashes as identifiers. The order and contents of the arrays may change between calls.
+
+| Field | Meaning |
+| --- | --- |
+| `model` | The 64-bit model key as a fixed-width hexadecimal string including `0x`, safe to pass through JSON. |
+| `kit`, `preset` | The active mod kit and preset hashes. These identify the base configuration. |
+| `installed` | An array of item hashes read independently from the fitted item definitions. May include equipment outside the shop. |
+| `pending` | True while the vehicle has pending part removals or additions, or a script's change still waits its turn. A momentary read is not proof of completion. |
+| `linkedOnly` | Optional array of catalogue item hashes that require a preset. Absent when the catalogue cannot be cross-checked. A missing entry does not prove that a combination will fit. |
+| `slots` | An array of tables. Each has a slot `hash`, the current `item` (0 when empty), and an `options` array of hashes offered by this vehicle. An empty array is valid. |
+
+Only a local vehicle or one with confirmed local ownership can be changed. A write validates the
+requested part against a fresh slot list and rejects known preset-only records. A replacement submits
+the new item directly. Only an explicit zero requests removal. The current item can be absent
+from the offered alternatives. Record the original state before editing since some original equipment
+cannot be reinstalled through the shop. The API does not force parts from other kits.
+
+The client fits the changes of one vehicle together and at least 350 ms apart, because changing parts every
+few frames closes the game. Of several changes of one slot in between only the last is made, so a menu can
+call the setter on every step of a list. A change that the vehicle stops accepting is tried for 3 seconds
+and then written to the log. A restore replaces the changes that were waiting, and returns
+`nil, "tuning pending"` within 350 ms of the last one.
+
+A successful setter means the change was accepted into that queue. Fitting is
+asynchronous and can affect other slots. A preset can install several items without leaving its own
+hash in the target slot. Compare the complete `installed` array as a set as well. After several game
+ticks check the slot again, use a bounded timeout, and compare a new full snapshot even after errors.
+If the kit changed during a read, retry on a subsequent tick. An invalid vehicle, unavailable component,
+unsupported build or engine fault returns `nil` and an explanatory string. A guarded engine fault
+disables the tuning interface until the game restarts.
+
+Capture stores a private copy of the model, kit, preset and installed hashes. Each resource can
+hold eight tokens. Release unused tokens or stop the resource to free them. Tokens remain local
+to the client and the current resource instance. Changing the returned Lua table cannot change
+the refit. Capture and restore reject empty or ambiguous equipment and return `nil, "tuning pending"`
+if either queue is busy. Wait before retrying a fresh spawn until it is initialized and locally owned.
+
+Restore removes extra definitions in target order and requests missing definitions in capture order,
+including individual layers of a preset. It leaves matching parts alone. This is asynchronous and
+can partially apply. Read back the full `installed` set and all slot values after both queues settle.
+Compare two consecutive measurements before reporting a match. This covers fitted equipment only.
+It does not copy plates, extra switches outside the equipment list, damage, or physical state.
 
 ### Vehicle deformation
 
@@ -394,6 +529,108 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 | `registration_failed`, `removal_failed` | The requested list change could not be verified. |
 | `game_fault` | A game call faulted. Further requests are disabled for the session. |
 
+### Weapons in the inventory and on the body
+
+In GTA VI a weapon is an inventory item, and it is also carried somewhere: in the hand or at a place on the body. The two
+can come apart: an item can stay in the inventory while it is on no place of the body. It is then not in the weapon wheel,
+and `SetCurrentPedWeapon` does nothing for it. Seen with a fishing rod after `N_0xea2bb98924c11e6c`
+(`_REMOVE_PED_WEAPONS_OF_TYPE`) took it off the player.
+
+`DrawPedWeapon(ped, weapon)` puts such an item in the hand, with the equip request the client already uses for the copies
+of the other players. This is for resources that take an item off the player and hand it back: job tools, duty weapons,
+rented gear, a holster or an inventory of the server's own.
+
+```lua
+local function inHand(weapon, ms)
+    local stop = GetGameTimer() + ms
+    repeat
+        Wait(50)
+        local _, held = GetCurrentPedWeapon(PlayerPedId(), Citizen.PointerValueInt(), 0, true)
+        if held and held & 0xFFFFFFFF == weapon then return true end
+    until GetGameTimer() > stop
+    return false
+end
+
+-- In a thread; `weapon` is the item's hash (0..0xFFFFFFFF). The usual way first, then by the item.
+local function draw(weapon)
+    SetCurrentPedWeapon(PlayerPedId(), weapon, true, 0, false, false)
+    if inHand(weapon, 600) then return true end
+    if type(DrawPedWeapon) ~= 'function' then return false, 'unsupported' end  -- an older client
+    local ok, why = DrawPedWeapon(PlayerPedId(), weapon)
+    if not ok then return false, why end
+    return inHand(weapon, 1000)
+end
+```
+
+- `true` means that the game was asked, not that the weapon is in the hand: read `GetCurrentPedWeapon` a moment later.
+- When the player carries several items of that weapon, each call starts at the next one, so asking again is worth it.
+- It gives nothing: a weapon the player does not carry answers `not carried`. Give it first with `GiveWeaponToPed`.
+
+### World markers
+
+`CreateWorldMarker` draws the game's own marker in the world: a shape on the ground or in the air that stays where it is
+while the camera moves, with nothing to redraw each frame. Game build 1.0.2.1 has three types for it:
+
+| Type | Hash | Shape | Rotation to use |
+|---|---|---|---|
+| `markertype_arrow` | `0x0C5B4035` | The race chevron | `0, 0, 0` stands; `rotx = 180` points down, to float above a place; `rotx = 90` lies flat |
+| `markertype_cylinder` | `0x94FDAE17` | A tube, open at the top, that fades out upwards | `0, 0, 0`, standing on the ground |
+| `markertype_ring` | `0xEC032ADD` | A flat ring with a hole in the middle | `0, 0, 0` lies flat on the ground; `rotx = 90` stands it up, half buried at ground height |
+
+```lua
+local TUBE, RING = 0x94FDAE17, 0xEC032ADD
+
+-- A blue tube, 1.2 m wide and 0.5 high, on the ground under `at` (a vector3).
+local function tubeAt(at)
+    local found, ground = GetGroundZFor_3dCoord(at.x, at.y, at.z + 0.35)
+    local z = (found and ground or at.z - 0.85) + 0.05
+    return CreateWorldMarker(TUBE, at.x, at.y, z, 0.0, 0.0, 0.0, 1.2, 1.2, 0.5, 'COLOR_BLUE', 220)
+end
+
+RegisterCommand('markertest', function()
+    local id, reason = tubeAt(GetEntityCoords(PlayerPedId(), true))
+    if not id then return print('no marker: ' .. reason) end
+    SetTimeout(10000, function() DeleteWorldMarker(id) end)
+end, false)
+```
+
+- **Size:** `scalex` and `scaley` are the width, `scalez` the height. On a tube, a `scalez` of `0.05` leaves a thin circle
+  on the ground, `0.2` a circle with a low glow, `0.5` to `1` a tube. A ring takes the same number for all three; `0.5`
+  to `3` was tried.
+- **Colour:** a name of the game's, not an RGB value. Seen in the game: `COLOR_RED`, `COLOR_GREEN`, `COLOR_BLUE`,
+  `COLOR_YELLOW`, `COLOR_ORANGE`, `COLOR_PURPLE`, `COLOR_PINK`, `COLOR_WHITE`, `COLOR_OBJECTIVE` (a pinkish red) and
+  `COLOR_GREYLIGHT`.
+- **Height:** a marker does not drop to the ground by itself. Far away the ground may not be loaded yet, and
+  `GetGroundZFor_3dCoord` finds nothing: draw it at a guessed height and measure again when the player is closer. A marker
+  stays level, so on a slope one side goes into the ground.
+- **A type the game does not have gives a handle too, and draws nothing.** The game answers id `0` for it, and VI:MP only
+  takes a negative id as refused. A handle does not prove that a type exists; `vimp.log` shows the id
+  (`marker: type 0x... -> id 0`) for the first markers of a session.
+- **Limits:** 32 markers a resource and 48 in all. One marker a place, only for the places near the player, is enough for
+  shops, garages and job points.
+- To move or recolour one, delete it and make another.
+
+The other marker structures the game has, and the type names that do not exist in it, are in
+[notes/WORLD-MARKERS.md](notes/WORLD-MARKERS.md).
+
+### 3D interaction prompts and list menus (client Lua)
+
+The natives make the prompts and menus (`AddInteractionOption`, `OpenListMenuAtCoords`...). These add what they lack:
+plain text, the key, and hiding the game's own prompts.
+
+- `SetPlayerActionLabelText(action, text)` sets a literal UTF-8 label on a prompt.
+- `GetPlayerActionInput(action)` returns its two input ids, or `nil`. `SetPlayerActionInput(action, input[, input2])`
+  changes them. On game build 1.0.2.1: 109 is E, 155 is Q, 205 is F, 268 is R and 416 is G.
+- `SetPlayerActionsByNameHidden(nameHash[, hidden])` hides the game's own prompts of that name (`false` shows them) and
+  returns how many there are now, or -1 when unsupported. Call it again for prompts the game makes later.
+- `InsertListMenuItemText(text[, visible[, enabled[, selectable[, index]]]])` adds an item to the list menu that is open.
+  The three booleans are `true` by default, and `index` -1 (the default) is the end.
+
+The setters and `InsertListMenuItemText` return `true`, or `false, reason`: `invalid_handle` and `invalid_text` as for
+map blips, `not_found` (no such action now), `no_list_mgr` (the game has no list menu yet), `unsupported` (another game
+build, or a call faulted earlier) and `game_fault`. When a resource stops, the inputs it changed and the prompts it hid
+go back to what the game had.
+
 ### Pause-map categories (client Lua)
 
 Each call returns `true` when the local registry accepts the change, or `false, reason`. The map takes a snapshot when it opens. Close and reopen
@@ -521,7 +758,7 @@ stream-out, replacements or reconnects. A bare bag name does not identify an ent
 
 ### Resource drawing
 
-Client Lua can draw text and rectangles over the game (the `voice` resource's HUD uses it). Always on; it does
+Client Lua can draw text, rectangles and slanted plates over the game (the `voice` resource's HUD uses it). Always on; it does
 not run with `scripts=0`.
 
 | Function | Arguments | Returns |
@@ -529,6 +766,7 @@ not run with `scripts=0`.
 | `DrawVimpText(text, x, y, size, font, colour, alpha, align)` | UTF-8 text, position, size, `"plain"`, RGB, opacity, alignment | — |
 | `MeasureVimpText(text, size, font)` | Same text, size and font as above | Width in design pixels |
 | `DrawVimpRect(x, y, width, height, colour, alpha)` | Top-left position, dimensions, RGB, opacity | — |
+| `DrawVimpPlate(x, y, width, height, colour, alpha)` | Top-left position, dimensions including the slanted right end, RGB, opacity | — |
 
 Coordinates and dimensions are 1080p design pixels from the top left; the core applies the current `ui_scale`
 and window height. Positions may be -8192 to 8192; dimensions 0 to 8192; text size 6 to 200. Colour is an
@@ -536,7 +774,10 @@ integer `0xRRGGBB`, alpha is 0–1, and text alignment is 0 (left), 1 (centred),
 256 bytes and cannot contain NUL; `"plain"` is the only supported font. Text uses the same Segoe UI path as
 chat, not a texture per string; measurement is an approximation of its width.
 
-All three calls share a limit of 256 per frame across resources; exceeding it or passing invalid arguments raises
+Plates too narrow for their slanted end are drawn as rectangles; zero width or height draws nothing. On older
+clients, check `if DrawVimpPlate then ... end` before calling it.
+
+All four calls share a limit of 256 per frame across resources; exceeding it or passing invalid arguments raises
 a Lua error. Draws are submitted in call order after the built-in HUD and voice UI, before settings and the F8
 console. They are hidden with the HUD when `pause_hide_hud` applies. Draw again each frame: queued draws are
 discarded when the resource stops, the session resets, or the next frame begins.
@@ -554,6 +795,38 @@ end)
 ### Client KVP storage
 
 `SetResourceKvp(k, v)` (`SetResourceKvpNoSync`), `SetResourceKvpInt(k, v)`, `SetResourceKvpFloat(k, v)`, `GetResourceKvpString(k)`, `GetResourceKvpInt(k)`, `GetResourceKvpFloat(k)`, `DeleteResourceKvp(k)`. Stored locally per configured server address (including port) and resource as `vimp-kvp-v2-<scope>.txt`. Address case and surrounding whitespace are normalized; alternate hostnames are separate. Previous `vimp-kvp-<resource>.txt` files are left in place but no longer read: they do not identify which server owns their data. A resource starts with empty local storage unless it has already written to that server-specific scope.
+
+### Resource settings in F2
+
+Client Lua can add personal preferences to the existing F2 menu:
+
+```lua
+local showPanel = true
+if RegisterVimpSetting and GetVimpSetting then
+    RegisterVimpSetting("show_panel", "Show panel", "boolean", showPanel)
+    showPanel = GetVimpSetting("show_panel")
+    AddEventHandler("onVimpSettingChanged", function(name, value)
+        if name == "show_panel" then showPanel = value end
+    end)
+end
+```
+
+`RegisterVimpSetting(name, label, kind, default)` registers a row owned by the calling resource. Currently
+`kind` must be `"boolean"` and `default` a Lua boolean. Names are 1–48 ASCII letters, digits, `_` or `-`;
+labels are 1–64 bytes of valid UTF-8 without control characters. Duplicate names in one resource, invalid
+arguments, and more than 16 settings per resource or 128 overall raise a Lua error. The same name in different
+resources is independent. `GetVimpSetting(name)` returns a boolean and raises an error if not registered.
+
+The saved value, if present, takes precedence over the default. The `onVimpSettingChanged(name, value)` local
+event is delivered only to the owning resource on the script tick after a player changes the row; it is not
+sent on registration. Resources can also read the current value at any time with `GetVimpSetting`. Changes use
+the resource's local KVP storage, not `vimp.ini`, and are saved on the regular KVP flush or resource stop.
+Keys beginning `__vimp_setting:` are reserved for these settings and cannot be accessed through the KVP API.
+Resources already using that prefix must migrate their keys to another prefix before updating clients.
+Guard the functions as in the example when supporting older clients that do not provide this API.
+Rows and pending changes disappear when a resource stops or the client disconnects; restarting the resource
+registers its rows again and restores the saved values. They are unavailable with `scripts=0`, and do not appear
+in the launcher. Settings are preferences, not an authorization or trust boundary.
 
 ---
 
@@ -597,12 +870,23 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `SendNUIMessage(tbl)` / `SendNuiMessage(strOrTbl)` | Lua table (JSON-encoded) or raw JSON string | — | Delivered as `window.addEventListener('message', e => ...)` (queued until page loads). |
 | `RegisterNUICallback(name, fn)` / `RegisterNuiCallback` | `name: string`, `fn(data, cb)` | — | Handles `fetch('https://<resource>/<name>', ...)` or `https://cfx-nui-<resource>/<name>` (non-GET). Always call `cb(responseTable)`. |
 | `RegisterNuiCallbackType(name)` | `name: string` | — | Dispatches local event `__cfx_nui:<name>(data, cb)`. |
+| `RegisterRawNuiCallback(name, fn)` | `name: string`, `fn(request, cb)` | — | Handles raw NUI requests. `request` has `method`, `path` (including query), `headers`, `rawHeaders`, `body` (bytes), and optional `resource`. Reply with `cb({status=200, headers={}, body=''})`; fields are optional. Requires an updated page helper. |
+| `UnregisterRawNuiCallback(name)` | `name: string` | — | Removes all callbacks registered for that type, including normal callbacks and callback types. |
 | `SetNuiFocus(keyboard, cursor)` | `keyboard: boolean`, `cursor: boolean` | — | Gives keyboard and/or mouse input to the NUI overlay. |
+| `SetNuiZindex(index)` | `index: signed 32-bit integer` | — | Sets the calling resource's page layer independently of input focus; guard the call on older clients. See [NUI layering](NUI.md#resource-page-layering). |
 | `SetNuiFocusKeepInput(keep)` | `keep: boolean` | — | Cursor-only (`SetNuiFocus(false, true)`) keeps full raw game keyboard movement; keyboard focus keeps `RegisterKeyMapping` and voice PTT active. |
 | `IsNuiFocused()` | — | `boolean` | True if any NUI page holds focus. |
 | `IsNuiFocusKeepingInput()` | — | `boolean` | True if keep-input is active. |
 | `GetNuiCursorPosition()` | — | `x: int, y: int` (**px**) | Cursor position in game client-area pixels. |
 | `SetCursorLocation(x, y)` | `x, y: number` (**normalized `0.0..1.0`**) | `boolean` | Moves cursor while game or NUI is foreground. |
+
+### Pages in the world (DUI)
+
+`CreateDui`, `DestroyDui`, `IsDuiAvailable`, `GetDuiHandle`, `SetDuiUrl`, `SendDuiMessage`, `SendDuiMouseMove`,
+`SendDuiMouseDown`, `SendDuiMouseUp` and `SendDuiMouseWheel` are FiveM's. In place of its runtime textures,
+`SetVimpDuiOnEntity(dui, entity)` shows the page on an object's screen, and `SetVimpDuiTexture(dui, width, height)` in
+a render target of the script. An example, the limits and what of FiveM's cannot be offered:
+[NUI.md](NUI.md#pages-in-the-world-dui).
 
 ### The server's loading screen
 
@@ -619,6 +903,7 @@ only its script closes it) is shown from the first moment of the join until the 
 
 - `GetParentResourceName()` → current resource name string.
 - `window.invokeNative('openUrl', url)` / `window.open(url)` → opens `https:`, `http:`, or `discord:` links in Windows (rate-limited to 1/s, max 2048 chars).
+- `navigator.mediaDevices.getUserMedia(...)` → the microphone or the webcam, once the player allows it for this server and resource ([NUI.md](NUI.md#microphone-and-webcam)). `getDisplayMedia` is always refused.
 - Runtime JS errors are forwarded (rate-limited) to `vimp.log` and the F8 console. The uncaught ones also trigger [`onClientScriptError`](#script-errors).
 - Type `nui_devtools` in the **F8 console** to inspect your live NUI DOM, network callbacks, and console in WebView2 DevTools.
 - The page's `console.log`, `console.warn`, `console.error` and the like also go to `vimp.log` and the F8 console, as `nui: [resource] ...` (rate-limited).
@@ -633,6 +918,7 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 |---|---|---|
 | `MumbleIsConnected()` | — | Returns `true` (`mumbleConnected` fires 500 ms after resource start). |
 | `MumbleSetVoiceChannel(ch)` / `NetworkSetVoiceChannel(ch)` / `MumbleClearVoiceChannel()` / `NetworkClearVoiceChannel()` | `ch: integer` (`0` = none) | Sets or clears the active voice channel. |
+| `MumbleDoesChannelExist(ch)` / `MumbleCreateChannel(ch)` | `ch: integer` | Channels are numbers that need no making: every one from `0` up exists, and creating one does nothing. |
 | `MumbleGetVoiceChannelFromServerId(id)` | `id: integer` | Local channel or `Player(id).state.assignedChannel`. |
 | `MumbleAddVoiceChannelListen(ch)` / `MumbleRemoveVoiceChannelListen(ch)` | `ch: integer` | Listen to audio sent to channel `ch`. |
 | `MumbleSetVoiceTarget(t)` / `MumbleClearVoiceTarget(t)` | `t: integer` (`0` = plain proximity) | Selects outgoing voice target (overrides plain proximity once set). |
@@ -653,7 +939,11 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 - **`RegisterKeyMapping(cmd, desc, 'keyboard', key)`:** binds a keyboard key to a `RegisterCommand` command. Prefix `+` (e.g. `'+radio'`) runs `+radio` on press and `-radio` on release.
 - **While VI:MP's chat, its F8 console, its settings menu or a resource page (`SetNuiFocus(true, ...)` without `SetNuiFocusKeepInput`) has the keyboard**, key mappings (`RegisterKeyMapping`, `RegisterRawKeymap`) wait, as on FiveM: typing "merci" in the chat does not run the command bound to `M`, and the Enter or Escape that closes the chat or the page is not taken as a press. A key that was already down then (or while the game was not in front) counts again only once it has been released.
 - **`RegisterRawKeymap(name, onDown, onUp, vkCode)`:** binds direct press/release callbacks on a Windows virtual-key code (e.g. `0x4B` for `K`).
+- **`IsRawKeyDown(vk)`, `IsRawKeyPressed(vk)`, `IsRawKeyReleased(vk)`, `IsRawKeyUp(vk)`:** a virtual key's state, read once a frame from the first call on, by the same rule as above (pressed and released are true for one frame). **`DisableRawKeyThisFrame(vk)`** hides a key from those four until the next frame and says whether it is down; the game still gets it. **`IsDisabledRawKeyDown(vk)`** and the other three `IsDisabledRawKey*` still see it. A key outside 1 to 255 gives `false`.
+- **`local held, tapMs = GetVimpMovementInput(vkCode)`** (client Lua): reads this tick's state of a movement key registered by this resource with `RegisterRawKeymap`. Supported keys are W, A, S, D, Q, E, Space, Ctrl, Shift and Alt (use the generic modifier codes). While the in-game page system is running, a press and release between two polls returns its duration in milliseconds, summed up to 100 ms per tick. Use this duration **instead of** the frame duration for a tap. A held key returns `true, 0`. Read after `Wait(0)` in a frame loop. Repeated reads there see the same sample. Inside a raw key callback other keys may still have their previous values. Other keys and blocked input return `false, 0`. On clients without the in-game window message path, only held keys work. Check that the function exists on older builds. Raw callbacks are unchanged.
 - **`SetGameKeyboardBlocked(on)`** (VI:MP): while `true` the game reads no keyboard (and not the pad's d-pad, A and B), every frame until `false` or the resource stops; keys bound with `RegisterKeyMapping` / `RegisterRawKeymap` still work. For a page that takes only the cursor (`SetNuiFocusKeepInput(true)` + `SetNuiFocus(false, true)`, so the game window stays in front and nothing hitches) but must not let the player walk or shoot while it is up. It blocks the keyboard only: for the mouse, add `SetGameMouseBlocked(true)`.
+- **`local lx, ly, rx, ry = GetGamepadAxes()`** (client Lua) reads the left and right sticks from the same merged controller as `GetGamepadButtons()`. Each axis ranges from -1 to 1 with positive X to the right and positive Y up. Apply a dead zone in your resource. A focused page can read the sticks even when game actions are disabled. An unfocused game, a disconnected controller or a ViceHook build without pad support returns `nil`. Check for the function on older clients.
+
 - **`GetGamepadButtons()`** (VI:MP): the controller's buttons as XInput's `wButtons` bits (`XINPUT_GAMEPAD_*`: d-pad up `0x1`, down `0x2`, left `0x4`, right `0x8`, Start `0x10`, Back `0x20`, LB `0x100`, RB `0x200`, A `0x1000`, B `0x2000`, X `0x4000`, Y `0x8000`), or `nil` when no controller is connected or the game is not in front. Every pad ViceHook reads, merged (XInput pads, and under larp the SDL ones, PlayStation pads included), never blocked: it works while a page holds the keyboard, when the game's d-pad, A and B are blocked and `IsControlPressed` sees nothing. Poll it each frame to drive a menu with the pad. `pad=` in `vimp.ini` does not apply to it.
 - **`SetGameMouseBlocked(on)`** (VI:MP): while `true` the game reads no mouse: the camera does not turn, and clicks and the wheel do not reach it, from the next frame until `false` or the resource stops. The page's own cursor keeps moving. A page that holds the cursor *without* `SetNuiFocusKeepInput` gets this without asking; call it for a page that keeps the game's input (`SetNuiFocusKeepInput(true)` + `SetNuiFocus(false, true)`, with `SetGameKeyboardBlocked(true)` for the keys) or for a resource that drags or aims with the mouse itself. VI:MP filters what the game reads: its raw mouse (`GetRawInputData`, `GetRawInputBuffer`) and its button polls (`GetAsyncKeyState`), in the game's and the layer's modules; `vimp.log` says which of these the game used and what was held back ([NUI.md](NUI.md#in-game-mode-always-on), point 4). Guard the call (`if SetGameMouseBlocked then ... end`) for older clients.
 
@@ -678,8 +968,49 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 | `__cfx_nui:<name>` | `(data: table, cb: function)` | When a resource's NUI page POSTs to a callback registered via `RegisterNuiCallbackType(name)`. |
 | `chat:addMessage` | `(msg: string \| table)` | Triggered from server via `TriggerClientEvent('chat:addMessage', target, msg)` to display a line in built-in chat. |
 | `onClientScriptError` | `(error: table)` | A client script or a NUI page of any resource failed and nothing caught it. See [Script errors](#script-errors). |
+| `gameEventTriggered` | `(name: string, args: table)` | Damage, deaths and getting into a vehicle, as FiveM scripts expect them. See [Game events](#game-events). |
 
 `CancelEvent()` inside a handler cancels the event, and `WasEventCanceled()` after a `TriggerEvent` says whether a handler did.
+
+### Game events
+
+`gameEventTriggered` has FiveM's name and arguments, but not its source: GTA V raises it from its own network events, and VI:MP makes it from the damage it knows of. Two events exist, and the same code works in Lua, JavaScript (where `args` starts at 0) and C#.
+
+**`CEventNetworkEntityDamage`**: a player or a person was hurt or died. The places are those of FiveM since GTA V's build 2189:
+
+| `args` (Lua) | What it holds |
+|---|---|
+| `[1]` | The victim's ped. |
+| `[2]` | Who did it: a ped, or a vehicle if the game says so of a death. `-1`: nobody, or not known. |
+| `[6]` | `1` if the victim died, else `0`. |
+| `[7]` | The weapon's hash, signed as `GetHashKey` gives it. `0`: a vehicle, or not known. Hashes are GTA VI's, not GTA V's. |
+| `[12]` | `1` for fists or a melee weapon. |
+| `[14]` | **VI:MP only:** the damage in health points (`0` in the death of another player, or of a person of another player's game). |
+| `[3]` `[4]` `[5]` `[8]` to `[11]` `[13]` | Always `0`: GTA VI gives nothing for them. |
+
+**`CEventNetworkPlayerEnteredVehicle`**: `args[1]` is the player (an index, for `GetPlayerServerId`) and `args[2]` the vehicle. It fires when the player starts using the vehicle, for you and for the players near you.
+
+```lua
+AddEventHandler('gameEventTriggered', function(name, args)
+    if name ~= 'CEventNetworkEntityDamage' then return end
+    local victim, attacker, died, weapon = args[1], args[2], args[6] == 1, args[7]
+    if died and victim == PlayerPedId() then
+        print(('killed by %s with 0x%08X'):format(attacker, weapon & 0xFFFFFFFF))
+    end
+end)
+```
+
+What differs from FiveM:
+
+- **Vehicles and objects raise nothing** when they are damaged, and there is no `CEventNetworkVehicleUndrivable` nor any other `CEvent...`. On the server, `vehicleDamageEvent` tells of windows and tyres.
+- For another player the death is an event of its own, after the one of the hit that caused it. The killer is whoever hit them last in the 10 seconds before, as in the server's `playerDied`.
+- Another player's losses with nobody behind them (a fall, a person's shot) raise an event only when they die.
+- When a person or the police hurt you, the attacker is `-1` and the weapon `0` until the hit that kills you. The same goes for people hurt by other people.
+- A person your game runs is put on you only when the game's own record says you hurt them. That record stays: once you have hurt someone, another loss of 2 or more just after a shot, blow or car of yours near them counts as yours too. When they die, the attacker is whoever the game says killed them.
+- Another player's game tells the server of its hits. A person it kills in its own game is told here with attacker `-1`.
+- Hits a server script refused in `weaponDamageEvent` raise nothing.
+- Other players' damage needs a server that knows `HELLO_DAMAGE`. With an older one you get your own losses, those of the people your game runs, and the vehicles.
+- It comes from the players' games: do not pay out or punish on it alone.
 
 ### Script errors
 
@@ -783,7 +1114,6 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 | `name` | *(PC name)* | string | Player display name. |
 | `scripts` | `1` | `0` \| `1` | `0` refuses all server-sent client Lua scripts and NUI pages. |
 | `js` | `0` | `0` \| `1` | `1` runs the resources' client JavaScript, in V8, from the release's runtimes zip ([JAVASCRIPT.md](JAVASCRIPT.md#the-runtimes-zip)). |
-| `cs` | `0` | `0` \| `1` \| servers | The servers whose client C# runs here: `1` every server's, or their addresses, comma separated. Runs in .NET 10, from the release's runtimes zip ([JAVASCRIPT.md](JAVASCRIPT.md#the-runtimes-zip)). C# is not sandboxed: only for servers you trust ([CSHARP.md](CSHARP.md)). |
 | `personal_pages` | `1` | `0` \| `1` | Enable/disable personal HUD pages from `resources.vimp.app`. |
 | `theme` | *(last installed)* | name \| `none` | Active personal UI color theme. |
 | `console` / `console_key` | `1` / `F8` | bool / key | Enable/key for the F8 developer console. |
@@ -812,8 +1142,7 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 |---|---|---|---|
 | `delay_ms` / `delay_max_ms` / `adaptive_delay` | `70` / `400` / `1` | **ms** / **ms** / bool | Remote player interpolation buffer bounds. |
 | `teleport_m` | `8` | **meters** | Distance threshold to snap a lagging remote ped. |
-| `players_only` / `empty_world` | `1` / `1` | bool | Suppress local single-player ambient peds/traffic/generators. |
-| `world_sweep` / `world_sweep_radius` | `2` / `300` | **s** / **meters** | Periodic cleanup of stray local entities when `players_only=1`. |
+| `world_sweep` / `world_sweep_radius` | `2` / `300` | **s** / **meters** | Periodic cleanup of the game's own people and cars that nobody shares. |
 | `pause_block` / `pause_keep_running` / `pause_world_runs` | `1` / `1` / `1` | bool | Keep multiplayer world & sync running while Escape pause menu is open. |
 | `world_sync` | `1` | `0` \| `1` | Accept server-synced clock and weather (`vimp_world`). |
 | `sync_log` / `sync_stats` | `1` / `0` | bool | Periodic sync telemetry lines in `vimp.log`. |

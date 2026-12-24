@@ -95,7 +95,7 @@ vimp: VI:MP for larp, its forks, VIctory and Darner (GTA VI multiplayer)
 play options:
   server               a saved name, host or host:port (default: config server, else 127.0.0.1:7788)
   --larp DIR           the layer's folder (bin\\larp.exe, victory.exe...)  --game EXE   game_scarlett_master.exe
-  --runtime F          auto (default), larp, victory, darner or custom
+  --runtime F          auto (default), larp, victory, bogdy, suspect, darner or custom
   --name NAME          your name over your head (default: config name, else this PC's name)
   --password P         the server's password, for a locked server
   --match-version      if the server does not let this version in, install the server's (stable or beta) and
@@ -115,10 +115,6 @@ play options:
                        the old profile out and use --save --data <copied data folder>.
                        Fresh data starts without saves; settings and profile kept, its saves are cleared on
                        every start; your story is never touched)
-  --base-save          freeroam from VI:MP's base save instead of a new game (base-save beside vimp.exe,
-                       past the prologue: the pause map opens, but the story's texts, calls and
-                       objectives come too). Config `base_save on` (launcher: Settings) does the same
-  --new-game           a new game even with config `base_save on` (the default)
   --set KEY=VALUE      any variable for the game (LARP_PERF_OVERLAY=1...)
   --vimp key=value     any client setting of vimp.ini for this start (debug=0, ui_scale=1.25...)
   --log FILE           the layer's output (default: <folder>\\vimp-play-<name>.log; -2, -3... if in use)
@@ -1003,7 +999,7 @@ fn server_address(ctx: &Ctx, given: Option<String>) -> String {
     }
 }
 
-/// The game exe: --game, the config's, the one the layer knows (larp's game-dir.txt, Raptor's game-path.txt).
+/// The game exe: --game, the config's, the one the layer knows (larp's game-dir.txt, Raptor's game-path.txt) or AmericasLauncher's.
 fn game_exe(ctx: &Ctx, rt: &Runtime, given: Option<String>) -> Result<PathBuf, String> {
     if let Some(g) = given {
         let p = PathBuf::from(g);
@@ -1107,10 +1103,12 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     let no_install = a.flag("--no-install");
     let keep_save = a.flag("--save");
     let fresh = a.flag("--fresh") || (freeroam && !keep_save);
-    // A new game by default: no story, so no texts, calls or objectives (but the prologue locks the pause map).
-    // The base save is opt-in, by flag or by the launcher's setting.
-    let new_game = a.flag("--new-game") || !(a.flag("--base-save") || ctx.get("base_save").as_deref() == Some("on"));
-    let mut base_save = false;
+    // A new game: no story, so no texts, calls or objectives (but the prologue locks the pause map).
+    // --new-game and --base-save are old flags: taken and left out.
+    a.flag("--new-game");
+    if a.flag("--base-save") {
+        println!("  --base-save: left out, VI:MP no longer comes with a save; --save starts from your own");
+    }
     // Fresh asked, but the layer's data folder is not known: the game plays from the player's own save.
     let mut own_save = false;
     let old: Vec<&str> = OLD_PLAY_OPTIONS.iter().copied().filter(|f| a.opt(f).is_some()).collect();
@@ -1159,7 +1157,7 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             }
         }
     }
-    if matches!(rt.family, Family::Larp | Family::Bogdy) {
+    if matches!(rt.family, Family::Larp | Family::Bogdy | Family::Suspect) {
         extra = runtime::with_skip_intro(extra);
     }
     if rt.family == Family::Bogdy && std::env::var("VICTORY_SKIP_INTRO").ok().filter(|v| !v.is_empty()).is_none() {
@@ -1253,22 +1251,6 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                         return fail(e);
                     }
                 }
-                // A new game is the prologue, and the prologue locks the pause map. With the base save on,
-                // everyone starts from the same save past it instead (base-save beside vimp.exe), put back on
-                // every start; its story comes with it (texts, calls, objectives).
-                if !new_game {
-                    let base = exe_dir().join(BASE_SAVE);
-                    match if dry { Ok(base.is_dir().then_some(0)) } else { put_base_save(&base, &to) } {
-                        Ok(Some(n)) => {
-                            base_save = true;
-                            if n > 0 {
-                                println!("  base save: {n} slot(s) from {}", base.display());
-                            }
-                        }
-                        Ok(None) => println!("  no {} beside vimp.exe: the game starts a new game (the prologue)", BASE_SAVE),
-                        Err(e) => return fail(e),
-                    }
-                }
                 env.insert(var, to.display().to_string());
             }
             // A custom layer: we do not know where it keeps its saves, so it plays from them.
@@ -1288,6 +1270,30 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             env.insert(var("DLSS_PATH"), own.display().to_string());
         } else if let Some(sl) = std::env::var("VIMP_STREAMLINE").ok().filter(|p| Path::new(p).is_dir()) {
             env.insert(var("DLSS_PATH"), sl);
+        }
+    }
+    if rt.family == Family::Suspect {
+        // Use the engine's own mods folder. The launcher's shared mods can include a story trainer.
+        env.insert("SUSPECT_MODS_DIR".into(), rt.mods.display().to_string());
+        if let Some(bin) = rt.exe.parent() {
+            for (key, sub) in [("SUSPECT_FSR_PATH", "fsr"), ("SUSPECT_STREAMLINE_DIR", "streamline")] {
+                if get(key, &env).is_empty() && bin.join(sub).is_dir() {
+                    env.insert(key.into(), bin.join(sub).display().to_string());
+                }
+            }
+        }
+        if get("SUSPECT_GAME_DIR", &env).is_empty() {
+            if let Some(dir) = game.parent() {
+                env.insert("SUSPECT_GAME_DIR".into(), dir.display().to_string());
+            }
+        }
+        if get("SUSPECT_MNK_BINDINGS", &env).is_empty() {
+            if let Some(data) = rt.default_data() {
+                let bindings = data.join("bindings.ini");
+                if bindings.is_file() {
+                    env.insert("SUSPECT_MNK_BINDINGS".into(), bindings.display().to_string());
+                }
+            }
         }
     }
     if rt.family == Family::Bogdy {
@@ -1403,8 +1409,6 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         name.as_deref().unwrap_or("?"),
         if !freeroam {
             "story"
-        } else if base_save {
-            "freeroam, VI:MP's base save"
         } else if fresh && !own_save {
             "freeroam, new game (the client cuts its prologue)"
         } else {
@@ -1654,57 +1658,6 @@ fn log_tail(path: &Path, n: usize) -> Vec<String> {
     lines[lines.len().saturating_sub(n)..].to_vec()
 }
 
-/// VI:MP's base save, beside vimp.exe: the game's save slot folders (`SARC*~*`), as they are in a data folder.
-const BASE_SAVE: &str = "base-save";
-
-/// Where a data folder keeps the save slots: `7952987A\saves\<user>\<config>` (the game's title id, larp's one
-/// user, the one config). The first one there is used; a data folder the game has not run in yet gets the usual one.
-fn save_slots_dir(data: &Path) -> PathBuf {
-    let saves = data.join("7952987A").join("saves");
-    let first_dir = |d: &Path| -> Option<PathBuf> {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(d).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        v.sort();
-        v.into_iter().next()
-    };
-    first_dir(&saves)
-        .and_then(|user| first_dir(&user))
-        .unwrap_or_else(|| saves.join("0009000000000001").join("00000000-0000-0000-0000-00007952987a"))
-}
-
-/// Copies the base save's slots (`base`'s `SARC*` folders) into the data folder `data`, over what is there.
-/// None: there is no base save. Some(n): n slots copied.
-fn put_base_save(base: &Path, data: &Path) -> Result<Option<usize>, String> {
-    if !base.is_dir() {
-        return Ok(None);
-    }
-    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(to)?;
-        for e in std::fs::read_dir(from)? {
-            let e = e?;
-            if e.file_type()?.is_dir() {
-                copy(&e.path(), &to.join(e.file_name()))?;
-            } else {
-                std::fs::copy(e.path(), to.join(e.file_name()))?;
-            }
-        }
-        Ok(())
-    }
-    let slots = save_slots_dir(data);
-    let mut n = 0;
-    let entries = std::fs::read_dir(base).map_err(|e| format!("cannot read {}: {e}", base.display()))?;
-    for e in entries.flatten() {
-        let name = e.file_name();
-        if !name.to_string_lossy().starts_with("SARC") || !e.path().is_dir() {
-            continue;
-        }
-        let to = slots.join(&name);
-        let _ = std::fs::remove_dir_all(&to);
-        copy(&e.path(), &to).map_err(|err| format!("cannot copy the base save to {}: {err}", to.display()))?;
-        n += 1;
-    }
-    Ok(Some(n))
-}
-
 /// A data folder with no save game: a copy of `from` without the save slots (SARC*) and temp files, made once.
 /// The profile (and the legal screens it accepted) and the settings stay, so the game goes straight to a new game.
 /// The game autosaves into this folder while it runs (a SARC* slot in the middle of the prologue), and the next
@@ -1760,6 +1713,7 @@ fn fresh_data(from: &Path, to: &Path, build: &str) -> Result<(), String> {
     }
     let mut p = Progress { files: 0, bytes: 0, said: Instant::now() };
     copy(from, to, &mut p).map_err(|e| format!("cannot copy {} to {}: {e}", from.display(), to.display()))?;
+    copy_settings(from, to).map_err(|e| format!("cannot copy the settings from {}: {e}", from.display()))?;
     println!("  copied the game's data: {} files, {} MB", p.files, p.bytes / (1024 * 1024));
     std::fs::write(&mark, from.display().to_string()).map_err(|e| e.to_string())?;
     println!("  made {} (no save game) from {}", to.display(), from.display());
@@ -1779,9 +1733,34 @@ fn no_game_data(build: &str, from: &Path) -> String {
     )
 }
 
+/// `settings.ini` with VODKA's own "Crowd density" and "Traffic density" sliders at 100 %. They multiply what the game
+/// makes, so at 0 % a player would see, and make for the others, nobody on a server that asks for people and traffic
+/// (`vimp_npc_dense`, `vimp_traffic_dense`). In VI:MP the server decides; the player's own file is not touched.
+/// Only a value written as a percentage is changed; every other byte stays.
+fn full_density(ini: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ini.len() + 8);
+    for line in ini.split_inclusive(|b| *b == b'\n') {
+        let text = std::str::from_utf8(line).unwrap_or("");
+        let density = text.split_once('=').filter(|(key, value)| {
+            let key = key.trim();
+            (key.eq_ignore_ascii_case("crowd_density") || key.eq_ignore_ascii_case("traffic_density"))
+                && value.trim().strip_suffix('%').is_some_and(|n| n.trim().parse::<f32>().is_ok())
+        });
+        match density {
+            Some((key, value)) => {
+                let end = &value[value.trim_end().len()..];
+                out.extend_from_slice(format!("{key}= 100%{end}").as_bytes());
+            }
+            None => out.extend_from_slice(line),
+        }
+    }
+    out
+}
+
 /// Copies the layer's settings files (settings.ini, wherever they are under `from`: larp keeps one per title) over
 /// VI:MP's copy of its data folder when they differ, so the game plays with the layer's current settings (its F10
-/// menu, its own launcher). Returns how many it copied.
+/// menu, its own launcher). VODKA's own crowd and traffic sliders are left out (`full_density`). Returns how many it
+/// copied.
 fn copy_settings(from: &Path, to: &Path) -> std::io::Result<usize> {
     let mut n = 0;
     for e in std::fs::read_dir(from)? {
@@ -1792,7 +1771,7 @@ fn copy_settings(from: &Path, to: &Path) -> std::io::Result<usize> {
                 n += copy_settings(&e.path(), &to.join(&name))?;
             }
         } else if name.eq_ignore_ascii_case("settings.ini") {
-            let new = std::fs::read(e.path())?;
+            let new = full_density(&std::fs::read(e.path())?);
             if std::fs::read(to.join(&name)).ok().as_deref() != Some(new.as_slice()) {
                 std::fs::create_dir_all(to)?;
                 std::fs::write(to.join(&name), new)?;
@@ -1958,7 +1937,7 @@ fn drop_stale_pin_at(ctx: &mut Ctx, cur: &str) -> bool {
 /// newest there (update::pick_for).
 fn cmd_pick(ctx: &mut Ctx, to: Option<String>, check: bool, force: bool, for_server: bool) -> ExitCode {
     let cur = update::current();
-    println!("VI:MP {cur}: asking GitHub ({}) for its releases...", update::REPO);
+    println!("VI:MP {cur}: asking for its releases...");
     let list = match update::releases() {
         Ok(l) => l,
         Err(e) => return fail(e),
@@ -2081,7 +2060,7 @@ fn cmd_update(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
     }
     // --check says only its answer: other launchers show it as it is.
     if !check {
-        println!("VI:MP {cur}: asking GitHub ({}) for the latest {channel} release...", update::REPO);
+        println!("VI:MP {cur}: asking for the latest {channel} release...");
     }
     let rel = match update::latest(channel) {
         Ok(r) => r,
@@ -2535,6 +2514,30 @@ mod tests {
     }
 
     #[test]
+    fn vodkas_density_sliders_do_not_empty_a_server() {
+        let own = b"crowd_density = 0%\r\nresolution = 1080p\r\ntraffic_density=35 %\r\nname = \xff\r\n";
+        let ours = b"crowd_density = 100%\r\nresolution = 1080p\r\ntraffic_density= 100%\r\nname = \xff\r\n";
+        assert_eq!(full_density(own), ours);
+        assert_eq!(full_density(ours), ours);
+        // Not a percentage, another key, a comment: as they were.
+        let other = b"crowd_density = 0.5\n; traffic_density = 0%\nmy_crowd_density = 0%\ncrowd_density = low%";
+        assert_eq!(full_density(other), other);
+
+        // From the first start on, and the player's own file stays as it was.
+        let root = std::env::temp_dir().join(format!("vimp-density-{}-{}", std::process::id(), now_ms()));
+        let (from, to) = (root.join("vodka-data"), root.join("vimp").join("p").join("data"));
+        std::fs::create_dir_all(from.join("ID")).unwrap();
+        std::fs::write(from.join("ID").join("settings.ini"), own).unwrap();
+        for _ in 0..2 {
+            fresh_data(&from, &to, "VODKA").unwrap();
+            assert_eq!(std::fs::read(to.join("ID").join("settings.ini")).unwrap(), ours);
+        }
+        assert_eq!(copy_settings(&from, &to).unwrap(), 0);
+        assert_eq!(std::fs::read(from.join("ID").join("settings.ini")).unwrap(), own);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn fresh_data_drops_the_autosaves_on_every_start() {
         let root = std::env::temp_dir().join(format!("vimp-fresh-{}-{}", std::process::id(), now_ms()));
         let (from, to) = (root.join("larp-data"), root.join("vimp").join("p").join("data"));
@@ -2571,39 +2574,6 @@ mod tests {
         // larp's own data keeps its saves.
         assert!(slots(&from).join("SARC0001~aa").is_dir());
         assert_eq!(clear_saves(&to).unwrap(), 0);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn the_base_save_goes_where_the_slots_are() {
-        let root = std::env::temp_dir().join(format!("vimp-base-{}-{}", std::process::id(), now_ms()));
-        let (base, data) = (root.join("base-save"), root.join("data"));
-        let slot = base.join("SARC0000~ab").join("v1");
-        std::fs::create_dir_all(&slot).unwrap();
-        std::fs::write(slot.join("0"), "base").unwrap();
-        std::fs::write(base.join("readme.txt"), "not a slot").unwrap();
-        assert_eq!(put_base_save(&root.join("none"), &data).unwrap(), None);
-
-        // A data folder the game never ran in: the usual place.
-        assert_eq!(put_base_save(&base, &data).unwrap(), Some(1));
-        let usual = data.join("7952987A").join("saves").join("0009000000000001").join("00000000-0000-0000-0000-00007952987a");
-        assert_eq!(std::fs::read_to_string(usual.join("SARC0000~ab").join("v1").join("0")).unwrap(), "base");
-        assert!(!usual.join("readme.txt").exists());
-
-        // An autosave over it is cleared and the base save put back as it was.
-        std::fs::write(usual.join("SARC0000~ab").join("v1").join("0"), "played").unwrap();
-        std::fs::create_dir_all(usual.join("SARC0000~ab").join("v2")).unwrap();
-        clear_saves(&data).unwrap();
-        assert_eq!(put_base_save(&base, &data).unwrap(), Some(1));
-        assert_eq!(std::fs::read_to_string(usual.join("SARC0000~ab").join("v1").join("0")).unwrap(), "base");
-        assert!(!usual.join("SARC0000~ab").join("v2").exists());
-
-        // Another user folder already there: the slots go beside its profile.
-        let other = root.join("data2").join("7952987A").join("saves").join("0009000000000002").join("cfg");
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(other.join("Player~bb"), "profile").unwrap();
-        assert_eq!(put_base_save(&base, &root.join("data2")).unwrap(), Some(1));
-        assert!(other.join("SARC0000~ab").join("v1").join("0").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

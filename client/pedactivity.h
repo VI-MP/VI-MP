@@ -176,6 +176,36 @@ inline bool writePhone(Ped ped, handheld::Action act, int state) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// SetVimpPhonePose: the game's own phone in our ped's hand, in one of the states the game shows (handheld.h), or put
+// away (-1). Here and not in a script: _CREATE_MOBILE_PHONE_FOR_PED takes the phone's 64-bit model key, which a
+// script's call cuts to 32 bits; the game then reads the wrong memory and stops while it holds a lock of its own.
+// Null when done, else why not ("loading": the model is on its way, ask again in a moment).
+inline const char* localPhone(int state) {
+    if (getGameVersion() != kHandheldBuild) return "not this game build";
+    if (state != handheld::away && handheld::known(state) == handheld::away) return "not a phone state";
+    Ped me = PLAYER::PLAYER_PED_ID();
+    if (!me.valid()) return "no ped";
+    int actual = handheld::away;
+    if (!readPhone(me, actual)) return "the phone's state cannot be read";
+    if (state == handheld::away) {
+        if (actual != handheld::away && !writePhone(me, handheld::Action::Drop, handheld::away)) return "the game refused";
+        releaseModel();
+        return nullptr;
+    }
+    if (actual == state) return nullptr;
+    if (actual == handheld::away) {
+        bool loaded = false;
+        if (!guardedHasModel(kFreeRoamPhone, loaded)) return "the model cannot be checked";
+        if (!loaded) {
+            if (!g.modelRequested && !guardedRequestModel(kFreeRoamPhone)) return "the model cannot be asked for";
+            if (!g.modelRequested) g.modelRequested = GetTickCount64();
+            return "loading";
+        }
+        return writePhone(me, handheld::Action::Make, state) ? nullptr : "the game refused";
+    }
+    return writePhone(me, handheld::Action::Change, state) ? nullptr : "the game refused";
+}
+
 inline void phoneFault(const char* step) {
     ++g.errCount; g.phoneWriteFault = true;
     logf("activity: remote phone %s failed; updates stopped for this session", step);

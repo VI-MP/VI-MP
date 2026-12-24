@@ -109,7 +109,7 @@ pub fn round_ms(k: Kind) -> u64 {
         Kind::Grab | Kind::Held => 12_000,
         Kind::Throw => 5_000,
         Kind::Fall => 6_000,
-        Kind::Ragdoll => 10_000,
+        Kind::Ragdoll => 13_000,
         Kind::Climb => 9_000,
         Kind::Cover => 10_000,
         Kind::Swim => 24_000,
@@ -277,11 +277,12 @@ pub fn act(k: Kind, elapsed: u64, length: f32, gap: f32) -> Act {
         Kind::Ragdoll => {
             // Runs, is knocked down and slides, lies there, gets up and walks back.
             let run = (length * 0.6).min(8.0);
-            a.along = run * ease(t, 500, 3_000) * 0.8 + run * 0.2 * ease(t, 2_600, 3_800) - run * ease(t, 6_000, 9_500);
+            a.along = run * ease(t, 500, 3_000) * 0.8 + run * 0.2 * ease(t, 2_600, 3_800) - run * ease(t, 9_000, 12_500);
             match t {
                 500..2_600 => (a.flags, a.motion) = (2, MOTION_RUN),
                 2_600..5_000 => a.motion = MOTION_RAGDOLL,
-                6_000..9_500 => {
+                // The game takes up to 4 s to get up, on the spot.
+                9_000..12_500 => {
                     walk(&mut a);
                     a.yaw = PI;
                 }

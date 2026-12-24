@@ -6,11 +6,10 @@
 //   freeroam_spawn=x,y,z[,heading] in vimp.ini wins over the server's.
 // - No police: wanted level capped at 0 and cleared every second (freeroam_wanted=1 leaves it alone).
 // - Lists the game's script threads (hash of each) in vimp.log at start and whenever the list changes, so
-//   the story's scripts can be named; freeroam_kill=hash,hash,... ends those threads whenever they run. The story
+//   the story's scripts can be named; freeroam_kill=hash,hash,... asks those threads to exit whenever they run. The story
 //   starts its prologue again about once a second; looked for once a second (as before 0.2.7), each new one ran up
 //   to a second before it was ended, and in that time it took the player's tasks away: getting into a car was
 //   cancelled 5 times in 6. Now they are looked for every frame (freeroam_kill_ms=0; 1000 is the old way).
-// - freeroam_peds / freeroam_cars (0..1): how many people and cars the game puts around (default: as is).
 // - The story's mission icons go from the map and the minimap. No running script
 //   keeps them: with every story script ended they are still there.
 // - The story's missions and the side jobs go from the pause map too: its Story list, their icons, and the purple
@@ -27,7 +26,6 @@ namespace freeroam {
 struct State {
     bool loaded = false, on = false;
     bool wanted = false;               // freeroam_wanted=1: keep the police
-    float peds = -1.0f, cars = -1.0f;  // density multipliers, -1: leave the game's
     std::vector<uint32_t> kill;        // script hashes to end
     bool haveLocalSpawn = false;
     float spawn[4] = {};
@@ -61,7 +59,7 @@ struct State {
     bool reported = false, notUpSaid = false, spawnFailed = false;
     int prologueEnded = 0, prologueKept = 0;  // F024C932 ended, and still there with the same thread after it
     uint64_t prologueFirst = 0;               // when it was first ended (0: never)
-    std::vector<int> endedIds;                // the threads ended at the last pass
+    std::vector<int> exitAsked;               // the threads already asked to exit: each is asked once
 } g;
 
 constexpr uint32_t kPrologue = 0xF024C932u;
@@ -89,12 +87,8 @@ void load() {
         return;
     }
     g.wanted = iniString("freeroam_wanted", "0") == "1";
-    auto peds = floats(iniString("freeroam_peds", ""));
-    auto cars = floats(iniString("freeroam_cars", ""));
-    if (!peds.empty()) g.peds = peds[0];
-    if (!cars.empty()) g.cars = cars[0];
     // Always ended: F024C932, the prologue (a new game starts it; the story starts it again whenever it ends), and
-    // 02FF4AE9, the story's script of a game past the prologue (a save, VI:MP's base save). freeroam_kill adds to
+    // 02FF4AE9, the story's script of a game past the prologue (a save). freeroam_kill adds to
     // them (a vimp.ini written by an older version names only the prologue).
     g.kill = {kPrologue, 0x02FF4AE9u};
     std::string kill = iniString("freeroam_kill", "");
@@ -112,8 +106,8 @@ void load() {
         g.haveLocalSpawn = true;
         for (size_t k = 0; k < 4; ++k) g.spawn[k] = k < sp.size() ? sp[k] : 0.0f;
     }
-    logf("freeroam: on (police %s, peds %.2f, cars %.2f, %zu scripts to end, looked for every %d ms, spawn %s)",
-         g.wanted ? "on" : "off", g.peds, g.cars, g.kill.size(), g.killMs, g.haveLocalSpawn ? "from vimp.ini" : "from the server");
+    logf("freeroam: on (police %s, %zu scripts to end, looked for every %d ms, spawn %s)",
+         g.wanted ? "on" : "off", g.kill.size(), g.killMs, g.haveLocalSpawn ? "from vimp.ini" : "from the server");
 }
 
 // INFO_REPLY (type 13): u64 t, u16 version, string name, u8 players, u8 max, u8 has spawn, [4 Ã— f32].
@@ -146,15 +140,23 @@ constexpr float kMissionRange = 120.0f;
 
 void scanScripts(Ped me, uint64_t now) {
     std::vector<std::pair<int, uint32_t>> now_list;
+    g_step = "freeroam: script iterator";
     SCRIPT::SCRIPT_THREAD_ITERATOR_RESET();
     for (int guard = 0; guard < 512; ++guard) {
         int id = SCRIPT::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID();
         if (id == 0) break;
+        g_step = "freeroam: hash of thread";
         now_list.emplace_back(id, static_cast<uint32_t>(SCRIPT::_GET_HASH_OF_THREAD(id)));
+        g_step = "freeroam: script iterator";
     }
+    // Forget the ones that are gone: the list stays short, and an id the game uses again is asked again.
+    g.exitAsked.erase(std::remove_if(g.exitAsked.begin(), g.exitAsked.end(), [&](int id) {
+        return std::none_of(now_list.begin(), now_list.end(), [&](auto& t) { return t.first == id; });
+    }), g.exitAsked.end());
     // A mission's own script starts when the player comes near its blip, story script or not: one that starts within
     // kMissionRange of a mission blip joins the scripts to end. 71BD9CF7 starts everywhere, all the time; 5B5EEFFE is ours.
     if (!g.storyAt.empty() && !g.threads.empty()) {
+        g_step = "freeroam: our coords";
         Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
         bool close = false;
         for (auto& b : g.storyAt) close = close || std::hypot(b.x - at.x, b.y - at.y) < kMissionRange;
@@ -172,17 +174,20 @@ void scanScripts(Ped me, uint64_t now) {
     bool pass = g.killMs <= 0 || now - g.lastKillPass >= static_cast<uint64_t>(g.killMs);
     if (pass) g.lastKillPass = now;
     bool intruder = false;
-    std::vector<int> ended;
     for (auto& [id, h] : now_list) {
         if (std::find(g.kill.begin(), g.kill.end(), h) != g.kill.end()) {
             intruder = true;
             if (!g.intruderSince) g.intruderSince = g.lastIntruderStart = now;
             if (!pass) continue;
-            // The same thread, ended at the last pass and still listed: TERMINATE_THREAD did not take in this game.
-            if (h == kPrologue && std::find(g.endedIds.begin(), g.endedIds.end(), id) != g.endedIds.end() && g.prologueKept++ == 0)
-                logf("freeroam: the prologue (thread %d) is still running after it was ended: this game does not let it go", id);
-            SCRIPT::TERMINATE_THREAD(id);
-            ended.push_back(id);
+            // Asked, never TERMINATE_THREAD: that can fault in the game's script table and freeze the screen.
+            if (std::find(g.exitAsked.begin(), g.exitAsked.end(), id) != g.exitAsked.end()) {
+                if (h == kPrologue && now - g.lastKill > 5000 && g.prologueKept++ == 0)
+                    logf("freeroam: the prologue (thread %d) is still running after it was asked to exit: this game does not let it go", id);
+                continue;
+            }
+            g.exitAsked.push_back(id);
+            g_step = "freeroam: ask script to exit";
+            SCRIPT::_REQUEST_THREAD_EXIT(id);
             if (h == kPrologue) {
                 if (!g.prologueFirst) g.prologueFirst = now;
                 ++g.prologueEnded;
@@ -190,7 +195,7 @@ void scanScripts(Ped me, uint64_t now) {
             g.lastKill = now;
             g.lastIntruderRan = now - g.intruderSince;
             // The story starts it again about once a second: log the first time, then every 100.
-            if (g.killed % 100 == 0) logf("freeroam: ended script %08X (thread %d), %d times so far", h, id, g.killed + 1);
+            if (g.killed % 100 == 0) logf("freeroam: asked script %08X to exit (thread %d), %d times so far", h, id, g.killed + 1);
             ++g.killed;
         }
     }
@@ -199,7 +204,6 @@ void scanScripts(Ped me, uint64_t now) {
         v.erase(std::remove_if(v.begin(), v.end(), [](auto& t) { return std::find(g.kill.begin(), g.kill.end(), t.second) != g.kill.end(); }), v.end());
         return v;
     };
-    if (pass) g.endedIds = ended;
     if (!intruder || pass) g.intruderSince = 0;
     if (quiet(now_list) != quiet(g.threads)) {
         std::string added, gone;
@@ -447,15 +451,6 @@ void step(Ped me, uint64_t now) {
         sendMsg(w);
         g.lastAsk = now;
         ++g.asks;
-    }
-    if (g.peds >= 0) {
-        PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(g.peds);
-        PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(g.peds);
-    }
-    if (g.cars >= 0) {
-        VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(g.cars);
-        VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(g.cars);
-        VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(g.cars);
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
     bool loading = DLC::GET_IS_LOADING_SCREEN_ACTIVE(), fadedIn = CAM::IS_SCREEN_FADED_IN();

@@ -40,6 +40,9 @@ def main():
         # Natives with no name at all are N_0x<hash>, as FiveM calls them (the hash is GTA VI's id).
         fivem = f"N_0x{int(name[3:], 16):016x}" if name.lower().startswith("_0x") else pascal(name)
         rows.append((fivem, int(v["id"], 16), r, args, name))
+        # A second name for the same native (natives_vimp_names.json "aliases").
+        for alias in v.get("aliases", []):
+            rows.append((pascal(alias), int(v["id"], 16), r, args, alias))
         # Named by a contributor (natives_vimp_names.json "community"): still callable as N_0x<hash>, as before.
         if v.get("unnamed_alias"):
             alias = v["unnamed_alias"]

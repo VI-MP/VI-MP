@@ -30,12 +30,43 @@ constexpr uint32_t kSetScale = 0x3E957B0;
 constexpr uint8_t kSetScaleBytes[16] = {0x48, 0x83, 0xEC, 0x18, 0xC5, 0xF8, 0x29, 0x34, 0x24,
                                         0x80, 0x3D, 0xB8, 0x2A, 0xA6, 0x05, 0x00};
 
+// camCinematicDirector singleton (game+0x98C1478, returned by game+0x4E761D0) holds an array of
+// camCinematicContext* at +0x280 (count at +0x27C). Each context's metadata hash is at *(u32*)(*(void**)ctx),
+// and camBaseCinematicContext::Update (game+0x5069930) reads its active-condition byte from *(u8**)(ctx + 0x28).
+// Pointing ctx+0x28 at a zero byte of ours keeps a context from starting: the vehicle crash cutaway in slow motion
+// (0x8EDAEADB), the kill, headshot and stunt ones, and the AFK idle camera (0x37B019E7), which a resource can turn back
+// on with SetIdleCamEnabled(true). The camera a player picks while driving (0x5B5279AC) stays the game's. The gameplay
+// and script cameras are not touched, and a context already running ends by itself. The array is read again each
+// frame, as the game may build it again, and restoreCinematics() puts every pointer back before vimp.asi unloads.
+constexpr uint32_t kGetCinDir = 0x4E761D0;
+constexpr uint32_t kCinDirPtr = 0x98C1478;
+constexpr uint32_t kCtxUpdate = 0x5069930;
+constexpr uint8_t kGetCinDirBytes[8] = {0x48, 0x8B, 0x05, 0xA1, 0xB2, 0xA4, 0x04, 0xC3};
+constexpr uint8_t kCtxUpdateBytes[16] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
+                                         0x48, 0x89, 0xCE, 0x8A, 0x49, 0x34, 0x89, 0xD5};
+constexpr uint32_t kIdleCtxHash = 0x37B019E7u;
+constexpr uint32_t kVehicleCtxHash = 0x5B5279ACu;
+constexpr uint32_t kMaxCinCtx = 64;
+static const uint8_t kCinNeverActive = 0;
+
 constexpr int kButtonCount = 3;
 
 struct State {
-    int mem = 0;  // 0 not looked at, 1 the bytes match, -1 another build
+    int mem = 0;     // 0 not looked at, 1 the bytes match, -1 another build
+    int cinMem = 0;  // 0 not looked at, 1 camCinematicDirector bytes match, -1 another build
     float* scales = nullptr;
     float* fin = nullptr;
+    uint8_t** cinDirSlot = nullptr;
+    struct Cond {
+        uint8_t* ctx;
+        const uint8_t* cond;  // the game's own pointer at ctx + 0x28
+        bool hold;            // ours is there instead
+    } conds[kMaxCinCtx] = {};
+    uint32_t condCount = 0, condHeld = 0;
+    bool cinLogged = false;
+    bool cinBroken = false;
+    bool allowIdleCam = false;
+    std::string idleCamOwner;  // the resource that turned the idle camera on
     uint64_t lastAbility = 0;
     bool abilityBroken = false, timeBroken = false, slow = false;
     int lines = 0, slotsSaid = -1;
@@ -95,6 +126,62 @@ bool guardedReset(int mask) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Holds the contexts we do not want at never active, or with `restore` gives each one its own pointer back. Only the
+// contexts in the director's array now are touched: one the game took away is forgotten.
+bool guardedSyncCinematicContexts(bool allowIdle, bool restore) {
+    __try {
+        // First everything is read, then written: a fault while reading leaves the game as it was.
+        State::Cond now[kMaxCinCtx];
+        uint32_t n = 0, held = 0;
+        uint8_t* dir = g.cinDirSlot ? *g.cinDirSlot : nullptr;
+        const uint32_t count = dir ? *reinterpret_cast<uint32_t*>(dir + 0x27C) : 0;
+        uint8_t** arr = dir ? *reinterpret_cast<uint8_t***>(dir + 0x280) : nullptr;
+        for (uint32_t i = 0; arr && count <= kMaxCinCtx && i < count; ++i) {
+            uint8_t* ctx = arr[i];
+            if (!ctx) continue;
+            const uint8_t* meta = *reinterpret_cast<const uint8_t**>(ctx);
+            if (!meta) continue;
+            const uint32_t hash = *reinterpret_cast<const uint32_t*>(meta);
+            const uint8_t* cond = *reinterpret_cast<const uint8_t**>(ctx + 0x28);
+            if (cond == &kCinNeverActive) {
+                cond = nullptr;
+                for (uint32_t j = 0; j < g.condCount; ++j)
+                    if (g.conds[j].ctx == ctx) cond = g.conds[j].cond;
+            }
+            if (!cond) continue;
+            const bool hold = !restore && hash != kVehicleCtxHash && !(hash == kIdleCtxHash && allowIdle);
+            now[n++] = {ctx, cond, hold};
+            held += hold;
+        }
+        for (uint32_t j = 0; j < n; ++j) g.conds[j] = now[j];
+        g.condCount = n;
+        g.condHeld = held;
+        for (uint32_t j = 0; j < n; ++j) {
+            auto** slot = reinterpret_cast<const uint8_t**>(now[j].ctx + 0x28);
+            const uint8_t* want = now[j].hold ? &kCinNeverActive : now[j].cond;
+            if (*slot != want) *slot = want;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// SetIdleCamEnabled: the last resource to call it decides, until it stops.
+void setIdleCamEnabled(const std::string& resource, bool enabled) {
+    g.allowIdleCam = enabled;
+    g.idleCamOwner = enabled ? resource : std::string();
+}
+
+bool isIdleCamEnabled() { return g.allowIdleCam; }
+
+void resourceStopped(const std::string& resource) {
+    if (g.allowIdleCam && g.idleCamOwner == resource) setIdleCamEnabled(resource, false);
+}
+
+// vimp.asi unloads while the game goes on: nothing of the game's may point at our byte any more.
+void restoreCinematics() {
+    if (g.cinMem == 1) guardedSyncCinematicContexts(false, true);
+}
+
 void say(const char* fmt, ...) {
     if (g.lines >= 60) return;
     char b[300];
@@ -116,6 +203,23 @@ void step(Ped me, uint64_t now) {
             g.fin = reinterpret_cast<float*>(base + kFinal);
         }
         say("block_slowmo on: special abilities disabled%s", g.mem == 1 ? ", the world's speed held at 1" : " (another build: the time scales are not read)");
+    }
+    if (!g.cinMem) {
+        auto* base = static_cast<uint8_t*>(getGameBase());
+        bool ok = base && std::memcmp(base + kGetCinDir, kGetCinDirBytes, sizeof kGetCinDirBytes) == 0 &&
+                  std::memcmp(base + kCtxUpdate, kCtxUpdateBytes, sizeof kCtxUpdateBytes) == 0;
+        g.cinMem = ok ? 1 : -1;
+        if (g.cinMem == 1) g.cinDirSlot = reinterpret_cast<uint8_t**>(base + kCinDirPtr);
+        else say("cinematic contexts not patched (another build)");
+    }
+    if (g.cinMem == 1 && !g.cinBroken) {
+        if (!guardedSyncCinematicContexts(g.allowIdleCam, false)) {
+            g.cinBroken = true;
+            say("cinematic contexts could not be updated; left alone from now on");
+        } else if (!g.cinLogged && g.condHeld > 0) {
+            g.cinLogged = true;
+            say("cinematic cameras: %u held off (idle camera %s)", g.condHeld, g.allowIdleCam ? "on" : "off");
+        }
     }
     if (!g.buttonsBroken) {
         if (!g.buttons[0])

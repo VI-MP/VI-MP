@@ -198,6 +198,27 @@ int main() {
         check(q.step(kPointLoadMs + 1, 1, false) == Pointing::GIVE_UP && !q.on, "a dictionary that never loads is given up");
     }
 
+    {
+        // Carried weapons on a copy's body: the rifle just put away goes first, the one in hand never.
+        Body b;
+        check(!b.due(5000), "a copy never looked at: nothing to put");
+        b.holds(7, 0xA1, 0);
+        check(!b.due(999) && b.due(1000) && !b.due(1400) && b.due(1500), "looked at 1 s after its hand changed, then every 0.5 s");
+        check(b.order({0xA1, 0xB2}) == std::vector<uint32_t>{0xB2}, "the weapon in its hand is not put on its body");
+        b.holds(7, 0, 2000);
+        check(!b.due(2900) && b.due(3000), "putting it away starts over");
+        check((b.order({0x01, 0xA1, 0xB2}) == std::vector<uint32_t>{0xA1, 0x01, 0xB2}), "what it held last gets its place first");
+        check(b.mayTry(0xA1) && b.mayTry(0xA1) && b.mayTry(0xA1) && !b.mayTry(0xA1), "tried 3 times, then left");
+        check(b.mayTry(0xB2), "another one has its own tries");
+        b.holds(7, 0xB2, 4000);
+        check(b.mayTry(0xA1), "its hand changed: tried again");
+        b.holds(8, 0, 5000);
+        check(b.last == 0 && b.order({0xB2}).size() == 1, "a new copy held nothing before");
+        check(b.drawnDue(5000) && !b.drawnDue(5000 + kDrawnLookMs - 1) && b.drawnDue(5000 + kDrawnLookMs), "whether it is drawn: every 100 ms, with no wait");
+        for (int p : kBackPoints) check(objectPoint(p), "the back's points can hold an object");
+        check(objectPoint(9) && objectPoint(2) && !objectPoint(0) && !objectPoint(1) && !objectPoint(-1) && !objectPoint(14), "hands and points with no object are not the body");
+    }
+
     printf("%s\n", fails ? "FAILED" : "all ok");
     return fails ? 1 : 0;
 }

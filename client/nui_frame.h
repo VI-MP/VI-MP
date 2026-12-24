@@ -180,6 +180,20 @@ inline Draw initialMode(bool wantFrame, bool trialMark, std::string& why) {
     return why.clear(), Draw::Frame;
 }
 
+// Waits up to `ms` for done(). A wait that ran out leaves its fence event to be signalled later, during another wait, so
+// wait(left) returning says nothing by itself: done() decides, and what is left of the time is waited again. (Trusting
+// the signal made one slow frame leave the pages out of many later ones: each early return left the next stale signal.)
+template <typename Done, typename Wait, typename Now>
+bool waitDone(uint32_t ms, Done&& done, Wait&& wait, Now&& now) {
+    const uint64_t start = now();
+    while (!done()) {
+        const uint64_t spent = now() - start;
+        if (spent >= ms) return false;
+        wait(static_cast<uint32_t>(ms - spent));
+    }
+    return true;
+}
+
 // How many good frames confirm the frame drawing (the trial file is then deleted).
 constexpr uint32_t kConfirmDraws = 600;
 // How long the pages may want to be shown with the frame drawing not ready (no Present of the game seen, no queue,

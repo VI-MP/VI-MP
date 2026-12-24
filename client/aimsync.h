@@ -179,6 +179,19 @@ bool throwIt(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     return true;
 }
 
+// A copy in cover gets up at once, facing `at`, for the weapon task given next. Given on top of the cover task,
+// that one ended it but the copy stayed bent behind the cover, facing away, for as long as its player aimed.
+void coverUp(Remote& rm, const float at[3]) {
+    if (rm.coverPeek) return;
+    rm.coverPeek = true;
+    __try {
+        TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+        const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        const float h = std::atan2(-(at[0] - c.x), at[1] - c.y);
+        ENTITY::SET_ENTITY_HEADING(rm.ped, h < 0 ? h + 6.2831853f : h);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 // A shot of the copy's player: the copy keeps its weapon up at it for a moment. true: a standing copy fired its own
 // weapon with the weapon task (the game's animation and muzzle flash), so no bullet of ours is needed. Its bullet is
 // the game's: our ped is kept from being damaged by the copies' group until a moment after it (the melee guard), and
@@ -189,13 +202,17 @@ bool shot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     for (int i = 0; i < 3; ++i) rm.shotAt[i] = at[i];
     rm.shotAtWhen = now;
     if (throwIt(id, rm, at, now)) return true;
-    // Standing, with a weapon in hand: a walking copy would lose its walk order (it gets our bullet).
-    bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+    // Standing, with a weapon in hand: a walking copy would lose its walk order (it gets our bullet). One in cover
+    // (stance 9) stands too: it comes up to fire (coverFrame).
+    const bool covered = rm.stance == 9;
+    if (covered && throwable(arm::normalize(rm.weapon))) return false;  // no throw from cover (throwIt)
+    bool standing = covered || (rm.aimState.on ? !rm.aimState.walking : rm.follow.standing);
     if (!standing || rm.aimPed != rm.ped || arm::normalize(rm.weapon) == 0 || g_meleeGuard.broken) return false;
     uint64_t until = now + aim::kFireMs + kShotGuardMs;
     if (g_meleeGuard.until < until) g_meleeGuard.until = until;
     meleeGuard(PLAYER::PLAYER_PED_ID(), now);
     if (!g_meleeGuard.on) return false;
+    if (covered) coverUp(rm, at);
     if (!weaponTask(rm.ped, aim::kModeFire, at, aim::kFireMs, aim::kSingleShot)) return false;
     rm.aimState.fired = now;
     if (often(++g_n.fired)) logf("aim: player %u (%s): its copy fires its own weapon with the weapon task (%u so far)", id, rm.name.c_str(), g_n.fired);
@@ -356,6 +373,57 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
         break;
     }
     return rm.aimState.on;
+}
+
+// One frame of a copy in cover (stance 9, animsync.h). Its cover task has no order to aim or fire, so it sat with its
+// head down while its player shot over the cover. While its player aims, or for a moment after a shot, it gets the
+// weapon task a standing copy gets, which ends its cover task: it comes up where it is. Back: that is over, the
+// caller puts it into cover again.
+CoverStep coverFrame(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
+    if (!on() || !g_haveWeaponTask) return CoverStep::Down;
+    if (rm.aimPed != rm.ped) {
+        rm.aimPed = rm.ped;
+        rm.aimState = aim::State{};
+        rm.coverPeek = false;
+    }
+    // Its reload would be ended by an aim order (aim.h reloadHolds).
+    if (rm.reloadPed != rm.ped) rm.reloadAt = 0;
+    if (rm.reloadAt) {
+        const uint64_t since = now - rm.reloadAt;
+        bool reloading = false;
+        if (since >= aim::kReloadCheckMs) guardedReloading(rm.ped, reloading);
+        if (aim::reloadHolds(since, true, reloading)) return rm.coverPeek ? CoverStep::Up : CoverStep::Down;
+        rm.reloadAt = 0;
+    }
+    aim::Input in;
+    aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, in);
+    float at[3] = {};
+    const bool want = aim::resolvedAt(in, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, g_rates.everyMs(syncrates::kAim), pose, at);
+    if (!want) {
+        rm.aimState = aim::State{};
+        if (!rm.coverPeek) return CoverStep::Down;
+        rm.coverPeek = false;
+        bb(id, "cover-back");
+        return CoverStep::Back;
+    }
+    const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+    const float cur[3] = {c.x, c.y, c.z};
+    if (aim::decide(rm.aimState, true, at, false, false, cur, now) == aim::AIM_STAND) {
+        bb(id, "cover-aim", at);
+        static uint32_t peeks = 0;
+        if (!rm.coverPeek && often(++peeks))
+            logf("cover: player %u (%s) aims from cover at %.1f %.1f %.1f: its copy comes up (%u so far)", id, rm.name.c_str(), at[0], at[1],
+                 at[2], peeks);
+        coverUp(rm, at);
+        const bool ok = weaponTask(rm.ped, aim::kModeAim, at, -1, 0);
+        ++rm.sync.aimOrders;
+        if (!ok) {
+            ++g_n.failed;
+            ++rm.sync.aimFailed;
+            ++rm.sync.aimFailedNew;
+        }
+    }
+    return rm.coverPeek ? CoverStep::Up : CoverStep::Down;
 }
 
 }  // namespace aimsync

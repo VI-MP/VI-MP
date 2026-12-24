@@ -212,10 +212,6 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             guard let enabled = msg["enabled"] as? Bool else { return }
             defaults.set(enabled, forKey: "macMetalFX")
             state()
-        case "mac_base_save":
-            guard let enabled = msg["enabled"] as? Bool, playSeed != nil else { return }
-            defaults.set(enabled, forKey: "macBaseSave")
-            state()
         case "manual":
             if msg["on"] as? Bool == false {
                 manual.removeValue(forKey: string("addr"))
@@ -373,13 +369,6 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         }
     }
 
-    private var playSeed: URL? {
-        guard let seed = Bundle.main.resourceURL?.appendingPathComponent("PlayBaseSave", isDirectory: true),
-              FileManager.default.fileExists(atPath: seed.path) else { return nil }
-        return seed
-    }
-    private var useBaseSave: Bool { (defaults.object(forKey: "macBaseSave") as? Bool) ?? true }
-
     private func chooseFolder(key: String, title: String, suggested: URL?, valid: (URL) -> Bool,
                               invalid: (URL) -> Void) -> URL? {
         if let saved = defaults.url(forKey: key), valid(saved) { return saved }
@@ -430,7 +419,6 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         playSession = ["stage": "starting", "addr": id, "name": row.label]
         state()
         let options = playOptions
-        let seed = useBaseSave ? playSeed : nil
         let selectedManaged = useBundledClient ? nil : verifiedManagedClient
         let sourceData = home.appendingPathComponent(".cache/vodka-macos/data", isDirectory: true)
         Task { [weak self] in
@@ -451,7 +439,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                     let stage: ((URL) throws -> Void)? = selectedManaged.map { item in
                         { try item.copyVerifiedParts(to: $0) }
                     }
-                    try MacPlay.prepare(session: folder, client: client, sourceData: sourceData, seed: seed,
+                    try MacPlay.prepare(session: folder, client: client, sourceData: sourceData,
                                         stageVerifiedClient: stage)
                     return folder
                 }.value
@@ -677,7 +665,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                        "macPlayIssue": playIssue.map { $0.json as Any } ?? NSNull(),
                        "macClientVersion": playClientVersion.map { $0 as Any } ?? NSNull(), "macClientUpdating": clientLoading || clientUpdating,
                        "macFPS": options.frameRate.rawValue, "macDisplay": options.display.rawValue,
-                       "macMetalFX": options.useMetalFX, "macBaseSaveAvailable": playSeed != nil, "macBaseSave": useBaseSave,
+                       "macMetalFX": options.useMetalFX,
                        "settings": ["language": defaults.string(forKey: "languagePreference") ?? ""],
                        "macVersion": Bundle.main.infoDictionary?["VIMPReleaseVersion"] as? String ?? "",
                        "publicList": ["open": true, "tried": tried, "count": servers.count,

@@ -56,17 +56,22 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **Server list** (the window, `vimp servers`): small UDP "info" requests from a random local port to your saved
   servers, to ports 7700-7999 and 17900-17999 on `127.0.0.1`, and one broadcast on your local network to port 7788.
 - **Playing**: the game (`vimp.asi`) talks UDP to the one server you connect to, voice chat included.
-- **Hosting**: `vimp-server` listens on UDP and TCP (the TCP side answers FiveM-style `info.json`/`players.json`)
+- **Hosting**: `vimp-server` listens on UDP and TCP (the TCP side answers FiveM-style `info.json`/`players.json`, and
+  the pages of resources that call `SetHttpHandler`, which anyone who reaches the port can ask: see below)
   on `127.0.0.1:7788` by default, which only this PC can reach. It listens on `0.0.0.0` (every network) only when you
   choose "Who can join: Network and internet" on the Host server screen, pass `vimp host --lan`, or give an address with
   `--bind` / `endpoint_add_udp` in `server.cfg`. Windows Defender Firewall may then ask whether to allow it.
+- **A resource's web requests** (`SetHttpHandler`, on the server's TCP port): the resource checks its callers itself, with
+  a secret header or a signature and never by their IP. Behind a proxy (Cloudflare, Pterodactyl) `req.address` is the
+  proxy's IP, the same for every visitor, and anyone can write an `X-Forwarded-For` header.
 - **Resource pages**: `vimp.asi` listens on a random port on `127.0.0.1` only, for its own `vimp nui` window
   (`client/nui.cpp`). The launcher window serves its page from inside `vimp.exe` (`http://vimp.localhost`), not from
   a port.
-- **Updates**: `https://api.github.com/repos/VI-MP/VI-MP/releases...` to ask for the latest release, then the
+- **Updates**: `https://updates.vimp.app/v1/...` to ask for the latest release (on Cloudflare, which sees your IP address
+  as any site does), or `https://api.github.com/repos/VI-MP/VI-MP/releases...` when it does not answer, then the
   release's files from `https://github.com/VI-MP/VI-MP/releases/download/...` (GitHub redirects to its own
   download host). Versions made before the repo moved to the VI-MP organization ask `bcortezf/VI-MP`, which GitHub
-  redirects there. The request says `VI-MP-updater/<version>` as its user agent.
+  redirects there. A signed release may also come from `https://updates.vimp.app/download/...`. The request says `VI-MP-updater/<version>` as its user agent.
 
 #### Public server list (masterlist)
 
@@ -111,9 +116,14 @@ in `server.cfg`); versions without it never contact the masterlist.
   profile, through Discord's local pipe (`\\.\pipe\discord-ipc-0`), not over the network (`cli/src/discord.rs`). It
   says: that you are in the launcher; or that you play, with the server's name, its players, how long, and a Join
   button to `https://vimp.app/join/<server address>`; or that you host a server, with its name. Discord then shows
-  this to the people who can see your profile. Discord itself shows buttons to others only, never to you.
+  this to the people who can see your profile. To verify that the buttons open their links, view the profile from a second account.
 - A server on a private or local address (`192.168.x.x`, `10.x.x.x`, `127.0.0.1`, a name without a dot...) gets no
   Join button: nobody outside could reach it. Its name still shows.
+- In Show the server mode a client resource may supply the application ID, text, asset keys, hover text and up to
+  two HTTPS buttons. These are server-provided content. Only follow links you trust. A resource supplying its
+  own status replaces the built-in activity, including the default Join link. The game and launcher share one
+  bounded local memory section per launch. The launcher validates the fields and builds the RPC message itself.
+  Private and Off never use the resource's application ID, text, images or links.
 - No account, token or password is involved, and nothing is read back from Discord. With Discord closed, the
   launcher looks for the pipe again every 30 seconds and does nothing else.
 - While you play, the launcher asks the server itself for its name and players every 30 seconds (the same UDP
@@ -138,8 +148,8 @@ Nothing else is contacted: no analytics, no telemetry, no crash reporting, no ac
   text into its SQL (`'; DROP TABLE users; --`) is open to injection, as on FiveM. Parameters (`?`, `@name`) are
   never read as SQL. Which resources to trust is the server owner's call.
 - **A resource is code with the server's rights**, as in FiveM: its Lua can read and write files and start
-  programs on the machine, and so can its JavaScript when `vimp_js` is on (it runs in Node.js, with all of Node) and
-  its C# when `vimp_csharp` is on (it runs in .NET, with all of .NET).
+  programs on the machine, and so can its JavaScript (it runs in Node.js, with all of Node) and
+  its C# (it runs in .NET, with all of .NET).
   Install resources from people you trust, and read what a new one does.
 - **Admin rights by name or address**: `identifier.vimp:<name>` is whatever name a player types, and
   `identifier.ip:<address>` is shared by everyone behind one router. The console warns when either is given a right.
@@ -181,6 +191,10 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
 - Resource names may only use `A-Z a-z 0-9 _ -`, and file paths inside a resource must be plain relative paths;
   anything else is refused and logged. Data a script stores (`SetResourceKvp`) stays in one file per resource in the
   game's `mods` folder, and the client checks that the final path is inside that folder.
+- **A form a server shows before it lets you in** (`presentCard`) is data, not a page: `client/joincard.html` draws it
+  with elements of its own, the server's words go in only as text, and it brings no HTML, script or style. It says
+  which server sent it. Its pictures are loaded from the `https:` addresses the server gives, and a link opens only
+  after you have seen where it goes. What you write goes to that server and is not encrypted on the way.
 - Natives called from scripts get copies of the strings they are given and only their own result buffers, and a
   native that returns text is read only from readable memory.
 - A client resource can [take a photo of the game frame](CLIENT-API.md#game-frame-capture) without opening a
@@ -189,12 +203,25 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
   to its server through script events.
 - Client JavaScript (`js=1`) runs in V8, which has no files, network or programs:
   only what the Lua sandbox gives it ([JAVASCRIPT.md](JAVASCRIPT.md)).
-- **Client C# is not sandboxed.** A server's `.net.dll` runs in .NET with the game's rights: it can read and write
-  your files, reach the network and start programs. So it runs only for the servers `cs` in `vimp.ini` names (`0`,
-  none, by default; `1`, every server). The client says
-  `HELLO_CS` only to those servers, and the others are never sent it ([CSHARP.md](CSHARP.md)). The game
-  does not rely on that: before it loads a resource's C# it checks the server it is playing on against `cs` itself,
-  so a server that sends `.net.dll` files anyway gets nothing run (the log says they were left out).
+- **Client C# runs in a box.** .NET itself keeps nothing from a program, so a server's `.net.dll` does not run in the
+  game: it runs in a process of its own, `vimp-cs.exe`, that Windows locks up (`client/cs.cpp`). It is an AppContainer
+  with no capabilities, of the kind that is not even let into what Windows opens to every store app, with none of the
+  player's administrator rights, in a job that allows one process and 2 GB:
+  - it cannot read or change the player's files, nor the registry of their account, except an empty folder of its own
+    that is made again each time;
+  - it cannot reach the network, this PC's own ports included, start a program or open another one;
+  - it is on a hidden desktop of its own, and cannot see the player's screen, windows, keys or clipboard;
+  - it can read VI:MP's `cs` and `dotnet` folders, and Windows' own files, to run. For that the client adds a right to
+    read ("all restricted application packages") on those two folders, as Windows' own programs have it.
+
+  What it can do is what a resource's Lua can: ask the game for natives, events and exports. The game takes what it
+  answers as data that may be false (`client/cs_link.h`), and ends it when it runs for more than 10 seconds. It still
+  sees some things about the PC, as any program does: its name, the account's name, the kind of processor.
+
+  A flaw in Windows itself could still open the box, as it could a browser's.
+
+  If Windows does not lock it up, no C# runs, and the log says why. That is always so under Wine, Proton and CrossOver.
+  A resource that tries to get out (`dotnet/tests/BoxTest`) is a test of every change to the client.
 - Node.js, the .NET runtime and V8 are in the release's runtimes zip as their makers publish them: `tools\fetch-node.ps1`,
   `tools\fetch-dotnet.ps1` and `tools\fetch-v8.ps1` download them when VI:MP is built, and check each against the
   SHA-256 or SHA-512 that nodejs.org, Microsoft and nuget.org publish for it.
@@ -226,6 +253,11 @@ WebView2 source against the registered resource page and returns read-only pixel
 have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
 or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
 
+A [DUI](NUI.md#pages-in-the-world-dui) (`CreateDui`) is a page a server resource puts on an object of the world, and it
+can be any web address. It opens in its own browser window, off the screen, with no prompt it could show: permissions
+(microphone, camera, location, screen), downloads, dialogs and pop-ups are refused, and only a resource's own page
+reaches the resource's callbacks. As with any web page, the site it opens sees the player's IP address.
+
 The `game-view` example lets a player start a public or restricted one-way stream. Any player on the server
 can tune in to a public stream without further approval. Use `/viewstop` to take it offline. The local
 `/viewrtc` test keeps both endpoints and their session descriptions inside the page.
@@ -237,17 +269,27 @@ The other player sees relay endpoints. The game server and TURN operator still s
 The TURN credentials sent to each client are readable by that client. Use short-lived credentials and
 keep the signing key on a trusted service. Other resources control their own WebRTC configuration and sharing.
 
-The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off) and by the Settings screen's
-level meter.
+The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off), by the Settings screen's level
+meter, and by a resource page the player allowed.
+
+A resource's page can ask for the microphone or the webcam ([NUI.md](NUI.md#microphone-and-webcam)). Nothing opens
+until the player allows it in the F2 menu, for that server and that resource; no answer is a refusal. A sign the page
+cannot hide shows while they are in use, and the same menu takes the permission back. What an allowed page records it
+can send anywhere, as any web page can, so allow only servers you trust. The webcam's sign relies on the page saying
+that it stopped; the microphone's comes from Windows. The screen can never be captured by a page: the frames'
+permissions policy refuses it and WebView2's `ScreenCaptureStarting` is cancelled. A server is told apart by its
+address, so whoever runs that address later gets the answers given before.
 
 ### Updates
 
 `auto_update` in `config.ini` (Settings > Updates): `auto` (default: install when the window opens), `notify` (only
 tell you) or `off`. An update:
 
-1. asks GitHub for the latest release of your channel (Stable or Beta, `docs/UPDATES.md`);
+1. asks updates.vimp.app, or GitHub when it does not answer, for the latest release of your channel (Stable or Beta,
+   `docs/UPDATES.md`);
 2. refuses any download address outside `https://github.com/VI-MP/VI-MP/releases/download/` (or the names the repo
-   had or was to have: `bcortezf/VI-MP`, `VI-MP/vimp`), and makes `curl.exe` use HTTPS for redirects too;
+   had or was to have: `bcortezf/VI-MP`, `VI-MP/vimp`), unless it is on `https://updates.vimp.app/download/` and the
+   release's `SHA256SUMS.txt` is signed with VI:MP's release key, whose private half is not on that site; and makes `curl.exe` use HTTPS for redirects too;
 3. downloads the zip and the release's `SHA256SUMS.txt`, works out the zip's SHA-256 itself and compares it with
    GitHub's digest of the asset and with `SHA256SUMS.txt`. If the two published values disagree, if neither exists,
    or if the file does not match, nothing is installed and the download is deleted;

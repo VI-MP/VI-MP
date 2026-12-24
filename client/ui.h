@@ -928,6 +928,7 @@ int draw(Ped me, bool meValid, uint64_t now) {
         kit::LostView lv;
         lv.server = g_cfg.server;
         lv.dropped = g_lost.dropped;
+        lv.chosen = g_leftByChoice;
         lv.left = g_lost.left(now, count);
         lv.frac = g_lost.frac(now, count);
         kit::lostBox(lv);

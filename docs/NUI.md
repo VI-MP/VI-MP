@@ -65,7 +65,17 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `https://<resource>/<name>` (any method) and `https://cfx-nui-<resource>/<name>` (non-`GET`/`HEAD`/`OPTIONS`).
    `XMLHttpRequest` honors `responseType` (`json`, `text`, `arraybuffer`, `blob`). Calls go over verified
    `postMessage` to the root page, which assigns collision-free IDs and forwards JSON IPC to `vimp nui` and the
-   game. The answer comes back as the response body (JSON, HTTP 200; an empty reply is `{}`).
+   game. `RegisterNUICallback` answers as JSON, HTTP 200 (an empty reply is `{}`). Lua
+   `RegisterRawNuiCallback` receives the method, path and query, headers and byte-preserving body; its
+   response may supply a status, headers and byte-preserving body. It requires a matching updated page helper.
+   Registered raw routes also handle `GET`, `HEAD`, `OPTIONS`, and browser-initiated resource requests on the
+   `cfx-nui-` origin; other paths continue to serve resource files. The callback type is matched exactly first,
+   then against the first path segment. A raw callback error returns HTTP 500 and is logged. When the page
+   helper is too old to supply request metadata, the callback is not invoked and the request times out.
+   Routes registered synchronously during resource startup are announced before its page opens; registrations
+   made after a script yields or later in the resource's lifetime take effect when they are announced.
+   The optional metadata and route announcements extend local page-helper IPC only, not the client–server
+   wire protocol. Older helpers ignore the new fields and route announcements; ordinary callbacks still work.
    Callbacks are asynchronous and stop waiting after 30 seconds. `fetch` rejects with `TimeoutError` when there
    is no answer, and honors an `AbortSignal` before and during the request. `XMLHttpRequest` fires `timeout` with
    status 0 and honors a shorter nonzero `timeout` set before `send()` or an explicit `abort()`. Reopening an XHR, leaving its page,
@@ -75,7 +85,7 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    directly (or encodes a table). Messages reach the page as a `message` event (`window.addEventListener('message')`).
    Messages sent before the page loads wait for it.
 6. While no page has the focus the window lets the mouse through and never takes the keyboard. `SetNuiFocus(true,
-   true)` brings it to the front (vimp.asi allows it to take the foreground) and gives the page both; the game does
+   true)` brings the NUI window to the front (vimp.asi allows it to take the foreground) and gives the page both; the game does
    not get keys meanwhile, and key mappings (`RegisterKeyMapping`) wait. `SetNuiFocus(false, false)` gives the game
    the foreground back.
 7. `SetNuiFocusKeepInput(true)`: with cursor-only focus (`SetNuiFocus(false, true)`), the NUI window takes mouse
@@ -87,6 +97,14 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `__cfx_nui:<name>` local events. Callback errors are caught with `xpcall`, logged, and answered with `{}` so
    pending page promises never hang.
 
+### Resource page layering
+
+Client Lua can call `SetNuiZindex(index)` to set its own page's signed 32-bit drawing layer without changing
+keyboard or mouse focus. Higher values draw above lower values. Once a page sets a layer, pages without one use
+zero and equal layers follow page creation order. Until then, the focused page draws on top as before; that behavior
+resumes when all pages with explicit layers have stopped. Stopping a resource clears its layer. Calls for a resource
+without a page have no effect. Guard the function for older clients: `if SetNuiZindex then SetNuiZindex(10) end`.
+
 The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `u32 length` and bytes):
 
 | Kind | Way | Fields |
@@ -96,8 +114,8 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 3 drop | to the window | resource |
 | 4 message | to the window | resource, JSON |
 | 5 focus | to the window | resource, keyboard `1`/`0`, cursor `1`/`0`, optional keepInput `1`/`0` |
-| 6 reply | to the window | call id, text |
-| 10 call | to the game | resource, callback name, body, call id |
+| 6 reply | to the window | call id, response bytes, optional raw response metadata as JSON |
+| 10 call | to the game | resource, callback name, body, call id, optional raw request metadata as JSON |
 | 11 hello | to the game | (none) |
 | 13 log | to the game | resource, message (JS errors, rate-limited, max 512 chars), and for an uncaught error its stack (max 2,048 chars, may be empty), which makes it an `onClientScriptError` ([CLIENT-API.md](CLIENT-API.md#script-errors)) |
 | 14 devtools | to the window | (none; opens WebView2 DevTools from the F8 console command `nui_devtools`) |
@@ -105,6 +123,19 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
 | 17 console | to the game | resource, level (0 plain, 1 warning, 2 error), text: a line of the page's `console` (max 16,384 chars; 20 lines and 20 errors every 2 s per page) |
 | 18 game view | to the game | first [live preview](#live-game-view-in-a-resource-page) request, open the shared section for this helper's process ID (none) |
+| 19 z-index | to the window | resource, signed decimal layer |
+| 20 raw route | to the window | resource, callback type, enabled `1`/`0` |
+| 40 media ask | to the game | request id, resource, `mic` or `cam` |
+| 41 media answer | to the window | request id, allowed `1`/`0` |
+| 42 media in use | to the game | resource, microphone `1`/`0`, webcam `1`/`0` |
+| 43 media revoke | to the window | resource, `mic` or `cam` |
+| 50 DUI open | to the window | [DUI](#pages-in-the-world-dui) id, address, width, height |
+| 51 DUI close | to the window | id |
+| 52 DUI address | to the window | id, address |
+| 53 DUI message | to the window | id, JSON |
+| 54 DUI mouse | to the window | id, `move` x y, `down` button, `up` button or `wheel` vertical horizontal |
+| 55 DUI surface | to the game | id, picture section, width, height, frame event |
+| 56 DUI failed | to the game | id, why |
 
 ### Links out of a page
 
@@ -123,16 +154,124 @@ window.open('https://discord.gg/your-invite'); // the Discord app, or the browse
   `window.open` or `target="_blank"`.
 - The player's own pages are sandboxed without popups, so they cannot open links.
 
+### Microphone and webcam
+
+A page asks with the browser's own `getUserMedia`, as in FiveM, and the player decides:
+
+```js
+const stream = await navigator.mediaDevices.getUserMedia({ audio: true });   // or video: true, or both
+```
+
+1. The first time, a card at the top of the screen says which resource asks and for what ("**phone** wants to use your
+   microphone"). `F2` (`menu_key`) opens the menu on that row: right or Enter allows it, left blocks it, and the menu
+   closes. If the page holds the keyboard, it waits meanwhile.
+2. The answer is kept per server and resource, one for the microphone and one for the webcam, in
+   `mods\vimp-nui-media.txt` on the player's PC. A blocked page gets
+   `NotAllowedError`. With no answer in 60 seconds the request is refused, nothing is kept, and that resource's next
+   requests are refused without asking for another 60 seconds.
+3. While a page uses one of them, a sign at the top of the screen says so, with the resource's name. No page or script
+   can hide it.
+4. `F2` > Settings lists every resource that asked on this server under "Resource: ...", as *Allowed*, *Ask* or
+   *Blocked*. Taking the microphone back ends the page's track (`ended`), and the page is loaded again if it still holds
+   it 2 seconds later. Taking the webcam back loads the page again at once.
+
+The screen cannot be captured: `getDisplayMedia` is always refused, without asking. For the game's picture use the
+[live game view](#live-game-view-in-a-resource-page) or `TakeVimpScreenshot`.
+
+What to know when you write a page:
+
+- Ask when the player does something that needs it (answers a call), not when the page loads, and handle the refusal.
+  Stop the tracks when done: the sign stays while they run.
+- `{ audio: true, video: true }` needs both allowed. To go on with only one, ask for each on its own.
+- The page gets Windows' default microphone, or the one it picks with `deviceId`. VI:MP's own choice of microphone, its
+  gain and its push-to-talk are for the voice chat only.
+- The sign for the microphone follows Windows, which says whether WebView2 has one open. Windows has nothing as simple
+  for the webcam: its sign goes on with the permission and off when the page's tracks end, which a hostile page could
+  fake. Block the webcam of a resource you do not trust.
+- The player's own pages (kind `page`) get neither. An older `vimp.exe` or `vimp.asi` refuses every request.
+
 Limits, for now:
 
 - The window mode does not work with the game in exclusive fullscreen (a window cannot be drawn over it). Larp's
   windowed and borderless modes are fine. The in-game mode below draws the pages into the game's own frame, which
   exclusive fullscreen shows.
-- No DUI (pages drawn on textures in the world). Loading screens are below.
 - With `SetNuiFocus(true, ...)` + `SetNuiFocusKeepInput(true)`, Windows delivers raw keyboard events to only one
   foreground window at a time; `RegisterKeyMapping` and voice PTT keep working, while full raw movement requires
   cursor-only focus (`SetNuiFocus(false, true)`).
 - A page that holds the focus also covers the game's own cursor; the mouse is the page's until it lets go.
+
+## Pages in the world (DUI)
+
+`CreateDui` opens a page that is not on the screen, and `SetVimpDuiOnEntity` shows it on an object: a television, a
+billboard, a computer. All but the two with `Vimp` in the name are FiveM's.
+
+```lua
+local dui, tv
+
+CreateThread(function()
+    tv = CreateObject(model, x, y, z, false, false, false) -- a model with a screen, loaded first
+    dui = CreateDui('nui://my-tv/html/index.html', 1280, 720)
+    while not IsDuiAvailable(dui) do Wait(50) end
+    local ok, err = SetVimpDuiOnEntity(dui, tv)
+    if not ok then print(err) end
+    SendDuiMessage(dui, json.encode({ channel = 3 }))
+end)
+
+AddEventHandler('onResourceStop', function(name)
+    if name ~= GetCurrentResourceName() then return end
+    if dui then DestroyDui(dui) end -- before the object: the game frees its texture with it
+    if tv then DeleteEntity(tv) end
+end)
+```
+
+| Function | |
+|---|---|
+| `CreateDui(url, width, height)` | 16 to 4096 pixels a side. Returns the DUI's number, or 0 (`vimp.log` says why) |
+| `DestroyDui(dui)` | Also done when the resource stops |
+| `IsDuiAvailable(dui)` | Its page has loaded and draws |
+| `SetDuiUrl(dui, url)` | Another address |
+| `SendDuiMessage(dui, json)` | A `message` event in the page. One sent before the page has loaded waits for it |
+| `SendDuiMouseMove(dui, x, y)` | Pixels of the DUI. Its mouse is its own: the player's cursor does not move |
+| `SendDuiMouseDown(dui, button)`, `SendDuiMouseUp(dui, button)` | `'left'`, `'right'` or `'middle'` |
+| `SendDuiMouseWheel(dui, deltaY, deltaX)` | 120 is one step up |
+| `GetDuiHandle(dui)` | A name of the picture. Nothing in VI:MP takes it |
+| `SetVimpDuiOnEntity(dui, entity, target, perSecond)` | VI:MP's. The DUI on the screen of an object, which gets a texture of its own. `target`: which of its screens (default 0). `perSecond`: new pictures a second (default 30). One DUI can be on several objects. Returns `true`, or `false` and why |
+| `SetVimpDuiTexture(dui, texWidth, texHeight, perSecond)` | VI:MP's. The whole DUI, scaled, in every game texture of that size: a render target the script made itself. Pick a size nothing else in the game has. Without a size the DUI leaves the textures: call it before deleting the object if the DUI goes on |
+
+- **Addresses.** `nui://<resource>/<file>` and `https://cfx-nui-<resource>/<file>` are a page of a resource, with no
+  `ui_page` needed: `GetParentResourceName`, `fetch` callbacks and messages work as in any resource page. Any other
+  `http:` or `https:` address, and `data:` or `about:blank`, opens as in a browser, with messages but no callbacks.
+  `file:` and the rest are refused.
+- **The picture.** The page always has the size that was asked for. One larger than the player's monitors is drawn
+  smaller and scaled up, so keep to 1920x1080 or less for sharp text. `SetVimpDuiOnEntity` leaves a
+  few pixels out at the edges, so that the texture has a size no other has.
+- **Limits.** 8 DUIs at once, for all the resources together: each is a browser window of its own, off the screen. The
+  picture is opaque, over black. Sound plays at the same volume wherever the object is. There is no keyboard (nor in
+  FiveM). Pop-ups, links that open a window, downloads, dialogs and permissions (microphone, camera, location, screen)
+  are refused. The model must have a screen the game can draw on.
+
+### What FiveM has and VI:MP cannot offer
+
+FiveM turns a DUI into a texture with a name, and the game's natives then draw or swap textures by name. GTA VI has
+no such natives, so these do not exist in VI:MP (they are `nil`, so a guard works):
+
+| FiveM | In VI:MP |
+|---|---|
+| `CreateRuntimeTxd`, `CreateRuntimeTexture`, `CreateRuntimeTextureFromDuiHandle`, `CreateRuntimeTextureFromImage` | `SetVimpDuiOnEntity`, or `SetVimpDuiTexture` with a render target of the script |
+| `AddReplaceTexture`, `RemoveReplaceTexture`: the texture of a model or of the map, by name | Nothing. Only the screen of an object the script has |
+| `DrawSprite` with the DUI's texture | A resource page over the screen, or `SetVimpDuiOnEntity` |
+
+A FiveM script therefore keeps its `CreateDui`, messages and mouse, and changes the lines between `GetDuiHandle` and
+`AddReplaceTexture` for one `SetVimpDuiOnEntity`.
+
+### How it works
+
+The helper (`cli/src/dui.rs`) opens each DUI as a WebView2 window of its own, off every monitor, and captures it as
+the [in-game mode](#in-game-mode-always-on) does. A thread of `vimp.asi` (`client/dui_surface.cpp`) takes each new
+picture, and `client/page_texture.cpp` copies it into the game's textures of that size, as for `SetVimpPageTexture`.
+The mouse goes to the page through the browser's own protocol, so it needs no focus.
+`cli/tests/nui_dui.rs` tests the pages, `client/page_texture_test.cpp` the copy into textures, and `dui_test
+<vimp.exe>` the pictures in between: run it by hand on a PC, because GitHub's machines cannot capture a window.
 
 ## The server's loading screen
 
@@ -290,7 +429,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
 
 1. vimp.asi starts `vimp nui ... --surface`. The helper keeps its WebView2 window off every monitor, never active,
    with Chromium's occlusion throttling off (an off-screen window would otherwise stop drawing), at the scale of the
-   game's monitor (`cli/src/nui_surface.rs`).
+   game's monitor (`cli/src/nui_surface.rs`). Pages may play sound without a click (`--autoplay-policy`), as in FiveM.
 2. It captures that window with Windows.Graphics.Capture (a D3D11 texture per new picture; nothing when the page
    does not change; at most one each 4 ms, so a page's animation keeps up with the game instead of Windows' default
    of about 60 a second), copies it into a shared section of three slots (`Local\vimp-nui-surface-<pid>-<n>`, a new
@@ -447,7 +586,7 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 
 | Function | Notes |
 |---|---|
-| `SendNUIMessage`, `SendNuiMessage`, `RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType`, `SetNuiFocus`, `SetNuiFocusKeepInput`, `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`, `GetParentResourceName`, `invokeNative('openUrl', url)` | See NUI above |
+| `SendNUIMessage`, `SendNuiMessage`, `RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType`, `SetNuiFocus`, `SetNuiZindex`, `SetNuiFocusKeepInput`, `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`, `GetParentResourceName`, `invokeNative('openUrl', url)` | See NUI above |
 | `CreateVehicle(model, x, y, z, heading)` | GTA VI makes vehicles over a few frames: the script's thread waits (call it from a thread or a callback). Returns 0 if the game would not make it |
 | `DeleteEntity`, `DeleteVehicle` | The native takes a pointer; this hides it, as FiveM does |
 | `GetGroundZFor_3dCoord(x, y, z)` | Returns `found, z`, as in FiveM |
@@ -455,6 +594,8 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `GetEntityModel(e)` | The whole 64-bit key (also available through the raw native) |
 | `SetPlayerModel(player, model)` | GTA VI's own `SET_PLAYER_MODEL` does nothing in free roam. The client makes a ped of `model` (64-bit key: `"0x"` + 16 hex digits) where the player stands and moves the player's control into it; the body the game gave is kept hidden and comes back when its own model is asked for. Takes a few frames; on foot only. Returns true once asked. `GetPlayerModelChangeState()`: 0 none asked yet, 1 being made, 2 done, -1 the last one failed (the client log says why) |
 | `GiveWeaponToPed(ped, weapon, ammo)` | GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its `WEAPONSPEC_*` name, or that name), not a GTA V weapon hash. Only the player's own ped. Returns `true`, or `false` and why |
+| `RemoveWeaponFromPed(ped, weapon)`, `RemoveAllPedWeapons(ped)` | Take one weapon's items, or every weapon but the hands, out of the player's own ped's inventory, by the item's GUID. The game keeps the weapons that came with the save. Returns `true` once asked, or `false` and why |
+| `DrawPedWeapon(ped, weapon)` | Puts a weapon the player's own ped carries in its hand, by the inventory item itself, when `SetCurrentPedWeapon` does nothing for it. Returns `true` once asked, or `false` and why. Not defined in older clients |
 | `GetPlayerOutfitRefs()` | Read-only snapshot of the local player's base outfit asset references, not the current item/variant list. Returns an opaque ASCII string, or `nil, reason` (e.g. `busy`, `no outfit refs`, `unsupported build`). Requires `outfit_sync`; capture attempts are limited to once per 100 ms across resources. Call after the model finishes changing. Snapshots are tied to the build and model; store the string unchanged. |
 | `SetPlayerOutfitRefs(snapshot)` | Dresses the local player from a `GetPlayerOutfitRefs()` snapshot: the model's look (its face, skin and base clothes) it was taken in, instead of the random one `SetPlayerModel` gives. For the same game build and model only. A load that did not finish in 15 s fails (-1); older clients could fail it at once, about every second call, so call it again on -1. Returns `true` while it loads, or `false, reason` (e.g. `busy`, `another model's snapshot`, `another build's snapshot`). `GetPlayerOutfitRefsState()`: 0 none asked yet, 1 loading, 2 done, -1 the last one failed (the client log says why). It replaces what the player wears: call it once `GetPlayerModelChangeState()` is 2, and `SetPlayerOutfit` after it for other clothes. Not defined in older clients. Not yet tried in a game. |
 | `SetPlayerOutfit(items)`, `GetPlayerOutfit()` | What the player's own ped wears, as items of the game's item database (clothes, hair, beards). `SetPlayerOutfit({0x..., ...})` puts the whole list on (at most 64 item hashes; the rest comes off) and returns true, or false and why. `GetPlayerOutfit()` returns `{ { hash, variant, category }, ... }` as last read. The others see the change as any change of clothes. Compile-checked, not yet tried in a game. |

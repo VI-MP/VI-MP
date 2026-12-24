@@ -25,10 +25,10 @@ int callBoolPed(uint64_t h, Ped p) {  // 1 true, 0 false, -1 faulted
     }
 }
 
-bool weaponObject(Ped p, Entity& out) {
+bool weaponObject(Ped p, Entity& out, int point = 0) {
     out = Entity{};
     __try {
-        out = vh::invoke<Entity>(gear::kWeaponEntity, p, 0);
+        out = vh::invoke<Entity>(gear::kWeaponEntity, p, point);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -106,6 +106,8 @@ std::string maskText(uint32_t m) {
     return s.empty() ? "none" : s;
 }
 
+std::string bodyObjects(Ped p);
+
 // Every 30 s, and when ours change: which attach points hold a weapon on us and on each player's copy, so a game shows
 // whether a carried weapon is on the body here and missing on the copy (body_weapons).
 void attachReport(Ped me, uint64_t now) {
@@ -134,7 +136,7 @@ void attachReport(Ped me, uint64_t now) {
         if (rm.kind != ENTITY_PLAYER || !rm.spawned || rm.stale || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
         uint32_t ca = 0, cb = 0;
         if (!attachMask(rm.ped, ca, cb)) continue;
-        theirs += "; " + rm.name + "'s copy " + maskText(ca) + " / " + maskText(cb);
+        theirs += "; " + rm.name + "'s copy " + maskText(ca) + " / " + maskText(cb) + " (objects: " + bodyObjects(rm.ped) + ")";
     }
     logf("gear: attach points holding a weapon (slot 0 / slot 1): ours %s / %s%s", maskText(a).c_str(), maskText(b).c_str(),
          theirs.c_str());
@@ -206,6 +208,7 @@ bool armAt(Ped p, float x, float y, float z) {
 // ---- state --------------------------------------------------------------------------------------------------------
 struct Theirs {
     gear::Stow stow;
+    gear::Body body;
     gear::Copy gadget;
     bool haveGadget = false;
     gear::Pointing point;
@@ -222,7 +225,7 @@ gear::PointSender g_pointSent;
 gear::Pointing g_myPoint;
 bool g_keyHeld = false;
 int g_bodyOk = -1;            // _SET_PED_WEAPON_ATTACH_POINT_VISIBILITY: -1 not looked up, 0 not in this game, 1 there
-int g_gives = 0, g_giveRefused = 0, g_pointReplays = 0;
+int g_gives = 0, g_giveRefused = 0, g_pointReplays = 0, g_bodyPuts = 0;
 bool g_loadoutOffSaid = false, g_driftSaid = false, g_itemSaid = false, g_armFaultSaid = false;
 
 bool loadoutOn() { return true; }
@@ -313,6 +316,54 @@ void loadoutTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
     default:
         break;
     }
+}
+
+// Its carried weapons as objects on its body: one the game would carry at a free point, with no object there, is put
+// there the way the game stows one (weaponsync.h). GET_PED_WEAPON_GUID_AT_ATTACH_POINT tells which weapon a point is
+// meant for, also with no object on it, so the object itself is asked for.
+void bodyTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
+    if (!g_cfg.bodyWeapons || !wsync::on() || !wsync::bodyOn()) return;
+    uint32_t pid = pedId(rm.ped);
+    if (!pid) return;
+    t.body.holds(pid, rm.arm.shown, now);
+    if (t.body.drawnDue(now))
+        for (int point : gear::kBackPoints) {
+            Entity o;
+            if (!weaponObject(rm.ped, o, point) || !o.valid() || ENTITY::IS_ENTITY_VISIBLE(o)) continue;
+            static int lines = 0;
+            if (wsync::drawStowed(resolveEntity(&o)) && lines < 30)
+                logf("gear: player %u (%s): the weapon on its copy's back, point %d: %s%s", id, rm.name.c_str(), point,
+                     ENTITY::IS_ENTITY_VISIBLE(o) ? "drawn" : "still hidden", ++lines == 30 ? " (last such line)" : "");
+        }
+    if (rm.arm.arming || !t.body.due(now)) return;
+    uint64_t inv = wsync::inventoryOf(pid), ped = resolveEntity(&rm.ped);
+    if (!inv || !ped) return;
+    uint32_t taken = 0;
+    for (uint32_t w : t.body.order(t.stow.want)) {
+        uint64_t item = wsync::findItem(inv, w);
+        int point = item ? wsync::bodyPointOf(ped, item) : -1;
+        if (!gear::objectPoint(point) || (taken & (1u << point))) continue;
+        taken |= 1u << point;
+        Entity o;
+        if (!weaponObject(rm.ped, o, point) || o.valid()) continue;
+        if (!t.body.mayTry(w)) continue;
+        bool ok = wsync::putOnBody(pid, item, point);
+        if (csync::often(++g_bodyPuts) || !ok)
+            logf("gear: player %u (%s): 0x%08X put on its copy's body, point %d: %s (%d so far)", id, rm.name.c_str(), w, point,
+                 ok ? "taken" : "refused", g_bodyPuts);
+        return;  // one a look
+    }
+}
+
+// Which body points of a copy have a weapon object, and whether it is drawn ("9 shown, 2 hidden"), for the log.
+std::string bodyObjects(Ped p) {
+    std::string s;
+    for (int point : gear::kObjectPoints) {
+        Entity o;
+        if (!weaponObject(p, o, point) || !o.valid()) continue;
+        s += (s.empty() ? "" : ", ") + std::to_string(point) + (ENTITY::IS_ENTITY_VISIBLE(o) ? " shown" : " hidden");
+    }
+    return s.empty() ? "none" : s;
 }
 
 // ---- gadgets ------------------------------------------------------------------------------------------------------
@@ -500,6 +551,7 @@ void step(Ped me, uint64_t weapon, uint64_t now) {
         bool here = rm.kind == ENTITY_PLAYER && rm.spawned && !rm.stale && ENTITY::DOES_ENTITY_EXIST(rm.ped);
         if (here) {
             if (loadoutOn() && !rm.dead) loadoutTheirs(it->first, rm, it->second, now);
+            if (loadoutOn() && !rm.dead && !rm.vehNet) bodyTheirs(it->first, rm, it->second, now);
             if (gadgetOn() && !rm.dead && !rm.vehNet) gadgetTheirs(it->first, rm, it->second, now);
             pointTheirs(it->first, rm, it->second, now);  // also stops a gesture once point_sync is turned off
         }

@@ -325,6 +325,11 @@ impl Run {
             max: opts.players.max(2) + 1,
             net_budget_kbps: opts.budget_kbps,
             max_dgram_bytes: opts.max_dgram,
+            // What --npcs, --traffic and --parked ask for, whatever the default limits.
+            worldsync: true,
+            npc_max: vimp_server::MAX_NPC_CLAIMS,
+            traffic_max: vimp_server::traffic::MAX_TRAFFIC_CLAIMS,
+            parked_max: vimp_server::traffic::MAX_TRAFFIC_CLAIMS,
             ..Config::default()
         };
         let mut rng = Rng::new(opts.seed * 7919 + 1);
@@ -522,7 +527,7 @@ impl Run {
                     net_flags |= blob::NET_BATCH;
                 }
                 if self.opts.quant {
-                    net_flags |= blob::NET_QUANT;
+                    net_flags |= blob::NET_QUANT | blob::NET_PACKED;
                 }
                 if self.opts.session_token {
                     net_flags |= blob::NET_TOKEN;
@@ -536,6 +541,10 @@ impl Run {
                 }
                 c.set_node(id, NODE_WEAPON, vec![0; 9]);
                 c.set_node(id, NODE_HEALTH, vec![200, 0, 0]);
+                if !owned.is_empty() {
+                    c.send_blob(blob::KIND_HELLO_NPCS, &[]);
+                    c.send_blob(blob::KIND_HELLO_TRAFFIC, &[]);
+                }
                 for o in &owned {
                     c.claim(o.0, o.1);
                 }

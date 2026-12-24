@@ -8,7 +8,8 @@
 // 8 waiting on playerConnecting, 9 refused with a long reason, 10 the menu's debug page (more rows than fit: scrolled),
 // 11 voice as the corner loudspeaker (we talk, two others talk), 12 the loudspeaker quiet, 15 the connection-lost box
 // (counting down), 16 the same once disconnected, 17 the F8 console, 18 the same with a filter, 19 with a line picked,
-// 20 with an object open, 21 downloading, 22 refused, 23 refused with a long reason and session history.
+// 20 with an object open, 21 downloading, 22 refused, 23 refused with a long reason and session history,
+// 24 a page asks for the microphone and the webcam while another uses the microphone, 25 the menu's row for it.
 //
 // VIMP_PREVIEW_THEME=<theme.json> draws it in a player's theme (personal.h), as the game would.
 #include <windows.h>
@@ -336,6 +337,22 @@ int wmain(int argc, wchar_t** argv) {
                 v.fit = {"resmon"};
             }
             consoleview::draw(v, g_now);
+        } else if (scene == 24 || scene == 25) {
+            badge({1, "Leonida Roleplay", "Alex", "", 38});
+            mediaLive({{"MICROPHONE", "radio"}});
+            if (scene == 24) mediaAsk({"smartphone", "your microphone and webcam", "F2", 0.7f});
+            else {
+                MenuView v;
+                v.keyName = "F2";
+                v.pages = "TAB DEBUG · TESTS";
+                v.sel = 3;
+                const char* hint = "Right allows it, left blocks it. Kept for this server and resource.";
+                v.rows = {{"Interface", "Interface size", "100%", "", -1, 0.4f}, {"Voice", "Voice chat", "", "", 1},
+                          {"Resource: radio", "Microphone", "Allowed", ""},      {"Resource: smartphone", "Microphone", "Asks now", hint},
+                          {"Resource: smartphone", "Webcam", "Asks now", hint},  {"Resource: billboard", "Webcam", "Blocked", ""}};
+                for (size_t i = 2; i < v.rows.size(); ++i) v.rows[i].plain = true;
+                menu(v);
+            }
         } else if (scene == 8) {
             badge({0, "Leonida Roleplay", "Alex", "queue: You are number 3 of 12 in the queue.\nallowlist: Checking your account...", 0});
         } else if (scene == 9) {

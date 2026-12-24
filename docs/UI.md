@@ -66,7 +66,7 @@ them for everyone (`docs/RESOURCES.md`, "The server decides").
 The game's keys and the chat's line counts are in the launcher's Settings (*In game* and *Keys*) and in the F2 menu
 (group Keys), which apply a change at once; `console_key` and `big_map_key` are read when the game starts. Every
 `*_key` takes the same names (`keyByName`, client/vimp.cpp): a letter or a digit, F1 to F24, `Enter`, `UP` `DOWN`
-`LEFT` `RIGHT`, `CAPSLOCK`, `LALT`; `none` where a key may be left out (the scoreboard, the minimap, the big map,
+`LEFT` `RIGHT`, `CAPSLOCK`, `LALT`; `none` where a key may be left out (the scoreboard, the minimap,
 the weapon, passenger and point keys). A key set by hand that the launcher does not list stays a choice there.
 
 | Key | Default | What it does |
@@ -78,7 +78,7 @@ the weapon, passenger and point keys). A key set by hand that the launcher does 
 | `voice_key` | N | push to talk |
 | `scoreboard_key` | F4 | held to show the scoreboard |
 | `map_key` | DOWN | brings the game's minimap up for a few seconds |
-| `console_key`, `big_map_key` | F8, none | the F8 console (docs/CONSOLE.md) and the game's big map; read at start |
+| `console_key`, `big_map_key` | F8, M | the F8 console (docs/CONSOLE.md) and the game's full map (a server can choose another key than M); read at start |
 | `weapon_pickup_key`, `weapon_drop_key`, `passenger_key`, `point_key` | E, none, G, B | pick up and drop weapons, get in as a passenger, point |
 | `chat_lines` | 7 | lines shown while not typing (1 to 30) |
 | `chat_lines_typing` | 12 | lines shown while typing (1 to 40) |

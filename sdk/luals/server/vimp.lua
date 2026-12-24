@@ -64,6 +64,11 @@ function GetAllPeds() end
 ---@return table #Array of server network IDs for all synced vehicles (kind == 2).
 function GetAllVehicles() end
 
+--- Returns what the server's console printed lately.
+--- Secret convar values are hidden as in RegisterConsoleListener.
+---@return string #The console's last lines (1000 at most, 256 KiB), one per newline.
+function GetConsoleBuffer() end
+
 --- Returns the last known world coordinates of a player or synced entity on the server.
 --- On the client, GetEntityCoords resolves directly to GTA VI's GET_ENTITY_COORDS game native.
 ---@param entity integer #Server entity network ID or player ID.
@@ -173,6 +178,12 @@ function GetResourceMetadata(resourceName, metadataKey, index) end
 ---@return table #Array of key strings stored in the bag.
 function GetStateBagKeys(bagName) end
 
+--- Reads the parts fitted on a vehicle, as its owner's game reported them.
+--- An owner's report is untrusted: check what a player bought on the server.
+---@param vehicle integer #Vehicle network ID.
+---@return table|nil #Hash of every item fitted, or nil while its owner has not reported any.
+function GetVehicleTuningParts(vehicle) end
+
 --- Checks ACE permission for the current execution context (active player source or current resource).
 --- Server-only.
 ---@param object string #ACE object string.
@@ -222,6 +233,17 @@ function NetworkGetEntityFromNetworkId(netId) end
 ---@return integer #On the server, network IDs equal the entity handle.
 function NetworkGetNetworkIdFromEntity(entity) end
 
+--- Calls listener with every line the server's console prints, from the next server tick on.
+--- Values of convars whose name says they are secret (password, key, token, secret, connection, webhook, license) are replaced by ***. What the listeners print is not given back to them.
+---@param listener function #Callback(channel, message): 'script:<resource>' or 'server', and the line ending with a newline.
+function RegisterConsoleListener(listener) end
+
+--- Registers a Lua callback that the client can call in this resource.
+--- Validate all input on the server.
+---@param name string #Callback name in this resource, 1 to 128 bytes.
+---@param fn function #Handler receiving (playerId, ...). May yield and return multiple values.
+function RegisterServerCallback(name, fn) end
+
 --- Writes a file inside a started server resource directory.
 --- Server-only. Creates parent subdirectories automatically. With vimp_autoreload 1, writing inside a resource's own folder triggers a hot restart — use KVP/SQLite or a separate data resource instead.
 ---@param resourceName string #Name of a started resource.
@@ -249,10 +271,27 @@ function SetConvarReplicated(name, value) end
 ---@param value string #New value replicated to all connected and future clients.
 function SetConvarServerInfo(name, value) end
 
+--- Sets how far away observers in the same routing bucket can see this entity.
+--- Overrides SetPlayerCullingRadius for this entity until reset or removal.
+---@param entity integer #Server entity network ID.
+---@param radius number #Radius in metres, or 0 to use each observer's range.
+function SetEntityDistanceCullingRadius(entity, radius) end
+
 --- Assigns a synced entity to an isolated routing bucket.
 ---@param entity integer #Server entity network ID.
 ---@param bucket integer #Target routing bucket ID.
 function SetEntityRoutingBucket(entity, bucket) end
+
+--- Answers the web requests to http://<server>:<port>/<resource>/... on the server's TCP port.
+--- req: address, method, path (what follows the resource's name, with the query), headers, setDataHandler(function(body) end), setCancelHandler(function() end). res: writeHead(status, headers), write(data), send(data). sv_password does not cover these pages and behind a proxy req.address is the proxy's: check a secret header or a signature. Limits are in docs/SERVER-API.md.
+---@param handler function #Callback(req, res) for each web request, or nil to stop answering. It runs in a thread, so it may Wait before it answers.
+function SetHttpHandler(handler) end
+
+--- Sets how far this player sees synced players, vehicles and NPCs in the same routing bucket.
+--- An entity's own radius takes precedence. Entities leave scope 50 m beyond the entry radius.
+---@param playerId integer|string #Observer's server ID.
+---@param radius number #Radius in metres, or 0 to restore vimp_range.
+function SetPlayerCullingRadius(playerId, radius) end
 
 --- Moves a player into an isolated routing bucket (dimension/instance).
 --- Players only see and sync with other players and entities in the same routing bucket.
@@ -260,17 +299,53 @@ function SetEntityRoutingBucket(entity, bucket) end
 ---@param bucket integer #Routing bucket / dimension ID (default 0).
 function SetPlayerRoutingBucket(playerId, bucket) end
 
+--- Asks the game that owns a vehicle to fit parts on it; the rest stays.
+--- At most 64 items and slots in all. The request waits up to 10 seconds for an owner that can fit them and follows the vehicle to a new one. Read GetVehicleTuningParts to know what was fitted.
+---@param vehicle integer #Vehicle network ID.
+---@param items table|nil #Item hashes or names to fit.
+---@param emptied? table|nil #Slot hashes or names to empty first.
+---@return boolean #False for an unknown vehicle or an invalid list. True means asked, not fitted.
+function SetVehicleTuningParts(vehicle, items, emptied) end
+
 --- Starts iterating over server KVP keys matching a prefix.
 --- Server-only.
 ---@param prefix string #Key prefix to match ('' matches all keys of this resource).
 ---@return integer #Iterator handle for FindKvp() and EndFindKvp().
 function StartFindKvp(prefix) end
 
+--- Starts a resource, as ExecuteCommand('start <name>').
+--- Runs as principal 'resource.<name>' and needs command.start (add_ace resource.myadmin command.start allow). The resource starts once the calling handler has returned, so GetResourceState still says 'stopped' until then. onResourceStarting can cancel it.
+---@param resourceName string #Resource to start.
+---@return boolean #True if it is started or will be; false if it is not installed or the caller may not.
+function StartResource(resourceName) end
+
+--- Stops a resource, as ExecuteCommand('stop <name>').
+--- Needs command.stop for principal 'resource.<name>'. The resource stops once the calling handler has returned.
+---@param resourceName string #Resource to stop.
+---@return boolean #True if it is started and will be stopped; false otherwise.
+function StopResource(resourceName) end
+
 --- Temporarily bans a player for 10 minutes and disconnects them.
 --- Persisted in bans.json beside server.cfg when started with --cfg.
 ---@param playerId integer|string #Player server ID.
 ---@param reason string #Ban reason.
 function TempBanPlayer(playerId, reason) end
+
+--- Calls a client Lua callback and passes the result to fn. Timeout and cooldown are optional.
+--- Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.
+---@param name string|VimpCallbackOptions #Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds.
+---@param target integer|string #One connected player ID. Broadcasting is not supported.
+---@param fn function #Receives the returned values or nil and an error code.
+---@param ... any #MessagePack arguments.
+function TriggerClientCallback(name, target, fn, ...) end
+
+--- Calls a client Lua callback with optional timeout and cooldown, waiting in the current coroutine.
+--- Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.
+---@param name string|VimpCallbackOptions #Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds.
+---@param target integer|string #One connected player ID. Broadcasting is not supported.
+---@param ... any #MessagePack arguments.
+---@return any #Returned values, or nil and an error code.
+function TriggerClientCallbackAwait(name, target, ...) end
 
 --- Sends a reliable network event from the server to one client or all clients (-1).
 --- TriggerClientEvent('chat:addMessage', target, msg) also prints directly into VI:MP's built-in chat (string or table with args, truncated at 150 chars).

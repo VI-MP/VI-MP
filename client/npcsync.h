@@ -1,19 +1,19 @@
 // People of the game's own (NPCs) shared between players: what the people near me do, everyone near me sees.
 //
-// Each game makes its own people around its player, so before this every player saw others (or, with players_only,
+// Each game makes its own people around its player, so before this every player saw others (or, with none made,
 // nobody but each player's leftovers: 22 to 39 people within 150 m on 2026-12-12) and no two saw the same. FiveM
 // (OneSync) does it with GTA Online's own network objects, which this game does not give us; the idea is the same:
 // - Whose game makes a person drives it: it CLAIMs an ENTITY_PED entity for it, sends its model (APPEARANCE), its
 //   pose (MOVE, npc_rate a second, or the server's vimp_npc_rate) and its death (HEALTH), and GONE when its game removes it or it is left behind.
 // - Everyone else makes a copy (a mission entity, as a player's copy) and drives it with the same follow and gait
 //   code as a player's copy. The server passes it to whoever is in range, as any entity.
-// - Only with a server that answers blob HELLO_NPCS (always, since vimp_npc_sync is ignored): an older server keeps
-//   the people to each game, as before. There is no client setting.
-// What is shared: the people on foot within npc_radius (120 m) of us, the nearest npc_max (24, and no more than the
-// server allows) of them; not players, not our or anyone's copies, not people a script made (mission entities),
-// not people in a vehicle (npc_in_vehicles=1: those in a car the others see too, ours or shared traffic). With players_only=1 the game makes people again
-// (npc_density of its usual number, so two players together do not see twice as many), and world_sweep deletes the
-// people within npc_radius that are not shared once we share all we may (clearworld.h): near us, everyone sees the
+// - Only with a server that answers blob HELLO_NPCS (vimp_worldsync on, with the traffic: trafficsync.h). With no
+//   answer nobody has any of the game's own people (population.h). There is no client setting.
+// What is shared: the people on foot within npc_radius (120 m) of us, the nearest ones up to the server's
+// limit (vimp_npc_max); not players, not our or anyone's copies, not people a script made (mission entities),
+// people in a vehicle only when the others see it too (ours or shared traffic). The game makes people again
+// (vimp_npc_dense of its usual number, so two players together do not see twice as many), and world_sweep deletes the
+// people within npc_radius that are not shared once we share all we may and another player is near (keepsMore): near us, everyone sees the
 // same people. Further off, a game's own people stay its own (the game culls them anyway).
 // Damage (npc_damage=1, with a server that says so: vimp_npc_damage on): a copy can be hurt. What our shot, blow or
 // car takes from it is found the way a player copy's is (combat.h, damage_by_me) and goes to the server as NPC_HIT;
@@ -42,6 +42,8 @@ constexpr uint8_t KIND_HELLO_NPCS = 27;
 constexpr uint8_t KIND_NPC_RELEASE = 44;
 constexpr uint8_t NODE_NPC_REACT = 15;
 constexpr uint8_t REACT_NONE = 0, REACT_FLINCH = 1, REACT_KNOCKDOWN = 2, REACT_HANDS_UP = 3, REACT_FLEE = 4, REACT_COWER = 5;
+constexpr uint16_t kLocals = 0x4000;      // how many of those numbers there are: the traffic's begin at 0x5000 (trafficsync.h)
+constexpr int kShowMax = 255;             // the most copies of others' people we make
 constexpr uint16_t kLocalBase = 0x1000;  // our people's CLAIM numbers: apart from our vehicles' (1..250)
 
 struct Mine {
@@ -53,6 +55,10 @@ struct Mine {
     float prev[3] = {};
     uint64_t prevT = 0, lastMove = 0, claimedAt = 0;
     double nextMove = 0;  // when its next pose goes (syncrates::due)
+    Pose sent;            // the pose last sent, when, and the one looked at after it (still: not sent, see poseGoes)
+    Pose looked;
+    uint64_t sentAt = 0, lookedAt = 0;
+    int slower = 1;       // its poses go this many times slower: how far every other player is (npcowner::slower)
     int sentHealth = INT32_MIN;  // the HEALTH node last sent
     uint64_t healthAt = 0;
     uint16_t version[16] = {};   // each node's own version: our health traffic does not move pushNode's one counter
@@ -70,7 +76,7 @@ struct Mine {
 
 struct State {
     bool asked = false, active = false, damage = false, handover = false;  // damage: NPCS_DAMAGE, handover: NPCS_HANDOVER
-    int max = 0;                      // the most we share: the server's limit and npc_max
+    int max = 0;                      // the most we share: the server's limit (vimp_npc_max)
     std::map<uint16_t, Mine> mine;    // by CLAIM number
     std::unordered_map<uintptr_t, uint16_t> byPtr;
     std::unordered_map<uintptr_t, uint64_t> notOurs;  // a script's or in a vehicle: not looked at again until then
@@ -78,11 +84,11 @@ struct State {
     uint64_t lastScan = 0, saidAt = 0;
     int claimed = 0, dropped = 0, deaths = 0, unanswered = 0;
     uint32_t hurts = 0, hurtsLost = 0, hurtsSet = 0;  // NPC_HURTs taken, for people no longer ours, set by hand
-    // npc_react: a person hurt in another game flinches here (ours when the hit comes, a copy when its health drops)
+    // A person hurt in another game flinches here (ours when the hit comes, a copy when its health drops)
     std::map<uint16_t, int> copyHealth;  // each copy's health as its owner last sent it
     std::map<uint16_t, uint64_t> shielded;  // ours fought by another player's copy here (melee_npc): invincible until then
     int shields = 0;
-    int reacted = 0, reactBroken = 0;
+    int reacted = 0, reactBroken = 0, fled = 0;
     uint64_t outfitReadAt = 0;
     int outfitsSent = 0, outfitsFailed = 0, refsSent = 0;
     // S9/S10/S11/S12/S18/S19 counters
@@ -93,15 +99,32 @@ struct State {
     std::vector<npcowner::Sharer> others;  // sharing players and where they are, every scan
     std::unordered_set<uint16_t> yieldSaid;
     float myPos[3] = {};  // where we were at the last scan
+    std::vector<std::array<float, 3>> players;  // the other players we see, every scan
+    double stretch = 1.0;                       // npcowner::stretch, every scan
+    bool alone = true;    // no other player near enough to miss the people we do not share (npcowner::company)
     int yieldedOut = 0, yieldedDeleted = 0, yieldFailed = 0;
 } g;
 
-bool active() { return g.active && g_cfg.npcSync; }
+bool active() { return g.active; }
+bool makes() { return g.active && g_cfg.npcDensity > 0.0f; }  // our game makes people to share (vimp_npc_dense)
+bool local() { return !g.active && g_cfg.npcOwn && g_cfg.npcDensity > 0.0f; }  // it makes its own, nobody else's (vimp_worldsync off)
 bool damage() { return active() && g.damage && g_cfg.npcDamage; }
 constexpr uint8_t KIND_NPC_HIT = 28, KIND_NPC_HURT = 29;
 bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
 bool full() { return static_cast<int>(g.mine.size()) >= g.max; }
 float radius() { return g_cfg.npcRadius; }
+// The next CLAIM number none of ours has.
+uint16_t freeLocal() {
+    uint16_t local;
+    do {
+        local = static_cast<uint16_t>(kLocalBase + g.nextLocal);
+        g.nextLocal = static_cast<uint16_t>((g.nextLocal + 1) % kLocals);
+    } while (g.mine.count(local));
+    return local;
+}
+// Whether the game's own people near us stay though we share no more: with nobody else there to see a different street,
+// the server's limit (it is for the network) must not empty ours.
+bool keepsMore() { return !full() || g.alone; }
 
 // Who shares people, and where they are: a player who owns a shared person lately (an older game shares none).
 void lookAtSharers(uint64_t now) {
@@ -109,8 +132,14 @@ void lookAtSharers(uint64_t now) {
         if (rm.kind == ENTITY_PED && !rm.left && rm.owner && static_cast<int>(rm.owner) != g_myId) g.sharers.saw(rm.owner, now);
     g.sharers.forget(now);
     g.others.clear();
+    g.alone = true;
+    g.players.clear();
     for (auto& [id, rm] : g_remotes) {
-        if (rm.kind != ENTITY_PLAYER || id == kMirrorId || rm.stale || rm.samples.empty() || !g.sharers.is(id, now)) continue;
+        if (rm.kind != ENTITY_PLAYER || id == kMirrorId || rm.stale || rm.samples.empty()) continue;
+        const float* at = rm.samples.back().second.pos;
+        g.players.push_back({at[0], at[1], at[2]});
+        if (npcowner::company(g.myPos, rm.samples.back().second.pos, radius())) g.alone = false;
+        if (!g.sharers.is(id, now)) continue;
         npcowner::Sharer s;
         s.id = id;
         std::memcpy(s.pos, rm.samples.back().second.pos, sizeof s.pos);
@@ -127,6 +156,9 @@ bool yieldsAt(float x, float y, float z) {
     const float at[3] = {x, y, z};
     return npcowner::yields(g_myId, g.myPos, at, g.others, radius());
 }
+
+// Whether all the street around us is another game's to fill: ours makes nobody (population.h).
+bool yieldsAround() { return active() && npcowner::yieldsAround(g_myId, g.myPos, g.others, radius()); }
 
 // A node of one of our people, versioned per person and node (see Mine::version).
 void node(Mine& m, uint8_t kind, const std::vector<uint8_t>& data) {
@@ -176,8 +208,8 @@ void hello() {
     g.active = false;
     g.damage = false;
     g.handover = false;
-    g.asked = g_cfg.npcSync;
-    if (g.asked) sendBlob(KIND_HELLO_NPCS, {});
+    g.asked = true;
+    sendBlob(KIND_HELLO_NPCS, {});
 }
 
 // The latest reaction is state, not an event: apply it on change, or once on a newly made/adopted copy.
@@ -222,8 +254,7 @@ bool onOwner(uint16_t net, uint16_t owner) {
             return false;
         uintptr_t ptr = resolveEntity(&it->second.ped);
         if (!ptr || g.byPtr.count(ptr)) return true;
-        uint16_t local = static_cast<uint16_t>(kLocalBase + g.nextLocal);
-        g.nextLocal = static_cast<uint16_t>((g.nextLocal + 1) % 0xE000);
+        const uint16_t local = freeLocal();
         Mine& m = g.mine[local];
         m.ref = it->second.ped;
         m.ptr = ptr;
@@ -280,7 +311,7 @@ inline bool guardedVehOfPed(Ped ref, Vehicle& v) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// In a vehicle the others do not see (npc_in_vehicles off: any vehicle): not shared, as its copy would ride the
+// In a vehicle the others do not see: not shared, as its copy would ride the
 // air where the others have no car.
 inline bool ridesUnshared(Ped ref) {
     if (!PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) return false;
@@ -306,7 +337,7 @@ bool adoptAmbient(const Remote& rm, Ped& out) {
     for (uintptr_t ptr : poolEntries(3, 4096)) {
         if (g.byPtr.count(ptr)) continue;
         float x = 0, y = 0, z = 0;
-        if (!population::entityPos(ptr, x, y, z)) continue;
+        if (!clearworld::personPos(ptr, x, y, z)) continue;
         float d2 = (x - p.pos[0]) * (x - p.pos[0]) + (y - p.pos[1]) * (y - p.pos[1]) + (z - p.pos[2]) * (z - p.pos[2]);
         if (d2 > r2) continue;
         Entity ref;
@@ -331,7 +362,7 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     }
     if (kind != KIND_HELLO_NPCS) return false;
     int server = b.empty() ? 24 : b[0];
-    g.max = std::max(0, std::min(server, g_cfg.npcMax));
+    g.max = server;
     g.active = g.asked && g.max > 0;
     g.damage = b.size() >= 2 && (b[1] & 1);
     g.handover = b.size() >= 2 && (b[1] & 2);
@@ -339,9 +370,8 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
                                     : g_cfg.npcDamage ? "go to their owner (copies can be hurt)" : "off here (npc_damage=0)");
     for (auto& [id, rm] : g_remotes) csync::tame(id, rm);
     logf("npcs: the server shares the game's own people (up to %d a player): we share the nearest %d on foot within %.0f m, "
-         "%d times a second, and show the others' (up to %d copies)%s",
-         server, g.max, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax,
-         g_cfg.playersOnly ? "; the game makes people again (npc_density)" : "");
+         "%d times a second, and show the others' (up to %d copies)",
+         server, g.max, g_cfg.npcRadius, g_cfg.npcRate, kShowMax);
     return true;
 }
 
@@ -365,6 +395,34 @@ bool guardedMission(Entity e, bool& mission, bool& player) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+void sendPose(const Mine& m, const Pose& p, uint64_t at) {
+    Writer w(MOVE);
+    w.put<uint16_t>(m.net);
+    w.put<uint32_t>(++g_seq);
+    w.put<uint32_t>(sharedNow(at));
+    w.pose(p);
+    sendMsg(w);
+}
+
+// A person standing or sitting still is said once a second, not npc_rate times: much of a street does. When it moves
+// again the last still pose goes first, or its copies would slide from a second ago.
+constexpr uint64_t kStillMs = 1000;
+void poseGoes(Mine& m, const Pose& p, uint64_t now) {
+    auto same = [](const Pose& a, const Pose& b) {
+        const float dx = a.pos[0] - b.pos[0], dy = a.pos[1] - b.pos[1], dz = a.pos[2] - b.pos[2];
+        return a.flags == b.flags && dx * dx + dy * dy + dz * dz < 0.03f * 0.03f && std::fabs(a.heading - b.heading) < 0.03f;
+    };
+    if (m.sentAt && same(m.sent, p) && now - m.sentAt < kStillMs) {
+        m.looked = p;
+        m.lookedAt = now;
+        return;
+    }
+    if (m.lookedAt > m.sentAt && !same(m.sent, p)) sendPose(m, m.looked, m.lookedAt);
+    sendPose(m, p, now);
+    m.sent = p;
+    m.sentAt = now;
+}
+
 // Four times a second: which people we share.
 void scan(Ped me, uint64_t now) {
     if (population::g.posAt == -1) population::findPos(me);
@@ -376,11 +434,12 @@ void scan(Ped me, uint64_t now) {
     g.myPos[2] = at.z;
     float r2 = g_cfg.npcRadius * g_cfg.npcRadius, out2 = (g_cfg.npcRadius + 20) * (g_cfg.npcRadius + 20);
     // Ours that are gone, another entity now, or left behind.
+    double asked = 0;  // poses a second
     for (auto it = g.mine.begin(); it != g.mine.end();) {
         Mine& m = it->second;
         float x = 0, y = 0, z = 0;
         bool same = resolveEntity(&m.ref) == m.ptr && ENTITY::DOES_ENTITY_EXIST(m.ref);
-        bool inReach = same && population::entityPos(m.ptr, x, y, z) &&
+        bool inReach = same && clearworld::personPos(m.ptr, x, y, z) &&
                     (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z) <= out2;
         if (inReach && yieldsAt(x, y, z)) {  // another game makes the people here: ours goes, its copy stays
             Entity ref = m.ref;
@@ -393,9 +452,18 @@ void scan(Ped me, uint64_t now) {
         // A CLAIM the server never answered (past its limit, say): its place is freed.
         bool unanswered = !m.net && now - m.claimedAt > 10000;
         if (unanswered && g.unanswered++ < 3) logf("npcs: a person's CLAIM got no answer in 10 s: dropped");
-        if (!same || !inReach || inCar || unanswered) drop(it++, same && !inReach && !unanswered);
-        else ++it;
+        if (!same || !inReach || inCar || unanswered) {
+            drop(it++, same && !inReach && !unanswered);
+            continue;
+        }
+        float nearest = std::numeric_limits<float>::infinity();
+        for (const auto& p : g.players)
+            nearest = std::min(nearest, (x - p[0]) * (x - p[0]) + (y - p[1]) * (y - p[1]) + (z - p[2]) * (z - p[2]));
+        m.slower = g.alone ? 5 : npcowner::slower(nearest);
+        asked += 1000.0 / (g_rates.everyMs(syncrates::kNpc, std::max(1, g_cfg.npcRate)) * m.slower);
+        ++it;
     }
+    g.stretch = npcowner::stretch(asked);
     // Not ours to share: us, the copies we show, people whose pointer is a script's or in a car (for 5 s).
     std::unordered_set<uintptr_t> skip;
     if (uintptr_t p = resolveEntity(&me)) skip.insert(p);
@@ -413,25 +481,29 @@ void scan(Ped me, uint64_t now) {
     };
     std::vector<Near> close;
     for (uintptr_t p : poolEntries(3, 8192)) {
-        if (skip.count(p) || g.byPtr.count(p) || g.notOurs.count(p)) continue;
+        if (skip.count(p) || g.byPtr.count(p) || g.notOurs.count(p) || clearworld::stillNew(p)) continue;
         float x = 0, y = 0, z = 0;
-        if (!population::entityPos(p, x, y, z)) continue;
+        if (!clearworld::personPos(p, x, y, z)) continue;
         float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
         if (d2 <= r2) close.push_back({d2, p, {x, y, z}});
     }
     std::sort(close.begin(), close.end(), [](const Near& a, const Near& b) { return a.d2 < b.d2; });
     constexpr int kYieldDeletes = 16;  // the game's own people removed a scan where another game makes them
-    int deletes = 0;
+    int deletes = 0, claims = 0;
     for (const Near& n : close) {
         uintptr_t p = n.p;
         bool yield = yieldsAt(n.pos[0], n.pos[1], n.pos[2]);
-        if (yield ? deletes >= kYieldDeletes : full()) continue;
+        if (yield ? deletes >= kYieldDeletes : full() || claims >= npcowner::kClaimsALook) continue;
         Entity ref;
         if (!clearworld::refOf(p, ref)) continue;
+        // vimp_npc_density 0: only who sits in the traffic (ridesUnshared), nobody on foot.
+        if (!yield && !makes() && !PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) continue;
         bool mission = false, player = false;
-        if (!guardedMission(ref, mission, player) || mission || player ||
-            ridesUnshared(ref) ||
-            ENTITY::IS_ENTITY_DEAD(ref)) {
+        if (ridesUnshared(ref)) {  // looked at again soon: its car may be shared by then (trafficsync.h)
+            g.notOurs[p] = now + 1000;
+            continue;
+        }
+        if (!guardedMission(ref, mission, player) || mission || player || ENTITY::IS_ENTITY_DEAD(ref)) {
             g.notOurs[p] = now + 5000;
             continue;
         }
@@ -444,8 +516,8 @@ void scan(Ped me, uint64_t now) {
             }
             continue;
         }
-        uint16_t local = static_cast<uint16_t>(kLocalBase + g.nextLocal);
-        g.nextLocal = static_cast<uint16_t>((g.nextLocal + 1) % 0xE000);
+        ++claims;
+        const uint16_t local = freeLocal();
         Mine& m = g.mine[local];
         m.ref = ref;
         m.ptr = p;
@@ -461,15 +533,15 @@ void scan(Ped me, uint64_t now) {
     }
 }
 
-// world_sweep_new (clearworld.h): a person the game just made near us stays while we can still share it, unless
-// another game makes the people there.
+// world_sweep_new (clearworld.h): a person the game just made stays while we can still share it, and farther off than
+// npc_radius (it may walk in; the 2 s world sweep leaves those too), unless another game makes the people there.
 bool keepsNew(uintptr_t p, Ped me) {
-    if (!active() || full() || population::g.posAt < 0) return false;
+    if (!makes() || population::g.posAt < 0) return false;
     float x = 0, y = 0, z = 0;
-    if (!population::entityPos(p, x, y, z)) return false;
+    if (!clearworld::personPos(p, x, y, z)) return false;
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
-    return d2 <= radius() * radius() && !yieldsAt(x, y, z);
+    return (d2 > radius() * radius() || keepsMore()) && !yieldsAt(x, y, z);
 }
 
 // Every pass, from tick().
@@ -535,7 +607,7 @@ void step(Ped me, uint64_t now) {
     for (auto& [local, m] : g.mine) {
         if (!m.net || now < m.nextMove) continue;
         if (!ENTITY::DOES_ENTITY_EXIST(m.ref)) continue;  // the next scan drops it
-        syncrates::due(m.nextMove, now, every);
+        syncrates::due(m.nextMove, now, every * m.slower * g.stretch);
         m.lastMove = now;
         if (!m.modelSent) {
             std::vector<uint8_t> d(16, 0);
@@ -635,12 +707,7 @@ void step(Ped me, uint64_t now) {
                 ++g.shotsSent;
             }
         }
-        Writer w(MOVE);
-        w.put<uint16_t>(m.net);
-        w.put<uint32_t>(++g_seq);
-        w.put<uint32_t>(sharedNow(now));
-        w.pose(p);
-        sendMsg(w);
+        poseGoes(m, p, now);
     }
     // Clothes: one person read at most every 100 ms; each again 15 s later, or 3 s after a failed read (3 at most).
     if (g_cfg.npcOutfit && osync::on() && now - g.outfitReadAt >= 100) {
@@ -700,35 +767,21 @@ void step(Ped me, uint64_t now) {
     }
 }
 
-// npc_react=1: the hit is seen where it did not happen. In the 12-12 test the hits went through (health and death),
+// The hit is seen where it did not happen. In the 12-12 test the hits went through (health and death),
 // but a person hurt by another player only lost health here, no reaction, until it fell dead. The game's flinch
-// (_TOGGLE_PLAYER_PED_FLINCH, toward who hit when we know it) is played on our person when NPC_HURT comes, and on a
-// copy when its owner's health for it drops (not on a copy we hit ourselves: the game made it react already). Guarded:
-// a fault turns it off. npc_react=0: as before.
-constexpr uint64_t kFlinch = 0xD4EBCC4AF61C873Aull;  // _TOGGLE_PLAYER_PED_FLINCH(ped, Vector3 direction, float)
-bool guardedFlinch(Ped p, Vector3 dir, float strength) {
-    __try {
-        vh::invoke<void>(kFlinch, p, dir, strength);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-void react(Ped p, const Vector3* from, int damage) {
-    if (!g_cfg.npcReact || g.reactBroken || !p.valid() || !ENTITY::DOES_ENTITY_EXIST(p) || ENTITY::IS_ENTITY_DEAD(p)) return;
-    if (!nativeExists(kFlinch)) {
+// (_TOGGLE_PLAYER_PED_FLINCH, from where who hit stands when we know it) is played on our person when NPC_HURT comes,
+// and on a copy when its owner's health for it drops (not on a copy we hit ourselves: the game made it react already).
+// Guarded: a fault turns it off.
+// It is the players' copies' own flinch (csync::flinch): its Vector3 is the place the hit came from. A direction was given
+// here before, which the game took as a place by the middle of the map: every person flinched from there.
+void react(Ped p, const Vector3* from) {
+    if (g.reactBroken || !p.valid() || !ENTITY::DOES_ENTITY_EXIST(p) || ENTITY::IS_ENTITY_DEAD(p)) return;
+    if (!nativeExists(csync::kFlinch)) {
         g.reactBroken = 1;
         logf("npcs: _TOGGLE_PLAYER_PED_FLINCH is not in this game: hits on people are not shown where they did not happen");
         return;
     }
-    Vector3 at = ENTITY::GET_ENTITY_COORDS(p, FALSE), dir{};
-    if (from) {
-        dir.x = at.x - from->x, dir.y = at.y - from->y;
-    } else {  // toward its back: struck from the front
-        float h = ENTITY::GET_ENTITY_HEADING(p) * 0.01745329252f;
-        dir.x = std::sin(h), dir.y = -std::cos(h);
-    }
-    float l = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-    if (l > 0.01f) dir.x /= l, dir.y /= l;
-    if (!guardedFlinch(p, dir, std::fmin(1.0f, 0.3f + damage / 100.0f))) {
+    if (!csync::flinch(p, ENTITY::GET_ENTITY_COORDS(p, FALSE), from)) {
         g.reactBroken = 2;
         logf("npcs: _TOGGLE_PLAYER_PED_FLINCH faulted (guarded): hits on people are no longer shown where they did not happen");
         return;
@@ -751,8 +804,22 @@ void copiesReact(uint64_t now) {
         if (rm.health >= before || rm.dead || !rm.spawned) continue;
         auto ours = csync::g_npcHitAt.find(id);
         if (ours != csync::g_npcHitAt.end() && now - ours->second < 1500) continue;
-        react(rm.ped, nullptr, before - rm.health);
+        react(rm.ped, nullptr);
     }
+}
+
+// Damage alone frightens nobody: a person sitting, leaning or chatting (a scenario) hurt this way went on as if nothing
+// had happened, and the flinch does not show on them either (tried in the game). So one of our people hurt in another
+// game runs from who did it, as the arguments 18, 0 of the game's own scripts have it, and the others see them flee
+// (NODE_NPC_REACT). Not an animal, nor one who is armed, fighting, fleeing already or in a vehicle: these flinch.
+// 1: told to flee, 0: left alone, -1: faulted.
+int fleeFrom(Ped p, Entity by) {
+    __try {
+        if (!PED::IS_PED_HUMAN(p) || arm::normalize(currentWeapon(p))) return 0;
+        if (PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) || PED::IS_PED_FLEEING(p) || PED::IS_PED_IN_COMBAT(p, Entity{})) return 0;
+        TASK::TASK_FLEE_PED(p, by, 18, 0);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
 // NPC_HURT: someone hurt the copy of one of our people; our game hurts the person, from the copy of who did it.
@@ -779,6 +846,7 @@ void onHurt(const std::vector<uint8_t>& b) {
         if (csync::often(++g.hurtsLost)) logf("npcs: person %u hurt by player %u (%u damage): not ours now, or dead (%u so far)", npc, from, dmg, g.hurtsLost);
         return;
     }
+    gevents::g_people.hurt({m->ref.a, m->ref.b}, from, static_cast<uint32_t>(weapon), dmg);  // gameEventTriggered
     Entity by{};
     auto f = g_remotes.find(from);
     if (f != g_remotes.end() && f->second.spawned && ENTITY::DOES_ENTITY_EXIST(f->second.ped)) by = f->second.ped;
@@ -789,7 +857,7 @@ void onHurt(const std::vector<uint8_t>& b) {
     bool ok = guardedHurt(m->ref, dmg, by, w ? w : csync::kNoWeapon);
     int after = ENTITY::GET_ENTITY_HEALTH(m->ref);
     bool set = false;
-    if (!ok || after >= before) {  // the game did not take it: set
+    if ((!ok || after >= before) && csync::healthSettable(m->ref)) {  // the game did not take it: set
         ENTITY::SET_ENTITY_HEALTH(m->ref, std::max(0, before - static_cast<int>(dmg)), by, TRUE, TRUE);
         set = true;
         ++g.hurtsSet;
@@ -797,9 +865,16 @@ void onHurt(const std::vector<uint8_t>& b) {
     if (shieldedNow && ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) ENTITY::SET_ENTITY_INVINCIBLE(m->ref, TRUE);
     if (by.valid() && ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) {
         Vector3 byAt = ENTITY::GET_ENTITY_COORDS(by, FALSE);
-        react(m->ref, &byAt, dmg);
+        int ran = g.fled >= 0 ? fleeFrom(m->ref, by) : 0;
+        if (ran < 0) {
+            g.fled = -1;
+            logf("npcs: TASK_FLEE_PED faulted (guarded): people hurt in another game no longer run away");
+        } else if (ran && csync::often(++g.fled)) {
+            logf("npcs: person %u runs from player %u, who hurt them in another game (%d so far)", npc, from, g.fled);
+        }
+        if (ran <= 0) react(m->ref, &byAt);  // the flinch holds up the start of a run
     } else if (ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) {
-        react(m->ref, nullptr, dmg);
+        react(m->ref, nullptr);
     }
     if (csync::often(g.hurts))
         logf("npcs: person %u hurt by player %u (%s): %u damage, weapon 0x%llX, health %d -> %d%s (%u so far)", npc, from,
@@ -807,15 +882,13 @@ void onHurt(const std::vector<uint8_t>& b) {
              ENTITY::GET_ENTITY_HEALTH(m->ref), set ? " (set: the game did not take it)" : "", g.hurts);
 }
 
-// trySpawn asks: may this person's copy be made now? Players' copies first, a known model, at most npc_show_max.
-bool mayMake(const Remote& rm) {
-    if (!g_cfg.npcSync || !rm.haveInfo || !rm.model || badModel(rm.model)) return false;
-    int shown = 0;
-    for (auto& [id, o] : g_remotes) {
-        if (o.kind == ENTITY_PLAYER && id != kMirrorId && !o.spawned && !o.left && !o.stale) return false;
+// trySpawn asks: may this person's copy be made now? A known model, at most kShowMax (making: being made now).
+bool mayMake(const Remote& rm, int making) {
+    if (!rm.haveInfo || !rm.model || badModel(rm.model)) return false;
+    int shown = making;
+    for (auto& [id, o] : g_remotes)
         if (o.kind == ENTITY_PED && o.spawned) ++shown;
-    }
-    return shown < g_cfg.npcShowMax;
+    return shown < kShowMax;
 }
 
 // drive() for a person's copy that died in its owner's game: it dies here too and lies there. true: nothing else.
@@ -823,7 +896,8 @@ bool holdDead(Remote& rm) {
     if (!rm.haveHealth || !rm.dead) return false;
     if (!ENTITY::IS_ENTITY_DEAD(rm.ped)) {
         ENTITY::SET_ENTITY_INVINCIBLE(rm.ped, FALSE);
-        ENTITY::SET_ENTITY_HEALTH(rm.ped, 0, Entity{}, TRUE, TRUE);
+        if (csync::healthSettable(rm.ped)) ENTITY::SET_ENTITY_HEALTH(rm.ped, 0, Entity{}, TRUE, TRUE);
+        else if (csync::hasFlags(rm.ped)) csync::killBareAnimal(rm.ped);
     }
     return true;
 }

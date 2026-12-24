@@ -646,8 +646,11 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_ahead_cap",
     // How a remote player's jump is played (0-25, jump_mode's ways): the jumptest resource's A/B
     "vimp_jump_style",
-    "players_only",
-    "empty_world",
+    // How many people and cars the games make, 0 to 100 (world_density); the older two, 0 to 1, for clients before them
+    "vimp_npc_dense",
+    "vimp_traffic_dense",
+    "vimp_npc_density",
+    "vimp_traffic_density",
     // Phase 0 (client-side transport tuning)
     "vimp_max_dgram_bytes",
     // Phase 1 (cheap & visible)
@@ -664,6 +667,49 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     // Phase 6 (diagnostics)
     "vimp_sync_scoreboard",
 ];
+
+/// What vimp_npc_dense or vimp_traffic_dense comes to, 0 (none) to 100 (the game's usual number), with what to tell the
+/// owner. `old` is the setting of 0.3.9-beta.1 (0 to 1), which only counts with vimp_worldsync on, as it did then.
+/// Neither set: 50 with vimp_worldsync on, none with it off.
+pub fn world_density(name: &str, dense: Option<&str>, old: Option<&str>, worldsync: bool) -> (f32, Option<String>) {
+    let default = if worldsync { 50.0 } else { 0.0 };
+    let set = |v: Option<&str>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(v) = set(dense) {
+        return match v.parse::<f32>() {
+            Ok(n) if n > 0.0 && n < 1.0 => {
+                (n, Some(format!("server.cfg: {name} {v} is less than 1 %: it goes from 0 (none) to 100 (the game's usual number)")))
+            }
+            Ok(n) if (0.0..=100.0).contains(&n) => (n, None),
+            _ => (default, Some(format!("server.cfg: {name} {v} is not 0 to 100: keeping {default}"))),
+        };
+    }
+    let old_name = name.replace("_dense", "_density");
+    let Some(v) = set(old) else { return (default, None) };
+    match v.parse::<f32>() {
+        Ok(n) if (0.0..=1.0).contains(&n) && worldsync => {
+            let n = (n * 1000.0).round() / 10.0;
+            (n, Some(format!("server.cfg: {old_name} {v} still works; its new form is {name} {n}")))
+        }
+        Ok(n) if (0.0..=1.0).contains(&n) => {
+            (default, Some(format!("server.cfg: {old_name} does nothing while vimp_worldsync is off: use {name} (0 to 100)")))
+        }
+        _ => (default, Some(format!("server.cfg: {old_name} {v} is not 0.0 to 1.0: keeping {name} {default}"))),
+    }
+}
+
+/// What one player shares at 100 when the server sets no limit of its own (`vimp_npc_max`...): enough for a full street,
+/// so what one player sees the others see. Within 150 m on a street of Washington Beach the game alone had 293 people,
+/// 8 to 15 cars with a driver and 100 to 106 parked (2026-12-24).
+pub const FULL_PEOPLE: usize = 255;
+pub const FULL_DRIVEN: usize = 64;
+pub const FULL_PARKED: usize = 160;
+/// Pose traffic a player may be sent with a world that full, in kbit/s (`vimp_net_budget_kbps` not set).
+pub const FULL_BUDGET_KBPS: u32 = 2048;
+
+/// The limit at a density of `dense` (0 to 100), never under `least`.
+pub fn shared_limit(full: usize, least: usize, dense: f32) -> usize {
+    ((full as f32 * dense / 100.0).ceil() as usize).clamp(least, full)
+}
 
 /// Whether `name` is a server-driven client sync convar that should always replicate to clients.
 pub fn is_client_sync_convar(name: &str) -> bool {
@@ -981,18 +1027,56 @@ while true do end"), "fxmanifest.lua:2: the manifest runs for too long");
     }
 
     #[test]
+    fn world_density_goes_from_0_to_100_and_the_old_setting_keeps_its_meaning() {
+        let d = |dense, old, sync| world_density("vimp_npc_dense", dense, old, sync);
+        // Not set: as before it.
+        assert_eq!(d(None, None, true), (50.0, None));
+        assert_eq!(d(None, None, false), (0.0, None));
+        // Set: the same with the world shared or not.
+        for sync in [true, false] {
+            assert_eq!(d(Some("0"), None, sync), (0.0, None));
+            assert_eq!(d(Some(" 1 "), None, sync), (1.0, None));
+            assert_eq!(d(Some("100"), Some("0.3"), sync), (100.0, None));
+        }
+        // The old one: 1 was everybody, and it did nothing with worldsync off.
+        assert_eq!(d(None, Some("1"), true).0, 100.0);
+        assert_eq!(d(None, Some("0.3"), true).0, 30.0);
+        let (n, said) = d(None, Some("0.3"), false);
+        assert_eq!(n, 0.0);
+        assert!(said.unwrap().contains("use vimp_npc_dense"));
+        // Wrong ones are said and left out.
+        for bad in ["101", "-1", "many", "NaN"] {
+            let (n, said) = d(Some(bad), None, true);
+            assert_eq!(n, 50.0, "{bad}");
+            assert!(said.is_some(), "{bad}");
+        }
+        assert!(d(Some("0.5"), None, false).1.unwrap().contains("less than 1 %"));
+    }
+
+    #[test]
+    fn a_fuller_world_shares_more() {
+        for (dense, people, driven, parked) in [(0.0, 24, 12, 16), (5.0, 24, 12, 16), (50.0, 128, 32, 80), (100.0, 255, 64, 160)] {
+            assert_eq!(shared_limit(FULL_PEOPLE, 24, dense), people, "{dense}");
+            assert_eq!(shared_limit(FULL_DRIVEN, 12, dense), driven, "{dense}");
+            assert_eq!(shared_limit(FULL_PARKED, 16, dense), parked, "{dense}");
+        }
+        assert!(FULL_PEOPLE <= crate::MAX_NPC_CLAIMS && FULL_PARKED <= crate::traffic::MAX_TRAFFIC_CLAIMS);
+    }
+
+    #[test]
     fn client_sync_convars_auto_replicate_from_set() {
         let root = std::env::temp_dir().join(format!("vimp-sync-cfg-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join("server.cfg"),
-            "set vimp_traffic_radius 120\nset VIMP_SYNC_SCOREBOARD 1\nset vimp_delay_max_ms 700\nset vimp_big_map_key M\nset vimp_map_reveal 1\nset sv_hostname \"Private\"\n",
+            "set vimp_traffic_radius 120\nset vimp_npc_density 0.3\nset VIMP_SYNC_SCOREBOARD 1\nset vimp_delay_max_ms 700\nset vimp_big_map_key M\nset vimp_map_reveal 1\nset sv_hostname \"Private\"\n",
         )
         .unwrap();
         let cfg = ServerCfg::load(&root.join("server.cfg")).unwrap();
         let l = load(&cfg, &root.join("resources"));
         assert_eq!(l.convars.get("vimp_traffic_radius"), Some(&("120".to_string(), true)));
+        assert_eq!(l.convars.get("vimp_npc_density"), Some(&("0.3".to_string(), true)));
         assert_eq!(l.convars.get("vimp_sync_scoreboard"), Some(&("1".to_string(), true)));
         assert_eq!(l.convars.get("vimp_delay_max_ms"), Some(&("700".to_string(), true)));
         assert_eq!(l.convars.get("vimp_big_map_key"), Some(&("M".to_string(), true)));

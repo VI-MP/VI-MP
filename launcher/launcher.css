@@ -53,6 +53,12 @@ main > * { min-height: 0; }
 .addsrv .host { flex: 1 1 280px; } .addsrv .port { flex: 0 0 130px; min-width: 0; } .addsrv .name { flex: 0 1 220px; }
 .addsrv input[type=number]::-webkit-inner-spin-button { display: none; }
 .addsrv .ghost { color: var(--mist); }
+/* Give the address example room, keeping the name and both actions together. */
+@media (max-width: 1365px) {
+  .addsrv { display: grid; grid-template-columns: 1fr repeat(2, minmax(130px, max-content)); }
+  .addsrv .host { grid-column: span 2; }
+  .addsrv .btn2 { justify-content: center; }
+}
 .tag.warn { color: var(--warn); border-color: rgba(255,154,77,.55); }
 .stats b.warn { color: var(--warn); }
 .tag { color: var(--aqua); font-size: 11px; font-family: var(--display); font-weight: 700; letter-spacing: .1em; border: 1px solid rgba(39,211,195,.45); padding: 1px 5px; margin-left: 8px; vertical-align: 2px; }
@@ -143,6 +149,9 @@ footer > span:first-child, footer .end { flex-shrink: 1; min-width: 0; white-spa
 /* One line, always: the game's name and the fan notice give way first, ending in "…" (whole on hover). */
 footer > span.game, footer > span.end { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: normal; }
 footer > span.game { flex: 0 1 auto; } footer > span.end { flex: 0 10 auto; }
+/* Without a game folder, keep the setup instructions readable. The fan notice has a tooltip. */
+footer:has(#f-setup) > span.end { flex: 1 0 6em; }
+footer > span.game:has(#f-setup) { white-space: normal; text-wrap: balance; line-height: 1.15; }
 /* The window's grid must not grow to the footer's full text: the footer takes the window's width, its items shrink. */
 footer { min-width: 0; overflow: hidden; }
 footer .client { cursor: default; } footer .client.bad, footer .client.bad b { color: var(--danger); }
@@ -221,6 +230,7 @@ main.only-settings .list, main.only-settings .detail { display: none; }
 .settings select:focus { border-color: var(--flamingo); }
 .settings select option { background: var(--night-0); }
 .settings .hint { grid-column: 2 / -1; color: var(--mist-2); font-size: 12px; margin-top: -4px; }
+#settings > .hint + .row { margin-top: 8px; }
 .settings .save { position: sticky; bottom: -40px; z-index: 2; margin: 28px -40px -40px; padding: 14px 40px 18px; display: flex; gap: 10px; justify-content: flex-end;
   background: var(--night-1); border-top: 1px solid var(--night-3); box-shadow: 0 -12px 24px -12px rgba(0,0,0,.5); }
 .settings .save .connect { flex: none; width: 260px; height: 48px; font-size: 24px; }
@@ -257,6 +267,11 @@ main.only-host .list, main.only-host .detail { display: none; }
 .xyz { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .xyz .field { width: auto; min-width: 0; padding: 0 10px; }
 .xyz .field em { font-style: normal; font-family: var(--display); font-weight: 700; font-size: 12px; letter-spacing: .1em; color: var(--mist-2); }
+/* Put the labels above the controls before the reset and browse buttons squeeze the values. */
+@media (max-width: 1279px) {
+  .host-form .row:has(.xyz, #h-res) { grid-template-columns: 1fr auto; }
+  .host-form .row:has(.xyz, #h-res) > :is(label:first-child, .hint) { grid-column: 1 / -1; }
+}
 .ensure { max-width: 608px; margin: 4px 0 10px 212px; border-top: 1px solid var(--night-3); counter-reset: res; }
 .ensure .res { display: grid; grid-template-columns: 34px 1fr auto auto auto; align-items: center; height: 38px; border-bottom: 1px solid var(--night-2); counter-increment: res; }
 .ensure .res::before { content: counter(res, decimal-leading-zero); font-family: var(--display); font-weight: 700; color: var(--mist-2); font-size: 14px; }
@@ -308,7 +323,7 @@ footer .upd-pin { color: var(--mist); }
 #updbar { position: fixed; top: 52px; right: 18px; width: 380px; z-index: 9; background: var(--night-2); border: 1px solid var(--night-3);
   border-top: 4px solid var(--flamingo); padding: 16px 18px; box-shadow: 0 12px 32px rgba(0,0,0,.5); animation: toast-in .18s ease-out; }
 #updbar[hidden] { display: none; }
-#updbar .upd-head { display: flex; align-items: baseline; gap: 10px; }
+#updbar .upd-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 #updbar .upd-head b { font-family: var(--display); font-weight: 900; font-style: italic; font-size: 24px; text-transform: uppercase; color: var(--sand); }
 #updbar .upd-head span { color: var(--mist); font-size: 13px; }
 em.beta { font-style: normal; font-family: var(--display); font-weight: 700; font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
@@ -432,7 +447,8 @@ body.in-setup #toasts { z-index: 40; }
 .su-status.wait .ic { animation: su-pulse 1s ease-in-out infinite; }
 @keyframes su-pulse { 50% { opacity: .35; } }
 .su-summary { margin-top: 20px; max-width: 700px; border-top: 1px solid var(--night-3); }
-.su-summary .line { display: grid; grid-template-columns: 24px 130px 1fr 60px; gap: 14px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--night-2); }
+.su-summary .line { display: grid; grid-template-columns: 24px 146px 1fr 60px; gap: 14px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--night-2); }
+@media (max-height: 680px) { .su-summary .line { padding-block: 8px; } }
 .su-summary .line b { font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--mist-2); }
 .su-summary .line span { color: var(--sand); font-size: 13px; overflow-wrap: anywhere; line-height: 1.4; }
 .su-summary .line span small { display: block; color: var(--mist-2); font-size: 12px; }
@@ -537,7 +553,7 @@ h3.res-h:hover { color: var(--sand); }
 .tag.personal { color: var(--aqua); }
 .tag.official { color: var(--night-0); background: var(--flamingo); border-color: var(--flamingo); }
 .hub-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--mist-2); font-size: 12px; }
-.hub-act { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.hub-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .hub-act .install { border-color: var(--flamingo); color: var(--flamingo); }
 .hub-act .install:hover { background: var(--flamingo); color: var(--night-0); }
 .hub-act .ok-btn { color: var(--ok); border-color: rgba(62,224,161,.45); }
@@ -633,11 +649,11 @@ tbody td:first-child { text-align: center; padding-left: 24px; }
 .players.full .num em { color: rgba(255, 79, 139, .6); }
 /* The Mode column's header: its name, the mode picked and the filter button, with the menu under it. */
 th.modeh { position: sticky; width: 180px; }
-.modepick { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.modepick { display: inline-flex; max-width: 100%; align-items: center; gap: 8px; cursor: pointer; }
 .modepick:hover span, .modepick:hover .fbtn { color: var(--sand); }
-.modepick b.mode { font-size: 12px; letter-spacing: .12em; }
+.modepick b.mode { font-size: 12px; letter-spacing: .12em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modepick b.mode::before { content: "· "; color: var(--mist-2); }
-.fbtn { width: 22px; height: 22px; display: inline-grid; place-items: center; border: 1px solid var(--night-3); color: var(--mist); font-style: normal; }
+.fbtn { flex: none; width: 22px; height: 22px; display: inline-grid; place-items: center; border: 1px solid var(--night-3); color: var(--mist); font-style: normal; }
 .fbtn svg { width: 11px; height: 11px; }
 .fbtn.on { border-color: var(--flamingo); color: var(--flamingo); }
 .modemenu { position: absolute; top: calc(100% + 4px); left: -12px; width: 230px; z-index: 5; background: var(--night-1); border: 1px solid var(--line);
@@ -676,7 +692,7 @@ th.modeh { position: sticky; width: 180px; }
   /* Narrow: smaller tabs, and Add server shrinks to its + so the tabs and the buttons keep one line. */
   .sources-row { flex-wrap: wrap; column-gap: 12px; }
   .sources-row .sources { flex: 0 0 auto; }
-  .sources a { font-size: 16px; margin-right: 4px; padding-right: 6px; gap: 5px; }
+  .sources-row .sources a { font-size: 16px; margin-right: 4px; padding-right: 5px; gap: 5px; }
   .sources a em { font-size: 12px; }
   .sources-row .tools { gap: 6px; margin-left: auto; }
   #btn-direct { padding: 0 10px; }
@@ -710,6 +726,14 @@ thead th:first-child, tbody td:first-child { width: 68px; box-sizing: border-box
 .name .nl .tag { border: 0; color: var(--night-0); background: var(--aqua); font-weight: 800; padding: 0 9px; }
 .name .nl .tag.official { background: var(--flamingo); }
 .name .nl .tag.warn { background: var(--warn); }
+/* A manually added official server can have two badges and a lock beside its name. */
+@media (max-width: 1279px) {
+  .name .nl .tag { height: 16px; padding: 0 5px; font-size: 11px; letter-spacing: .06em; }
+  .name .nl .tag:first-of-type { margin-left: 0; }
+  .name .ntext:has(.tag ~ .tag) { padding: 5px 0; }
+  .name .nl:has(.tag ~ .tag) { height: auto; flex-wrap: wrap; gap: 2px 5px; }
+  .name .nl:has(.tag ~ .tag) b { flex-basis: 100%; }
+}
 /* Players: header and numbers centred in their column. */
 th.c { text-align: center; }
 .players { justify-content: center; }
@@ -775,6 +799,11 @@ td.x .rm { margin-left: 4px; }
 /* Narrow windows: the fixed columns give room back to the server's name. */
 @media (max-width: 1439px) {
   th.modeh { width: 132px; }
+  /* Stack the selected mode under the heading, leaving the filter icon in reach. */
+  .modepick { display: inline-grid; grid-template-columns: minmax(0, 1fr) 22px; row-gap: 0; }
+  .modepick b.mode::before { content: none; }
+  .modepick .fbtn { grid-column: 2; grid-row: 1 / span 2; }
+  .name .nrow { padding-right: 10px; }
   th.sortable[data-sort="players"] { width: 92px !important; }
   th.sortable[data-sort="ping"] { width: 76px !important; }
   th.x, td.x { width: 78px; }
@@ -815,6 +844,8 @@ tbody tr.gap td { background: transparent; }
 /* Connect's row keeps inside the pane with a third button (Forget, Remove): Connect may shrink, and then drops its
    Enter hint; the side buttons take less padding. */
 .enter .connect { min-width: 0; }
+.enter:has(.pw) { flex-wrap: wrap; }
+.enter .pw { flex-basis: 100%; }
 .enter .btn2 { padding: 0 12px; }
 .enter:has(#rm-one) .connect small, .enter:has(#invite) .connect small { display: none; }
 /* Forget / Remove and Copy invite next to Connect: square icon buttons (their words in the tooltip), so Connect keeps

@@ -1,59 +1,24 @@
 //! Reliable, session-local vehicle geometry. A network entity owns the only stored copy.
 //! Each negotiated peer remembers dirty vehicle IDs, never a backlog of old point arrays.
 
-use super::{combat::Bucket, Core, Entity, Player, OWNER_REACH};
-use std::collections::{BTreeMap, BTreeSet};
-use vimp_proto::{blob, read_appearance, ENTITY_VEHICLE, NODE_APPEARANCE};
-
-const RATE: f64 = 8.0;
-const BURST: f64 = 16.0;
+use super::{vehicle_snapshot::{Sync, BURST, RATE}, Core, Entity, Player};
+use std::collections::BTreeMap;
+use vimp_proto::blob;
 
 pub(super) struct Snapshot {
-    revision: u32,
-    shape: Box<[u8]>,
-}
-
-pub(super) struct Sync {
-    writes: Bucket,
-    pub(super) pending: BTreeSet<u16>,
-    cursor: u16,
+    pub(super) revision: u32,
+    pub(super) shape: Box<[u8]>,
 }
 
 impl Player {
     pub(super) fn hello_deformation(&mut self, id: u16, entities: &BTreeMap<u16, Entity>) {
         super::push_blob(&mut self.tx, blob::KIND_HELLO_DEFORMATION, &[]);
-        // The entity and its ordinary nodes may have arrived before negotiation finished.
-        let pending = entities.iter().filter_map(|(&net, e)| {
-            (e.deformation.is_some() && e.bucket == self.bucket && (e.owner == id || self.sees.contains(&net)))
-                .then_some(net)
-        }).collect();
-        self.deformation = Some(Sync { writes: Bucket::new(BURST), pending, cursor: 0 });
+        self.deformation = Some(Sync::new(self, id, entities, |e| e.deformation.is_some()));
     }
 
     pub(super) fn queue_deformation(&mut self, net: u16) {
         if let Some(sync) = &mut self.deformation {
             sync.pending.insert(net);
-        }
-    }
-
-    pub(super) fn send_deformations(&mut self, id: u16, entities: &BTreeMap<u16, Entity>) {
-        let Some(sync) = &mut self.deformation else { return };
-        // Never put geometry behind a bulk file. GONE can overtake a bulk blob. Queue a
-        // whole shape together on the ordinary lane, after OWNER and before a later GONE.
-        // Round-robin so a frequently dented low ID cannot starve the rest of the scope.
-        while !sync.pending.is_empty() && self.tx.bulk_waiting() == 0 && self.tx.unacked() < 32 {
-            let net = sync.pending.range(sync.cursor..).next().or_else(|| sync.pending.first()).copied().unwrap();
-            sync.pending.remove(&net);
-            sync.cursor = net.wrapping_add(1);
-            let Some(e) = entities.get(&net) else { continue };
-            if self.bucket != e.bucket || (id != e.owner && !self.sees.contains(&net)) {
-                continue;
-            }
-            let Some(snapshot) = &e.deformation else { continue };
-            let body = blob::deformation(net, e.epoch, snapshot.revision, &snapshot.shape);
-            for item in blob::split(blob::KIND_DEFORMATION, &body) {
-                self.tx.push(item);
-            }
         }
     }
 }
@@ -69,12 +34,7 @@ impl Core {
         let net = report.net;
         let Some((_, player)) = self.entities.get(&id).and_then(|e| e.pose) else { return };
         let Some(e) = self.entities.get_mut(&net) else { return };
-        if e.kind != ENTITY_VEHICLE || e.owner != id || e.epoch != report.epoch || p.bucket != e.bucket {
-            return;
-        }
-        if !e.pose.is_some_and(|(_, pose)| player.dist2(&pose) <= OWNER_REACH * OWNER_REACH)
-            || e.nodes.get(&NODE_APPEARANCE).and_then(|(_, data)| read_appearance(data)).map(|a| a.0) != Some(report.model)
-        {
+        if !e.accepts_snapshot(id, p, player, report.epoch, report.model) {
             return;
         }
         let current = e.deformation.as_ref().map_or(0, |d| d.revision);
@@ -98,8 +58,8 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Config;
-    use vimp_proto::{appearance, Item, Msg, Pose, VERSION};
+    use crate::{Config, OWNER_REACH};
+    use vimp_proto::{appearance, Item, Msg, Pose, ENTITY_VEHICLE, NODE_APPEARANCE, VERSION};
 
     fn input(kind: u8, data: Vec<u8>) -> Item {
         Item::Blob { kind, more: false, data }
@@ -212,7 +172,7 @@ mod tests {
         core.set_player_routing_bucket(b, 0);
         core.step(250);
         assert_eq!(pending(&core, b), 1);
-        core.remove_entity(net);
+        core.remove_entity(net, crate::removal::GONE);
         assert_eq!(pending(&core, b), 0);
     }
 }

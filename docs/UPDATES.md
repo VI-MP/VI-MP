@@ -1,14 +1,18 @@
 # Updates and release channels
 
-`vimp.exe` updates itself from this repo's GitHub releases (`cli/src/update.rs`). There are two channels:
+`vimp.exe` updates itself from this repo's releases (`cli/src/update.rs`). It asks `https://updates.vimp.app` which
+releases there are ([VI-MP/web](https://github.com/VI-MP/web), `updates/`), and GitHub's API when that does not answer.
+Today updates.vimp.app gives GitHub's own releases and file addresses; the files can move elsewhere without a new
+launcher ([Files that are not on GitHub](#files-that-are-not-on-github)). v0.3.8 and older ask only GitHub, so its
+releases must stay there for them. There are two channels:
 
 | Channel | Built from | GitHub release | Tag | Who gets it |
 |---|---|---|---|---|
 | Stable (default) | `main` | a normal release ("Set as the latest release") | `v0.2.3` | everyone |
 | Beta | `develop` | a **pre-release** ("Set as a pre-release") | `v0.2.3-beta.1`, `-beta.2`... | testers who pick Beta |
 
-- Stable asks for `/releases/latest`, which GitHub never points at a pre-release or a draft.
-- Beta asks for the last 30 releases (`/releases`) and takes the newest version of all, pre-releases
+- Stable asks for `/v1/latest/stable`, or GitHub's `/releases/latest`, which GitHub never points at a pre-release or a draft.
+- Beta asks for `/v1/latest/beta`, or GitHub's last 30 releases (`/releases`), and takes the newest version of all, pre-releases
   included. When the stable `v0.2.3` comes out it is newer than every `v0.2.3-beta.N`, so testers land
   on it too.
 - Versions compare as semver: `0.2.3-beta.1 < 0.2.3-beta.2 < 0.2.3-rc.1 < 0.2.3 < 0.2.4-beta.1`.
@@ -21,7 +25,7 @@ Testers pick the channel in Settings > Updates > Channel, or with `vimp config u
 Settings > Updates shows the last successful release check for the selected channel and, if checks are currently
 failing, when the first failure in that series occurred. Any successful check clears that channel's failure streak.
 The launcher and `vimp update` share two small local files alongside `config.ini` (`update-health-stable.txt` and
-`update-health-beta.txt`), with timestamps only. A successful check means GitHub returned a usable release listing,
+`update-health-beta.txt`), with timestamps only. A successful check means updates.vimp.app or GitHub returned a usable release listing,
 not that a download or installation succeeded. The history is not sent anywhere, does not make any additional
 network requests, and cannot block Play, updates, or version selection.
 
@@ -104,7 +108,8 @@ The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
 - Before installing, `vimp.exe` checks the zip's SHA-256 (worked out in `cli/src/update.rs`, no other program)
   against GitHub's digest of the asset and the zip's line in `SHA256SUMS.txt`. Both must agree when both are
   there; a release with neither is refused, and so is a file that does not match (it is deleted).
-- Only HTTPS addresses under `https://github.com/VI-MP/VI-MP/releases/download/` are downloaded (GitHub's
+- HTTPS addresses under `https://github.com/VI-MP/VI-MP/releases/download/` are downloaded, and signed releases from
+  updates.vimp.app (below), but nothing else (GitHub's
   redirect to its download host must be HTTPS too), except in a test with `VIMP_UPDATE_URL` (below). Versions
   before the move asked `github.com/bcortezf/VI-MP`, the repo's old name, which GitHub redirects to the new one; it
   stays trusted, as does `github.com/VI-MP/vimp/...` (a name it was to take), so no version stops updating. Since
@@ -114,9 +119,36 @@ The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
   already in the `server` folder (`server.cfg`, resources).
 - A `vimp.exe` built in the repo (`target\release`) does not update itself.
 
+## Files that are not on GitHub
+
+updates.vimp.app only says where files are; it does not decide what is safe to install. `vimp.exe` takes a file from it
+(`https://updates.vimp.app/download/<tag>/<file>`) only when the release's `SHA256SUMS.txt` has a valid signature beside
+it, `SHA256SUMS.txt.sig`: Ed25519 over the file's exact bytes, in hex, by one of `RELEASE_KEYS` in `cli/src/update.rs`.
+The zip must be named after the version offered (`VI-MP-v<version>-windows-x64.zip`), so an old signed release cannot be
+passed off as a new one. Files on this repo's GitHub releases need no signature, as always.
+
+### The release key
+
+The private key signs releases in `release.yml` (the Actions secret `RELEASE_SIGNING_KEY`). It never goes into the
+repository or into Cloudflare: whoever has it, and the site, can install programs on every player's PC. Made once, on a
+maintainer's PC (Git Bash has `openssl`):
+
+```
+openssl genpkey -algorithm ed25519 -out vimp-release-key.pem
+openssl pkey -in vimp-release-key.pem -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n'
+```
+
+1. The second command prints the public key: put it in `RELEASE_KEYS`.
+2. The whole text of `vimp-release-key.pem` is the secret `RELEASE_SIGNING_KEY` (Settings > Secrets and variables >
+   Actions). Keep a copy of the file offline: without it, players on updates.vimp.app's files get no more updates.
+   A release fails to publish when the secret is not the private half of one of `RELEASE_KEYS`.
+3. Release a version with that `RELEASE_KEYS`. Only players on it or newer can take files that are not on GitHub.
+
+To change the key, add the new one to `RELEASE_KEYS` in a release signed with the old one.
+
 ## Testing an update without GitHub
 
-`VIMP_UPDATE_URL` replaces the API address and `VIMP_FAKE_VERSION` the version vimp.exe believes it is:
+`VIMP_UPDATE_URL` replaces updates.vimp.app and GitHub's API, and `VIMP_FAKE_VERSION` the version vimp.exe believes it is:
 
 ```
 set VIMP_UPDATE_URL=file:///C:/test/fake-api.json

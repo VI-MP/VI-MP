@@ -28,10 +28,14 @@ mod fuel;
 mod spectate;
 #[path = "scenarios/tow.rs"]
 mod tow;
+#[path = "scenarios/trains.rs"]
+mod trains;
 #[path = "scenarios/moved.rs"]
 mod moved;
 #[path = "scenarios/snapshot_budget.rs"]
 mod snapshot_budget;
+#[path = "scenarios/fight.rs"]
+mod fight;
 
 const SERVER: usize = 0;
 
@@ -546,6 +550,46 @@ fn plates_follow_individual_vehicles_across_late_negotiation_and_range() {
 }
 
 #[test]
+fn a_blank_plate_comes_into_range_only_for_a_client_that_knows_it() {
+    use vimp_proto::{blob::{KIND_HELLO_BLANK_PLATES, KIND_HELLO_PLATES}, NODE_PLATE};
+    let mut w = World::new(Conditions::bad(0.10), 11);
+    let owner = w.add("Owner");
+    w.cl[owner].send_blob(KIND_HELLO_BLANK_PLATES, &[]);
+    w.cl[owner].send_blob(KIND_HELLO_PLATES, &[]);
+    w.cl[owner].claim(1, ENTITY_VEHICLE);
+    w.run(2000, |w| w.walk(owner, at(0.0)));
+    assert!(w.cl[owner].blobs.contains(&(KIND_HELLO_BLANK_PLATES, vec![])));
+    let car = w.cl[owner].mine[&1];
+    w.cl[owner].set_node(car, NODE_PLATE, b"\0".to_vec());
+    let (new, old) = (w.add("New"), w.add("Older"));
+    w.cl[new].send_blob(KIND_HELLO_BLANK_PLATES, &[]);
+    for who in [new, old] {
+        w.cl[who].send_blob(KIND_HELLO_PLATES, &[]);
+    }
+    let drive = |w: &mut World| {
+        if w.now % 50 == 0 {
+            let t = w.local(owner);
+            w.cl[owner].send_vehicle_move(car, at(1.0), t);
+        }
+    };
+    for x in [500.0, 1.0] {
+        w.run(2500, |w| {
+            drive(w);
+            w.walk(new, at(x));
+            w.walk(old, at(x));
+        });
+    }
+    assert_eq!(w.core.entity_view(car).unwrap().plate.unwrap().text(), "");
+    assert_eq!(w.cl[new].remotes[&car].nodes[&NODE_PLATE], (1, b"\0".to_vec()));
+    assert!(!w.cl[old].remotes[&car].nodes.contains_key(&NODE_PLATE));
+    assert!(w.core.set_vehicle_plate(car, "again"));
+    w.run(1500, drive);
+    for who in [owner, new, old] {
+        assert_eq!(w.cl[who].remotes[&car].nodes[&NODE_PLATE], (2, b"\x01AGAIN".to_vec()));
+    }
+}
+
+#[test]
 fn a_players_outfit_parts_reach_whoever_joins_later() {
     // A list of 30 items goes in two parts (nodes 9 and 10); a later one of 5 in one part, whose fold tells the
     // receiver the stored second part is stale. Every part is kept as any node.
@@ -663,6 +707,82 @@ fn range_decides_who_is_known() {
 }
 
 #[test]
+fn culling_radius_is_directional_and_the_entity_wins_over_the_observer() {
+    for grid_min in [1, usize::MAX] {
+        let mut cfg = Config::default();
+        cfg.set_range(150.0);
+        let mut w = World::with(cfg, Conditions::PERFECT, 347);
+        w.core.grid_min = grid_min;
+        let (a, b) = (w.add("Ana"), w.add("Beto"));
+        let (ana, beto) = (w.id(a), w.id(b));
+        let check = |w: &mut World, distance, visible| {
+            w.run(500, |w| {
+                w.walk(a, at(0.0));
+                w.walk(b, at(distance));
+            });
+            assert_eq!(w.cl[a].remotes.contains_key(&beto), visible, "distance {distance}, grid {grid_min}");
+            assert!(!w.cl[b].remotes.contains_key(&ana), "Beto still uses the server range");
+        };
+        check(&mut w, 250.0, false);
+        assert!(w.core.set_player_culling_radius(ana, 500.0));
+        check(&mut w, 500.0, true);
+        check(&mut w, 550.0, true);
+        check(&mut w, 551.0, false);
+        check(&mut w, 520.0, false);
+        assert!(w.core.set_entity_distance_culling_radius(beto, 900.0));
+        check(&mut w, 900.0, true);
+        check(&mut w, 950.0, true);
+        check(&mut w, 951.0, false);
+        assert!(w.core.set_player_routing_bucket(beto, 3));
+        check(&mut w, 800.0, false);
+        assert!(w.core.set_player_routing_bucket(beto, 0));
+        check(&mut w, 800.0, true);
+        assert!(w.core.set_entity_distance_culling_radius(beto, 100.0));
+        check(&mut w, 400.0, false);
+        assert!(w.core.set_entity_distance_culling_radius(beto, 0.0));
+        check(&mut w, 400.0, true);
+        for bad in [-1.0, f32::NAN, f32::INFINITY] {
+            assert!(!w.core.set_player_culling_radius(ana, bad));
+            assert!(!w.core.set_entity_distance_culling_radius(beto, bad));
+        }
+        check(&mut w, 400.0, true);
+        assert!(w.core.set_player_culling_radius(ana, 0.0));
+        check(&mut w, 250.0, false);
+        assert!(w.core.set_player_culling_radius(ana, 10_000.0));
+        check(&mut w, 5000.0, true);
+    }
+}
+
+#[test]
+fn a_vehicle_can_be_in_spectator_range_without_its_owner() {
+    let mut w = World::new(Conditions::bad(0.10), 347);
+    w.core.grid_min = 1;
+    let (admin, target, driver) = (w.add("Admin"), w.add("Target"), w.add("Driver"));
+    w.cl[driver].claim(7, ENTITY_VEHICLE);
+    let drive = |w: &mut World| {
+        w.run(2_000, |w| {
+            w.walk(admin, at(0.0));
+            w.walk(target, at(4000.0));
+            w.walk(driver, at(4600.0));
+            if let Some(&car) = w.cl[driver].mine.get(&7) {
+                let t = w.local(driver);
+                w.cl[driver].send_move(car, at(4600.0), t);
+            }
+        });
+    };
+    drive(&mut w);
+    let car = w.cl[driver].mine[&7];
+    assert!(w.core.spectate(w.id(admin), Some(w.id(target))));
+    assert!(w.core.set_entity_distance_culling_radius(car, 700.0));
+    drive(&mut w);
+    assert!(w.cl[admin].remotes.contains_key(&car));
+    assert!(!w.cl[admin].remotes.contains_key(&w.id(driver)));
+    assert!(w.core.set_entity_distance_culling_radius(car, 0.0));
+    drive(&mut w);
+    assert!(!w.cl[admin].remotes.contains_key(&car));
+}
+
+#[test]
 fn a_claimed_vehicle_is_shared_and_goes_with_its_owner() {
     let mut w = World::new(Conditions::bad(0.30), 5);
     let (a, b) = (w.add("Ana"), w.add("Beto"));
@@ -690,8 +810,13 @@ fn a_claimed_vehicle_is_shared_and_goes_with_its_owner() {
         w.net.send(w.now, a + 1, SERVER, bye);
     }
     w.dead[a] = true;
+    w.core.take_script_in();
     w.run(5000, |_| {});
     assert!(w.cl[b].remotes.is_empty(), "{:?}", w.cl[b].remotes.keys().collect::<Vec<_>>());
+    // The scripts hear of the car (A's own entity goes too, for playerDropped): who had it and why it went.
+    let removed: Vec<ScriptIn> = w.core.take_script_in().into_iter()
+        .filter(|e| matches!(e, ScriptIn::EntityRemoved { kind: ENTITY_VEHICLE, .. })).collect();
+    assert_eq!(removed, vec![ScriptIn::EntityRemoved { net: car, owner: ida, kind: ENTITY_VEHICLE, reason: "left" }]);
 }
 
 /// A car's spin (how fast its heading, pitch and roll turn) goes from its owner to whoever sees it, over a lossy
@@ -1709,6 +1834,87 @@ mod handover {
         client.blobs.iter().filter(|(k, _)| *k == blob::KIND_DEFORMATION).map(|(_, b)| b.clone()).collect()
     }
 
+    fn tuning(car: u16, epoch: u16, revision: u32, count: u32) -> Vec<u8> {
+        let parts = blob::Equipment {
+            model: 7, kit: 0x03033181, preset: 0,
+            installed: (1..=count).rev().map(|n| n | (revision << 24)).collect(),
+        };
+        blob::tuning(car, epoch, revision, &parts)
+    }
+
+    fn kits(client: &Client) -> Vec<Vec<u8>> {
+        client.blobs.iter().filter(|(k, _)| *k == blob::KIND_TUNING).map(|(_, b)| b.clone()).collect()
+    }
+
+    #[test]
+    fn tuning_replays_before_geometry_under_loss_and_survives_scope_and_handover() {
+        let near = [0.0, 5.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 205, &near);
+        let (a, b) = (ids[0], ids[1]);
+        let drive = |w: &mut World, xs: &[f32]| tick(w, &ids, xs, car, 1.0, &[]);
+        w.cl[a].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[a].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        w.run(1500, |w| drive(w, &near));
+        let first = tuning(car, 0, 1, 153);
+        w.cl[a].send_blob(blob::KIND_TUNING, &first);
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &blob::deformation(car, 0, 1, &bodywork(0.25)));
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[a]), vec![first.clone()], "owner receives its accepted revision");
+        assert!(kits(&w.cl[b]).is_empty(), "legacy viewer");
+        w.cl[b].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[b].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[b]), vec![first.clone()], "replay on late negotiation");
+        let far = [0.0, 5000.0];
+        w.run(1500, |w| drive(w, &far));
+        assert!(!w.cl[b].remotes.contains_key(&car));
+        // A maximum-size kit alone fills the ordinary send window.
+        let second = tuning(car, 0, 2, 2048);
+        w.cl[a].send_blob(blob::KIND_TUNING, &second);
+        w.run(4000, |w| drive(w, &far));
+        assert_eq!(kits(&w.cl[b]), vec![first.clone()]);
+        w.run(4000, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[b]), vec![first, second]);
+        let order: Vec<_> = w.cl[b].blobs.iter().map(|(k, _)| *k)
+            .filter(|&k| k == blob::KIND_TUNING || k == blob::KIND_DEFORMATION).collect();
+        assert_eq!(order, [blob::KIND_TUNING, blob::KIND_DEFORMATION, blob::KIND_TUNING, blob::KIND_DEFORMATION]);
+        w.cl[b].request_seat_jack(car, -1);
+        w.run(4000, |w| drive(w, &near));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(b), 1)));
+        assert_eq!(kits(&w.cl[b]).last(), Some(&tuning(car, 1, 2, 2048)));
+        w.cl[a].send_blob(blob::KIND_TUNING, &tuning(car, 0, 3, 80));
+        let third = tuning(car, 1, 3, 149);
+        w.cl[b].send_blob(blob::KIND_TUNING, &third);
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[a]).last(), Some(&third));
+        assert_eq!(kits(&w.cl[b]).last(), Some(&third));
+    }
+
+    #[test]
+    fn tuning_survives_the_last_player_leaving_without_scripts_or_dents() {
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 206, &[0.0]);
+        let a = ids[0];
+        w.cl[a].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.cl[a].send_blob(blob::KIND_TUNING, &tuning(car, 0, 1, 153));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.net.send(w.now, a + 1, SERVER, w.cl[a].bye());
+        w.dead[a] = true;
+        w.run(1000, |_| {});
+        assert!(w.core.player_ids().is_empty());
+        assert_eq!(w.core.vehicle_owner(car), Some((0, 1)));
+        let back = w.add("P0");
+        w.cl[back].hello_vehicles();
+        w.cl[back].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.run(1000, |w| w.walk(back, at(80.0)));
+        assert_eq!(kits(&w.cl[back]), vec![tuning(car, 1, 1, 153)]);
+        w.run(2000, |w| tick(w, &[back], &[1.0], car, 1.0, &[]));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(back), 2)));
+        assert_eq!(kits(&w.cl[back]).last(), Some(&tuning(car, 2, 1, 153)));
+    }
+
     #[test]
     fn deformation_survives_loss_late_negotiation_scope_and_handover() {
         let near = [0.0, 5.0];
@@ -1789,6 +1995,25 @@ mod handover {
         assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)), "{:?}", w.core.log);
         assert_eq!(w.core.traffic.kind(car), vimp_server::traffic::TRAFFIC_PLAYER, "a player's car now");
         assert!(w.core.log.iter().any(|l| l.contains("a player's car now, no longer traffic")));
+    }
+
+    #[test]
+    fn a_parked_car_goes_with_the_player_whose_game_made_it() {
+        for shared in [true, false] {
+            let xs = [0.0, 5.0];
+            let (mut w, ids, car) = setup(Conditions::PERFECT, 7, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            if shared {
+                w.cl[a].set_node(car, vimp_proto::NODE_TRAFFIC, vimp_proto::traffic_meta(2, 0));
+            }
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.net.send(w.now, a + 1, SERVER, w.cl[a].bye());
+            w.dead[a] = true;
+            w.run(1000, |_| {});
+            // A's own car stays, B's now; one of its street's is gone, not B's to simulate.
+            let left = w.core.vehicle_owner(car).map(|o| o.0);
+            assert_eq!(left, (!shared).then(|| w.id(b)), "{:?}", w.core.log);
+        }
     }
 
     #[test]
@@ -1901,7 +2126,7 @@ mod handover {
         use vimp_proto::{VehState, NODE_MOTION, NODE_NPC_REACT, NODE_VEHSTATE};
         let xs = [0.0, 200.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 5, &xs);
-        w.core.cfg.npc_sync = true;  // off as the server ships for now; this reads a shared person's reaction
+        w.core.cfg.worldsync = true;  // off as the server ships for now; this reads a shared person's reaction
         let (a, ida) = (ids[0], w.id(ids[0]));
         let see = |w: &World, net: u16| w.core.entity_view(net).unwrap();
         let drive = |w: &mut World| {
@@ -2021,7 +2246,7 @@ mod handover {
 
     #[test]
     fn a_distant_player_naming_a_seat_in_its_vehicle_node_gets_neither_the_seat_nor_the_car() {
-        // Like sixm's corrected_passenger_pose_and_distant_driver_cannot_transfer_vehicle: B is 500 m away and says it
+        // B is 500 m away and says it
         // sits at the wheel (and in a rear seat). The server believes neither; once B stands next to it, it does.
         let far = [0.0, 500.0, 501.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 1, &far);
@@ -2427,6 +2652,38 @@ mod handover {
         assert!(w.cl[a].blobs.iter().all(|(k, _)| *k != blob::KIND_HELLO_VEH_HITS));
     }
 
+    /// B opens the trunk of A's car (KIND_VEH_DOORS): A, its owner, is told; not from far off, not A itself, and not an
+    /// owner that never said HELLO_VEH_DOORS.
+    #[test]
+    fn a_door_opened_on_a_copy_reaches_the_cars_owner() {
+        const TRUNK: u8 = 1 << 5;
+        let told = |w: &World, i: usize| -> Vec<Vec<u8>> {
+            w.cl[i].blobs.iter().filter(|(k, _)| *k == blob::KIND_VEH_DOORS).map(|(_, b)| b.clone()).collect()
+        };
+        for (seed, loss) in [(51, 0.0), (52, 0.10)] {
+            let xs = [0.0, 5.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            w.cl[b].send_blob(blob::KIND_HELLO_VEH_DOORS, &[]);
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_DOORS, &blob::veh_doors(car, TRUNK, TRUNK));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert!(told(&w, a).is_empty(), "an older owner is told nothing");
+            w.cl[a].send_blob(blob::KIND_HELLO_VEH_DOORS, &[]);
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_DOORS, &blob::veh_doors(car, TRUNK, TRUNK));
+            w.cl[a].send_blob(blob::KIND_VEH_DOORS, &blob::veh_doors(car, 1, 1));  // its own: no one to tell
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(told(&w, a), vec![blob::veh_doors(car, TRUNK, TRUNK)]);
+            assert!(told(&w, b).is_empty());
+            let far = [0.0, 60.0];
+            w.run(1500, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_DOORS, &blob::veh_doors(car, 1, 1));
+            w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            assert_eq!(told(&w, a).len(), 1, "from too far off");
+        }
+    }
+
     /// A kept vehicle goes after vimp_vehicle_keep, for everyone.
     #[test]
     fn a_kept_car_goes_after_vimp_vehicle_keep() {
@@ -2442,9 +2699,14 @@ mod handover {
         w.cl[a].send_blob(blob::KIND_PARK, &blob::park(car));
         w.run(5_000, |w| tick(w, &ids, &far, car, 1.0, &[a]));
         assert_eq!(w.core.vehicle_owner(car), Some((0, 1)));
+        w.core.take_script_in();
         w.run(7_000, |w| tick(w, &ids, &far, car, 1.0, &[a]));
         assert_eq!(w.core.vehicle_owner(car), None, "{:?}", w.core.log);
         assert!(!w.cl[b].remotes.contains_key(&car), "gone for B too");
+        // The scripts hear why: the server kept it (owner 0) past vimp_vehicle_keep.
+        let removed: Vec<ScriptIn> =
+            w.core.take_script_in().into_iter().filter(|e| matches!(e, ScriptIn::EntityRemoved { .. })).collect();
+        assert_eq!(removed, vec![ScriptIn::EntityRemoved { net: car, owner: 0, kind: ENTITY_VEHICLE, reason: "expired" }]);
     }
 
     /// A drives its car; its game dies and comes back (same install key, same name, a new port). The old session
@@ -3015,6 +3277,33 @@ fn latent_events_arrive_whole_at_their_rate_and_do_not_hold_back_the_others() {
     assert_eq!(w.core.take_script_in(), vec![ScriptIn::Event { from: ida, name: "up".into(), args: up }]);
 }
 
+/// `quit` is asked for once; everyone, joined or not, is put out with the reason on their screen (main.rs then stops
+/// the resources and the process).
+#[test]
+fn quit_puts_everyone_out_with_its_reason() {
+    use vimp_server::{admin, ScriptIn};
+    let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+    let mut w = World::new(Conditions::bad(0.10), 43);
+    let ana = w.add("Ana");
+    let bo = w.add("Bo");
+    let (ida, idb) = (w.id(ana), w.id(bo));
+    assert_eq!(admin::run(&mut w.core, &words("quit back in 5 minutes"), "console"), vec!["stopping the server: back in 5 minutes"]);
+    assert_eq!(w.core.take_quit().as_deref(), Some("back in 5 minutes"));
+    assert_eq!(w.core.take_quit(), None, "asked once");
+    w.core.take_script_in();
+    assert_eq!(w.core.put_out_all("back in 5 minutes"), 2);
+    let dropped: Vec<u16> =
+        w.core.take_script_in().into_iter().filter_map(|i| if let ScriptIn::Dropped { id, .. } = i { Some(id) } else { None }).collect();
+    assert_eq!(dropped, vec![ida, idb], "the resources hear each one leave (playerDropped)");
+    w.run(2_000, |_| {});
+    for c in [ana, bo] {
+        assert_eq!(w.cl[c].refused.as_deref(), Some("back in 5 minutes"));
+    }
+    assert!(w.core.player_names().is_empty());
+    assert_eq!(admin::run(&mut w.core, &words("quit"), "console"), vec!["stopping the server"]);
+    assert_eq!(w.core.take_quit().as_deref(), Some(""));
+}
+
 /// A banned player does not get in and is told why and until when; one whose ban is over does. A kick
 /// puts a player out with the reason on its screen, and a chat line "/ban" is a command, not chat.
 #[test]
@@ -3129,16 +3418,17 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
             ScriptIn::Connecting { id, name, endpoint, license, last_seen, .. } => {
                 rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), None, last_seen)
             }
+            ScriptIn::CardAnswer { id, card, json } => rt.card_answer(id, card, &json),
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
             ScriptIn::Joined { id, name, old, last_seen } => {
                 rt.player_joined_with_activity(old, id, &name, "127.0.0.1:1", None, last_seen)
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
-            ScriptIn::WeaponDamage { from, target, damage, weapon } => {
+            ScriptIn::WeaponDamage { from, target, damage, weapon, life } => {
                 if w.core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     w.core.hurt_canceled();
                 } else {
-                    w.core.deliver_hurt(from, target, damage, weapon);
+                    w.core.deliver_hurt(from, target, damage, weapon, life);
                 }
             }
             ScriptIn::PropSet { from, prop } => match w.core.foreign_holder(from, &prop) {
@@ -3166,7 +3456,7 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
 }
 
 #[test]
-fn adaptive_card_fallback_is_plain_connecting_text_not_a_submission() {
+fn a_game_that_draws_no_cards_gets_their_text() {
     use vimp_server::{resources::Resource, script::Runtime};
     let dir = std::env::temp_dir().join(format!("vimp-sim-card-fallback-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -3214,6 +3504,105 @@ fn adaptive_card_fallback_is_plain_connecting_text_not_a_submission() {
     assert_eq!(text(3), format!("card: {}", "é".repeat(253)));
     assert!(w.cl.iter().all(|c| c.id.is_none() && c.refused.is_none()));
     assert_eq!(rt.convar("card_callback_ran"), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// presentCard end to end over a bad line: a form with a password asked again when it is wrong, a second card from
+/// inside the first one's callback, an answer nobody asked for, and the player's time to fill it in.
+#[test]
+fn a_card_is_filled_in_and_its_answer_reaches_the_script() {
+    use vimp_server::{resources::Resource, script::Runtime};
+    let dir = std::env::temp_dir().join(format!("vimp-sim-card-form-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fxmanifest.lua"), "fx_version 'cerulean'\nserver_script 'server.lua'").unwrap();
+    std::fs::write(dir.join("server.lua"), r#"
+        AddEventHandler('playerConnecting', function(name, _, d)
+            local src = source
+            d.defer()
+            Wait(0)
+            local form = { type = 'AdaptiveCard', version = '1.3', logo = ('x'):rep(30000), body = {
+                { type = 'TextBlock', text = 'Password?' }, { type = 'Input.Text', id = 'password' } } }
+            local function ask()
+                d.presentCard(form, function(data, raw)
+                    assert(source == src and raw:find('password'))
+                    print(('answer %s %s'):format(data.password, data.submitId))
+                    d.update('Checking...')
+                    Wait(20)
+                    if data.password ~= 'sesame' then return ask() end
+                    d.presentCard('{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Rules"}]}', function(rules)
+                        if rules.ok then d.done() else d.done('You did not accept the rules.') end
+                    end)
+                end)
+            end
+            ask()
+        end)
+    "#).unwrap();
+    let mut rt = Runtime::new(Default::default());
+    rt.start(&Resource::load("form", &dir).unwrap()).unwrap();
+    let mut w = World::new(Conditions { loss: 0.2, ..Conditions::PERFECT }, 57);
+    w.core.ask_before_joining(true);
+    w.core.deferral_timeout_ms = 20_000;
+    for name in ["Ana", "Eve", "Away"] {
+        let mut c = Client::new(name);
+        c.draws_cards = true;
+        w.cl.push(c);
+        w.skew.push(1_000_000 * w.cl.len() as u64 + 37);
+        w.dead.push(false);
+    }
+    let mut log = Vec::new();
+    // Each player answers a card once, as it comes up.
+    let mut answered: [Vec<String>; 2] = Default::default();
+    for _ in 0..3_000 {
+        std::thread::sleep(std::time::Duration::from_micros(100));
+        w.frame();
+        pump(&mut w, &mut rt, &mut log);
+        for i in 0..2 {
+            let Some(card) = w.cl[i].card.card().map(str::to_string) else { continue };
+            if w.cl[i].card.answering() || answered[i].last() == Some(&card) {
+                continue;
+            }
+            let json = match (card.contains("Password?"), answered[i].is_empty()) {
+                (true, _) => r#"{"password":"sesame","submitId":"go"}"#.to_string(),
+                _ if i == 0 => r#"{"ok":true}"#.to_string(),
+                _ => "{}".to_string(),
+            };
+            assert!(w.cl[i].card.answer(&json));
+            answered[i].push(card);
+        }
+    }
+    assert!(w.cl[0].id.is_some(), "Ana is in: {log:?}");
+    assert_eq!(w.cl[1].refused.as_deref(), Some("You did not accept the rules."));
+    assert_eq!(log.iter().filter(|l| l.contains("answer sesame go")).count(), 2, "each answer once: {log:?}");
+    assert!(!log.iter().any(|l| l.contains("error")), "{log:?}");
+    assert!(answered[0][0].len() > 30_000);
+    // 30 s in, past the scripts' own time: the player still has the card before them.
+    assert!(w.cl[2].refused.is_none() && w.cl[2].card.card().is_some());
+    // A wrong password: the same form again, as a new card.
+    assert!(w.cl[2].card.answer(r#"{"password":"x","submitId":"go"}"#));
+    let mut run = |w: &mut World, ms: u64| {
+        for _ in 0..ms / 10 {
+            std::thread::sleep(std::time::Duration::from_micros(100));
+            w.frame();
+            pump(w, &mut rt, &mut log);
+        }
+    };
+    // The script's Wait goes by the real clock and the pieces by the simulated one, so how long this takes varies.
+    let mut again = false;
+    for _ in 0..150 {
+        run(&mut w, 100);
+        again = w.cl[2].card.card().is_some_and(|c| c.contains("Password?")) && !w.cl[2].card.answering();
+        if again {
+            break;
+        }
+    }
+    assert!(again && w.cl[2].refused.is_none());
+    // Not JSON, or not an object: the script never sees it.
+    assert!(w.cl[2].card.answer("nonsense"));
+    run(&mut w, 3_000);
+    assert!(w.cl[2].refused.is_none() && w.cl[2].id.is_none());
+    // And one left alone runs out at last.
+    run(&mut w, 310_000);
+    assert_eq!(w.cl[2].refused.as_deref(), Some("connection timed out"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -3295,7 +3684,6 @@ fn deferrals_keep_players_waiting_until_the_scripts_decide() {
     let (carla, banned, held) = (knock(&mut w, "Carla"), knock(&mut w, "Banned"), knock(&mut w, "Held"));
     run(&mut w, &mut rt, &mut log, 700);
     assert_eq!(w.cl[carla].connecting.as_deref(), Some("allow: Rules"));
-    assert!(log.iter().any(|l| l.contains("presentCard")), "{log:?}");
     w.core.ban_identifier("vimp:Banned", Some(5), "griefing", "console").unwrap().1.unwrap();
     run(&mut w, &mut rt, &mut log, 600);
     assert!(w.cl[carla].id.is_some());
@@ -3435,6 +3823,48 @@ mod pvp {
         assert_eq!(deaths(&mut w), vec![(idb, None, 0)]);
     }
 
+    /// KIND_DAMAGE, for the clients' gameEventTriggered: a hit and then the death go to the players around whose scripts
+    /// listen (HELLO_DAMAGE), the shooter among them; not to the victim, nor to who never asked or is far away.
+    #[test]
+    fn damage_is_told_to_the_listeners_around() {
+        let told = |c: &Client| -> Vec<(u16, u16, u16, bool, u64)> {
+            c.blobs.iter().filter(|(k, _)| *k == blob::KIND_DAMAGE).filter_map(|(_, b)| blob::read_damage(b)).collect()
+        };
+        for seed in 1..=2 {
+            let (mut w, a, b) = two(Config::default(), 0.20, seed);
+            let (near_by, quiet, far) = (w.add("Caro"), w.add("Dino"), w.add("Eva"));
+            let run = |w: &mut World, ms: u64| {
+                w.run(ms, |w| {
+                    for (i, x) in [(a, 0.0), (b, 5.0), (near_by, 10.0), (quiet, 15.0), (far, 5_000.0)] {
+                        w.walk(i, at(x));
+                    }
+                })
+            };
+            run(&mut w, 2_000);
+            for i in [a, b, near_by, far] {
+                w.cl[i].send_blob(blob::KIND_HELLO_DAMAGE, &[]);
+            }
+            run(&mut w, 2_000);
+            assert!(w.cl[a].blobs.iter().any(|(k, _)| *k == blob::KIND_HELLO_DAMAGE), "answered");
+            let (ida, idb) = (w.id(a), w.id(b));
+            w.cl[a].send_blob(blob::KIND_HIT, &blob::hit(idb, 120, PISTOL));
+            run(&mut w, 2_000);
+            w.cl[b].set_node(idb, NODE_HEALTH, health(0, true));
+            run(&mut w, 2_000);
+            // Alive again, then a fall: nobody did it.
+            w.cl[b].set_node(idb, NODE_HEALTH, health(200, false));
+            run(&mut w, 1_000);
+            w.cl[b].set_node(idb, NODE_HEALTH, health(0, true));
+            run(&mut w, 2_000);
+            let want = vec![(idb, ida, 120, false, PISTOL), (idb, ida, 0, true, PISTOL), (idb, 0, 0, true, 0)];
+            assert_eq!(told(&w.cl[a]), want, "seed {seed}: the shooter");
+            assert_eq!(told(&w.cl[near_by]), want, "seed {seed}: who sees it");
+            for i in [b, quiet, far] {
+                assert!(told(&w.cl[i]).is_empty(), "seed {seed}: client {i}");
+            }
+        }
+    }
+
     #[test]
     fn with_vimp_pvp_off_no_hit_arrives() {
         let cfg = Config { pvp: vimp_server::pvp::Rule::Off, ..Config::default() };
@@ -3482,8 +3912,8 @@ mod pvp {
         let (ida, idb) = (w.id(a), w.id(b));
         { let id = w.id(b); w.core.pvp_command(id, "/passive"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[b]).iter().any(|l| l.starts_with("Passive mode on")), "{:?}", chat(&w.cl[b]));
-        assert!(chat(&w.cl[a]).iter().any(|l| l == "Beto is in passive mode."), "{:?}", chat(&w.cl[a]));
+        assert!(chat(&w.cl[b]).iter().any(|l| l.starts_with("You are passive now")), "{:?}", chat(&w.cl[b]));
+        assert!(chat(&w.cl[a]).iter().any(|l| l == "Beto is passive now."), "{:?}", chat(&w.cl[a]));
         assert!(!chat(&w.cl[a]).iter().any(|l| l.contains("/passive")), "the command is not relayed as chat");
         w.cl[a].send_blob(blob::KIND_HIT, &blob::hit(idb, 20, PISTOL));
         w.cl[b].send_blob(blob::KIND_HIT, &blob::hit(ida, 20, PISTOL));
@@ -3503,10 +3933,10 @@ mod pvp {
         // Ana hurt Beto: she can't go passive now.
         { let id = w.id(a); w.core.pvp_command(id, "/passive"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[a]).iter().any(|l| l.contains("passive mode unlocks in")), "{:?}", chat(&w.cl[a]));
+        assert!(chat(&w.cl[a]).iter().any(|l| l.contains("you may go passive in")), "{:?}", chat(&w.cl[a]));
         { let id = w.id(a); w.core.pvp_command(id, "/pvp status"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[a]).iter().any(|l| l.starts_with("Server PvP rule: on. PvP is on for you. Passive mode unlocks")));
+        assert!(chat(&w.cl[a]).iter().any(|l| l.starts_with("PvP rule: on. PvP is on for you. You hurt someone: you may go passive in")));
     }
 
     /// weaponDamageEvent: a handler that cancels keeps the hit from its victim; one that does not lets it through.
@@ -4101,7 +4531,7 @@ fn client_state_writes_are_limited_and_a_removed_entity_is_told() {
     let _ = w.core.take_script_in();
     w.cl[a].release(1);
     w.run(500, |_| {});
-    let gone = w.core.take_script_in().into_iter().any(|i| matches!(i, ScriptIn::EntityRemoved { net } if net == car));
+    let gone = w.core.take_script_in().into_iter().any(|i| matches!(i, ScriptIn::EntityRemoved { net, .. } if net == car));
     assert!(gone, "removing an entity is told to the scripts");
 }
 
@@ -4150,10 +4580,10 @@ fn utc_dates_and_file_safe_names() {
 
 /// People shared (HELLO_NPCS): a client that says so is answered with the most it may share, may claim that many
 /// ENTITY_PED entities (apart from its vehicles), and the others see them; one that did not say so claims none.
-/// `npc_sync` is off as the server ships for now (no answer, no people); on (tests only): shared.
+/// Only with `worldsync` on; off, as the server ships: no answer, no people.
 #[test]
 fn people_are_shared_after_hello_npcs_within_their_own_limit() {
-    assert!(!Config::default().npc_sync, "the game's own people are not shared for now");
+    assert!(!Config::default().worldsync, "no people or traffic unless the server asks for them");
     use vimp_proto::{blob, Item, ENTITY_PED};
     fn items(core: &mut Core, to: SocketAddr) -> Vec<Item> {
         core.take_out()
@@ -4167,7 +4597,7 @@ fn people_are_shared_after_hello_npcs_within_their_own_limit() {
     }
     for on in [true, false] {
         let mut cfg = Config::default();
-        cfg.npc_sync = on;
+        cfg.worldsync = on;
         cfg.npc_max = 3;
         let mut core = Core::new(cfg);
         core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
@@ -4193,7 +4623,7 @@ fn people_are_shared_after_hello_npcs_within_their_own_limit() {
         let answer = items(&mut core, addr(1))
             .into_iter()
             .any(|i| matches!(i, Item::Blob { kind: blob::KIND_HELLO_NPCS, ref data, .. } if data == &vec![3u8, blob::NPCS_DAMAGE]));
-        assert_eq!(answer, on, "answered with the limit only when npc_sync is on");
+        assert_eq!(answer, on, "answered with the limit only when worldsync is on");
         // Five people and a vehicle: three people (the limit) and the vehicle.
         for l in 0..5u16 {
             send(&mut core, Item::Claim { local: 0x1001 + l, kind: ENTITY_PED }, 110);
@@ -4249,6 +4679,22 @@ fn people_are_shared_after_hello_npcs_within_their_own_limit() {
         }
         core.step(300);
         assert_eq!(hurt(items(&mut core, addr(1))), Some((peds[0], idb, 30, 0xABCD)), "Ana's game is told who hit its person");
+        // KIND_DAMAGE: once Bea's scripts listen, she is told of her hit on it, and of its death, credited to her.
+        for it in blob::split(blob::KIND_HELLO_DAMAGE, &[]).into_iter().chain(blob::split(blob::KIND_NPC_HIT, &hit)) {
+            bsend(&mut core, it, 301);
+        }
+        core.step(302);
+        send(&mut core, Item::Node { net: peds[0], node: NODE_HEALTH, version: 1, data: health(0, true) }, 303);
+        core.step(304);
+        let told: Vec<_> = items(&mut core, addr(2))
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Blob { kind: blob::KIND_DAMAGE, data, .. } => blob::read_damage(&data),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, vec![(peds[0], idb, 30, false, 0xABCD), (peds[0], idb, 0, true, 0xABCD)]);
+        items(&mut core, addr(1));
         // Ana hitting her own person: nothing (her game hurt it itself).
         for it in blob::split(blob::KIND_NPC_HIT, &hit) {
             send(&mut core, it, 310);
@@ -4307,8 +4753,8 @@ fn without_the_chat_feature_no_line_is_relayed() {
     w.core.set_features(Features::ALL);
     w.core.pvp_command(ida, "/passive");
     w.run(1_000, |_| {});
-    assert!(lines(&w.cl[a]).iter().any(|l| l.contains("Passive mode on")), "{:?}", lines(&w.cl[a]));
-    assert!(lines(&w.cl[b]).iter().any(|l| l.contains("Lucía is in passive mode")), "{:?}", lines(&w.cl[b]));
+    assert!(lines(&w.cl[a]).iter().any(|l| l.contains("You are passive now")), "{:?}", lines(&w.cl[a]));
+    assert!(lines(&w.cl[b]).iter().any(|l| l.contains("Lucía is passive now")), "{:?}", lines(&w.cl[b]));
 }
 
 /// A client still advertises chat support so a resource can start later without reconnecting,
@@ -4886,7 +5332,7 @@ fn broken_world_objects_persist_for_late_joiners() {
 fn npc_handover_preserves_entity_when_owner_releases() {
     use vimp_proto::{blob, ENTITY_PED};
     let mut w = World::new(Conditions::PERFECT, 42);
-    w.core.cfg.npc_sync = true;
+    w.core.cfg.worldsync = true;
     w.core.cfg.npc_handover = true;
     let a = w.add("Ana");
     let b = w.add("Bea");
@@ -4926,8 +5372,7 @@ fn npc_handover_preserves_entity_when_owner_releases() {
 fn traffic_and_crime_sync_end_to_end() {
     use vimp_proto::blob;
     let mut w = World::new(Conditions::PERFECT, 43);
-    w.core.cfg.traffic_sync = true;
-    w.core.cfg.parked_sync = true;
+    w.core.cfg.worldsync = true;
     w.core.cfg.traffic_handover = true;
     let a = w.add("Ana");
     w.run(400, |w| w.walk(a, at(0.0)));
@@ -5005,7 +5450,7 @@ fn soak_one_hour_keeps_counters_bounded() {
 fn npc_silent_handover_removes_when_no_one_reports() {
     use vimp_proto::{blob, ENTITY_PED};
     let mut w = World::new(Conditions::PERFECT, 45);
-    w.core.cfg.npc_sync = true;
+    w.core.cfg.worldsync = true;
     w.core.cfg.npc_handover = true;
     let a = w.add("Ana");
     let b = w.add("Bea");
@@ -5042,8 +5487,7 @@ fn npc_silent_handover_removes_when_no_one_reports() {
 fn traffic_claims_expand_vehicle_quota() {
     use vimp_proto::{blob, ENTITY_VEHICLE};
     let mut w = World::new(Conditions::PERFECT, 46);
-    w.core.cfg.traffic_sync = true;
-    w.core.cfg.parked_sync = true;
+    w.core.cfg.worldsync = true;
     let a = w.add("Ana");
     w.run(400, |w| w.walk(a, at(0.0)));
     w.cl[a].send_blob(blob::KIND_HELLO_TRAFFIC, &[]);
@@ -5385,18 +5829,24 @@ fn a_game_that_never_reports_is_put_out_but_not_on_the_server_s_own_machine() {
     assert!(not_taken(&r).is_some_and(|s| s.contains("cannot be read")), "{:?}", r.core.log);
 }
 
-/// As the server ships for now: the game's own people, traffic and parked cars are not shared (HELLO_NPCS and
-/// HELLO_TRAFFIC get no answer); players' vehicles still are. Handing over stays off.
+/// vimp_worldsync, off as the server ships: HELLO_NPCS and HELLO_TRAFFIC get no answer, so no game shares its people,
+/// traffic or parked cars; on: both are answered. Players' vehicles are shared either way. Handing over stays off.
 #[test]
-fn ambient_people_and_traffic_are_not_shared_by_default() {
-    use vimp_proto::{blob, Item};
+fn worldsync_shares_people_and_traffic_together_or_neither() {
     let cfg = Config::default();
-    assert!(!cfg.npc_sync && !cfg.npc_handover && !cfg.traffic_sync && !cfg.parked_sync && !cfg.traffic_handover);
-    let mut core = Core::new(cfg);
+    assert!(!cfg.worldsync && !cfg.npc_handover && !cfg.traffic_handover);
+    for on in [false, true] {
+        worldsync_answers(on);
+    }
+}
+
+fn worldsync_answers(on: bool) {
+    use vimp_proto::{blob, Item};
+    let mut core = Core::new(Config { worldsync: on, ..Config::default() });
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
     let _ = core.take_out();
     let mut seq = 0u32;
-    for kind in [blob::KIND_HELLO_NPCS, blob::KIND_HELLO_TRAFFIC, blob::KIND_HELLO_VEHICLES] {
+    for kind in [blob::KIND_HELLO_NPCS, blob::KIND_HELLO_TRAFFIC, blob::KIND_HELLO_TRAINS, blob::KIND_HELLO_VEHICLES] {
         for item in blob::split(kind, &[]) {
             seq += 1;
             core.on_datagram(addr(1), &Msg::Rel { seq, item }.encode(), 10);
@@ -5412,8 +5862,9 @@ fn ambient_people_and_traffic_are_not_shared_by_default() {
         })
         .collect();
     assert!(answered.contains(&blob::KIND_HELLO_VEHICLES), "players' vehicles are still shared");
-    assert!(!answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are not shared");
-    assert!(!answered.contains(&blob::KIND_HELLO_TRAFFIC), "the game's own traffic and parked cars are not shared");
+    assert_eq!(answered.contains(&blob::KIND_HELLO_NPCS), on, "the game's own people, worldsync {on}");
+    assert_eq!(answered.contains(&blob::KIND_HELLO_TRAFFIC), on, "its traffic and parked cars, worldsync {on}");
+    assert_eq!(answered.contains(&blob::KIND_HELLO_TRAINS), on, "its trains, worldsync {on}");
 }
 
 #[test]

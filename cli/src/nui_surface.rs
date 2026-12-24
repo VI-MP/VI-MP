@@ -571,7 +571,7 @@ mod platform {
 
     /// The least time between two pictures, in 100 ns: 4 ms, so the capture never holds the page back (the page
     /// draws at its screen's rate at most).
-    const MIN_PICTURE_INTERVAL_100NS: i64 = 40_000;
+    pub const MIN_PICTURE_INTERVAL_100NS: i64 = 40_000;
 
     /// A named section of the paging file, mapped whole.
     pub struct Shm {
@@ -769,11 +769,12 @@ mod platform {
     }
 
     impl Capture {
-        /// Starts capturing `hwnd`. Each new section goes to `announce`; each new picture sets `frame_event`.
+        /// Starts capturing `hwnd`, a picture each `interval_100ns` at most. Each new section goes to `announce`; each new picture sets `frame_event`.
         pub fn start(
             hwnd: isize,
             prefix: String,
             frame_event: Arc<Event>,
+            interval_100ns: i64,
             announce: impl Fn(Announce) + Send + 'static,
             log: impl Fn(String) + Send + 'static,
         ) -> Result<Capture, String> {
@@ -821,7 +822,7 @@ mod platform {
                 // screen's rate (measured here: 54 a second with a 239 Hz screen). Older ones have no such limit
                 // (and no such property: the call fails and nothing changes). A page that does not change still
                 // costs nothing: there is no picture then.
-                let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: MIN_PICTURE_INTERVAL_100NS });
+                let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: interval_100ns });
                 let state = Arc::new(Mutex::new(CaptureState {
                     device,
                     context,

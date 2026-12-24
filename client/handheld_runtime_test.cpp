@@ -17,6 +17,7 @@ using BOOL = int;
 constexpr BOOL TRUE = 1, FALSE = 0;
 #define __try try
 #define __except(x) catch (...)
+inline unsigned long long GetTickCount64() { static unsigned long long t = 1000; return t += 16; }
 #endif
 
 namespace {

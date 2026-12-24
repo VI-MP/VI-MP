@@ -32,6 +32,11 @@ namespace CsDemo
             }));
             API.RegisterCommand("cscmd2", new Action<int, List<object>, string>((source, args, raw) =>
                 Debug.WriteLine($"cscmd2 {source} {string.Join(",", args)} {raw}")), false);
+            API.SetHttpHandler(new Action<dynamic, dynamic>((req, res) =>
+            {
+                res.writeHead(200, new Dictionary<string, object> { ["Content-Type"] = "text/plain" });
+                res.send($"cs {req.method} {req.path}");
+            }));
             API.SetResourceKvp("csk", "csv");
             Debug.WriteLine($"kvp {API.GetResourceKvpString("csk")}");
             GlobalState.Set("fromcs", "hello", true);
@@ -67,6 +72,17 @@ namespace CsDemo
             Debug.WriteLine($"net from {player?.Handle} {player?.Name}: {what}");
             player?.TriggerEvent("csdemo:reply", what.ToUpperInvariant());
         }
+
+        [EventHandler("csdemo:ask")]
+        private async void Ask(int n, NetworkCallbackDelegate answer)
+        {
+            bool same = Players[7] == Players[7] && Players[7] != Players[8] && !(Players[7] == null);
+            object back = await answer(MathUtil.Clamp(n, 0, 3), same);
+            Debug.WriteLine($"cs heard {back} {API.GetHashKey("adder")} {API.GetGameTimer() is long}");
+        }
+
+        [Command("csrestricted", Restricted = true)]
+        private void OnlyAdmins() => Debug.WriteLine("restricted ran");
 
         [EventHandler("csdemo:boom")]
         private void Boom() => throw new InvalidOperationException("kaboom from cs");

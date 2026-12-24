@@ -27,6 +27,12 @@ bool ours(uint16_t net) {
 
 void reset() { state = {}; }
 
+bool restoring(uint16_t net) {
+    auto it = state.cars.find(net);
+    // Let ordinary damage proceed after repeated engine rejection.
+    return state.active && it != state.cars.end() && it->second.apply && it->second.failures < 6;
+}
+
 void hello() {
     reset();
     if (!deformationgeo::available()) return;
@@ -180,7 +186,7 @@ void sample(Car& c, uint64_t now, uint64_t interval) {
 }
 
 void leaving(uint16_t net, uint64_t now) {
-    if (!state.active || !ours(net)) return;
+    if (!state.active || !ours(net) || tuningsync::blocked(net, now)) return;
     auto it = state.cars.find(net);
     if (it == state.cars.end()) return;
     Car& c = it->second;
@@ -194,6 +200,7 @@ void visit(uint16_t net, Vehicle v, bool local, uint64_t now, unsigned& budget) 
     if (it == state.cars.end() || !v.valid()) return;
     Car& c = it->second;
     c.lastSeen = now;
+    if (tuningsync::blocked(net, now)) return;
     if (v != c.vehicle) {
         c.vehicle = v;
         c.observed.clear();

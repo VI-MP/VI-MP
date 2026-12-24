@@ -7,7 +7,7 @@ what VI:MP does on your PC see [SECURITY.md](SECURITY.md).
 - [Install](#install)
 - [Join a server](#join-a-server)
 - [In the game](#in-the-game)
-- [How you start: freeroam, base save, your save](#how-you-start-freeroam-base-save-your-save)
+- [How you start: freeroam, your save](#how-you-start-freeroam-your-save)
 - [Updates: Stable and Beta](#updates-stable-and-beta)
 - [Play from a terminal with `vimp`](#play-from-a-terminal-with-vimp)
 - [Remove VI:MP](#remove-vimp)
@@ -68,7 +68,8 @@ runs, as before, and puts theirs back after.
 | `Enter` | Text chat (Enter sends, Esc closes). `/help` lists the chat commands: yours and the server's |
 | `N` | Hold to talk (or "Open microphone" in F2) |
 | `G` | Get in a car as a passenger |
-| `F2` | The VI:MP menu: Servers (Enter twice restarts the game on one), Settings (interface, chat, voice; saved at once), Debug. Tab switches pages |
+| `F2` | The VI:MP menu: Servers (Enter twice restarts the game on one), Settings (interface, chat, voice; saved at once), Debug. Tab switches pages. When a server's page asks for your microphone or webcam, it opens on the answer |
+| `Esc` | The game's pause menu, with two entries after Settings, each asking first: Disconnect (on a server: leaves it and stays in the game) and Quit Game, in the game's language. Not there with modsdk's loader, which has its own entry there |
 | `F3` | Show or hide the player list |
 | `F8` | The console ([CONSOLE.md](CONSOLE.md)) |
 | `F11` | Debug panel, once "Debug panel" is on in F2 |
@@ -78,18 +79,17 @@ The same settings are in the launcher's Settings, which a running game picks up.
 [client/vimp.ini.example](../client/vimp.ini.example). Graphics and controls are the game layer's own (larp's F10
 menu): VI:MP does not set them.
 
-## How you start: freeroam, base save, your save
+## How you start: freeroam, your save
 
 By default you start in online freeroam from a new game with its prologue ended: no story, so no texts, calls or
-objectives, the same for everyone, at the server's spawn point (the prologue locks the pause map, though). VI:MP uses
+objectives, the same for everyone, at the server's spawn point (M opens the full map). VI:MP uses
 a data folder of its own (`<larp>\vimp\<name>\data`, or `%LOCALAPPDATA%\ViMP\<layer>\<name>\data` for VIctory,
 Darner and a layer built from its source), cleared of saves before each start, so your story save is never
-touched. Settings > "Start from" > Base save (or `--base-save`) starts from VI:MP's base save instead (`base-save`
-beside `vimp.exe`, past the prologue: the map opens, but the story's texts and objectives come with it); `--save`
-starts from your own save. In freeroam the story's missions and the side characters' jobs are off the map, the
+touched. `--save` starts from your own save instead (past the prologue the map opens, but the story's texts and
+objectives come with it). In freeroam the story's missions and the side characters' jobs are off the map, the
 minimap and the pause map's Story list; shops, races, robberies and the other activities stay.
-The world has only players by default; `players_only=0` in `vimp.ini` brings back the game's own people and
-traffic.
+The world has only players by default. The server decides in its `server.cfg`: `vimp_npc_dense` and `vimp_traffic_dense`
+(0 to 100) bring the game's own people and traffic, and with `vimp_worldsync` on they are the same for every player.
 
 ## Updates: Stable and Beta
 
@@ -157,7 +157,7 @@ in Explorer: send that file to whoever helps you (Discord, a GitHub issue). It h
   and the build's program run now, and which files it found. Its "Start (the prologue)" part says why a player was
   left in the story's prologue: a verdict first (the client did not load, the game was opened without Connect, story
   mode, the game kept running the prologue after it was ended, the world never came up...), then what the last
-  Connect started from (a new game, the base save, the player's own save) and the client's `freeroam:` lines,
+  Connect started from (a new game, the player's own save) and the client's `freeroam:` lines,
   among them its `freeroam: start report:`, written 30 s after the world is up.
 - `vimp-launcher.log`: what the launcher did, one line each: every Connect, every line `vimp play` said, when the
   game's process was seen and when it closed, every notice. It starts over past 1 MB (the previous one is kept as

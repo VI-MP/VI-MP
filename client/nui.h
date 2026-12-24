@@ -6,13 +6,30 @@
 // Frames on the socket (both ways): u32 length, then the body: u8 kind, then its fields, each a u32
 // length and its bytes (numbers as 4 bytes, little-endian).
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "nui_media.h"
+
 namespace nui {
+
+class ResourceStartup {
+public:
+    explicit ResourceStartup(const std::string& res);
+    ~ResourceStartup();
+    ResourceStartup(const ResourceStartup&) = delete;
+    ResourceStartup& operator=(const ResourceStartup&) = delete;
+
+private:
+    friend void rawRoute(const std::string&, const std::string&, bool);
+    std::string res_, routes_;
+    std::size_t offset_;
+    ResourceStartup* previous_;
+};
 
 // The vimp.exe that shows the pages (empty: resource pages stay off) and the log. `ingame` (vimp.asi always
 // asks for it): the pages are drawn in the game's window and get the game's input there (nui_surface.h), the
@@ -34,9 +51,15 @@ bool cursorTaken();
 void page(const std::string& res, const std::string& path, const std::map<std::string, std::string>& files);
 // It stopped: its page goes, and with it the focus it held.
 void drop(const std::string& res);
+void rawRoute(const std::string& res, const std::string& name, bool enabled);
+#ifdef VIMP_NUI_TEST
+std::string pendingFramesForTest();
+#endif
 bool hasPage(const std::string& res);
 // SendNUIMessage: a JSON text, to the resource's page as a `message` event.
 void message(const std::string& res, const std::string& json);
+// SetNuiZindex: draw this resource's page at the requested layer.
+void zIndex(const std::string& res, int32_t value);
 // SetNuiFocus: keyboard and mouse to the page (the game gets neither unless keepInput is set).
 void focus(const std::string& res, bool keyboard, bool cursor);
 // SetNuiFocusKeepInput: keeps game keyboard input active when cursor-only focus is held (and allows key mappings /
@@ -52,10 +75,10 @@ bool cursorPosition(int& x, int& y);
 // SetCursorLocation: normalized [0..1] coordinates inside the game's client area (only while game/NUI is in front).
 bool setCursorLocation(float x, float y);
 // The answer to a page's call (the callback's cb), by the call's id.
-void reply(uint32_t id, const std::string& text);
+void reply(uint32_t id, const std::string& text, const std::string& metadata = std::string());
 // Every frame: connects, sends and reads. `call` gets each callback the pages made: resource, name,
 // body (as the page sent it) and the id to reply to.
-void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t)>& call);
+void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t, const std::string&)>& call);
 struct PageError {
     std::string res, text, line;
 };
@@ -76,6 +99,30 @@ void personalMessage(const std::string& name, const std::string& json);
 bool hasPersonal();
 // False once the page window could not start or went away: personal pages stay off this session.
 bool usable();
+// ---- DUI (CreateDui): pages with a browser of their own, for the game's textures (dui_surface.h) ----
+// `files`: a resource's files by its name in any case, and `name` its real one; null when it is not here.
+using FilesOf = std::function<const std::map<std::string, std::string>*(const std::string& asked, std::string& name)>;
+// A DUI of `res` (it goes when `res` stops). 0 and `why`: refused.
+uint32_t duiCreate(const std::string& res, const std::string& url, int w, int h, const FilesOf& files, std::string& why);
+void duiDestroy(uint32_t id);
+// Its page draws: the first picture is here.
+bool duiAvailable(uint32_t id);
+bool duiUrl(uint32_t id, const std::string& url, const FilesOf& files);
+bool duiMessage(uint32_t id, const std::string& json);
+// kind: "move" (x, y), "down" / "up" (a button's name), "wheel" (deltaY, deltaX).
+bool duiMouse(uint32_t id, const char* kind, const std::string& a, const std::string& b);
+// Shows it in every texture of the game of tw x th pixels, at most `perSecond` pictures a second. Both 0: a size of its
+// own is chosen (the one it has, when it has one) and given back.
+bool duiTexture(uint32_t id, uint32_t& tw, uint32_t& th, uint32_t perSecond, std::string& why);
+void duiClearTexture(uint32_t id);
+// The resource whose page `url` is ("" when it is another address).
+std::string duiResource(const std::string& url);
+
+// The microphone and the webcam (nui_media.h): `file` keeps the player's answers, `server` is the one played on.
+void mediaInit(const std::string& file, const std::string& server);
+nui_media::Permissions& media();
+// While the player answers a page in the F2 menu, the page that holds the keyboard does not get it.
+void suspendKeyboard(bool on);
 // Opens WebView2 DevTools for active resource pages (`nui_devtools` in F8). False if no page window is running.
 bool openDevTools();
 // vimp.asi is unloaded while the game goes on (`reload` in ViceHook's console): the page window goes with it.

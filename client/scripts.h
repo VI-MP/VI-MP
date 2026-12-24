@@ -13,7 +13,10 @@
 #include "bodyshape.h"
 #include "bonepreview.h"
 #include "concore.h"
+#include "drivetrain.h"
 #include "resource_draw.h"
+#include "resource_settings.h"
+#include "vehicle_tuning.h"
 
 namespace scripts {
 
@@ -64,8 +67,19 @@ struct Env {
     int (*vehicleResult)(const std::string& resource, int ticket, Entity* out, bool consume) = nullptr;
     const char* (*getDeformation)(Entity vehicle, std::string& out) = nullptr;
     const char* (*setDeformation)(Entity vehicle, const char* data, size_t size) = nullptr;
+    // SetIdleCamEnabled / IsIdleCamEnabled: the camera that circles an idle player (slowmo.h), off unless a resource
+    // turns it on; off again when that resource stops.
+    void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
+    bool (*isIdleCamEnabled)() = nullptr;
+    void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
+    const char* (*getDrivetrain)(Entity, drivetrain::Readings&) = nullptr;  // null: read; otherwise why not
+    const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
+    const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
+    const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;
+    const char* (*setTuningPart)(Entity, uint32_t slot, uint32_t item) = nullptr;
+    uint32_t (*tuningPartSlot)(uint32_t item) = nullptr;  // 0: not an item
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
-    // Empty text reads. A write succeeds only after reading the change back from the game.
+    // Empty text reads, plate::kBlank blanks the plate. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;
     // SetVehicleSignText / GetVehicleSignText (signtext.h): an empty text reads.
     bool (*vehicleSign)(Entity vehicle, const std::string& text, std::string& actual) = nullptr;
@@ -80,6 +94,9 @@ struct Env {
     // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
     // away): its task natives would close the game.
     bool (*pedTakesOrders)(Entity ped) = nullptr;
+    // Whether an entity's health may be set now. False for an animal that nothing has hurt yet: SET_ENTITY_HEALTH on it
+    // hangs the game.
+    bool (*takesHealth)(Entity e) = nullptr;
     // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen;
     // `shared`: the other players see it too, propsync.h).
     int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic, bool shared) = nullptr;
@@ -93,6 +110,8 @@ struct Env {
         int order = 0;
     };
     void (*attached)(const Attach& a) = nullptr;
+    // A script puts a ped in a seat (SetPedIntoVehicle, TaskWarpPedIntoVehicle; -1 the wheel), told before the game does it.
+    void (*seated)(Entity ped, Entity vehicle, int seat) = nullptr;
     // A resource's map file (its `map` entries in fxmanifest.lua, client/mapper.h): its props are placed by distance
     // until the resource stops. False, with `why`, when the file holds nothing to place.
     bool (*mapLoad)(const std::string& res, const std::string& path, const std::string& text, std::string* why) = nullptr;
@@ -111,6 +130,13 @@ struct Env {
     // GiveWeaponToPed: puts a weapon item with `ammo` rounds into the inventory of the player's own ped. 1 asked of
     // the game, 0 the game refused, -1 no such weapon in this game, -2 not our ped, or this build's inventory is not the dump's.
     int (*giveWeapon)(Entity ped, uint32_t item, uint32_t ammo) = nullptr;
+    // RemoveWeaponFromPed / RemoveAllPedWeapons: takes every item of the weapon `item` (0: every weapon but the hands)
+    // out of the inventory of the player's own ped. The items asked to go (0: none carried), -1 the game refused or
+    // has no way to, -2 not our ped, or this build's inventory is not the dump's.
+    int (*removeWeapon)(Entity ped, uint32_t item) = nullptr;
+    // DrawPedWeapon: puts the weapon `item`, which the player's own ped carries, in its hand. 1 or 2 asked of the game,
+    // 0 not carried, -1 the game refused, -2 not our ped, or this build's inventory is not the dump's.
+    int (*drawWeapon)(Entity ped, uint32_t item) = nullptr;
     // CreateWorldMarker / DeleteWorldMarker: the game's own world marker (the arrow, ring or chevron it draws at a
     // place, as in its races). createMarker returns the game's marker id (>= 0), or -1 when it was not made;
     // removeMarker takes that id back and says whether the game accepted it. Angles are radians, sizes and
@@ -137,6 +163,8 @@ struct Env {
     // Null result means the game accepted the request, otherwise a reason.
     const char* (*setOutfitPiece)(uint32_t hash, uint32_t variant, bool remove) = nullptr;
     const char* (*replaceOutfitItem)(uint32_t hash, uint32_t variant) = nullptr;
+    // RebuildPlayerOutfit: what the player's own ped wears, built again as a whole. Null: the build started, else why not.
+    const char* (*rebuildOutfit)() = nullptr;
     // On-demand reads, separate from the network cache. Null on success.
     const char* (*readOutfit)(bool components, std::vector<std::array<uint32_t, 3>>& rows) = nullptr;
     // GetPlayerOutfit: what the player's own ped wears as last read (outfitsync.h, once a second): the item's hash,
@@ -188,6 +216,10 @@ struct Env {
     bool (*pauseMenu)() = nullptr;
     // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.
     bool (*pressPhone)() = nullptr;
+    // The game sees the key `vk` (a letter, a digit, an arrow or Enter) held for a moment.
+    bool (*pressKey)(int vk) = nullptr;
+    // SetVimpPhonePose: the game's own phone in our ped's hand (pedactivity.h); null when done, else why not.
+    const char* (*phonePose)(int state) = nullptr;
     void (*blockPause)() = nullptr;
     void (*openFrontend)(bool settings) = nullptr;
     float (*measureResourceText)(const std::string& text, float size) = nullptr;
@@ -196,15 +228,13 @@ struct Env {
     bool js = false;
     std::string jsDir;
     bool cs = false;
-    // Whether this server's C# may run here (`cs` in vimp.ini names it, or is 1). Asked before each resource's C#
-    // is loaded, whatever the server announced: a server that sends .net.dll files without HELLO_CS still gets
-    // nothing run. None: no C# runs.
-    bool (*csAllowed)() = nullptr;
     std::string csDir;
     std::string dotnetDir;
 };
 
 void init(const Env& env, const std::string& dataDir);
+// A call from a page of VI:MP's own (not a resource's): its name and body, on the script thread.
+void onOwnPage(const std::string& page, void (*called)(const std::string& name, const std::string& body));
 // Whether we keep the server's files on disk (VIMP_CACHE_DIR): then we say KIND_HELLO_CACHE before HELLO_SCRIPTS,
 // and the server sends the files' hashes (KIND_FILE_REF) for us to take from the cache or ask for.
 bool caching();
@@ -223,6 +253,8 @@ void tick();
 std::string gameMouseBlockedBy();
 void beginDrawFrame();
 const std::vector<resource_draw::Command>& drawCommands();
+std::vector<resource_settings::Row> settingRows();
+bool toggleSetting(uint64_t id);
 // The server dropped us or we joined again: stop every resource (the server sends them again).
 void reset();
 // resmon (the F8 console): each running resource, what its Lua took per frame on average over the last whole second,
@@ -278,5 +310,12 @@ struct ScenarioAsk {
     uint32_t seq = 0;
 };
 ScenarioAsk lastScenarioAsk();
+// gameEventTriggered (gameevents.h): whether a resource listens to it, the event itself (its name and arguments), and
+// the handle scripts know an entity by (0: none). A remote player's index is kRemotePlayer + its server id, as
+// prelude.lua's REMOTE.
+constexpr int kRemotePlayer = 1000;
+bool gameEventsWanted();
+void gameEvent(const std::string& name, const std::vector<int64_t>& args);
+int handle(const Entity& e);
 
 }  // namespace scripts

@@ -19,7 +19,7 @@ use vimp_proto::blob;
 use vimp_server::manager::Manager;
 use vimp_server::script::{Out, Runtime};
 use vimp_server::bans::Bans;
-use vimp_server::{admin, entities, features, Config, Core, ScriptIn};
+use vimp_server::{admin, features, Config, Core, ScriptIn};
 
 /// The resources' server side: the Lua runtime, and what starts and stops resources in it.
 struct Scripts {
@@ -43,7 +43,7 @@ fn usage() -> ! {
          --name: what the server list shows. --spawn: where freeroam players start.
          --password: players must give it to join (the server list shows the server as locked).
          --cfg: a FiveM-style server.cfg (ensure/start, set/setr/sets, exec, sv_hostname, sv_maxclients,
-         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js, vimp_js_node, vimp_csharp, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
+         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_worldsync, vimp_npc_dense, vimp_traffic_dense, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js_node, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
          --resources, else vimp_resources, else the resources folder next to it. Flags win over the cfg.
          Public list: off by default; set sv_master 1 in the cfg to send a heartbeat to the masterlist
          (sv_masterUrl changes where to).
@@ -165,10 +165,17 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         _ => log(&format!("server.cfg: vimp_client_logs {d} is not on or off: keeping {}", if c.client_logs { "on" } else { "off" })),
                     }
                 }
-                // The game's own people, traffic and parked cars are not shared for now; there is no switch.
-                for gone in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
+                if let Some(d) = cfg.var("vimp_worldsync").filter(|s| !s.trim().is_empty()) {
+                    match d.trim().to_ascii_lowercase().as_str() {
+                        "on" | "1" | "true" | "yes" => c.worldsync = true,
+                        "off" | "0" | "false" | "no" => c.worldsync = false,
+                        _ => log(&format!("server.cfg: vimp_worldsync {d} is not on or off: keeping {}", if c.worldsync { "on" } else { "off" })),
+                    }
+                }
+                // Settings of before vimp_worldsync.
+                for gone in ["vimp_world_mode", "players_only", "empty_world", "vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
                     if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {gone} is ignored: the game's own people, traffic and parked cars are not shared in this version"));
+                        log(&format!("server.cfg: {gone} is ignored: use vimp_worldsync (people and traffic shared or not), and vimp_npc_dense and vimp_traffic_dense (how many, 0 to 100)"));
                     }
                 }
                 // Handing people and cars over is not available for now. These settings do nothing.
@@ -441,11 +448,38 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>,
     if let Some(s) = loaded.convars.get("vimp_deferral_timeout").and_then(|v| v.0.trim().parse::<u64>().ok()) {
         core.deferral_timeout_ms = s.max(1).saturating_mul(1000);
     }
-    // vimp_world_mode: empty (default) or local — drives replicated players_only and empty_world on clients.
-    if let Some(mode) = loaded.convars.get("vimp_world_mode") {
-        let (po, ew) = entities::world_mode_convars(&mode.0);
-        loaded.convars.insert("players_only".into(), (po.into(), true));
-        loaded.convars.insert("empty_world".into(), (ew.into(), true));
+    // A client from before vimp_worldsync takes these from the server, and would keep a world of its own.
+    loaded.convars.remove("players_only");
+    loaded.convars.remove("empty_world");
+    // Always said to the clients: one that gets vimp_npc_dense makes a world of its own when none is shared, and one from
+    // 0.3.9-beta.1 or beta.2 knows only vimp_npc_density, for a shared one.
+    let shared = if core.cfg.worldsync { "on" } else { "off" };
+    loaded.convars.insert("vimp_worldsync".to_string(), (shared.to_string(), true));
+    for (name, old) in [("vimp_npc_dense", "vimp_npc_density"), ("vimp_traffic_dense", "vimp_traffic_density")] {
+        let get = |n: &str| loaded.convars.get(n).map(|v| v.0.clone());
+        let (n, said) = resources::world_density(name, get(name).as_deref(), get(old).as_deref(), core.cfg.worldsync);
+        if let Some(said) = said {
+            log(&said);
+        }
+        // A limit the server sets itself stays.
+        let set = |k: &str| get(k).is_some_and(|v| !v.trim().is_empty());
+        if name == "vimp_npc_dense" {
+            if !set("vimp_npc_max") {
+                core.cfg.npc_max = resources::shared_limit(resources::FULL_PEOPLE, core.cfg.npc_max, n);
+            }
+        } else {
+            if !set("vimp_traffic_max") {
+                core.cfg.traffic_max = resources::shared_limit(resources::FULL_DRIVEN, core.cfg.traffic_max, n);
+            }
+            if !set("vimp_parked_max") {
+                core.cfg.parked_max = resources::shared_limit(resources::FULL_PARKED, core.cfg.parked_max, n);
+            }
+        }
+        if core.cfg.worldsync && !set("vimp_net_budget_kbps") {
+            core.cfg.net_budget_kbps = resources::FULL_BUDGET_KBPS;
+        }
+        loaded.convars.insert(name.to_string(), (n.to_string(), true));
+        loaded.convars.insert(old.to_string(), ((n / 100.0).to_string(), true));
     }
     // With scripts running, a new player waits for their playerConnecting, and a hit for weaponDamageEvent.
     core.ask_before_joining(true);
@@ -529,6 +563,14 @@ fn handle_out(s: &mut Scripts, core: &mut Core) {
     handle_out_with_dropped(s, core, &HashSet::new());
 }
 
+// The core may already have reused an ID before Lua sees playerDropped in this batch.
+// Neither side of a callback may cross that boundary. Other events keep their usual routing.
+fn dropped_callback(dropped: &HashSet<u16>, peer: i32, name: &str) -> bool {
+    !dropped.is_empty()
+        && (name.starts_with("__vimp_cb:req:") || name.starts_with("__vimp_cb:res:"))
+        && u16::try_from(peer).is_ok_and(|id| dropped.contains(&id))
+}
+
 fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u16>) {
     // A resource that restarts another from its onResourceStart could go on forever.
     for _ in 0..16 {
@@ -536,7 +578,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
         for o in s.rt.take_out() {
             match o {
                 Out::Print(t) => log(&t),
-                Out::ClientEvent { target, name, args } => core.trigger_client(target, &name, &args),
+                Out::ClientEvent { target, name, args } => {
+                    if !dropped_callback(dropped, target, &name) {
+                        core.trigger_client(target, &name, &args);
+                    }
+                }
                 Out::LatentClientEvent { target, name, args, rate } => core.trigger_client_latent(target, &name, &args, rate),
                 Out::State { bag, key, value } => core.send_state(&bag, &key, &value),
                 Out::Convar { name, value } => core.send_blob(-1, blob::KIND_CONVAR, &blob::convar(&name, &value)),
@@ -610,6 +656,12 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("VimpSpectate: player {id} cannot watch {target}: one of them is not here, or they are the same"));
                     }
                 }
+                Out::PlayerCullingRadius { id, metres } => {
+                    core.set_player_culling_radius(id, metres);
+                }
+                Out::EntityCullingRadius { net, metres } => {
+                    core.set_entity_distance_culling_radius(net, metres);
+                }
                 Out::PlayerBucket { id, bucket } => {
                     if !core.set_player_routing_bucket(id, bucket) {
                         log(&format!("SetPlayerRoutingBucket: no player {id}"));
@@ -623,6 +675,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 Out::VehiclePlate { net, generation, plate } => {
                     if !core.entity_view(net).is_some_and(|e| e.generation == generation) || !core.set_vehicle_plate(net, plate.text()) {
                         log(&format!("SetVehicleNumberPlateText: vehicle {net} no longer exists"));
+                    }
+                }
+                Out::VehicleParts { net, generation, items, emptied } => {
+                    if !core.entity_view(net).is_some_and(|e| e.generation == generation) || !core.fit_vehicle_parts(net, items, emptied) {
+                        log(&format!("SetVehicleTuningParts: vehicle {net} no longer exists"));
                     }
                 }
                 Out::DeleteEntity { net, generation } => {
@@ -691,7 +748,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 ScriptIn::CommandFallback { from, .. } if !dropped.contains(&from) => core.tell(from, "Unknown command."),
                 ScriptIn::Resmon { from } => core.send_blob(from as i32, blob::KIND_RESMON, &blob::resmon(blob::RESMON_NO_SCRIPTS, &[])),
                 ScriptIn::Devtools { from } => core.send_blob(from as i32, blob::KIND_DEVTOOLS, &[0]),
-                ScriptIn::WeaponDamage { from, target, damage, weapon } => core.deliver_hurt(from, target, damage, weapon),
+                ScriptIn::WeaponDamage { from, target, damage, weapon, life } => core.deliver_hurt(from, target, damage, weapon, life),
                 ScriptIn::Chat { from, name, line } if !dropped.contains(&from) => core.deliver_chat(from, &name, &line),
                 _ => {}
             }
@@ -704,6 +761,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::Connecting { id, name, endpoint, license, discord_pass, last_seen } => {
                 rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), discord_pass, last_seen)
             }
+            ScriptIn::CardAnswer { id, card, json } => rt.card_answer(id, card, &json),
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
             ScriptIn::Joined { id, name, old, last_seen } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();
@@ -726,7 +784,11 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 }
                 core.send_resources(id);
             }
-            ScriptIn::Event { from, name, args } => rt.net_event(from, &name, &args),
+            ScriptIn::Event { from, name, args } => {
+                if !dropped_callback(&dropped, i32::from(from), &name) {
+                    rt.net_event(from, &name, &args);
+                }
+            }
             ScriptIn::State { from, bag, key, value } => rt.client_state(from, &bag, &key, value),
             ScriptIn::Command { from, line } => {
                 rt.command(&line, from);
@@ -743,11 +805,11 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 };
                 core.send_blob(from as i32, blob::KIND_RESMON, &body);
             }
-            ScriptIn::WeaponDamage { from, target, damage, weapon } => {
+            ScriptIn::WeaponDamage { from, target, damage, weapon, life } => {
                 if core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     core.hurt_canceled();
                 } else {
-                    core.deliver_hurt(from, target, damage, weapon);
+                    core.deliver_hurt(from, target, damage, weapon, life);
                 }
             }
             ScriptIn::Explosion { from, t, data } => {
@@ -795,6 +857,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::WeaponDropGone { drop, by } => rt.weapon_drop_gone(drop, by),
             ScriptIn::PlayerWeapon { id, weapon } => rt.player_weapon(id, weapon),
             ScriptIn::Model { net, owner, kind, model, was } => rt.entity_model(net, owner, kind, model, was),
+            ScriptIn::VehicleParts { net, parts } => rt.vehicle_parts(net, parts),
             ScriptIn::EntityCreated { net, owner, kind, generation } => {
                 if kind == vimp_proto::ENTITY_VEHICLE {
                     if let Some(vehicle) = core.entity_view(net).filter(|e| e.generation == generation) {
@@ -803,7 +866,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 }
                 rt.entity_created(net, owner, kind);
             }
-            ScriptIn::EntityRemoved { net } => rt.entity_removed(net),
+            ScriptIn::EntityRemoved { net, owner, kind, reason } => rt.entity_removed(net, owner, kind, reason),
             ScriptIn::EntitySeen { for_player, net } => {
                 for (key, value) in rt.replicated_bag(&format!("entity:{net}")) {
                     core.send_entity_state_snapshot(for_player, net, &key, &value);
@@ -882,7 +945,83 @@ impl ClientLogs {
     }
 }
 
+/// What players see when the server stops without a reason of its own.
+const QUIT_REASON: &str = "The server is shutting down.";
+/// Between putting the players out and stopping the resources.
+const QUIT_DRAIN: Duration = Duration::from_millis(1000);
+
+/// Ctrl+C in the window, and a service manager's stop (SIGTERM on Linux), ask for a `quit` instead of ending the
+/// process at once. A second one ends it at once, as before.
+mod stop_signal {
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    static TIMES: AtomicU8 = AtomicU8::new(0);
+
+    /// Whether a stop was asked since the last call.
+    pub fn take() -> bool {
+        ASKED.swap(false, Ordering::SeqCst)
+    }
+
+    /// True for the first signal; false once the server was already asked, so it ends now.
+    fn hit() -> bool {
+        ASKED.store(true, Ordering::SeqCst);
+        TIMES.fetch_add(1, Ordering::SeqCst) == 0
+    }
+
+    #[cfg(unix)]
+    pub fn install() {
+        extern "C" fn on(_sig: i32) {
+            if !super::stop_signal::hit() {
+                unsafe { _exit(130) }
+            }
+        }
+        extern "C" {
+            fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+            fn _exit(code: i32) -> !;
+        }
+        const SIGINT: i32 = 2;
+        const SIGTERM: i32 = 15;
+        unsafe {
+            signal(SIGINT, on);
+            signal(SIGTERM, on);
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn install() {
+        // Ctrl+C and Ctrl+Break are answered (TRUE); a second one, and closing the window, are left to Windows,
+        // which ends the process.
+        extern "system" fn on(kind: u32) -> i32 {
+            const CTRL_BREAK_EVENT: u32 = 1;
+            if kind <= CTRL_BREAK_EVENT && super::stop_signal::hit() {
+                1
+            } else {
+                0
+            }
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+        }
+        unsafe {
+            SetConsoleCtrlHandler(Some(on), 1);
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn install() {}
+}
+/// The console's lines for the resources (RegisterConsoleListener, GetConsoleBuffer), until the loop hands them over.
+static TO_SCRIPTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const TO_SCRIPTS_MAX: usize = 2000;
+
 fn log(s: &str) {
+    if let Ok(mut q) = TO_SCRIPTS.lock() {
+        if q.len() >= TO_SCRIPTS_MAX {
+            q.remove(0);
+        }
+        q.push(s.to_string());
+    }
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let line = format!("[{:02}:{:02}:{:02}] {s}", (t / 3600) % 24, (t / 60) % 60, t % 60);
     println!("{line}");
@@ -1027,7 +1166,6 @@ fn main() {
         eprintln!("cannot bind {bind}: {e}");
         std::process::exit(1)
     });
-    sock.set_read_timeout(Some(Duration::from_millis(5))).expect("read timeout");
     log(&format!(
         "VI:MP server \"{}\" v{} on {bind} (protocol {VERSION}, {} Hz, range {} m, max {}{})",
         cfg.name,
@@ -1224,6 +1362,10 @@ fn main() {
     });
     let period = Duration::from_micros(1_000_000 / tick_hz.max(1) as u64);
     let mut next_tick = Instant::now() + period;
+    // `quit`, Ctrl+C or a service manager's stop (SIGTERM): the players are put out with a reason, and the resources
+    // stop QUIT_DRAIN later, once their playerDropped handlers have run and the refusals have gone out.
+    stop_signal::install();
+    let mut quit_at: Option<Instant> = None;
     let mut next_stats = Instant::now() + STATS_EVERY;
     let (mut pkts_in, mut pkts_out, mut bytes_out) = (0u64, 0u64, 0u64);
     core.sample_network = observer.is_some();
@@ -1269,7 +1411,33 @@ fn main() {
                 files: core.file_index(),
                 stream: core.stream_index(),
                 password: core.password(),
+                handlers: rt.as_ref().map(|s| s.rt.http_handlers()).unwrap_or_default(),
             });
+            let incoming = h.take_incoming();
+            let canceled = h.take_canceled();
+            match rt.as_mut() {
+                Some(s) => {
+                    let busy = !incoming.is_empty() || !canceled.is_empty();
+                    for token in canceled {
+                        s.rt.http_cancel(token);
+                    }
+                    for r in incoming {
+                        let token = r.token;
+                        if !s.rt.http_request(r) {
+                            h.reply(vec![vimp_server::http::Reply::Fail { token, status: 404 }]);
+                        }
+                    }
+                    h.reply(s.rt.take_http_replies());
+                    if busy {
+                        handle_out(s, &mut core);
+                    }
+                }
+                None => {
+                    for r in incoming {
+                        h.reply(vec![vimp_server::http::Reply::Fail { token: r.token, status: 404 }]);
+                    }
+                }
+            }
         }
         while let Ok(line) = con_rx.try_recv() {
             let line = line.trim();
@@ -1309,12 +1477,58 @@ fn main() {
                 }
                 continue;
             }
-            if !s.rt.command(line, 0) {
+            if !s.rt.command(line, 0) && !s.rt.rcon_command(line) {
                 log(&format!("unknown command: {line}"));
             }
             handle_out(s, &mut core);
         }
+        if let Some(s) = rt.as_mut() {
+            let lines = std::mem::take(&mut *TO_SCRIPTS.lock().unwrap());
+            if !lines.is_empty() {
+                s.rt.console_lines(lines, true);
+                handle_out(s, &mut core);
+                // What the listeners printed is kept for GetConsoleBuffer, but not given to them again.
+                let echo = std::mem::take(&mut *TO_SCRIPTS.lock().unwrap());
+                s.rt.console_lines(echo, false);
+            }
+        }
         let now = Instant::now();
+        let asked = core.take_quit().or_else(|| stop_signal::take().then(String::new));
+        if let (Some(reason), None) = (asked, quit_at) {
+            let reason = if reason.is_empty() { QUIT_REASON.to_string() } else { reason };
+            let n = core.put_out_all(&reason);
+            log(&format!("quit: {n} player(s) put out ({reason}); the resources stop in {} ms", QUIT_DRAIN.as_millis()));
+            quit_at = Some(now + QUIT_DRAIN);
+            handle_in(rt.as_mut(), &mut core);
+        }
+        if let Some(at) = quit_at {
+            // Anyone who comes in meanwhile is put out too.
+            if core.put_out_all(QUIT_REASON) > 0 {
+                handle_in(rt.as_mut(), &mut core);
+            }
+            if now >= at {
+                if let Some(s) = rt.as_mut() {
+                    // Last started first, as their dependencies need them; a dependent may already have gone with one.
+                    for name in s.rt.resource_names().into_iter().rev() {
+                        if s.rt.resource_names().contains(&name) {
+                            for l in s.mgr.run(&mut s.rt, &mut core, "stop", Some(&name)) {
+                                log(&l);
+                            }
+                            handle_out(s, &mut core);
+                        }
+                    }
+                }
+                for (to, b) in core.take_out() {
+                    let _ = sock.send_to(&b, to);
+                }
+                for line in core.log.drain(..) {
+                    log(&line);
+                }
+                log("quit: the server stopped");
+                drop(rt);
+                std::process::exit(0);
+            }
+        }
         if let Some(m) = master.as_mut() {
             let line = m.poll(now, || vimp_server::master::Heartbeat {
                 name: server_name.clone(),
@@ -1443,6 +1657,58 @@ mod resource_lifecycle_tests {
         rt.share_clock(Instant::now() - Duration::from_secs(5));
         rt.start(&probe).unwrap();
         Scripts { rt, mgr: Manager::new(root.to_path_buf(), vec![probe]) }
+    }
+
+    #[test]
+    fn callback_events_do_not_cross_a_reused_player_id_in_either_direction() {
+        use vimp_proto::{Item, Msg};
+        let root = std::env::temp_dir().join(format!("vimp-callback-reuse-{}", std::process::id()));
+        resource(&root, "probe", "", r#"
+            for _, name in ipairs({'__vimp_cb:req:probe', '__vimp_cb:res:probe'}) do
+                RegisterNetEvent(name, function()
+                    SetConvar(name, GetConvar(name, '') .. source)
+                end)
+            end
+            -- A similar name is an ordinary event. Its handler can send to the old ID
+            -- before playerDropped runs, independently of the inbound callback guard.
+            RegisterNetEvent('__vimp_cb:request', function()
+                TriggerClientEvent('__vimp_cb:req:probe', source)
+                TriggerClientEvent('__vimp_cb:res:probe', source)
+                TriggerClientEvent('__vimp_cb:request', source)
+            end)
+        "#);
+        let probe = resources::Resource::load("probe", &root.join("resources/probe")).unwrap();
+        let mut rt = Runtime::new(Default::default());
+        rt.start(&probe).unwrap();
+        rt.player_joined(1, "Original", "local", None);
+        let mut scripts = Scripts { rt, mgr: Manager::new(root.clone(), vec![probe]) };
+        let mut core = Core::new(Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        core.on_datagram(addr, &Msg::Hello { version: VERSION, name: "Replacement".into() }.encode(), 0);
+        core.on_datagram(addr, &Msg::Rel {
+            seq: 1, item: Item::Blob { kind: blob::KIND_HELLO_SCRIPTS, more: false, data: vec![] },
+        }.encode(), 1);
+        assert_eq!(core.player_name(1), Some("Replacement"));
+
+        // The script queue still contains events from the original player and another peer.
+        let event = |from, name: &str| ScriptIn::Event { from, name: name.into(), args: vec![0x90] };
+        let mut batch = vec![
+            event(1, "__vimp_cb:req:probe"), event(1, "__vimp_cb:res:probe"), event(1, "__vimp_cb:request"),
+            event(2, "__vimp_cb:req:probe"), event(2, "__vimp_cb:res:probe"),
+            ScriptIn::Dropped { id: 1, reason: "left".into() },
+        ];
+        batch.extend(core.take_script_in());
+        handle_in_batch(Some(&mut scripts), &mut core, batch);
+        for name in ["__vimp_cb:req:probe", "__vimp_cb:res:probe"] {
+            assert_eq!(scripts.rt.convar(name).as_deref(), Some("2"));
+        }
+        core.step(10);
+        let sent: Vec<_> = core.take_out().into_iter().filter_map(|(_, bytes)| match Msg::decode(&bytes)? {
+            Msg::Rel { item: Item::Blob { kind: blob::KIND_EVENT, data, .. }, .. } => Some(blob::read_event(&data)?.0),
+            _ => None,
+        }).collect();
+        assert_eq!(sent, ["__vimp_cb:request"]);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

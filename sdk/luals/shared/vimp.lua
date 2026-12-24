@@ -21,6 +21,11 @@
 ---@field reject fun(self: VimpPromise, reason?: any)
 ---@field next fun(self: VimpPromise, callback: function)
 
+---@class (exact) VimpCallbackOptions
+---@field name string #Callback name in this resource, 1 to 128 bytes.
+---@field timeout? integer #1 to 2147483647 ms. Defaults to vimp_callback_timeout_ms or 5000.
+---@field cooldown? integer #0 to 2147483647 ms per resource, callback name and peer. Omit or set to 0 to bypass the cooldown.
+
 ---@class VimpStateBag
 ---@field [string] any
 ---@field set fun(self: VimpStateBag, key: string, value: any, replicate: boolean)
@@ -117,6 +122,63 @@ function Citizen.Wait(ms) end
 ---@param timerId integer #Timer ID returned by SetTimeout().
 function ClearTimeout(timerId) end
 
+--- Creates a flat circular zone.
+--- Any height is inside. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.
+---@param x number #World X coordinate.
+---@param y number #World Y coordinate.
+---@param radius number #Radius.
+---@return integer #Colshape id, or -1 when the zone cannot be made.
+function CreateColshapeCircle(x, y, radius) end
+
+--- Creates a box zone that is not turned.
+--- The coordinates are its middle. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.
+---@param x number #World X coordinate.
+---@param y number #World Y coordinate.
+---@param z number #Middle of the height.
+---@param width number #Whole size along x.
+---@param depth number #Whole size along y.
+---@param height number #Whole height.
+---@return integer #Colshape id, or -1 when the zone cannot be made.
+function CreateColshapeCuboid(x, y, z, width, depth, height) end
+
+--- Creates a cylindrical zone.
+--- It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.
+---@param x number #World X coordinate.
+---@param y number #World Y coordinate.
+---@param z number #Middle of the height.
+---@param radius number #Radius.
+---@param height number #Whole height.
+---@return integer #Colshape id, or -1 when the zone cannot be made.
+function CreateColshapeCylinder(x, y, z, radius, height) end
+
+--- Creates a polygonal zone between two heights.
+--- It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.
+---@param minZ number #Lowest height inside.
+---@param maxZ number #Highest height inside.
+---@param points table #Flat list { x1, y1, x2, y2, x3, y3, ... } of 3 points or more.
+---@return integer #Colshape id, or -1 when the zone cannot be made.
+function CreateColshapePolygon(minZ, maxZ, points) end
+
+--- Creates a flat rectangular zone that can be turned.
+--- Any height is inside. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.
+---@param x number #World X coordinate.
+---@param y number #World Y coordinate.
+---@param z number #Kept, but any height is inside.
+---@param width number #Whole width.
+---@param depth number #Whole depth, the way an entity with that heading looks.
+---@param heading number #Turned as GetEntityHeading.
+---@return integer #Colshape id, or -1 when the zone cannot be made.
+function CreateColshapeRectangle(x, y, z, width, depth, heading) end
+
+--- Creates a spherical zone.
+--- It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.
+---@param x number #World X coordinate.
+---@param y number #World Y coordinate.
+---@param z number #World Z coordinate.
+---@param radius number #Radius.
+---@return integer #Colshape id, or -1 when the zone cannot be made.
+function CreateColshapeSphere(x, y, z, radius) end
+
 --- Spawns a scheduled Lua coroutine thread.
 --- Starts running immediately until its first Wait(ms) yield or completion. Uncaught errors are logged with a stack trace.
 ---@param fn function #Coroutine body to run. May call Wait() and Citizen.Await().
@@ -126,6 +188,11 @@ function CreateThread(fn) end
 --- Equivalent to CreateThread in VI:MP.
 ---@param fn function #Coroutine body to execute immediately.
 function CreateThreadNow(fn) end
+
+--- Deletes a colshape.
+--- onColshapeExit does not fire for what was inside.
+---@param shape integer #Colshape id.
+function DeleteColshape(shape) end
 
 --- Documented with FormatStackTrace; this alias has no separate typed signature.
 ---@type function
@@ -138,6 +205,11 @@ function DeleteResourceKvp(key) end
 --- Deletes a KVP entry for the current resource.
 ---@param key string #Key name to delete.
 function DeleteResourceKvpNoSync(key) end
+
+--- Checks whether a colshape exists.
+---@param shape integer #Colshape id.
+---@return boolean #True when the colshape exists.
+function DoesColshapeExist(shape) end
 
 --- Documented with FormatStackTrace; this alias has no separate typed signature.
 ---@type function
@@ -179,6 +251,63 @@ FlagServerAsPrivate = function(...) end
 ---@return any #Safe compatibility fallback value.
 function FormatStackTrace() end
 
+--- Returns the numbers a circle colshape was made with.
+---@param shape integer #Colshape id.
+---@return boolean #False alone when there is no circle with that id.
+---@return number|nil #World X coordinate.
+---@return number|nil #World Y coordinate.
+---@return number|nil #Radius.
+function GetColshapeCircleData(shape) end
+
+--- Returns the numbers a cuboid colshape was made with.
+---@param shape integer #Colshape id.
+---@return boolean #False alone when there is no cuboid with that id.
+---@return number|nil #World X coordinate.
+---@return number|nil #World Y coordinate.
+---@return number|nil #Middle of the height.
+---@return number|nil #Whole size along x.
+---@return number|nil #Whole size along y.
+---@return number|nil #Whole height.
+function GetColshapeCuboidData(shape) end
+
+--- Returns the numbers a cylinder colshape was made with.
+---@param shape integer #Colshape id.
+---@return boolean #False alone when there is no cylinder with that id.
+---@return number|nil #World X coordinate.
+---@return number|nil #World Y coordinate.
+---@return number|nil #Middle of the height.
+---@return number|nil #Radius.
+---@return number|nil #Whole height.
+function GetColshapeCylinderData(shape) end
+
+--- Returns the numbers a polygon colshape was made with.
+--- The points are not returned.
+---@param shape integer #Colshape id.
+---@return boolean #False alone when there is no polygon with that id.
+---@return number|nil #Lowest height inside.
+---@return number|nil #Highest height inside.
+function GetColshapePolygonData(shape) end
+
+--- Returns the numbers a rectangle colshape was made with.
+---@param shape integer #Colshape id.
+---@return boolean #False alone when there is no rectangle with that id.
+---@return number|nil #World X coordinate.
+---@return number|nil #World Y coordinate.
+---@return number|nil #Kept, but any height is inside.
+---@return number|nil #Whole width.
+---@return number|nil #Whole depth, the way an entity with that heading looks.
+---@return number|nil #Turned as GetEntityHeading.
+function GetColshapeRectangleData(shape) end
+
+--- Returns the numbers a sphere colshape was made with.
+---@param shape integer #Colshape id.
+---@return boolean #False alone when there is no sphere with that id.
+---@return number|nil #World X coordinate.
+---@return number|nil #World Y coordinate.
+---@return number|nil #World Z coordinate.
+---@return number|nil #Radius.
+function GetColshapeSphereData(shape) end
+
 --- Reads a string convar value.
 --- Clients receive replicated convars set with `setr` or `SetConvarReplicated`.
 ---@param name string #Convar name.
@@ -208,6 +337,18 @@ function GetConvarInt(name, defaultValue) end
 ---@return string #Name of the calling resource.
 function GetCurrentResourceName() end
 
+--- Lists the people or vehicles around a position.
+--- No colshape needed.
+---@param x number #World X coordinate.
+---@param y number #World Y coordinate.
+---@param z number #World Z coordinate.
+---@param radius number #Radius.
+---@param entityType integer #1 people, 2 vehicles. Any other type gives an empty list.
+---@param sort? any #Ignored: the nearest always comes first.
+---@param models? table #Only these models, as GetEntityModel gives them.
+---@return table #Entity handles, the nearest first.
+function GetEntitiesInRadius(x, y, z, radius, entityType, sort, models) end
+
 --- Extracts the numeric entity ID from an 'entity:<id>' state bag name.
 --- This is the network ID on both sides, not a local handle. It does not check liveness.
 ---@param bagName string #State bag name such as 'entity:12'.
@@ -232,9 +373,10 @@ function GetEntityModel(entity) end
 ---@return string|nil #The canonical bag name, or nil when the entity is not tracked or not shared.
 function GetEntityStateBagNameFromHandle(entity) end
 
---- Documented with FormatStackTrace; this alias has no separate typed signature.
----@type function
-GetGameBuildNumber = function(...) end
+--- Returns the build stamp of the loaded GTA VI executable.
+--- The stamp is not a GTA V build number or a semantic version.
+---@return integer #Unsigned PE timestamp, or 0 on the server or when the timestamp is unavailable.
+function GetGameBuildNumber() end
 
 --- Returns the game compatibility identifier ('fivem' by default).
 --- Use IsVimp() to distinguish VI:MP from FiveM.
@@ -289,7 +431,7 @@ GetPlayerGuid = function(...) end
 function GetPlayerName(player) end
 
 --- Returns the ped entity handle for a player.
---- On the client, remote players outside vimp_range (default 300 m) have no local ped and return 0.
+--- On the client, remote players outside the current scope have no local ped and return 0.
 ---@param player integer|string #Server: player server ID. Client: local player index (-1, PlayerId(), or GetPlayerFromServerId(id)).
 ---@return integer #Server: entity ID equal to player ID. Client: integer ped handle (0 if out of range / not spawned).
 function GetPlayerPed(player) end
@@ -342,7 +484,7 @@ function GetStateBagValue(bagName, key) end
 --- Reads the local vehicle plate or the last plate known to the server.
 --- A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.
 ---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
----@return string|nil #Plate text, or nil if the vehicle or its plate is unavailable.
+---@return string|nil #Plate text, empty for a blank plate, or nil if the vehicle or its plate is unavailable.
 function GetVehicleNumberPlateText(vehicle) end
 
 --- VI:MP extension: returns the shared server clock, the same on the server and on every connected client.
@@ -353,6 +495,42 @@ function GetVimpServerTime() end
 --- Global replicated state bag table (bag name 'global').
 ---@type VimpStateBag
 GlobalState = {}
+
+--- Checks whether a colshape is a circle.
+---@param shape integer #Colshape id.
+---@return boolean #True when the colshape exists and is a circle.
+function IsColshapeCircle(shape) end
+
+--- Checks whether a colshape is a cuboid.
+---@param shape integer #Colshape id.
+---@return boolean #True when the colshape exists and is a cuboid.
+function IsColshapeCuboid(shape) end
+
+--- Checks whether a colshape is a cylinder.
+---@param shape integer #Colshape id.
+---@return boolean #True when the colshape exists and is a cylinder.
+function IsColshapeCylinder(shape) end
+
+--- Checks whether a colshape sees an entity type.
+---@param shape integer #Colshape id.
+---@param entityType integer #11 a player, 6 an NPC, 0 a vehicle of any class. Others up to 13 are kept and match nothing.
+---@return boolean #True when the colshape sees that type.
+function IsColshapeEntityTypeSet(shape, entityType) end
+
+--- Checks whether a colshape is a polygon.
+---@param shape integer #Colshape id.
+---@return boolean #True when the colshape exists and is a polygon.
+function IsColshapePolygon(shape) end
+
+--- Checks whether a colshape is a rectangle.
+---@param shape integer #Colshape id.
+---@return boolean #True when the colshape exists and is a rectangle.
+function IsColshapeRectangle(shape) end
+
+--- Checks whether a colshape is a sphere.
+---@param shape integer #Colshape id.
+---@return boolean #True when the colshape exists and is a sphere.
+function IsColshapeSphere(shape) end
 
 --- Detects whether the current script is running on the server or client.
 --- Essential inside shared_scripts.
@@ -366,6 +544,15 @@ IsPlayerCommerceInfoLoaded = function(...) end
 --- Documented with FormatStackTrace; this alias has no separate typed signature.
 ---@type function
 IsPlayerCommerceInfoLoadedExt = function(...) end
+
+--- Checks whether a position is inside a colshape.
+--- Answers at once, whatever entity types the colshape sees.
+---@param shape integer #Colshape id.
+---@param x number|VimpVector3 #World X coordinate or a vector3 position.
+---@param y? number #World Y coordinate.
+---@param z? number #World Z coordinate.
+---@return boolean #True when the point is inside.
+function IsPointInsideColshape(shape, x, y, z) end
 
 --- VI:MP extension: reliably detects that a resource is running on VI:MP.
 --- GetGameName() returns 'fivem' by default so FiveM resources run unchanged; check `IsVimp and IsVimp()` to enable VI:MP-specific behavior.
@@ -460,6 +647,13 @@ RequestPlayerCommerceSession = function(...) end
 ---@type function
 ScheduleResourceTick = function(...) end
 
+--- Chooses whether a colshape sees an entity type.
+--- A new colshape sees every type.
+---@param shape integer #Colshape id.
+---@param entityType integer #11 a player, 6 an NPC, 0 a vehicle of any class. Others up to 13 are kept and match nothing.
+---@param on boolean #False leaves the type out.
+function SetColshapeEntityType(shape, entityType, on) end
+
 --- Stores a persistent string key-value pair for the current resource.
 --- Server: stored immediately in vimp.db (SQLite beside server.cfg). Client: saved in vimp-kvp-<resource>.txt inside the client data folder.
 ---@param key string #Key name (scoped to the calling resource).
@@ -509,7 +703,7 @@ function SetTimeout(ms, fn) end
 --- Sets a locally controlled vehicle's plate or pins the text from a server resource.
 --- A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.
 ---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
----@param text string #1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters.
+---@param text string #1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters. An empty string leaves the plate on the car without characters.
 ---@return boolean #True for a successful local write or a server request accepted for the current vehicle.
 function SetVehicleNumberPlateText(vehicle, text) end
 

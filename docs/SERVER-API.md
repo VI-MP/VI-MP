@@ -26,8 +26,8 @@ Every resource runs in its own isolated **CfxLua (Lua 5.4 + LuaGLM)** state:
 - **Extra FiveM syntax:** compound assignments (`+=`, `-=`, `..=`), safe navigation (`a?.b`), `/* */` block comments, backtick compile-time JOAAT hashes (`` `INPUT_ENTER` ``), and `in` table unpacking.
 - **Native vectors:** `vector2(x, y)`, `vector3(x, y, z)`, `vector4(x, y, z, w)`, and `quat(w, x, y, z)` are first-class Lua types (`type(v) == 'vector3'`, `#v` magnitude in meters, `v.xy` swizzling) serialized natively across `msgpack`, `json`, events, exports, and state bags.
 - **Serialization:** global `msgpack` (`pack`, `unpack`, `pack_args`, `unpack_args`) and `json` (`encode`, `decode`).
-- **JavaScript:** server scripts run in Node.js with FiveM's server JS API when `set vimp_js 1` is in `server.cfg` (off by default; [JAVASCRIPT.md](JAVASCRIPT.md)). Otherwise `.js` scripts are skipped with a warning.
-- **C#:** server assemblies (`.net.dll`) run in .NET 10 with FiveM's server C# API when `set vimp_csharp 1` is in `server.cfg` (off by default; [CSHARP.md](CSHARP.md)). Otherwise they are skipped with a warning.
+- **JavaScript:** server scripts run in Node.js with FiveM's server JS API ([JAVASCRIPT.md](JAVASCRIPT.md)). Without Node.js on the server, `.js` scripts are skipped and the console says so.
+- **C#:** server assemblies (`.net.dll`) run in .NET 10 with FiveM's server C# API ([CSHARP.md](CSHARP.md)). Without .NET on the server, they are skipped and the console says so.
 
 ### Resource layout (`fxmanifest.lua`)
 
@@ -116,6 +116,77 @@ export 'openMenu'
 - Exported functions may call `Wait()`, and Lua functions/callbacks can be passed across resource boundaries as function references.
 - An export or a passed function that waits still gives its results to the caller: a caller in a thread waits for them, a JavaScript or C# caller gets a promise or task. As in FiveM, a caller outside a thread (such as the top of a script file) cannot wait and gets the `__cfx_async_retval` table instead.
 
+### Network callbacks (Lua)
+
+Use the same resource on both sides. A server handler gets the player's ID from the connection as its first
+argument. Check permissions and validate all client arguments and results on the server, just as for network
+events. Never use a client response as proof of ownership or permission.
+
+```lua
+-- server.lua
+RegisterServerCallback('myName', function(playerId)
+    return GetPlayerName(playerId)
+end)
+
+RegisterCommand('display', function(playerId)
+    if playerId == 0 then return end
+    TriggerClientCallback({ name = 'displayMode', timeout = 1500 }, playerId, function(mode, reason)
+        if mode == 'compact' or mode == 'full' then print(mode)
+        elseif mode == nil then print(reason) end
+    end)
+end)
+```
+
+| Server function | Behavior |
+|---|---|
+| `RegisterServerCallback(name, fn)` | Run `fn(playerId, ...)` when the [client](CLIENT-API.md#network-callbacks-lua) requests this method. The handler may use `Wait` and return multiple values. |
+| `TriggerClientCallback(name, playerId, fn, ...)` | Ask one connected player. The completion runs in its own script thread. Capture the ID locally if needed. |
+| `TriggerClientCallbackAwait(name, playerId, ...)` | Yield the calling script thread until completion. Use inside a thread or a handler that can call `Wait`. |
+
+Both forms deliver the handler's return values in order, including `false`, intervening or trailing `nil` and
+zero results. Failure delivers `nil, reason`. Reserve that pair for failures in your own return convention.
+
+All four trigger functions accept either a method name or an options table in the **first** argument.
+Use `{ name = 'displayMode', timeout = 1500, cooldown = 300 }` to wait up to 1,500 ms and suppress
+repeated requests for 300 ms. The caller handles both options locally. User arguments, including tables
+with the same keys, are passed through as usual.
+
+| Option | Meaning |
+|---|---|
+| `name` | Required method name. Register the handler with this string. |
+| `timeout` | Optional integer from 1 to 2,147,483,647 ms. Takes precedence over `vimp_callback_timeout_ms` for this request. |
+| `cooldown` | Optional integer from 0 to 2,147,483,647 ms. Zero or omitted disables the check for this call. |
+
+The cooldown starts when a request is sent. Calls opting in share a window for the same resource,
+method and destination. A suppressed call sends no event and does not extend the window. Receiving
+a reply or timing out does not clear it. A disconnect clears that player's windows. Enforce server-side
+limits independently of the caller's cooldown.
+
+Use `setr vimp_callback_timeout_ms 8000` in `server.cfg` to change the default on both sides.
+`set` only changes the server default. Each call reads the current value when it starts. A missing or
+out-of-range value falls back to 5,000 ms. A reply starts the completion function during event dispatch.
+An `Await` call resumes on a script tick. A busy runtime can delay either.
+
+| Reason | Meaning |
+|---|---|
+| `timeout` | No valid reply before the deadline. This includes older peers or resources that have never used the callback API. |
+| `cooldown` | A previous request is still within its local cooldown. The completion runs on the next script tick. |
+| `disconnected` | The server's target is unavailable or has left. Calls made to an unavailable player complete on the next script tick. |
+| `not_found` | The remote resource has initialized callbacks but has no handler with this name. |
+| `busy` | This peer already has 64 running handlers in the receiving resource. |
+| `handler_error` | The handler failed or could not encode its result. The details stay on the side that ran it. |
+
+Names are case-sensitive strings of 1–128 bytes. Invalid arguments, duplicate registrations, broadcast
+targets and more than 1,024 pending calls in a resource raise a local error. Send data supported by network
+events. Do not send functions or function references. The usual [event limits](PROTOCOL.md#limits-on-a-clients-events)
+apply to requests and replies. Wait for the client resource to signal that it is ready before calling it.
+At `playerJoining` the client may still be loading scripts. If an ID is reused in the same receive batch
+as a disconnect, callback traffic for that ID is discarded for that batch. A new request can time out.
+Stopping a resource discards its pending calls. Replies from another player and late or duplicate replies are
+ignored. A timeout or disconnect ends the wait on the caller's side. The remote code can still run, so take
+care when retrying operations with side effects. A handler that never returns holds a slot until disconnection
+or resource shutdown.
+
 ### State bags
 
 | API | Side | Arguments & units | Returns | Notes |
@@ -167,8 +238,10 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `GetEntityHealth(ent)` | `ent: integer` | `integer` | A person's health, `0` when dead. `0` for a vehicle. |
 | `GetSelectedPedWeapon(ped)` | `ped: integer` | `integer` (hash) | The weapon in hand, to compare with `GetHashKey('WEAPON_...')`; `WEAPON_UNARMED` with empty hands, `0` when not known. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: integer`, `last?: boolean` | `integer` (`0` if none) | The vehicle it sits in; with `last`, the one it was in before that. A seat the server refused (taken, or too far from the player) does not count. |
-| `GetVehicleNumberPlateText(veh)` | vehicle network id | `string` or `nil` | The current plate, or nil if unknown. An owner's report is untrusted. Never use a plate as proof of ownership or a persistent vehicle id. |
-| `SetVehicleNumberPlateText(veh, text)` | vehicle network id, 1–8 ASCII letters, digits or internal spaces | `boolean` | Accepts a server assignment even in `entityCreated`. Letters become uppercase. The value survives handover and re-entry until the vehicle is removed or another server assignment replaces it. A true result means queued for this vehicle, with immediate script readback. It does not confirm rendering. A recycled id cannot inherit the queued write. |
+| `GetVehicleNumberPlateText(veh)` | vehicle network id | `string` or `nil` | The current plate, `""` if it is blank, or nil if unknown. An owner's report is untrusted. Never use a plate as proof of ownership or a persistent vehicle id. |
+| `SetVehicleNumberPlateText(veh, text)` | vehicle network id, 1–8 ASCII letters, digits or internal spaces, or `""` | `boolean` | Accepts a server assignment even in `entityCreated`. Letters become uppercase. `""` leaves the plate on the car without characters; players on an older client keep seeing the last text. The value survives handover and re-entry until the vehicle is removed or another server assignment replaces it. A true result means queued for this vehicle, with immediate script readback. It does not confirm rendering. A recycled id cannot inherit the queued write. |
+| `GetVehicleTuningParts(veh)` | vehicle network id | `table` or `nil` | Every part fitted, by item hash, as its owner's game reported it; nil until it has. The report is untrusted: check what a player bought on the server. |
+| `SetVehicleTuningParts(veh, items [, emptied])` | vehicle network id, `items: table` of item hashes or names, `emptied?: table` of slots; 64 in all | `boolean` | Asks the game that owns the vehicle to fit the items and empty the slots; the rest stays. The request waits up to 10 seconds for an owner and follows the vehicle to a new one. True means asked: the server does not know the game's items, so read `GetVehicleTuningParts` for what was fitted. |
 | `GetPedInVehicleSeat(veh, seat)` | `veh: integer`, `seat: integer` (`-1` the driver) | `integer` (`0` if free) | Who sits there. |
 | `NetworkGetEntityOwner(ent)` | `ent: integer` | `integer` | The player whose game drives the entity; `-1` when the server keeps it, `0` when there is no such entity. |
 | `GetEntityRotation(ent)` | `ent: integer` | `vector3` (**radians**) | Pitch, roll and heading, as the client's `GetEntityRotation(ent, 2)`. A person only has a heading. |
@@ -191,6 +264,8 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `NetworkGetEntityFromNetworkId(netId)` / `NetworkGetNetworkIdFromEntity(ent)` | `id: integer` | `integer` | Identity mapping on server. |
 | `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. Proximity voice stays in it too; voice channels and targeted players do not (`docs/VOICE.md`). |
 | `GetPlayerRoutingBucket(id)` | `id` | `integer` | Current routing bucket. |
+| `SetPlayerCullingRadius(id, radius)` | `id`, `radius: number` (meters) | — | Sets how far this player sees synced players, vehicles and NPCs in the same bucket. Applies on the next scope tick, also around a spectated player. Pass `0` to restore `vimp_range`. |
+| `SetEntityDistanceCullingRadius(netId, radius)` | `netId: integer`, `radius: number` (meters) | — | Overrides each observer's range for this entity until removal. Pass `0` to use each observer's range again. Both functions ignore negative or non-finite radii and keep an entity in scope until it is more than 50 m beyond the entry radius. |
 | `VimpSpectate(id, target)` | `id`, `target: player id` (`nil` or `0` ends it) | — | VI:MP: player `id` is also shown what is around player `target`, wherever that is, at the rate of someone who stands there, and hears the proximity voices there; they keep what is around themselves. It ends when `target` leaves. Both have to be in the same routing bucket. It only decides what the server sends: the camera is the client script's (`SetFocusEntity`, a camera attached to `GetPlayerPed(GetPlayerFromServerId(target))`). Only a server script can ask for it: check who may (`IsPlayerAceAllowed`) before you do. |
 | `SetEntityRoutingBucket(netId, bucket)` | `netId: integer`, `bucket: integer` | — | Isolates synced entity into `bucket`. |
 | `GetEntityRoutingBucket(netId)` | `netId: integer` | `integer` | Entity's current routing bucket. |
@@ -264,6 +339,8 @@ end)
 | `SetConvarReplicated(name, value)` / `SetConvarServerInfo` | Server | `name: string`, `value: any` | — | Updates and replicates convar to every client. |
 | `AddConvarChangeListener(filter, fn)` | Shared | `filter: string \| nil` (`*` wildcards), `fn(name)` | `cookie: integer` | Fires when matching convar changes. |
 | `RemoveConvarChangeListener(cookie)` | Shared | `cookie: integer` | — | Removes convar listener. |
+| `RegisterConsoleListener(fn)` | Server | `fn(channel, message)` | — | Every line the server's console prints, from the next server tick on. `channel`: `script:<resource>` for what a resource printed, `server` for the rest; `message` ends with `\n`. Values of convars whose name says they are secret (`password`, `key`, `token`, `secret`, `connection`, `webhook`, `license`...) are `***`. What the listeners themselves print is not given back to them. |
+| `GetConsoleBuffer()` | Server | — | `string` | The console's last lines (1000 at most, 256 KiB), one per `\n`, secrets hidden as above. |
 
 ### Storage: KVP, files & SQLite (`VimpDbQuery` / `oxmysql`)
 
@@ -302,9 +379,13 @@ A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict
 |---|---|---|---|
 | `PerformHttpRequest(url, cb, method, data, headers, options)` | `url: string` (`http://` or `https://`), `cb: function`, `method?: string` (`'GET'`), `data?: string` (`''`), `headers?: table`, `options?: { followLocation = true }` | — | As on FiveM. `cb(status, body, headers, errorData)` runs later, in a thread of its own (it may `Wait`). |
 | `PerformHttpRequestAwait(url, method, data, headers, options)` | the same, without `cb` | `status, body, headers, errorData` | Inside a thread (`CreateThread`), as on FiveM. |
+| `SetHttpHandler(handler)` | `handler: function(req, res)`, or `nil` to stop answering | — | As on FiveM: the resource answers the web requests to `http://<server>:<port>/<resource>/...`, on the server's TCP port. Lua, JavaScript and C# (`API.SetHttpHandler`). |
 
 - An answer from 200 to 399: `status, body, headers` (`errorData` nil). From 400 up: `status`, `body` nil, `headers`, and `errorData` the answer's body (`HTTP <status>` when it has none). No answer (no such host, refused, timed out): `0, nil, {}` and why.
 - A request that cannot go (not `http(s)://`, a method that is not a word, 256 already waiting) calls back at once with `0, nil, {}, 'Failure handling HTTP request'`, as FiveM does.
+- `SetHttpHandler`: `req.path` is what follows the resource's name, with the query (`/shop/hook?x=1` gives `/hook?x=1`, `/shop` gives `/`). `req.method`, `req.address` (`ip:port`; behind a proxy it is the proxy's, see [SECURITY.md](SECURITY.md)), `req.headers` (in Lua any case finds a header: `req.headers['content-type']`), `req.setDataHandler(function(body) end)` (the whole body, also empty), `req.setCancelHandler(function() end)` (the client left before the answer). `res.writeHead(status, headers)` (a header with a list sends one line per value), `res.write(data)`, `res.send(data)` (the end of the answer). The handler runs in a thread: it may `Wait` before it answers.
+- The server's own pages stay first (`/info.json`, `/players.json`, `/dynamic.json`, `/icon.png`, `/banner.png`, `/vimp/...`), and a path whose resource has no handler is 404. `sv_password` does not cover the resources' pages: a resource checks its own callers (a secret header, a signature), not their IP.
+- Limits: a body of 4 MiB (413 above; a body sent in chunks is 411), 30 s to send it (408), 60 s to answer (504, and the cancel handler runs), 8 requests at once from one IP (429; all the visitors behind one proxy share them), 64 in all (503). A handler that fails answers 500, and its resource shows 10 such errors a minute at most; a resource that stops answers 503 to what it had not answered.
 - The server never waits for it: the system's `curl` sends it (Windows' own, in System32; on Linux, `curl` must be installed), 8 at a time, 30 s at most, an answer of 16 MiB at most. A header with a line break in it is left out.
 - Any resource may call any address, as on FiveM: which resources run is the server owner's call.
 
@@ -341,7 +422,7 @@ the next refresh. Client-side resource discovery is unchanged.
 
 | Event | `source` | Cancelable | Arguments & units | Description |
 |---|---|---|---|---|
-| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card)` *(plain `fallbackText` or TextBlocks, no actions)*, `.done(rejectReason?)`, `.handover()`. |
+| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card, function(data, rawData))` ([forms](RESOURCES.md#forms-before-the-player-is-in)), `.done(rejectReason?)`, `.handover()`. |
 | `playerJoining` | player ID | No | `(oldTempId: string)` | Player entered the session. |
 | `playerDropped` | player ID | No | `(reason: string)` | Player disconnected; state bag still readable during handler. |
 | `chatMessage` | player ID | Yes | `(playerId, playerName, message)` | Non-command chat line. `CancelEvent()` suppresses global broadcast. |
@@ -349,10 +430,11 @@ the next refresh. Client-side resource discovery is unchanged.
 | `explosionEvent` | player ID | Yes | `(senderId, data)` | An explosion in a player's game, before the others are told of it. `data = { posX, posY, posZ, explosionType, vehicle, damageScale, cameraShake, isAudible, isInvisible }` (**meters**; `explosionType` as in FiveM, `-1` not known; `vehicle`: one of the sender's vehicles was there). See [Judging what players do](#judging-what-players-do). |
 | `vehicleDamageEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player broke windows or tyres of someone else's vehicle. `data = { hitGlobalId, owner, model, posX, posY, posZ, windows, tyres }` (`model` as `"0x..."`; `windows` and `tyres`: a bit each). `CancelEvent()` leaves them whole for everyone but the sender. |
 | `propAttachEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player's script attaches a shared prop to another player, or to a vehicle that is not theirs. `data = { propId, model, target, targetType, owner, bone, posX, posY, posZ }` (`model` as `"0x..."`; `target`: network ID; `targetType`: `1` = player, `2` = vehicle; `owner`: whose it is; the position is the target's). See [Judging what players do](#judging-what-players-do). |
-| `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope (`vimp_range`, same bucket). |
+| `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope in the same bucket. |
 | `playerLeftScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` left `forPlayerId`'s scope or bucket. |
 | `onColshapeEnter`, `onColshapeExit` | — | No | `(entity, shape)`: see [Zones](#zones-colshapes-shared). |
 | `entityCreated` | owner ID | No | `(entityNetId, ownerId, kind)` | Synced entity claimed (`kind`: `2` = vehicle, `3` = NPC ped). |
+| `entityRemoved` | last owner ID (`nil` when the server kept it) | No | `(entityNetId, ownerId, kind, reason)` | Synced vehicle or NPC ped gone. `ownerId`: whose game had it last, `0` when the server kept it (that player may have just left). `reason`: `gone` (its game removed it), `deleted` (a script's DeleteEntity), `released` (its game let it go and no one could take it), `left` (its owner left and no one could take it), `silent` (no pose after a handover and no one could take it), `expired` (kept longer than `vimp_vehicle_keep`), `limit` (the server kept as many vehicles as it can: the one kept longest goes). Runs before the entity is forgotten: `GetEntityCoords`, `GetEntityModel` and `Entity(id).state` still give what it last was. Not for a player's own entity (`playerDropped`). FiveM gives only the entity. |
 | `playerModelChanged` | player ID | No | `(playerId, modelHex, prevModelHex)` | **VI:MP:** 64-bit hex model keys (`"0x..."`, prev is all zeros initially). |
 | `entityModelChanged` | owner ID | No | `(entityNetId, ownerId, kind, modelHex, prevModelHex)` | **VI:MP:** non-player entity model reported/changed. |
 | `playerWeaponChanged` | player ID | No | `(playerId, weaponHex)` | **VI:MP:** player's held weapon changed (`"0x0000000000000000"` = unarmed). |
@@ -362,6 +444,7 @@ the next refresh. Client-side resource discovery is unchanged.
 | `weaponPickedUp` | player ID | No | `(dropId, playerId)` | **VI:MP:** player picked up drop `dropId`. |
 | `weaponDropGone` | `nil` | No | `(dropId)` | **VI:MP:** drop expired or evicted without pickup. |
 | `onResourceStarting` | `nil` | Yes | `(resourceName: string)` | Before starting the resource. An already running server resource may call `CancelEvent()` synchronously to keep it stopped. |
+| `rconCommand` | `nil` | Yes | `(commandName: string, args: string[])` | A line typed in the server's console that no command took. `CancelEvent()` takes it: the console does not say "unknown command". |
 | `onResourceListRefresh` | `nil` | No | `()` | Fired once after each `refresh` updates the known server resource list. Does not start or stop anything. |
 | `onServerResourceStart` / `onResourceStart` | `nil` | No | `(resourceName: string)` | Resource started. |
 | `onServerResourceStop` / `onResourceStop` | `nil` | No | `(resourceName: string)` | Resource stopping (before Lua state closes). |
@@ -425,6 +508,7 @@ Commands typed in the `vimp-server` window run with `source = 0` and full permis
 | `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each resource's scripts run, tick by tick ([profiler](CONSOLE.md#profiler)). |
 | `resmon` | — | Prints CPU time (**ms/s**, peak **ms**) and Lua memory (**KB/MB**) per resource. |
 | `say <text>` | chat message | Broadcasts a `(server)` chat line to all players. |
+| `quit [reason]` | text shown to players | Stops the server as FXServer's `quit`: every player is put out with the reason on their screen (`The server is shutting down.` without one) and `playerDropped` runs for each, then, a second later, the resources stop (`onResourceStop`, last started first) and the process exits with code 0. Ctrl+C in the window and a service manager's stop (SIGTERM, such as `systemctl stop`) do the same; a second one ends the process at once. From the chat or `ExecuteCommand` it needs ACE `command.quit`. |
 | `kick <id> [reason]` | player ID or `uid:<n>` | Disconnects player. Also usable from chat with ACE `command.kick`. |
 | `ban <id\|identifier> [minutes] [reason]` | ID, `uid:<n>` (also of a player who is not on) or `license:...`, `0` = permanent | Bans player/identifier and writes `bans.json`. ACE `command.ban`. |
 | `unban <identifier\|#n>` | identifier or `#id` | Lifts ban(s). ACE `command.unban`. |
@@ -498,10 +582,8 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_server_keys` | `1` | `1` \| `0` | Per-server keys ([SERVER-KEYS.md](SERVER-KEYS.md)): `0` ignores the key at the end of HELLO, as an older server does. Read at start. |
 | `vimp_db_strict` | `1` | `1` \| `0` | `0` lets a resource's SQL ATTACH, DETACH and VACUUM files, call `load_extension`, set `PRAGMA writable_schema` and reach `vimp_kvp` ([Storage](#storage-kvp-files--sqlite-vimpdbquery--oxmysql)). Read at start. |
 | `vimp_autoreload` | `0` | `0` \| `1` | Watches started resources and hot-restarts 300 ms after file edits. |
-| `vimp_js` | `0` | `0` \| `1` | `1` runs the resources' server JavaScript in Node.js ([JAVASCRIPT.md](JAVASCRIPT.md)). Read when each resource starts. |
-| `vimp_js_node` | `node\node.exe` beside `vimp-server`, else `node` | path | Another Node.js program (18 or newer). |
-| `vimp_csharp` | `0` | `0` \| `1` | `1` runs the resources' server C# in .NET ([CSHARP.md](CSHARP.md)). Read when each resource starts. |
-| `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server`, else `dotnet` | path | Another .NET program (10 or newer). |
+| `vimp_js_node` | `node\node.exe` beside `vimp-server`, else `node` | path | Another Node.js program (18 or newer) for the resources' server JavaScript ([JAVASCRIPT.md](JAVASCRIPT.md)). |
+| `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server`, else `dotnet` | path | Another .NET program (10 or newer) for the resources' server C# ([CSHARP.md](CSHARP.md)). |
 | `vimp_csharp_host` | `cs\CitizenFX.Core.Server.dll` | path | The C# host, when it is not in a `cs` folder beside `vimp-server`. |
 | `vimp_min_client_version` | `server` | `server` \| `off` \| `x.y.z` | Minimum allowed client version (`server` = require this server's version). |
 
@@ -509,11 +591,11 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_range` | `300` | **meters** (`50..1000`) | Interest culling radius within which players see each other. |
+| `vimp_range` | `300` | **meters** (`50..1000`) | Default radius within which players see each other. |
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |
-| `vimp_world_mode` | `empty` | `empty` \| `local` | Replicated (`players_only`): `empty` clears ambient game NPCs/traffic; `local` keeps each client's local world. |
+| `vimp_worldsync` | `off` | `on` \| `off` | Whether the game's own people, traffic and parked cars are shared between the players. See [Entity synchronization](#entity-synchronization). Not the clock and weather, which are `vimp_world`. |
 | `vimp_world` | `on` | `on` \| `off` | Enables server-synced clock, weather, and explosion broadcast. |
 | `vimp_time` | `12:00` | `HH:MM` \| `real` \| `off` | Initial clock time, real UTC+offset clock, or per-client clock. |
 | `vimp_time_scale` | `2000` | Integer **ms** per game minute (`0..65535`; `0` = frozen) | Fixed clock speed; see day-length examples below. |
@@ -522,8 +604,8 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_weather_cycle` | `30` | **minutes** | Interval between weather changes in a list. |
 | `vimp_weather_random` | `on` | `on` \| `off` | Weighted random vs sequential cycle order. |
 | `vimp_weather_blend` | `30` | **seconds** (`0` = instant) | Weather transition blend duration on clients. |
-| `vimp_big_map_key` | *(none)* | key name (`M`) | Opens and closes the game's full map on every client (game 1.0.2.1 only); a player's own `big_map_key` in `vimp.ini` wins. |
-| `vimp_map_reveal` | *(not set: each player's `map_reveal`)* | `on` \| `off` | Lifts (`on`) or keeps (`off`) the fog over the whole map on every client (game 1.0.2.1 only); once set, it overrides the player's `map_reveal`. |
+| `vimp_big_map_key` | *(not set: `M` in freeroam)* | key name (`K`) \| `none` | The key that opens and closes the game's full map on every client (game 1.0.2.1 only); a player's own key other than M wins. |
+| `vimp_map_reveal` | *(not set: on in a new game)* | `on` \| `off` | Lifts (`on`) or keeps (`off`) the fog over the whole map on every client (game 1.0.2.1 only). Not set, a player's own save keeps its fog. |
 
 For a fixed `vimp_time`, one game day lasts `vimp_time_scale * 24 / 1000` real minutes:
 `2000` gives 48 minutes (the default), `4000` gives 96, and `6000` gives 144. To choose another
@@ -563,27 +645,42 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 
 ### Entity synchronization
 
-The game's own people on foot are shared between players, always: where two players' areas meet, the game of the
+`vimp_npc_dense` and `vimp_traffic_dense` say how many of the game's own people and cars there are, from 0 (none) to 100
+(the game's usual number), and `vimp_worldsync` whether the players share them. Every combination works:
+
+| | `vimp_worldsync` off | `vimp_worldsync` on |
+|---|---|---|
+| Both at 0 | Players and their vehicles only (the default) | The same |
+| Over 0 | Each player's game makes its own, and the others do not see them | Everyone sees the same ones, up to the limits below |
+
+Not shared, two players on one street see different people and cars, and one can be hit by a car the other cannot see.
+With traffic not shared, a game also runs its own police cars, boats and trains.
+
+With `vimp_worldsync` on, where two players' areas meet, the game of the
 player with the lower id makes the people and the other game removes its own and shows those copies, so nobody sees
 them twice (`docs/PROTOCOL.md`, "The game's own people"). Traffic and parked cars follow the same rule, with
 `traffic_radius` (150 m) + 25 m as each game's keep range: the same parked car is not shown twice on the same spot.
-`vimp_npc_sync`, `vimp_traffic_sync` and `vimp_parked_sync` are ignored. Handing people or cars over to another player
+`vimp_world_mode`, `vimp_npc_sync`, `vimp_traffic_sync` and `vimp_parked_sync` are gone and ignored (the server logs a
+line if one is set). Handing people or cars over to another player
 is not available for now: `vimp_npc_handover`, `vimp_npc_in_vehicles` and `vimp_traffic_handover` are ignored (the
 server logs a line if one is set). Players, their vehicles and what scripts create are shared as before.
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_npc_max` | `24` | peds (`1..64`) | Max NPCs one player may claim at once. |
+| `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars. Read when the server starts. |
+| `vimp_npc_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | How many people the games make: 0 none, 100 their usual number. Replicated. `vimp_npc_density` (`0..1`, 0.3.9-beta.1) still works with `vimp_worldsync` on, when this one is not set. |
+| `vimp_traffic_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | The same for moving and parked cars; `vimp_traffic_density` as above. Replicated. |
+| `vimp_npc_max` | with `vimp_npc_dense`: 128 at 50, 255 at 100 | peds (`1..255`) | The most people one player shares at once. Not set, enough for what the game makes, and never under 24. With no other player within about 400 m a player keeps seeing everyone the game makes; when one is near, those over the limit go, so both see the same street. Clients before 0.3.9-beta.3 share 24 at most. |
 | `vimp_npc_damage` | `on` | `on` \| `off` | Route hits on remote NPC copies to their owner. |
 | `vimp_vehicle_keep` | `30` | **minutes** (`0` = until stop) | How long unoccupied synced vehicles persist (up to 256). |
 
-Broken world objects and police and crime sync are always on, each negotiated with the player's game. The limits
-below are kept for when shared traffic and parked cars come back:
+Broken world objects and police and crime sync are always on, each negotiated with the player's game. The limits of the
+shared cars (`vimp_worldsync` on):
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_traffic_max` | `16` | vehicles | Max active traffic vehicles claimed per player. |
-| `vimp_parked_max` | `16` | vehicles | Max parked vehicles claimed per player. |
+| `vimp_traffic_max` | with `vimp_traffic_dense`: 32 at 50, 64 at 100 | vehicles (`1..255`) | The most moving cars one player shares; never under 12 when not set. |
+| `vimp_parked_max` | with `vimp_traffic_dense`: 80 at 50, 160 at 100 | vehicles (`1..255`) | The same for parked cars (their pose goes once a second); never under 16 when not set. |
 
 ### Sync rates
 
@@ -632,10 +729,11 @@ The `jumptest` resource (`server-data/resources/jumptest`) goes through several 
 | `vimp_tick_hz` | `20` | **Hz** (`10..128`) | Server snapshot tick rate. |
 | `vimp_relay_batch_ms` | `10` | **ms** (`0..50`) | Relay coalescing window (`0` = no batching). |
 | `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. Linux uses batches of up to 64 per syscall, with no wait to fill a batch. |
-| `vimp_net_budget_kbps` | `512` | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
+| `vimp_callback_timeout_ms` | `5000` | ms (`1..2147483647`) | Default wait for [Lua callback replies](#network-callbacks-lua). Use `setr` to apply it on clients too. |
+| `vimp_net_budget_kbps` | `512`; `2048` with `vimp_worldsync` on | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
 | `vimp_max_dgram_bytes` | `1200` | **bytes** (`512..1400`) | Max UDP payload size per datagram. |
 | `vimp_move_max_speed` | `150` | **m/s** (`>0`) | Always-on, detection-only player movement report threshold. Accepted poses are sampled using server time over windows of at least one second; exceeding the threshold logs and emits `playerMoveSuspicious` without changing the relay. |
-| `vimp_flood_move` | `1000` | **MOVE/s** per player (`0` = no limit) | Anti-flood: all the poses one player sends (its own, its vehicle, the people it shares), burst 0.5 s. Excess is dropped; one log line per player every 10 s. A client sends at most 128 a second per entity. |
+| `vimp_flood_move` | `2000` | **MOVE/s** per player (`0` = no limit) | Anti-flood: all the poses one player sends (its own, its vehicle, the people it shares), burst 0.5 s. Excess is dropped; one log line per player every 10 s. A client sends at most 128 a second per entity. |
 | `vimp_flood_move_entity` | `150` | **MOVE/s** per entity (`0` = no limit) | Anti-flood: poses for one entity (burst 0.25 s). |
 | `vimp_flood_node` | `600` | **NODE/s** per player (`0` = no limit) | Anti-flood: node changes one player sends (burst 0.5 s). |
 | `vimp_flood_node_key` | `30` | **NODE/s** per (entity, node) (`0` = no limit) | Anti-flood: one node of one entity (burst 1 s). |

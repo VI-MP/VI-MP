@@ -60,7 +60,7 @@ enum MacPlay {
         return parts.allSatisfy { file(root.appendingPathComponent($0)) }
     }
 
-    static func prepare(session: URL, client: URL, sourceData: URL, seed: URL? = nil,
+    static func prepare(session: URL, client: URL, sourceData: URL,
                         stageVerifiedClient: ((URL) throws -> Void)? = nil) throws {
         let fm = FileManager.default
         guard clientPresent(client) else { throw Failure.missingClient }
@@ -90,39 +90,6 @@ enum MacPlay {
         } else {
             try fm.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
-        if let seed { try applyBaseSave(seed, data: data) }
-    }
-
-    static func applyBaseSave(_ seed: URL, data: URL) throws {
-        let fm = FileManager.default
-        func dirs(_ root: URL) -> [URL] {
-            ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])) ?? [])
-                .filter {
-                    guard let v = try? $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
-                    return v.isDirectory == true && v.isSymbolicLink != true
-                }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        }
-        let saves = data.appendingPathComponent("7952987A/saves", isDirectory: true)
-        let slots = dirs(saves).first.flatMap { dirs($0).first }
-            ?? saves.appendingPathComponent("0009000000000001/00000000-0000-0000-0000-00007952987a", isDirectory: true)
-        let slotName = #"^SARC[0-9]{4}~[0-9a-fA-F]+$"#
-        let seeds = dirs(seed).filter { $0.lastPathComponent.range(of: slotName, options: .regularExpression) != nil }
-        guard !seeds.isEmpty else { throw Failure.unsafeData }
-        for slot in seeds {
-            guard let items = fm.enumerator(at: slot, includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey]) else {
-                throw Failure.unsafeData
-            }
-            for case let item as URL in items {
-                let v = try item.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
-                guard v.isSymbolicLink != true, v.isRegularFile == true || v.isDirectory == true else { throw Failure.unsafeData }
-            }
-        }
-        try fm.createDirectory(at: slots, withIntermediateDirectories: true)
-        // 'data' is the fresh per-launch copy, never the player's original VODKA folder.
-        for old in dirs(slots) where old.lastPathComponent.range(of: slotName, options: .regularExpression) != nil {
-            try fm.removeItem(at: old)
-        }
-        for slot in seeds { try fm.copyItem(at: slot, to: slots.appendingPathComponent(slot.lastPathComponent)) }
     }
 
     static func make(runtime selectedRuntime: URL, gameRoot: URL, session: URL, address: String, name: String,

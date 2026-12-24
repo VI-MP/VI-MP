@@ -132,8 +132,31 @@ inline float orderSpeed(float speed, uint8_t gait) {
 
 // A player lets go of the stick about 1 s and 2.3 m before standing still, and its poses say so: the gait falls to STILL
 // while it still goes 3.5-4 m/s. Its copy is to brake then, with the game's own brake, over the same way.
-inline bool lettingGo(uint8_t newestGait, float newestMps, float brakeMps2) {
-    return newestMps < 0.3f || newestGait == STILL || brakeMps2 > 3.0f;
+// A runner's speed goes up and down with every step (3.9, 3.0, 3.6 m/s in 120 ms, testdata/rec-larp1.csv), and each way
+// down was taken for a stop: 100 of 148 brakes of running copies were taken back 0.17 s later, the copy lost its stride
+// and 15 of them ended in a placing (a full server, 2026-12-22). So slowing down counts once the fastest of its last
+// kStrideMs is well under the fastest before that, or the newest pose is far under it. A real stop (6 m/s2) is known
+// about 0.16 s later than before.
+constexpr int kStrideMs = 130, kBeforeMs = 450;
+constexpr float kDropMps = 0.8f, kHardDrop = 0.6f;
+struct Peaks {
+    float recent = 0.0f, before = 0.0f;
+    void add(int agoMs, float mps) {  // each pose, agoMs before the newest
+        if (agoMs < 0 || agoMs > kBeforeMs) return;
+        float& top = agoMs <= kStrideMs ? recent : before;
+        top = std::fmax(top, mps);
+    }
+};
+inline bool slowsDown(const Peaks& p, float newestMps) {
+    return p.before - p.recent > kDropMps || newestMps < kHardDrop * p.before;
+}
+// While it may be a stop and is not known yet, a copy near its place drops to its player's newest speed (no catching up,
+// but never under 0.6 of the drawn one): the pace is held, not ordered, so a step taken for a stop costs no stride.
+inline float easedPace(float paceMps, float drawnMps, float newestMps) {
+    return std::fmin(paceMps, std::fmax(newestMps, 0.6f * drawnMps));
+}
+inline bool lettingGo(uint8_t newestGait, float newestMps, float brakeMps2, bool slowsDown) {
+    return newestMps < 0.3f || newestGait == STILL || (brakeMps2 > 3.0f && slowsDown);
 }
 inline float brakePath(float mps) { return 0.08f * mps * mps; }  // measured on a player: 1.9 m from 4.8 m/s, 0.8 from 2.9
 // wayM: from the copy to where its player will stand (its newest pose and brakePath from there).
@@ -144,11 +167,25 @@ constexpr float kWalkBrakeMps = 1.0f, kRunBrakeMps = 2.4f;
 inline bool brakeNow(float ownMps, float wayM, bool released) {
     return ownMps > kRunBrakeMps ? wayM <= brakePath(ownMps) + 0.1f * ownMps : released && ownMps > kWalkBrakeMps;
 }
+// Too near the spot to stop at it with the go-to: that one passes it and runs on under the same order until its player
+// moves again. Of the brakes watched for 0.7 s with under half of brakePath left, 22 of 25 runners went over 0.8 m past the
+// spot, 4.8 m at most; with more left, 3 of 9 (fights, 2026-12-23). It is told to stand instead. leftM: along its way,
+// under 0 once past.
+inline bool brakeTooLate(float ownMps, float leftM) { return ownMps > kWalkBrakeMps && leftM < 0.5f * brakePath(ownMps); }
 // Its player goes on after all: over the slowest it went since. (Any single pose that slows less is not that.)
 // Or it slowed down to a walk and walks on at a steady pace (slowsMps2 under 1): that copy stopped with its brake and
 // stood 2.5 s, until the brake timed out, 4 m behind. (With no brake at all for it, the copy went 1.5 m ahead.)
 inline bool goesOn(float newestMps, float slowestMps, uint8_t newestGait, float slowsMps2) {
     return newestMps > slowestMps + 0.8f || (newestGait != STILL && newestMps > kBriskMps && slowsMps2 < 1.0f);
+}
+
+// A running copy that has to be placed is put at its player's newest pose, not at the one drawn (~0.25 s, 1.4 m, before
+// it): it starts from a stand, takes 0.5-1 s to run again, and from the drawn pose it was often over the limit again and
+// placed twice (11 of 49 placings within 3 s of the one before, 2026-12-22). Only while its player runs on, and never
+// further than poses can be apart.
+constexpr float kPlaceAheadMaxM = 3.0f;
+inline bool placesAtNewest(float drawnMps, float newestMps, float apartM) {
+    return drawnMps > kRunMps && newestMps > kRunMps && apartM <= kPlaceAheadMaxM;
 }
 
 // Close a standing jump's height error over about 100 ms. Limit the correction

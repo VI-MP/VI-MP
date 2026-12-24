@@ -179,9 +179,11 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
                 "p": params,
                 "c": conf,
             }
+            if v.get("aliases"):
+                rec["a"] = [pascal(a) for a in v["aliases"]]
             if v.get("by"):
                 rec["by"] = v["by"]
-                rec["a"] = [f"N_0x{int(v['unnamed_alias'][3:], 16):016x}"]
+                rec["a"] = rec.get("a", []) + [f"N_0x{int(v['unnamed_alias'][3:], 16):016x}"]
                 if v.get("from"):
                     rec["src"] = v["from"]
                 if v.get("via"):

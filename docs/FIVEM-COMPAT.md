@@ -12,15 +12,15 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 | Area | Today | Verdict |
 |---|---|---|
 | Lua (server and client) | CfxLua, FiveM's own Lua: its syntax and native vectors. Runs pma-voice unchanged | Done. Matrices and the `glm` library are left out |
-| JavaScript | Server JS in Node.js, behind `vimp_js`; client JS in V8, in a `vimp.asi` built with `VIMP_JS` and `js=1` in `vimp.ini`. Both off by default: [JAVASCRIPT.md](JAVASCRIPT.md) | Done, to be tried with real resources (and the client in the game) |
-| C# | In .NET 10, with FiveM's C# API: the server's behind `vimp_csharp`, the game's behind `VIMP_CSHARP` and `cs` in `vimp.ini` (all off by default): [CSHARP.md](CSHARP.md) | Done on both sides, to be tried with real resources and in game |
+| JavaScript | Server JS in Node.js, always on; client JS in V8, in a `vimp.asi` built with `VIMP_JS` and `js=1` in `vimp.ini` (off by default): [JAVASCRIPT.md](JAVASCRIPT.md) | Server: done, tried with screenshot-basic and npwd. Client: done, to be tried with real resources in the game |
+| C# | In .NET 10, with FiveM's C# API: the server's always on, the game's too, in a locked process: [CSHARP.md](CSHARP.md) | Server: done, tried with vMenu's. Client: done, to be tried with real resources in the game |
 | Events | The basics, `playerConnecting` with deferrals | Fully possible. Missing: resource and game events |
 | Exports | Done between Lua resources | Fully possible, including the `__cfx_export_` scheme bridges use |
 | Game natives | 1501 by name | Partial forever: GTA VI shares only 26 % of GTA V's names |
 | FiveM's own functions | [Counts by side](FIVEM-NATIVES.md) | Entity functions depend on which data is synced |
 | State bags | Player, global, entity | Fully possible |
 | Resources | `fxmanifest` (run as Lua), `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: cached download |
-| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs and loading screens. No DUI, no exclusive fullscreen |
+| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs, loading screens and pages on objects (DUI). No runtime textures |
 | Voice | Functions that only keep state | Possible with our own voice. It will not be real Mumble |
 | Entities and OneSync | Players synced by hand | Partial. There is no game netcode: each thing is synced separately |
 | ACE permissions | Done | Complete |
@@ -106,7 +106,12 @@ for them, as untrusted.
   come back as extra results, as in FiveM. `PointerValueEntity()` is VI:MP's own: an entity written through a
   pointer is a 16-byte reference in GTA VI, and comes back as a handle (`PointerValueInt()` would give 4 bytes
   of it). `GetWaterHeight`, `GetWaterHeightNoWaves` and `TestVerticalProbeAgainstAllWater` need no pointer: the height
-  comes back as the second result either way. A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
+  comes back as the second result either way. `GetCurrentPedWeapon(ped, bool)` works as in FiveM (`armed, weapon`), though
+  GTA VI's takes a pointer and an int in between. For the other natives whose handler uses an *any* argument as an
+  address without a test for 0 (`client/native_pointers.inc`, read from build 1.0.2.1), a call without a string or a
+  pointer there gives the native zeroed memory of the client's: what it writes is lost, and the log says so. Before,
+  the native faulted (and up to 0.3.7 that froze the game). `GetVehicleColours` gives no colours in this build: its handler
+  writes two vectors, close to the model's bounds. A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
   (`Citizen.ResultAsString()` on an *any* result) is read only from committed, readable memory, at most 4 KB.
 
   **Limits.** Cutting integers to 32 bits keeps a script from naming addresses above 4 GB (where the game's image is
@@ -117,11 +122,11 @@ for them, as untrusted.
 
 ### JavaScript
 
-**Server: exists, off by default.** With `set vimp_js 1` (Node.js is in the release's runtimes zip), a resource's server
-JS runs in one Node process, with FiveM's server JS API and Node's modules, next to its Lua (option 1 below). The API
+**Server: exists, always on.** A resource's server JS (Node.js is in the release's runtimes zip)
+runs in one Node process, with FiveM's server JS API and Node's modules, next to its Lua (option 1 below). The API
 is the resource's Lua state underneath, so JS and Lua share events, exports, commands and state bags. A call into the
-server costs about 40 µs. [JAVASCRIPT.md](JAVASCRIPT.md) has the details and limits. Without `vimp_js`, `.js` scripts
-are skipped with a warning that says how to turn it on.
+server costs about 40 µs. [JAVASCRIPT.md](JAVASCRIPT.md) has the details and limits. Without Node.js, `.js` scripts
+are skipped with a line that says what is missing.
 
 **Client: exists, off by default.** As in FiveM, the client runs V8 without Node (option 2). VI:MP's `vimp.asi` has
 it, and V8 is in the release's runtimes zip; it runs when the player sets `js=1` in `vimp.ini`. It has FiveM's
@@ -139,21 +144,21 @@ Discord bridges, txAdmin) use Node modules, so a JS engine without Node is not e
    (`query`, `single`, `scalar`, `insert`, `update`, `prepare`, `transaction`), written in Rust. ESX, QBCore and ox
    depend on it, and it is the first thing a real server needs.
 
-Option 3 came first (VI:MP's own `oxmysql`); option 1 is what `vimp_js` is.
+Option 3 came first (VI:MP's own `oxmysql`); option 1 is what runs today.
 
 ### C#
 
-**Server: exists, off by default.** With `set vimp_csharp 1` (.NET 10 is in the release's runtimes zip), a resource's
-`.net.dll` assemblies run in one .NET process, with FiveM's server C# API (`CitizenFX.Core`: `BaseScript`, events,
+**Server: exists, always on.** A resource's
+`.net.dll` assemblies run in one .NET 10 process (the runtime is in the release's runtimes zip), with FiveM's server C# API (`CitizenFX.Core`: `BaseScript`, events,
 exports, ticks, commands, `API.*`). Each resource has its own load context, as each FiveM resource has its own
 AppDomain. As for JavaScript, the API is the resource's Lua state underneath, so C#, Lua and JS share events, exports,
 commands and state bags. A native call costs about 36 µs. [CSHARP.md](CSHARP.md) has the details and limits.
 
-**Client: exists, off by default.** VI:MP's `vimp.asi` starts the .NET 10 runtime of the release's runtimes zip (through hostfxr, on a thread of its own that hands every native back to the script fiber), and runs a
-resource's `.net.dll` client scripts with FiveM's client C# API: every native of the game by its FiveM name
-(generated from `client/natives_fivem.inc`), `Game`, `World.CreateVehicle`, `Player`, `Entity`, `Ped`, `Vehicle`.
-Unlike Lua and JS it has no sandbox, so a player turns it on per server (`cs` in `vimp.ini`), and the server sends the
-C# only to games that said `HELLO_CS`. A native call costs about 2 µs. Tested with `scripts_test` and in game.
+**Client: exists, always on.** VI:MP's `vimp.asi` starts the .NET 10 runtime of the release's runtimes zip in a process
+that Windows locks up (no files, network or programs: [SECURITY.md](SECURITY.md)), and runs a resource's `.net.dll`
+client scripts with FiveM's client C# API: every native of the game by its FiveM name (generated from
+`client/natives_fivem.inc`), `Game`, `World.CreateVehicle`, `Player`, `Entity`, `Ped`, `Vehicle`. FiveM does the same job
+with Mono's own security, which .NET 10 no longer has. The server sends the C# only to games that said `HELLO_CS`.
 
 ## 2. Events
 
@@ -168,22 +173,25 @@ with `(playerId, forPlayerId)` when visibility changes. See [SERVER-API.md](SERV
 arguments and scope conditions.
 
 For unknown player chat commands, `__cfx_internal:commandFallback` is server-origin only and can consume the
-line (see [Resources](RESOURCES.md#unknown-slash-commands)).
+line (see [Resources](RESOURCES.md#unknown-slash-commands)). For a line typed in the server's console that no
+command takes, the server raises `rconCommand(name, args)`; there is no RCON service, so only the console raises it.
+`RegisterConsoleListener` and `GetConsoleBuffer` give resources the console, with secret convar values hidden.
 
 **Possible and clear.**
 
 | Missing | Note |
 |---|---|
-| `presentCard` in `playerConnecting` | VI:MP shows plain-text `fallbackText` (or the card's TextBlocks), not forms, and never calls its callback |
-| `rconCommand` | Legacy remote-console event; VI:MP does not run an RCON service |
+| `handover` in `playerConnecting` | Does nothing. `presentCard` shows its form and calls its callback ([Resources](RESOURCES.md#forms-before-the-player-is-in)) |
 
-**Depends on sync.** `entityCreating`, `entityRemoved`, `onPlayerBucketChange` and `onEntityBucketChange` need
-the server's entity registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person,
-with the owner and the kind after the entity ([RESOURCES.md](RESOURCES.md)).
+**Depends on sync.** `entityCreating`, `onPlayerBucketChange` and `onEntityBucketChange` need the server's entity
+registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person, with the owner and the
+kind after the entity; `entityRemoved` when one goes, with the last owner, the kind and why
+([RESOURCES.md](RESOURCES.md)).
 
-**Needs research.** `gameEventTriggered` and the `CEventNetwork...` events (damage, death, entering a vehicle) come
-from GTA V's network event system. In GTA VI the equivalent has to be found, or emulated by comparing state every
-frame. The `baseevents` resource (`baseevents:onPlayerDied`, `enteredVehicle`) is pure Lua over natives and will
+**Partly there.** `gameEventTriggered`, on the client, with `CEventNetworkEntityDamage` (players and people hurt or
+killed) and `CEventNetworkPlayerEnteredVehicle`, in FiveM's places. GTA V raises them from its network event system;
+VI:MP makes them from the hits it passes and the health it sees, so vehicle damage, `CEventNetworkVehicleUndrivable`
+and the other `CEvent...` do not exist ([CLIENT-API.md](CLIENT-API.md#game-events) lists the differences). The `baseevents` resource (`baseevents:onPlayerDied`, `enteredVehicle`) is pure Lua over natives and will
 work as soon as those natives exist.
 
 ## 3. Exports
@@ -291,7 +299,7 @@ Lua functions from game natives. The overlap by group gives a first indication o
 - Clothing: there is no `SetPedComponentVariation`. There are `_GET_PERSCHAR_OUTFIT` and `_SET_PERSCHAR_OUTFIT` and
   an inventory system (ITEMDATABASE, INVENTORY). FiveM clothing resources will not work as they are: the component
   numbers belong to GTA Online's models.
-- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
+- Weapons (`GiveWeaponToPed`, `RemoveWeaponFromPed`, `RemoveAllPedWeapons`, `DrawPedWeapon`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
   peds made by `CreatePed`, whole body, through `PLAY_ENTITY_SCRIPTED_ANIM`; the flags are missing), vehicle mods, plate styles, fuel, weather,
   sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
 - The 552 natives with a guide name (they start with `_`) are not exposed to scripts. They can be, with an
@@ -316,17 +324,30 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 |---|---|
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing`, `GetPlayerLastMsg` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
-| Resources | `SaveResourceFile` works on the server. `StartResource` and `StopResource` are not exposed as script functions, and `ScheduleResourceTick` is a no-op. |
-| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
+| Resources | `SaveResourceFile`, `StartResource` and `StopResource` work on the server; the last two act once the calling handler has returned. `ScheduleResourceTick` is a no-op. |
+| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | Done. `PerformHttpRequest` and `PerformHttpRequestAwait` use the system's `curl`, off the server's loop. `SetHttpHandler` answers `/<resource>/...` on the server's TCP port ([SERVER-API.md](SERVER-API.md)) |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
-| Buckets and culling | Server scripts can get and set a player or entity's routing bucket. There is no per-player `SetPlayerCullingRadius` API. |
+| Buckets and culling | Server scripts can get and set a player or entity's routing bucket. Server Lua has `SetPlayerCullingRadius` and `SetEntityDistanceCullingRadius` for synced players, vehicles and NPCs. |
 | Colshapes | Done, on the server and in the game: players, NPCs and vehicles, not objects |
 | Raw keys (`IsRawKeyDown`...) | Possible in `vimp.asi` |
 | Client session (`GetCurrentServerEndpoint`, `GetGameBuildNumber`) | Implemented. `IsNuiFocused` also works on the client. |
 | NUI and DUI | Section 7 |
 | Mumble | Section 8 |
 | Timecycles, runtime textures, fonts, handling, doors (the `gta5` ones) | Research. They touch game memory |
-| Commerce (`DoesPlayerOwnSku`...), Discord, `GetPlayerGuid` | Do not apply. They can stay as functions that answer "no" |
+| Discord Rich Presence | Seven client Lua setters. The launcher owns the connection and applies the player's Discord setting. |
+| Commerce (`DoesPlayerOwnSku`...), `GetPlayerGuid` | Do not apply. They can stay as functions that answer "no" |
+
+When the launcher starts the game, `SetDiscordAppId` and `SetRichPresence` select the resource's application
+and text. Pass the public ID as a string. Use `SetRichPresence("Freeroam | 1/8", "Southside")` to set Discord's
+details and state separately. The second argument is optional. Omitting it clears the previous state.
+Discord controls the layout and may hide the state in compact views. Each field supports up to 128 characters.
+`SetDiscordRichPresenceAsset` and `SetDiscordRichPresenceAssetSmall`
+take uploaded asset keys, with hover text from `SetDiscordRichPresenceAssetText` and
+`SetDiscordRichPresenceAssetSmallText`. `SetDiscordRichPresenceAction(index, label, url)` sets slot 0 or 1
+(HTTPS only). The game sends a complete activity for the last resource to write, never a mix of two resources.
+An empty presence text or stopping the resource releases it. Disconnecting releases all overrides.
+The launcher checks for updates every five seconds. Private and Off ignore all overrides. A client without a
+matching launcher can run these calls but will not change Discord. See [SECURITY.md](SECURITY.md#discord-presence).
 
 `GetCurrentServerEndpoint()` is client-only. It returns the connected game server's numeric UDP address and
 port (`127.0.0.1:7788` or `[::1]:7788`), or `nil` if the session is not active. It does not do DNS lookups
@@ -369,7 +390,6 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 
 | Missing | Note |
 |---|---|
-| `StartResource`, `StopResource` | The console commands exist; synchronous results for those script functions are still missing |
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
 | `server_only`, `lua54`, `game`, `fx_version`, `this_is_a_map` | Accept without complaining. `game 'gta5'` must not prevent loading |
@@ -397,13 +417,17 @@ unchanged. `IsVimp()` answers `true` for those who want to tell the difference.
 **Exists** (option 1 below, `docs/NUI.md`). A resource's `ui_page` shows in a transparent WebView2 window that
 `vimp.exe nui` keeps over the game's window, isolated under `https://cfx-nui-<resource>/` with `nui://` URL
 rewriting and HTTP Range requests (`206`). `SendNUIMessage` (table), `SendNuiMessage` (raw JSON string),
-`RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType` (`__cfx_nui:<name>`), `SetNuiFocus`,
+`RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType` (`__cfx_nui:<name>`),
+`RegisterRawNuiCallback`, `UnregisterRawNuiCallback`, `SetNuiFocus`,
 `SetNuiFocusKeepInput` (`WS_EX_NOACTIVATE` for cursor-only focus; key mappings and voice PTT active when keeping
 input), `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`,
-`GetParentResourceName()`, and `invokeNative('openUrl', url)` work. Missing: DUI and `SendLoadingScreenMessage`.
+`GetParentResourceName()`, and `invokeNative('openUrl', url)` work. `CreateDui` and its functions
+work too, but not FiveM's runtime textures: a page goes on an object with `SetVimpDuiOnEntity`
+([NUI.md](NUI.md#what-fivem-has-and-vimp-cannot-offer)).
 With no page, callbacks that look like "ready" are still called once. In place of the `screenshot-basic` resource,
 `TakeVimpScreenshot(options, cb)` gives a JPEG data URI of the game's frame without the pages on it
-even before a page opens. See [Game frame capture](CLIENT-API.md#game-frame-capture) for the Lua, JS and C# calls.
+even before a page opens. `getUserMedia` works, and the player allows the microphone and the webcam per server and
+resource, in F2 instead of FiveM's F8 ([NUI.md](NUI.md#microphone-and-webcam)). See [Game frame capture](CLIENT-API.md#game-frame-capture) for the Lua, JS and C# calls.
 
 **How it is in FiveM.** A Chromium (CEF) inside the game draws the pages of every resource over the picture.
 `ui_page` declares the page, `SendNUIMessage` sends it a message, the page answers with
@@ -423,7 +447,7 @@ it can switch to option 2. Either way these have to be provided: `nui://resource
 `https://cfx-nui-resource/`, `GetParentResourceName()` in the page, callbacks through `fetch`, `SetNuiFocus`,
 `SetNuiFocusKeepInput`, `IsNuiFocused` and `SendLoadingScreenMessage`.
 
-**Not for now.** DUI and runtime textures.
+**Not possible for now.** Runtime textures (`CreateRuntimeTxd`, `AddReplaceTexture`): GTA VI has no natives for them.
 
 ## 8. Voice
 
@@ -473,6 +497,8 @@ the server and a distance filter. Cars are in progress.
   no game sends them: armour, maximum health, livery, and colours as FiveM numbers them.
   Both sides support `GetVehicleNumberPlateText` and `SetVehicleNumberPlateText`. The client uses a local handle,
   the server uses the vehicle network id. A server assignment takes priority over owner changes.
+  Vehicle mods (`SetVehicleMod`, `ToggleVehicleMod`...) are numbered per type and model in GTA V. GTA VI has items in
+  slots instead, by hash: `GetVehicleTuning` and `SetVehicleTuningPart` and, on the server, `SetVehicleTuningParts`.
   `GetIsVehicleEngineRunning` neither: `kEngineOn` only says that the owner sits in a vehicle whose engine is not
   wrecked.
   Server resources can also enumerate the same ped and vehicle snapshots with
@@ -565,9 +591,8 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 5. Native `oxmysql` and `PerformHttpRequest`.
 6. NUI with WebView2: done (`docs/NUI.md`).
 7. Emulated natives in batches: entity creation, blips, text and markers, controls.
-8. JavaScript: done behind switches ([JAVASCRIPT.md](JAVASCRIPT.md)), server in Node (`vimp_js`) and client in V8
-   (`VIMP_JS`). C#: done behind switches ([CSHARP.md](CSHARP.md)), server (`vimp_csharp`) and client (`VIMP_CSHARP`,
-   `cs`), in .NET 10. Then txAdmin.
+8. JavaScript ([JAVASCRIPT.md](JAVASCRIPT.md)): done, server in Node and client in V8 (`js`, off by default). C#
+   ([CSHARP.md](CSHARP.md)): done, server and client, in .NET 10. Then txAdmin.
 
 ## Decisions taken
 
@@ -581,7 +606,7 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 3. **Population: a world with players only.** No shared traffic or pedestrians.
 4. **JavaScript: a native `oxmysql`.** The plan is an `oxmysql` resource of our own, written in Rust, with the same
    exports (`query`, `single`, `scalar`, `insert`, `update`, `prepare`, `transaction` and their `_async` variants,
-   plus `MySQL.*`). Done, on SQLite. Full Node, for server resources in JavaScript, came after: `vimp_js`.
+   plus `MySQL.*`). Done, on SQLite. Full Node, for server resources in JavaScript, came after.
 5. **`GetGameName()` answers `fivem`.** Done, with `IsVimp()`.
 6. **Lua: CfxLua.** Done, with native vectors; see section 1.
 
@@ -600,4 +625,4 @@ These are comparisons with the FiveM server and NUI implementation at
 |---|---|---|
 | A server resource lists replicated NPCs for its bot monitor. | [FiveM server pools and ped enumeration](https://github.com/citizenfx/fivem/blob/7ed0acb05ce13a581b6b244ccddee724dfe4a9ea/code/components/citizen-server-impl/src/state/ServerGameState_Scripting.cpp#L1151-L1235). VI:MP previously enumerated connections for peds. Server `GetAllPeds()` and `GetGamePool('CPed')` now read the same snapshot; neither sees ambient-only NPCs. | Load a resource, enumerate two players, an NPC and two cars, drop the NPC and a car, verify fresh results and no stale handles. Covered by `lua_resource_enumerates_live_server_game_pools`. |
 | A delayed state-bag callback sees an entity that already left. | [FiveM server resolver](https://github.com/citizenfx/fivem/blob/7ed0acb05ce13a581b6b244ccddee724dfe4a9ea/code/components/citizen-server-impl/src/state/ServerGameState_Scripting.cpp#L2428-L2491) consults live registries. VI:MP's legacy `GetEntityFromStateBagName` and `GetPlayerFromStateBagName` still only parse the numeric suffix. Use VI:MP's explicit `GetEntityHandleFromStateBagName` for a live gameplay handle on the client, or the tracked network ID on the server; use `GetEntityStateBagNameFromHandle` for the reverse conversion. Neither changes `Entity(id).state`'s network-ID contract. | Check a live, removed and never-seen ID and wrong bag type on the server. On the client, verify an overlapping handle and network ID resolve to different objects, and an out-of-scope bag resolves to 0. |
-| A garage UI needs an explicit layer relative to passive HUD resources. | [FiveM SetNuiZindex](https://github.com/citizenfx/fivem/blob/7ed0acb05ce13a581b6b244ccddee724dfe4a9ea/code/components/nui-resources/src/ResourceUIScripting.cpp#L445-L473) changes the invoking resource's frame ordering. VI:MP's Windows root page (`cli/src/nui.rs`) assigns its own layers; the shared Lua NUI API has no setter. **Separate client work:** keep drawing order distinct from keyboard focus. | Open two overlapping pages in both orders. Change the visual layer without stealing input, then close/restart the top resource. Repeat on each renderer that implements the feature. |
+| A garage UI needs an explicit layer relative to passive HUD resources. | [FiveM SetNuiZindex](https://github.com/citizenfx/fivem/blob/7ed0acb05ce13a581b6b244ccddee724dfe4a9ea/code/components/nui-resources/src/ResourceUIScripting.cpp#L445-L473) changes the invoking resource's frame ordering. VI:MP supports resource page layers independently of input focus; see [NUI layering](NUI.md#resource-page-layering) for its default and tie behavior. | Open two overlapping pages in both orders. Change the visual layer without stealing input, then close/restart the top resource. Repeat on each renderer that implements the feature. |
