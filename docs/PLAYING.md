@@ -135,7 +135,8 @@ vimp play 203.0.113.10:7788 --password P
 
 `vimp play` copies the client into `<larp>\mods` when it changed, then starts larp with the
 server, your name and freeroam. Graphics and controls are larp's own (its F10 menu and settings.ini): VI:MP does
-not set them. Intro movies are always skipped (the game's own `-skipToIIS`). The client stays in `mods`
+not set them. Intro movies are always skipped (the game's own `-skipToIIS`), and the
+start screen's button is pressed for you. The client stays in `mods`
 after (larp or VODKA opened on their own load it offline: F2 lists the servers). Only when another mod's
 `ViceHook.dll` or another multiplayer's client (AmericasM's `americasm.asi`, which cannot share a game with VI:MP) is
 there, a small `vimp mods-guard` takes VI:MP out again when the game closes and puts theirs back. `vimp.ini`, your

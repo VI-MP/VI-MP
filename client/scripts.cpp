@@ -4041,8 +4041,11 @@ void (*g_ownPageCalled)(const std::string&, const std::string&) = nullptr;
 // starts when the player came without it.
 void openLoadscreen(const std::string& res, const std::string& page, const std::map<std::string, std::string>& files,
                     bool manual, const std::string& message, const char* how) {
-    nui::page(res, page, files);
-    if (!message.empty()) nui::message(res, message);
+    // Already there since the start of the game (vimp.cpp, earlyMain): it stays as it is.
+    if (!nui::hasPage(res)) {
+        nui::page(res, page, files);
+        if (!message.empty()) nui::message(res, message);
+    }
     g_ls.res = res;
     g_ls.manual = manual;
     g_ls.up = true;

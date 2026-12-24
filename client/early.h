@@ -1,0 +1,36 @@
+// The start of the game, before its world is up: no script of the game runs yet, so scriptMain (vimp.cpp) does not
+// either. From the moment the game has a window until scriptMain begins, a thread of ours (vimp.cpp, earlyMain) shows
+// the server's loading screen over the start screen and the game's own loading screens, and presses the button the
+// start screen waits for: a player who came with `vimp play` has already said where they are going.
+//
+// This file is when to press what (early_test.cpp). The key is the game's alone (keyfilter::press): another window in
+// front gets nothing, and the start goes on behind it. It stops for good after kGiveUpMs: a game that waits for
+// something else then (a sign-in, a warning) is the player's, with the loading screen out of the way.
+#pragma once
+#include <cstdint>
+
+namespace early {
+
+constexpr uint64_t kFirstMs = 4000;    // after the window is there: the game is still setting up
+constexpr uint64_t kEveryMs = 900;
+constexpr uint64_t kGiveUpMs = 180000;
+
+// The layers' keys for the pad's A (larp and VODKA: Shift and Enter), one after the other: a layer asks for Shift as
+// either side of the keyboard or as both.
+constexpr int kKeys[] = {0x10 /* VK_SHIFT */, 0xA0 /* VK_LSHIFT */, 0x0D /* VK_RETURN */};
+
+struct Presses {
+    uint64_t next = 0;
+    int n = 0;
+};
+
+inline bool gaveUp(uint64_t windowAt, uint64_t now) { return now - windowAt >= kGiveUpMs; }
+
+// The key to press now, 0 for none. `windowAt`: when the game's window came.
+inline int keyNow(Presses& p, uint64_t windowAt, uint64_t now) {
+    if (now - windowAt < kFirstMs || gaveUp(windowAt, now) || now < p.next) return 0;
+    p.next = now + kEveryMs;
+    return kKeys[p.n++ % (sizeof kKeys / sizeof kKeys[0])];
+}
+
+}  // namespace early
