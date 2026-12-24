@@ -2196,6 +2196,86 @@
       "example": "local on = IsIdleCamEnabled()"
     },
     {
+      "name": "SetWorldSnow",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ground", "type": "boolean", "desc": "Snow on the ground."},
+        {"name": "falling", "type": "boolean|number", "desc": "How hard it snows, 0.0 to 1.0. True is 0.35."},
+        {"name": "light", "type": "number", "optional": true, "desc": "How bright the snow is by day, 0.3 to 1.0. 0.76 by default."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the snow was set."},
+        {"name": "reason", "type": "string|nil", "desc": "'unsupported' on another game build."}
+      ],
+      "summary": "Turns the game's own snow on or off for the local player.",
+      "notes": "Snow falls in place of the rain, so there must be rain (SetRain). The last resource to call it decides, and all of it goes when that resource stops. Not defined in older clients.",
+      "example": "SetWorldSnow(true, 0.4)\nSetRain(0.4)"
+    },
+    {
+      "name": "GetWorldSnow",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "ground", "type": "boolean", "desc": "Snow on the ground was asked for."},
+        {"name": "falling", "type": "boolean", "desc": "Falling snow was asked for."},
+        {"name": "built", "type": "boolean", "desc": "The game has built the ground's cover."},
+        {"name": "litFlakes", "type": "boolean", "desc": "This game draws the flakes with light."},
+        {"name": "vehicles", "type": "boolean", "desc": "This game draws snow on vehicles."}
+      ],
+      "summary": "Says what snow is on, and what of it this game draws.",
+      "example": "local ground, falling, built = GetWorldSnow()"
+    },
+    {
+      "name": "SetStreetClothes",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "female", "type": "boolean", "desc": "For women, or else for men."},
+        {"name": "place", "type": "string", "desc": "'outer', 'hat' or 'legs'."},
+        {"name": "items", "type": "table", "desc": "List of garment item hashes, at most 64. An empty list for none."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the list was taken."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false."}
+      ],
+      "summary": "Gives the people of the street garments to wear, the same ones in every player's game.",
+      "notes": "Players, peds of resources and missions, animals and people in uniform are left alone, and so is whoever wears something of that kind already. One resource at a time.",
+      "example": "SetStreetClothes(true, 'hat', { 0x6091BFD3 })"
+    },
+    {
+      "name": "GetStreetClothesCount",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "count", "type": "integer", "desc": "Garments put on since the client started."}
+      ],
+      "summary": "Says how many garments of SetStreetClothes this client has put on.",
+      "example": "print(GetStreetClothesCount())"
+    },
+    {
+      "name": "SetVehicleTyreGrip",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Vehicle handle."},
+        {"name": "grip", "type": "number", "desc": "0.1 to 1.0, of the vehicle's own grip. 1.0 gives it back."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "False when its wheels cannot be read."}
+      ],
+      "summary": "Sets how well a vehicle's tyres hold, as a part of its own grip.",
+      "notes": "Less makes it brake later and slide. Held until set to 1.0, or until the last resource that set one stops. Only useful on the vehicle this player drives.",
+      "example": "SetVehicleTyreGrip(vehicle, 0.75)"
+    },
+    {
       "name": "SetPlayerModel",
       "category": "Game Helpers",
       "side": "client",
