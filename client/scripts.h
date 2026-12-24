@@ -71,6 +71,12 @@ struct Env {
     void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
     bool (*isIdleCamEnabled)() = nullptr;
     void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
+    // SetWorldSnow / GetWorldSnow: the game's own snow (native_snow.h). The last resource to call it decides, until it
+    // stops. setSnow: false when this game has none we know. snowState: bit 0 ground, 1 falling, 2 the cover is built,
+    // 3 flakes with light, 4 snow on vehicles.
+    bool (*setSnow)(const std::string& resource, bool ground, float falling, float light) = nullptr;
+    int (*snowState)() = nullptr;
+    void (*snowResourceStopped)(const std::string& resource) = nullptr;
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
     const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;

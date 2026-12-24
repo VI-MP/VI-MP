@@ -1889,6 +1889,13 @@ int idleCamTest() {
     env.setIdleCamEnabled = [](const std::string& resource, bool enabled) { owner = enabled ? resource : ""; };
     env.isIdleCamEnabled = [] { return !owner.empty(); };
     env.idleCamResourceStopped = [](const std::string& resource) { stopped += resource + ";"; };
+    static std::string snow;
+    env.setSnow = [](const std::string& resource, bool ground, float falling, float light) {
+        snow += resource + (ground ? " G" : " -") + std::to_string(static_cast<int>(falling * 100 + 0.5f)) + (light > 0 ? "L" : "") + ";";
+        return true;
+    };
+    env.snowState = []() { return 5; };
+    env.snowResourceStopped = [](const std::string& resource) { snow += resource + " stopped;"; };
     scripts::init(env, ".");
     startTestResource("idlecam", R"lua(
         assert(IsIdleCamEnabled() == false)
@@ -1897,9 +1904,15 @@ int idleCamTest() {
         SetIdleCamEnabled(false)
         assert(IsIdleCamEnabled() == false)
         SetIdleCamEnabled(true)
+        assert(SetWorldSnow(true, false) == true)
+        assert(SetWorldSnow(true, true) == true)
+        assert(SetWorldSnow(true, 0.8, 0.7) == true)
+        local ground, falling, built = GetWorldSnow()
+        assert(ground == true and falling == false and built == true)
     )lua");
     if (owner != "idlecam") ++g_errors;
     scripts::reset();
+    if (snow != "idlecam G0;idlecam G35;idlecam G80L;idlecam stopped;") ++g_errors;
     if (stopped != "idlecam;") ++g_errors;
     std::printf(g_errors ? "idle camera test failed: %d\n" : "idle camera test passed\n", g_errors);
     return g_errors ? 1 : 0;

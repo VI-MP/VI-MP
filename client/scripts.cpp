@@ -2978,6 +2978,24 @@ int l_set_idle_cam_enabled(lua_State* L) {
     return 0;
 }
 
+// SetWorldSnow(ground, falling[, light]): true, or false and "unsupported". `falling`: a boolean, or how hard, 0.0 to 1.0.
+// `light`: how bright the snow is by day, 0.3 to 1.0.
+int l_set_world_snow(lua_State* L) {
+    if (!g_env.setSnow || !g_env.setSnow(vmOf(L)->name, lua_toboolean(L, 1) != 0,
+                                       lua_type(L, 2) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 2)) : lua_toboolean(L, 2) ? 0.35f : 0.f,
+                                       lua_type(L, 3) == LUA_TNUMBER ? static_cast<float>(lua_tonumber(L, 3)) : 0.f)) return blipResult(L, "unsupported");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// GetWorldSnow(): on the ground, falling, whether the ground's cover is there yet, and whether the
+// game draws lit flakes and snow on vehicles.
+int l_get_world_snow(lua_State* L) {
+    const int state = g_env.snowState ? g_env.snowState() : 0;
+    for (int bit : {1, 2, 4, 8, 16}) lua_pushboolean(L, (state & bit) != 0);
+    return 5;
+}
+
 int l_is_idle_cam_enabled(lua_State* L) {
     lua_pushboolean(L, (g_env.isIdleCamEnabled && g_env.isIdleCamEnabled()) ? 1 : 0);
     return 1;
@@ -4149,6 +4167,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},
         {"IsIdleCamEnabled", l_is_idle_cam_enabled},
+        {"SetWorldSnow", l_set_world_snow},
+        {"GetWorldSnow", l_get_world_snow},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);
@@ -4312,6 +4332,7 @@ void stopResource(const std::string& nameIn) {
     flushPresence();
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
+    if (g_env.snowResourceStopped) g_env.snowResourceStopped(name);
     native_interactions::resourceStopped(name.c_str());
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);

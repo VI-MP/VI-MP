@@ -166,7 +166,7 @@ set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
 set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
 
 set(FRAME_CAPTURE_SOURCES frame_capture.cpp shot_jpeg.cpp)
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_snow.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
@@ -293,6 +293,13 @@ target_compile_options(globalblips_test PRIVATE /W4 /EHsc /utf-8)
 # personal_test: personal.h (the player's own pages and themes: the folder, the colours, the feed), no game.
 add_executable(personal_test personal_test.cpp)
 target_compile_options(personal_test PRIVATE /W4 /EHsc /utf-8)
+
+# snow_shader_test, snow_tracks_test: the rebuilt snow shaders on containers made there; the tracks, the snow on vehicles
+# and their cabins (docs/SNOW.md), no game.
+add_executable(snow_shader_test snow_shader_test.cpp)
+target_compile_options(snow_shader_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(snow_tracks_test snow_tracks_test.cpp)
+target_compile_options(snow_tracks_test PRIVATE /W4 /EHsc /utf-8)
 
 # serverlist_test: serverlist.h (the in-game server list as text), no game.
 add_executable(serverlist_test serverlist_test.cpp)
