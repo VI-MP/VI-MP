@@ -1912,6 +1912,7 @@ int idleCamTest() {
         assert(SetWorldSnow(true, false) == true)
         assert(SetWorldSnow(true, true) == true)
         assert(SetWorldSnow(true, 0.8, 0.7) == true)
+        assert(SetVehicleTyreGrip(12345, 0.7) == false and not pcall(SetVehicleTyreGrip, 1, 7.0))
         assert(SetStreetClothes(true, 'hat', { 0x6091BFD3, 0x6E425B34 }) == true)
         local ok, why = SetStreetClothes(false, 'nose', { 1 })
         assert(ok == false and why == 'unknown place')

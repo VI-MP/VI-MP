@@ -2996,6 +2996,16 @@ int l_get_world_snow(lua_State* L) {
     return 5;
 }
 
+// SetVehicleTyreGrip(vehicle, grip): the grip of its tyres as a part of its own, 0.1 to 1.0 (its own again). True, or false
+// when its wheels are not to be read. Ours to set only on the vehicle we drive: whoever drives moves it.
+int l_set_vehicle_tyre_grip(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    const double grip = luaL_checknumber(L, 2);
+    luaL_argcheck(L, grip >= 0.1 && grip <= 1.0, 2, "0.1 to 1.0");
+    lua_pushboolean(L, g_env.setTyreGrip && v.valid() && g_env.setTyreGrip(vmOf(L)->name, v, static_cast<float>(grip)));
+    return 1;
+}
+
 // SetStreetClothes(female, place, items): place 'outer', 'hat' or 'legs', items a list of item hashes ({}: none).
 int l_set_street_clothes(lua_State* L) {
     const bool female = lua_toboolean(L, 1) != 0;
@@ -4197,6 +4207,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},
         {"IsIdleCamEnabled", l_is_idle_cam_enabled},
         {"SetWorldSnow", l_set_world_snow},
+        {"SetVehicleTyreGrip", l_set_vehicle_tyre_grip},
         {"GetWorldSnow", l_get_world_snow},
         {"SetStreetClothes", l_set_street_clothes},
         {"GetStreetClothesCount", l_get_street_clothes_count},

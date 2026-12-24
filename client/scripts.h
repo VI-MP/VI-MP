@@ -75,6 +75,8 @@ struct Env {
     // stops. setSnow: false when this game has none we know. snowState: bit 0 ground, 1 falling, 2 the cover is built,
     // 3 flakes with light, 4 snow on vehicles.
     bool (*setSnow)(const std::string& resource, bool ground, float falling, float light) = nullptr;
+    // SetVehicleTyreGrip: a part of the vehicle's own, which it gets back when that resource stops.
+    bool (*setTyreGrip)(const std::string& resource, Entity vehicle, float grip) = nullptr;
     int (*snowState)() = nullptr;
     // SetStreetClothes / GetStreetClothesCount: garments for the people of the street (snow_people.h). nullptr, or why not.
     const char* (*setStreetClothes)(const std::string& resource, bool female, int place, std::vector<uint32_t> items) = nullptr;

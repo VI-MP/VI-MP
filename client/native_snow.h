@@ -39,6 +39,9 @@ int cabinsTold();
 // The vehicles about, with the box of each: the wind of a drive takes their snow.
 struct Vehicle { uintptr_t entity; uint32_t id; snow_cabin::Box box; };
 void vehicles(const std::vector<Vehicle>& all);
+// The grip of a vehicle's tyres, each wheel's own number: pointers to them, up to 16. 0: not to be had. Whether there is snow
+// or not; read again for each use, as a wheel may be gone.
+int grips(uintptr_t entity, uint32_t id, float* (&at)[16]);
 // Those that lose snow now, the nearest first, and how much of it is to be seen (0 to 1).
 struct Losing { uintptr_t entity; uint32_t id; snow_cabin::Box box; float speed[2]; float strong; };
 std::vector<Losing> losing();

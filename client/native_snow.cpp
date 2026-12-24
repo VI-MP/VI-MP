@@ -1114,6 +1114,28 @@ std::vector<Losing> losing() {
     return out;
 }
 
+int grips(uintptr_t entity, uint32_t id, float* (&at)[16]) {
+    uint32_t rows = 0, per = 0, is = 0;
+    uintptr_t slots = 0, pool = 0, first = 0, size = 0, whose = 0, list[16];
+    uint16_t i = 0;
+    const uint32_t row = id & 0x1FFFF;
+    if (!g_base || !rd(entity + 0x9C, is) || is != id || !rd(g_base + kVehicles, rows) || row >= rows || !rd(g_base + kSlotsPer, per) || !per || per > 4096 ||
+        !rd(g_base + kSlots, slots) || !rd(g_base + kWheelSets, pool) || !rd(pool + 0x320, first) || !rd(pool + 0x328, size) || !size || size > 1u << 20 ||
+        !rd(slots + (uintptr_t{row} * per + 0x32) * 2, i) || i == 0xFFFF) return 0;
+    const uintptr_t set = first + i * size;
+    WheelSet head;
+    if (!rd(set + 8, whose) || (whose & ~uintptr_t{0xF}) != entity || !rd(set + 0x90, head) || !head.count || head.count > 16 ||
+        !readRaw(head.list, list, head.count * sizeof list[0])) return 0;
+    for (uint32_t n = 0; n < head.count; ++n) {
+        // Its radius stands in a wheel twice: where both are the same this is a wheel as we know it.
+        float radius[2], grip = 0;
+        if (list[n] < 0x10000 || !rd(list[n] + 0xA7C, radius[0]) || !rd(list[n] + 0x1290, radius[1]) || !(radius[0] > 0.1f && radius[0] < 2.f) ||
+            !(std::fabs(radius[0] - radius[1]) < 0.05f * radius[0]) || !rd(list[n] + 0xB08, grip) || !(grip > 0.02f && grip < 10.f)) return 0;
+        at[n] = reinterpret_cast<float*>(list[n] + 0xB08);
+    }
+    return static_cast<int>(head.count);
+}
+
 bool set(bool ground, float falling, float light) {
     if (!g_base) return false;
     if (light >= 0.3f && light <= 1.f) g_light = light;
