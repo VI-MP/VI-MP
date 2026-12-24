@@ -131,7 +131,8 @@ is checked, are in [ENGINE-ADDRESSES.md](ENGINE-ADDRESSES.md#snow). On any other
 
 Measured outside the game, on one core of a Linux machine: moving the near picture on takes 0.3 ms, the far one 0.8 ms,
 each only every few metres; drawing one step of a wheel 0.001 ms; putting twelve vehicles into the picture 0.24 ms. Each
-picture handed over is a 2 MB texture. The cost inside the game, on the graphics card above all, has not been measured.
+picture handed over is a 2 MB texture. In the game, on one PC, it took 1 to 5
+frames a second at most, depending on the area. Other graphics cards have not been tried.
 
 ## Limits
 
