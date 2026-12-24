@@ -76,6 +76,9 @@ struct Env {
     // 3 flakes with light, 4 snow on vehicles.
     bool (*setSnow)(const std::string& resource, bool ground, float falling, float light) = nullptr;
     int (*snowState)() = nullptr;
+    // SetStreetClothes / GetStreetClothesCount: garments for the people of the street (snow_people.h). nullptr, or why not.
+    const char* (*setStreetClothes)(const std::string& resource, bool female, int place, std::vector<uint32_t> items) = nullptr;
+    int (*streetDressed)() = nullptr;
     void (*snowResourceStopped)(const std::string& resource) = nullptr;
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;

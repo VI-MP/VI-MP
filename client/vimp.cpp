@@ -10245,6 +10245,7 @@ std::vector<Entity> entityPool(int type) {
 
 #include "crimesync.h"
 #include "gameeventsync.h"
+#include "snow_people.h"
 #include "snow_cars.h"
 #include "polishsync.h"
 #include "passenger.h"
@@ -11165,6 +11166,7 @@ void tickBody() {
     g_step = "snow";
     native_snow::step(now);
     native_snow::tracks(now);
+    snowpeople::step(now);
     snowcars::step(now);
     g_step = "objsync";
     objsync::step(me, now);
@@ -11480,7 +11482,10 @@ void scriptMain() {
             return true;
         };
         env.snowState = []() { return g_snowState | (native_snow::built() ? 4 : 0) | (native_snow::flakesLit() ? 8 : 0) | (native_snow::carsCovered() ? 16 : 0); };
+        env.setStreetClothes = snowpeople::setItems;
+        env.streetDressed = []() { return snowpeople::g_dressed; };
         env.snowResourceStopped = [](const std::string& resource) {
+            snowpeople::resourceStopped(resource);
             if (g_snowOwner.empty() || resource != g_snowOwner) return;
             g_snowOwner.clear();
             g_snowState = 0;
