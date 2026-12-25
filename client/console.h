@@ -485,6 +485,7 @@ void onKey(const vimp::gamehost::input::KeyEvent& event) {
         }
         return;
     }
+#ifdef _WIN32
     bool dead = false;
     std::wstring wc = ui::keyChars(key, scan, dead);
     if (wc.empty()) return;
@@ -494,7 +495,23 @@ void onKey(const vimp::gamehost::input::KeyEvent& event) {
     for (wchar_t c : wc)
         if (c >= 0x20 && c != 0x7F) keep += c;
     if (!keep.empty()) line.insert(kit::narrow(keep), kMaxChars);
+#else
+#endif
 }
+#ifdef _WIN32
+#else
+// Linux: what the player typed, from the host's text feed (ui::takeTyped), once a frame.
+void typed(const std::wstring& w) {
+    std::wstring keep;
+    for (wchar_t c : w)
+        if (c >= 0x20 && c != 0x7F) keep += c;
+    if (keep.empty()) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_open) return;
+    g_lastEdit = nowMs();
+    (g_finding ? g_find : g_line).insert(kit::narrow(keep), kMaxChars);
+}
+#endif
 
 void load() {
     g_enabled = iniString("console", "1") != "0";

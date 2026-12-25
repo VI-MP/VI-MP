@@ -270,6 +270,27 @@ pub fn zip(folder: &Path) -> Result<PathBuf, String> {
     Ok(zip)
 }
 
+#[cfg(not(windows))]
+pub fn zip(folder: &Path) -> Result<PathBuf, String> {
+    let parent = folder.parent().ok_or("no parent folder")?;
+    let name = folder.file_name().ok_or("no folder name")?.to_string_lossy().to_string();
+    let archive = parent.join(format!("{name}.tar.gz"));
+    let out = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(parent)
+        .arg(&name)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run tar: {e}"))?;
+    if !out.status.success() || !archive.is_file() {
+        return Err(format!("tar could not make the archive: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(archive)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,7 @@
 // Literal UTF-8 labels, input overrides, built-in prompt hiding, and 3D list menu items for GTA VI.
 #include "native_interactions.h"
 #include "native_blip_names.h"
+#include "game_abi.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -44,6 +45,21 @@ std::vector<Input> g_inputs;
 std::vector<Hidden> g_hidden;
 std::vector<Hider> g_hiders;
 
+// body under the game's lock, unlocked even when it faults. False: something faulted.
+template <class Body>
+bool underLock(Body&& body) {
+    using Lock = void (VIMP_GAMECALL *)(void*);
+    void* guard = reinterpret_cast<void*>(g_base + kGuard);
+    volatile bool held = false;
+    return !vimp::tryFinally(
+        [&] {
+            reinterpret_cast<Lock>(g_base + kLock)(guard);
+            held = true;
+            body();
+        },
+        [&] { if (held) reinterpret_cast<Lock>(g_base + kUnlock)(guard); });
+}
+
 // Called from inside __try, where a function cannot hold C++ objects of its own.
 void noteHidden(uint32_t index, int handle, uint32_t name, uint32_t bits) {
     for (Hidden& h : g_hidden) {
@@ -65,46 +81,45 @@ bool matches(uintptr_t image, uintptr_t offset, const char (&bytes)[N]) {
 }
 
 const char* submitLabel(int actionHandle, const char* text) {
-    using Lock  = void (*)(void*);
-    using Apply = void (*)(int, const char*);
-    void* guard = reinterpret_cast<void*>(g_base + kGuard);
-    __try {
-        reinterpret_cast<Lock>(g_base + kLock)(guard);
-        __try {
-            reinterpret_cast<Apply>(g_base + kApplyText)(actionHandle, text);
-        } __finally {
-            reinterpret_cast<Lock>(g_base + kUnlock)(guard);
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_base = 0;
-        return "game_fault";
-    }
-    return nullptr;
+    using Apply = void (VIMP_GAMECALL *)(int, const char*);
+    if (underLock([&] { reinterpret_cast<Apply>(g_base + kApplyText)(actionHandle, text); })) return nullptr;
+    g_base = 0;
+    return "game_fault";
 }
 
 const char* insertListItemRaw(const char* text, bool b1, bool b2, bool b3, int index) {
-    using Lock    = void (*)(void*);
-    using UiInit  = void (*)();
-    using MgrGet  = void* (*)();
-    using Insert  = void (*)(void*, const char*, uint8_t, uint8_t, uint8_t, int);
-    void* guard = reinterpret_cast<void*>(g_base + kGuard);
-    __try {
-        reinterpret_cast<Lock>(g_base + kLock)(guard);
-        __try {
-            reinterpret_cast<UiInit>(g_base + kUiAppInit)();  // makes sure the UI app system is up
-            void* mgr = reinterpret_cast<MgrGet>(g_base + kListMgrGet)();
-            if (!mgr) return "no_list_mgr";
-            reinterpret_cast<Insert>(g_base + kListInsert)(
-                mgr, text, b1 ? 1 : 0, b2 ? 1 : 0, b3 ? 1 : 0, index);
-        } __finally {
-            reinterpret_cast<Lock>(g_base + kUnlock)(guard);
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_base = 0;
-        return "game_fault";
-    }
-    return nullptr;
+    using UiInit  = void (VIMP_GAMECALL *)();
+    using MgrGet  = void* (VIMP_GAMECALL *)();
+    using Insert  = void (VIMP_GAMECALL *)(void*, const char*, uint8_t, uint8_t, uint8_t, int);
+    const char* error = nullptr;
+    const bool ran = underLock([&] {
+        reinterpret_cast<UiInit>(g_base + kUiAppInit)();  // makes sure the UI app system is up
+        void* mgr = reinterpret_cast<MgrGet>(g_base + kListMgrGet)();
+        if (!mgr) { error = "no_list_mgr"; return; }
+        reinterpret_cast<Insert>(g_base + kListInsert)(mgr, text, b1 ? 1 : 0, b2 ? 1 : 0, b3 ? 1 : 0, index);
+    });
+    if (ran) return error;
+    g_base = 0;
+    return "game_fault";
 }
+
+// The game backs only part of the pool with memory: a slot past it faults. Remembers the last readable region.
+struct Readable {
+    uintptr_t lo = 0, hi = 0;
+    bool operator()(const uint8_t* p, size_t n) {
+        for (uintptr_t a = reinterpret_cast<uintptr_t>(p), end = a + n; a < end; a = hi) {
+            if (a >= lo && a < hi) continue;
+            MEMORY_BASIC_INFORMATION m{};
+            if (!VirtualQuery(reinterpret_cast<const void*>(a), &m, sizeof m) || m.State != MEM_COMMIT ||
+                m.Protect == PAGE_NOACCESS)
+                return false;
+            lo = a;
+            hi = reinterpret_cast<uintptr_t>(m.BaseAddress) + m.RegionSize;
+        }
+        return true;
+    }
+};
+constexpr size_t kSlotRead = 0x2EC;  // the last field used is the second input, at 0x2EA
 
 uint8_t* findActionSlotRaw(int actionHandle) {
     uint8_t* pool = *reinterpret_cast<uint8_t**>(g_base + kActionPool);
@@ -113,8 +128,10 @@ uint8_t* findActionSlotRaw(int actionHandle) {
     uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x8);
     uint32_t maxN = *reinterpret_cast<const uint32_t*>(pool + 0xC);
     if (!items || stride < 0x300 || stride > 0x2000 || maxN == 0 || maxN > 32768) return nullptr;
+    Readable readable;
     for (uint32_t i = 0; i < maxN; ++i) {
         uint8_t* a = items + static_cast<size_t>(i) * stride;
+        if (!readable(a, kSlotRead)) continue;
         if (*reinterpret_cast<const int*>(a + 0x248) == actionHandle) return a;
     }
     return nullptr;
@@ -134,89 +151,70 @@ bool getActionInputRaw(int actionHandle, uint16_t& id1, uint16_t& id2) {
 }
 
 const char* setActionInputRaw(int actionHandle, uint16_t id1, uint16_t id2) {
-    using Lock = void (*)(void*);
-    void* guard = reinterpret_cast<void*>(g_base + kGuard);
-    __try {
-        reinterpret_cast<Lock>(g_base + kLock)(guard);
-        __try {
-            uint8_t* a = findActionSlotRaw(actionHandle);
-            if (!a) return "not_found";
-            *reinterpret_cast<uint16_t*>(a + 0x2E8) = id1;
-            *reinterpret_cast<uint16_t*>(a + 0x2EA) = id2;
-        } __finally {
-            reinterpret_cast<Lock>(g_base + kUnlock)(guard);
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_base = 0;
-        return "game_fault";
-    }
-    return nullptr;
+    const char* error = nullptr;
+    const bool ran = underLock([&] {
+        uint8_t* a = findActionSlotRaw(actionHandle);
+        if (!a) { error = "not_found"; return; }
+        *reinterpret_cast<uint16_t*>(a + 0x2E8) = id1;
+        *reinterpret_cast<uint16_t*>(a + 0x2EA) = id2;
+    });
+    if (ran) return error;
+    g_base = 0;
+    return "game_fault";
 }
 
 int setActionsByNameHiddenRaw(uint32_t nameHash, bool hidden) {
-    using Lock = void (*)(void*);
-    void* guard = reinterpret_cast<void*>(g_base + kGuard);
     int updated = 0;
-    __try {
-        reinterpret_cast<Lock>(g_base + kLock)(guard);
-        __try {
-            uint8_t* pool = *reinterpret_cast<uint8_t**>(g_base + kActionPool);
-            if (!pool) return 0;
-            uint8_t* items = *reinterpret_cast<uint8_t**>(pool + 0x0);
-            uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x8);
-            uint32_t maxN = *reinterpret_cast<const uint32_t*>(pool + 0xC);
-            if (!items || stride < 0x300 || stride > 0x2000 || maxN == 0 || maxN > 32768) return 0;
-            for (uint32_t i = 0; i < maxN; ++i) {
-                uint8_t* a = items + static_cast<size_t>(i) * stride;
-                if (*reinterpret_cast<const uint32_t*>(a + 0x24) == nameHash) {
-                    uint32_t& flags = *reinterpret_cast<uint32_t*>(a + 0x8C);
-                    if (hidden) {
-                        if (const uint32_t bits = kHideBits & ~flags) {
-                            noteHidden(i, *reinterpret_cast<const int*>(a + 0x248), nameHash, bits);
-                            flags |= bits;
-                        }
-                    } else {
-                        flags &= ~kHideBits;
+    const bool ran = underLock([&] {
+        uint8_t* pool = *reinterpret_cast<uint8_t**>(g_base + kActionPool);
+        if (!pool) return;
+        uint8_t* items = *reinterpret_cast<uint8_t**>(pool + 0x0);
+        uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x8);
+        uint32_t maxN = *reinterpret_cast<const uint32_t*>(pool + 0xC);
+        if (!items || stride < 0x300 || stride > 0x2000 || maxN == 0 || maxN > 32768) return;
+        Readable readable;
+        for (uint32_t i = 0; i < maxN; ++i) {
+            uint8_t* a = items + static_cast<size_t>(i) * stride;
+            if (!readable(a, kSlotRead)) continue;
+            if (*reinterpret_cast<const uint32_t*>(a + 0x24) == nameHash) {
+                uint32_t& flags = *reinterpret_cast<uint32_t*>(a + 0x8C);
+                if (hidden) {
+                    if (const uint32_t bits = kHideBits & ~flags) {
+                        noteHidden(i, *reinterpret_cast<const int*>(a + 0x248), nameHash, bits);
+                        flags |= bits;
                     }
-                    ++updated;
+                } else {
+                    flags &= ~kHideBits;
                 }
+                ++updated;
             }
-        } __finally {
-            reinterpret_cast<Lock>(g_base + kUnlock)(guard);
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_base = 0;
-        return -1;
-    }
-    return updated;
+    });
+    if (ran) return updated;
+    g_base = 0;
+    return -1;
 }
 
 // Turns off the bits we turned on, in the actions named `nameHash` that are still in their slot.
 void showRaw(const Hidden* list, size_t count, uint32_t nameHash) {
-    using Lock = void (*)(void*);
-    void* guard = reinterpret_cast<void*>(g_base + kGuard);
-    __try {
-        reinterpret_cast<Lock>(g_base + kLock)(guard);
-        __try {
-            uint8_t* pool = *reinterpret_cast<uint8_t**>(g_base + kActionPool);
-            if (!pool) return;
-            uint8_t* items = *reinterpret_cast<uint8_t**>(pool + 0x0);
-            uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x8);
-            uint32_t maxN = *reinterpret_cast<const uint32_t*>(pool + 0xC);
-            if (!items || stride < 0x300 || stride > 0x2000) return;
-            for (size_t i = 0; i < count; ++i) {
-                if (list[i].name != nameHash || list[i].index >= maxN) continue;
-                uint8_t* a = items + static_cast<size_t>(list[i].index) * stride;
-                if (*reinterpret_cast<const uint32_t*>(a + 0x24) != nameHash ||
-                    *reinterpret_cast<const int*>(a + 0x248) != list[i].handle) continue;
-                *reinterpret_cast<uint32_t*>(a + 0x8C) &= ~list[i].bits;
-            }
-        } __finally {
-            reinterpret_cast<Lock>(g_base + kUnlock)(guard);
+    const bool ran = underLock([&] {
+        uint8_t* pool = *reinterpret_cast<uint8_t**>(g_base + kActionPool);
+        if (!pool) return;
+        uint8_t* items = *reinterpret_cast<uint8_t**>(pool + 0x0);
+        uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x8);
+        uint32_t maxN = *reinterpret_cast<const uint32_t*>(pool + 0xC);
+        if (!items || stride < 0x300 || stride > 0x2000) return;
+        Readable readable;
+        for (size_t i = 0; i < count; ++i) {
+            if (list[i].name != nameHash || list[i].index >= maxN) continue;
+            uint8_t* a = items + static_cast<size_t>(list[i].index) * stride;
+            if (!readable(a, kSlotRead)) continue;
+            if (*reinterpret_cast<const uint32_t*>(a + 0x24) != nameHash ||
+                *reinterpret_cast<const int*>(a + 0x248) != list[i].handle) continue;
+            *reinterpret_cast<uint32_t*>(a + 0x8C) &= ~list[i].bits;
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_base = 0;
-    }
+    });
+    if (!ran) g_base = 0;
 }
 
 void forgetHidden(uint32_t nameHash) {

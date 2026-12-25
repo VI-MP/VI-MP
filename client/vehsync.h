@@ -177,7 +177,7 @@ bool on() {
 
 uint64_t lookComp(uint32_t id) {
     __try {
-        return reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + kLookComp.rva)(id);
+        return reinterpret_cast<uint64_t (__fastcall*)(uint32_t)>(g_base + kLookComp.rva)(id);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -195,9 +195,9 @@ bool readPreset(Vehicle v, uint32_t& preset) {
 // 1 read, 0 the vehicle has no variables, -1 the call faulted.
 int askLights(uint32_t id, bool& lights, bool& high) {
     __try {
-        uint64_t store = reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + kStateStore.rva)(id);
+        uint64_t store = reinterpret_cast<uint64_t (__fastcall*)(uint32_t)>(g_base + kStateStore.rva)(id);
         if (store < 0x10000) return 0;
-        auto get = reinterpret_cast<bool (*)(uint64_t, uint32_t)>(g_base + kStateBool.rva);
+        auto get = reinterpret_cast<bool (__fastcall*)(uint64_t, uint32_t)>(g_base + kStateBool.rva);
         lights = get(store, kLightsVar);
         high = get(store, kHighBeamVar);
         return 1;
@@ -225,9 +225,9 @@ bool readIndicators(Vehicle v, uint8_t& flags) {
     uint32_t id = 0;
     if (g_lights != 1 || !vehicleObject(v, object, id)) return false;
     __try {
-        uint64_t store = reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + kStateStore.rva)(id);
+        uint64_t store = reinterpret_cast<uint64_t (__fastcall*)(uint32_t)>(g_base + kStateStore.rva)(id);
         if (store < 0x10000) return false;
-        auto get = reinterpret_cast<bool (*)(uint64_t, uint32_t)>(g_base + kStateBool.rva);
+        auto get = reinterpret_cast<bool (__fastcall*)(uint64_t, uint32_t)>(g_base + kStateBool.rva);
         if (get(store, kHazardVar)) flags = vehstate::kIndicatorLeft | vehstate::kIndicatorRight;
         else if (get(store, kLeftVar)) flags = vehstate::kIndicatorLeft;
         else if (get(store, kRightVar)) flags = vehstate::kIndicatorRight;

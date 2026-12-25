@@ -172,6 +172,61 @@ jobs:
       - name: cargo test
         run: cargo test --release --locked -p vimp-proto -p vimp-server
 
+  linux-client:
+    name: Linux client (libvimp.so)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            linux/vimp-mod/target
+          key: tests-linux-client-${{ hashFiles('Cargo.lock', 'linux/vimp-mod/Cargo.lock') }}
+
+      - name: Install the build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopus-dev
+
+      # The protocol core's tests talk to the real server, so build it first.
+      - name: Build vimp-server
+        run: cargo build --release --locked -p vimp-server
+
+      - name: Protocol core tests (unit, handshake, two-player, pose, helper)
+        run: |
+          cmake -S linux -B "$RUNNER_TEMP/linux-core" -DCMAKE_BUILD_TYPE=Release -DVIMP_SERVER_BIN="$PWD/target/release/vimp-server"
+          cmake --build "$RUNNER_TEMP/linux-core" -j"$(nproc)"
+          ctest --test-dir "$RUNNER_TEMP/linux-core" --output-on-failure
+
+      # The native mod PengVIn loads. It must export exactly one symbol, pengvin_mod_entry.
+      - name: Build libvimp.so
+        working-directory: linux/vimp-mod
+        run: |
+          cargo build --release --locked
+          test "$(nm -D --defined-only target/release/libvimp_mod.so | grep -c ' T ')" = 1
+          nm -D --defined-only target/release/libvimp_mod.so | grep -q ' T pengvin_mod_entry$'
+          sha256sum target/release/libvimp_mod.so
+
+      # What a player installs into PengVIn's mods folder: the manifest, the library and the helper that holds the
+      # network session (PengVIn cuts the game off from the network). Their hashes are what the Linux report lists.
+      - name: Package the mod
+        run: |
+          mkdir -p "$RUNNER_TEMP/vimp-mod"
+          cp linux/vimp-mod/mod.toml linux/vimp-mod/target/release/libvimp_mod.so "$RUNNER_TEMP/vimp-mod/"
+          cp "$RUNNER_TEMP/linux-core/vimp-linux-helper" "$RUNNER_TEMP/vimp-mod/"
+          (cd "$RUNNER_TEMP/vimp-mod" && sha256sum mod.toml libvimp_mod.so vimp-linux-helper | tee SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vimp-linux-mod
+          path: ${{ runner.temp }}/vimp-mod
+
   launcher:
     name: launcher (Windows)
     runs-on: windows-latest

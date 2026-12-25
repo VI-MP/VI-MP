@@ -13,9 +13,9 @@ constexpr uintptr_t kLookup = 0x37580D0, kExists = 0x1CD5270;
 constexpr uint64_t kAnyTable = 0xFFFFFFFEA5B67FD4ull;
 constexpr uint32_t kFirst = 0x564D0000u;  // Local keys, checked against game text before use.
 constexpr uint32_t kCapacity = 1024, kMaxBytes = 128;
-using Lookup = void* (*)(void*, uint32_t, uint8_t, void*);
-using Exists = bool (*)(uint32_t);
-using Method = bool (*)(void*, int, void*);
+using Lookup = void*(__fastcall*)(void*, uint32_t, uint8_t, void*);
+using Exists = bool(__fastcall*)(uint32_t);
+using Method = bool(__fastcall*)(void*, int, void*);
 struct Entry {
     const Method* methods;
     const char* text;
@@ -30,7 +30,7 @@ std::atomic<uint32_t> published{0};
 std::atomic<void*> original{nullptr};
 Exists exists = nullptr;  // Script thread only.
 
-bool readText(void* self, int, void* record) noexcept {
+bool __fastcall readText(void* self, int, void* record) noexcept {
     if (!self || !record) return false;
     __try {
         const char* value = static_cast<Entry*>(self)->text;
@@ -41,11 +41,11 @@ bool readText(void* self, int, void* record) noexcept {
     }
 }
 
-bool unused(void*, int, void*) noexcept { return false; }
+bool __fastcall unused(void*, int, void*) noexcept { return false; }
 const Method methods[]{unused, readText, unused, unused, unused, unused};
 
 // This also runs on UI threads. Only read immutable slots already published by the script.
-void* lookup(void* table, uint32_t key, uint8_t exact, void* found) noexcept {
+void* __fastcall lookup(void* table, uint32_t key, uint8_t exact, void* found) noexcept {
     const uint32_t i = key - kFirst;
     if (i < kCapacity && i < published.load(std::memory_order_acquire) && labels[i].entry.text) {
         __try {

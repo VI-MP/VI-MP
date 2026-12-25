@@ -36,6 +36,7 @@ inline int route(int choice, DWORD slot) {
     return choice >= 0 && slot == 0 ? choice : -1;
 }
 
+#ifdef _WIN32
 // Where the import of `func` from a DLL whose name starts with `dll` (any case) sits in the PE32+ module at `base`:
 // its slot in the import address table, or null. With an ordinal, an import by that number counts too.
 inline uintptr_t* importSlot(const uint8_t* base, const char* dll, const char* func, uint16_t ordinal = 0) {
@@ -126,6 +127,28 @@ inline std::string install(int choice, const uint8_t* base) {
     const std::string what = choice == kNone ? "no controllers" : "only controller " + std::to_string(choice + 1);
     return "on (" + what + "; filtered: " + done + ")";
 }
+#else  // PengVIn: the game's XInput imports are not ours to patch; the host's gamepad callback blanks the other pads.
+struct Hook {
+    const char* name;
+    uint16_t ordinal;
+    void* real;
+    uintptr_t* slot;
+};
+inline Hook g_get{"XInputGetState", 2, nullptr, nullptr}, g_set{"XInputSetState", 3, nullptr, nullptr};
+inline std::atomic<int> g_choice{kAll};
+inline std::atomic<unsigned> g_calls{0};
+inline void restore() { g_choice = kAll; }
+extern "C" void vimp_pad_choice(int choice) __attribute__((weak));
+inline std::string install(int choice, const uint8_t*) {
+    g_choice = choice;
+    if (choice == kAll) return "off: pad is empty or all: every controller, nothing changed";
+    if (!vimp_pad_choice) return "off: no host to filter controllers";
+    vimp_pad_choice(choice);
+    if (choice == kNone) return "on (no controller for this game)";
+    return "on (only controller " + std::to_string(choice + 1) + ", the host's slot " + std::to_string(choice) + ")";
+}
+#endif
+
 
 inline unsigned calls() { return g_calls.load(std::memory_order_relaxed); }
 

@@ -17,12 +17,12 @@ constexpr GameFn kApply = {0x03D3B2B0,
     {0x48, 0x83, 0xE1, 0xF0, 0x48, 0x8B, 0x41, 0x28, 0x48, 0x85, 0xC0, 0x74, 0x15, 0x49, 0x89, 0xD0}, "plate shader"};
 
 struct Interface {
-    uintptr_t (*visual)(uint32_t);
-    uintptr_t (*mods)(uint32_t);
-    uintptr_t (*data)(uintptr_t);
-    int (*encode)(uintptr_t, const char*, int, int);
-    const char* (*decode)(uintptr_t);
-    void (*apply)(uintptr_t, uintptr_t);
+    uintptr_t (VIMP_GAMECALL *visual)(uint32_t);
+    uintptr_t (VIMP_GAMECALL *mods)(uint32_t);
+    uintptr_t (VIMP_GAMECALL *data)(uintptr_t);
+    int (VIMP_GAMECALL *encode)(uintptr_t, const char*, int, int);
+    const char* (VIMP_GAMECALL *decode)(uintptr_t);
+    void (VIMP_GAMECALL *apply)(uintptr_t, uintptr_t);
 };
 
 // A blank plate is written as eight spaces, the character that already fills the cells beside a short text.

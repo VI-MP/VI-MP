@@ -4,9 +4,9 @@
 // scope each temporary standalone flag to a single call, never take definitions from Lua.
 #pragma once
 
-using LockFn = void (*)(uintptr_t);
-using InstallFn = void (*)(uintptr_t, uintptr_t, uint32_t, uint8_t);
-using RemoveFn = void (*)(uintptr_t, uint32_t, uint32_t);
+using LockFn = void (VIMP_GAMECALL *)(uintptr_t);
+using InstallFn = void (VIMP_GAMECALL *)(uintptr_t, uintptr_t, uint32_t, uint8_t);
+using RemoveFn = void (VIMP_GAMECALL *)(uintptr_t, uint32_t, uint32_t);
 
 bool usableFlag(uintptr_t definition) {
     auto flag = reinterpret_cast<const uint8_t*>(definition + kStandalone);
@@ -44,7 +44,7 @@ struct Refit {
         uintptr_t object = 0;
         uint32_t id = 0;
         if (!vehicleObject(shop.vehicle, object, id) || shop.id != id ||
-            reinterpret_cast<uintptr_t (*)(uint32_t)>(shop.base + vsync::kLookComp.rva)(id) != shop.component)
+            reinterpret_cast<uintptr_t (VIMP_GAMECALL *)(uint32_t)>(shop.base + vsync::kLookComp.rva)(id) != shop.component)
             return "vehicle changed before restore";
         bool pending = false;
         if (auto error = shop.waiting(pending)) return error;
@@ -94,35 +94,33 @@ struct Refit {
 
     bool submit(uintptr_t definition, uint32_t removing) const {
         Marked changed;
+        bool marked = true;
         const uint8_t expand = *reinterpret_cast<uint8_t*>(definition + kStandalone);
         if (expand > 1) return false;
-        __try {
+        const bool faulted = vimp::tryFinally([&] {
             if (removing) {
                 changed.enable(definition);
                 reinterpret_cast<RemoveFn>(shop.base + kRemove.rva)(shop.component, removing, 0);
             } else {
                 // A fit can implicitly remove an existing linked part in its slot.
-                if (!markFitted(changed)) return false;
+                if (!markFitted(changed)) { marked = false; return; }
                 reinterpret_cast<InstallFn>(shop.base + kInstall.rva)(shop.component, definition, 0, expand);
             }
-        } __finally {
-            changed.reset();
-        }
-        return true;
+        }, [&] { changed.reset(); });
+        if (faulted) fault();  // latches tuning off, as a fault in run() does
+        return marked && !faulted;
     }
 
     const char* run() const {
         const auto guard = shop.base + kGuard;
         const char* result = nullptr;
-        __try {
+        volatile bool held = false;
+        const bool faulted = vimp::tryFinally([&] {
             reinterpret_cast<LockFn>(shop.base + kEnter.rva)(guard);
-            __try {
-                result = locked();
-            } __finally {
-                reinterpret_cast<LockFn>(shop.base + kLeave.rva)(guard);
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) { return fault(); }
-        return result;
+            held = true;
+            result = locked();
+        }, [&] { if (held) reinterpret_cast<LockFn>(shop.base + kLeave.rva)(guard); });
+        return faulted ? fault() : result;
     }
 };
 

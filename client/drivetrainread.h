@@ -21,7 +21,7 @@ constexpr size_t kEngineSize = 0x120;
 template <typename T> T at(uintptr_t p, size_t offset) { return *reinterpret_cast<const T*>(p + offset); }
 inline bool aligned(uintptr_t p) { return p >= 0x10000 && p < 0x800000000000ull && !(p & 7); }
 inline uintptr_t part(uintptr_t base, const GameFn& f, uint32_t id) {
-    return reinterpret_cast<uintptr_t (*)(uint32_t)>(base + f.rva)(id);
+    return reinterpret_cast<uintptr_t (__fastcall*)(uint32_t)>(base + f.rva)(id);
 }
 
 bool supported(uintptr_t base) {
@@ -49,9 +49,9 @@ float readTurbo(uintptr_t base, uint32_t id) {
         if (!aligned(sound) || !aligned(at<uintptr_t>(sound, 0))) return -1;
         const uintptr_t getter = at<uintptr_t>(at<uintptr_t>(sound, 0), 0x160);
         if (getter < base + 0x1000 || getter >= base + kCodeEnd) return -1;
-        const uintptr_t parts = reinterpret_cast<uintptr_t (*)(uintptr_t)>(getter)(sound);
+        const uintptr_t parts = reinterpret_cast<uintptr_t (__fastcall*)(uintptr_t)>(getter)(sound);
         if (!aligned(parts)) return -1;
-        const uintptr_t turbo = reinterpret_cast<uintptr_t (*)(uintptr_t, uint32_t)>(base + kSoundPart.rva)(parts, kTurbo);
+        const uintptr_t turbo = reinterpret_cast<uintptr_t (__fastcall*)(uintptr_t, uint32_t)>(base + kSoundPart.rva)(parts, kTurbo);
         if (!aligned(turbo) || at<uintptr_t>(turbo, 0) != base + kTurboType || at<uintptr_t>(turbo, 0x40) != sound) return -1;
         return at<float>(turbo, 0x68);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -61,7 +61,7 @@ float readTurbo(uintptr_t base, uint32_t id) {
 
 const char* sample(uintptr_t base, Entity vehicle, Raw& raw, uint32_t& id) {
     __try {
-        const uintptr_t object = carFn<uintptr_t (*)(const void*)>(2)(&vehicle);
+        const uintptr_t object = carFn<uintptr_t (__fastcall*)(const void*)>(2)(&vehicle);
         if (!object) return "invalid vehicle";
         id = at<uint32_t>(object, 0x9C);
         if ((id & 0x3E0000) != 0x40000) return "not a vehicle";

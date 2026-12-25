@@ -277,7 +277,7 @@ bool nApply(Ped p, const uint64_t r[2]) {
 bool request(uint32_t h) {
     alignas(16) uint64_t done[4] = {0, 0, 0, 0}, failed[4] = {0, 0, 0, 0};
     __try {
-        using Fn = bool (*)(uint32_t, int32_t, const uint64_t*, const uint64_t*);
+        using Fn = bool (__fastcall*)(uint32_t, int32_t, const uint64_t*, const uint64_t*);
         return reinterpret_cast<Fn>(g_base + kRequest.rva)(h, kOwnerScript, done, failed);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -285,14 +285,14 @@ bool request(uint32_t h) {
 }
 bool lockCall(uint32_t rva) {
     __try {
-        reinterpret_cast<void (*)(uintptr_t)>(g_base + rva)(g_base + kLock);
+        reinterpret_cast<void (__fastcall*)(uintptr_t)>(g_base + rva)(g_base + kLock);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 uint64_t lookup(uint32_t h) {
-    __try { return reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + kLookup.rva)(h); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    __try { return reinterpret_cast<uint64_t (__fastcall*)(uint32_t)>(g_base + kLookup.rva)(h); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
 // The items of outfit `h` (false: stale handle, or not readable). Read under the outfit pool's lock; every read is
@@ -398,7 +398,7 @@ bool streamRef(const outfit::AssetRef& r, uint64_t req[2]) {
     alignas(16) uint8_t ref[16] = {};
     std::memcpy(ref, r.w, 12);
     __try {
-        using Fn = uint8_t* (*)(uint8_t*, const uint8_t*, uint8_t, const uint8_t*, const uint64_t*, const uint64_t*);
+        using Fn = uint8_t* (__fastcall*)(uint8_t*, const uint8_t*, uint8_t, const uint8_t*, const uint64_t*, const uint64_t*);
         reinterpret_cast<Fn>(g_base + kRefStream.rva)(out, ref, static_cast<uint8_t>(kOwnerScript), z16, done, failed);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -829,14 +829,14 @@ const outfit::List* wanted(uint16_t id, Copy& c, uint32_t& fold) {
 
 uint64_t itemBody(uint32_t hash, uint32_t variant) {
     __try {
-        return reinterpret_cast<uint64_t (*)(uint32_t, uint32_t, uint32_t)>(g_base + kItemBody)(hash, variant, 0);
+        return reinterpret_cast<uint64_t (__fastcall*)(uint32_t, uint32_t, uint32_t)>(g_base + kItemBody)(hash, variant, 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
 }
 bool addBody(uint64_t key) {
     __try {
-        reinterpret_cast<void (*)(uint64_t)>(g_base + kBodiesAdd)(key);
+        reinterpret_cast<void (__fastcall*)(uint64_t)>(g_base + kBodiesAdd)(key);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

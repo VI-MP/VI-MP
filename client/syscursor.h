@@ -14,6 +14,7 @@
 #endif
 #include <windows.h>
 
+#ifdef _WIN32
 #include <atomic>
 
 namespace syscursor {
@@ -132,3 +133,17 @@ bool held();
 void restore();
 
 }  // namespace syscursor
+#else
+#include <cstdint>
+
+namespace syscursor {
+
+// Linux: the game's window keeps its own cursor under the host, and no page can hold the cursor yet (NUI is not ported,
+// G9), so there is nothing to give a page and nothing to put back. A page that needs a cursor of its own is G18.
+inline void init(void (*)(const char*)) {}
+inline void step(uint64_t) {}
+inline bool held() { return false; }
+inline void restore() {}
+
+}  // namespace syscursor
+#endif

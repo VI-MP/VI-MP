@@ -447,4 +447,123 @@ inline bool take(std::vector<uint8_t>& body, size_t& files) {
 }
 
 }  // namespace integrity
+#else  // not Windows (PengVIn): the report names the client's own files by name and SHA-256, which a server judges
+       // against the linux/ lines of the release's SHA256SUMS.txt (server/src/integrity.rs).
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <mutex>
+#include <thread>
+
+namespace integrity {
+
+inline std::vector<std::string>& clientFiles() {
+    static std::vector<std::string> v;
+    return v;
+}
+
+// The files to report: mod.toml, the mod, the helper, and the V8 pack's libvimp_js.so when it is there.
+inline void setClientFiles(std::vector<std::string> paths) { clientFiles() = std::move(paths); }
+
+inline bool hashFile(const std::string& path, filecache::Hash& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    Sha256 h;
+    char buf[1 << 16];
+    while (in) {
+        in.read(buf, sizeof buf);
+        const std::streamsize n = in.gcount();
+        if (n > 0) h.update(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
+    }
+    if (in.bad()) return false;
+    out = h.finish();
+    return true;
+}
+
+inline std::vector<File> scanClientFiles(const std::vector<std::string>& paths) {
+    std::vector<File> files;
+    for (const std::string& path : paths) {
+        if (access(path.c_str(), F_OK) != 0) continue;
+        File f;
+        f.place = kPlaceMods;
+        f.name = baseName(path);
+        for (char& c : f.name)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        f.flags = f.name == "mod.toml" ? 0 : kLoaded;
+        if (!hashFile(path, f.sha)) {
+            f.flags |= kUnread;
+            f.sha = {};
+        }
+        files.push_back(std::move(f));
+    }
+    tidy(files);
+    return files;
+}
+
+struct Worker {
+    std::atomic<bool> wanted{false};
+    std::atomic<bool> started{false};
+    std::mutex lock;
+    std::vector<uint8_t> ready;
+    std::vector<uint8_t> last;
+    size_t files = 0;
+    std::atomic<bool> again{false};
+};
+
+inline Worker& worker() {
+    static Worker w;
+    return w;
+}
+
+template <typename Module, typename Flag> inline void start(Module, const Flag* alive) {
+    Worker& w = worker();
+    if (w.started.exchange(true)) return;
+    std::thread([alive] {
+        Worker& wk = worker();
+        auto next = std::chrono::steady_clock::now();
+        while (alive->load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            if (!wk.wanted.load()) continue;
+            const auto now = std::chrono::steady_clock::now();
+            const bool again = wk.again.exchange(false);
+            if (!again && now < next) continue;
+            next = now + std::chrono::milliseconds(kEveryMs);
+            std::vector<File> files = scanClientFiles(clientFiles());
+            std::vector<uint8_t> body = encode(files);
+            std::lock_guard<std::mutex> g(wk.lock);
+            if (again || body != wk.last) {
+                wk.last = body;
+                wk.ready = std::move(body);
+                wk.files = files.size();
+            }
+        }
+    }).detach();
+}
+
+inline void ask() {
+    Worker& w = worker();
+    w.again.store(true);
+    w.wanted.store(true);
+}
+
+inline void stop() {
+    Worker& w = worker();
+    w.wanted.store(false);
+    std::lock_guard<std::mutex> g(w.lock);
+    w.ready.clear();
+}
+
+inline bool take(std::vector<uint8_t>& body, size_t& files) {
+    Worker& w = worker();
+    std::lock_guard<std::mutex> g(w.lock);
+    if (w.ready.empty() || !w.wanted.load()) return false;
+    body = std::move(w.ready);
+    w.ready.clear();
+    files = w.files;
+    return true;
+}
+
+}  // namespace integrity
 #endif  // _WIN32

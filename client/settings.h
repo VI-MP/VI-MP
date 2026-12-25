@@ -121,9 +121,19 @@ std::string shortName(const std::string& n, size_t max = 34) {
     return kit::narrow(w.substr(0, max - 1)) + "…";
 }
 
-// Microphone or speakers: "" is Windows' default; a device no longer there stays a choice until changed.
+#ifdef _WIN32
+constexpr const char* kSystemDefault = "Windows default";
+constexpr const char* kMicHint = "Where your voice comes from. Default follows Windows.";
+constexpr const char* kSpeakerHint = "Where the others' voices play. Default follows Windows.";
+#else
+constexpr const char* kSystemDefault = "System default";
+constexpr const char* kMicHint = "Where your voice comes from. Default follows the system.";
+constexpr const char* kSpeakerHint = "Where the others' voices play. Default follows the system.";
+#endif
+
+// Microphone or speakers: "" is the system's default; a device no longer there stays a choice until changed.
 Opt device(const char* key, const char* label, const char* hint, bool mic) {
-    Opt o{key, "Microphone and speakers", label, hint, {{"", "Windows default"}}, false, false};
+    Opt o{key, "Microphone and speakers", label, hint, {{"", kSystemDefault}}, false, false};
     o.emptyIsValue = true;
     o.get = [mic] { return mic ? g_cfg.voiceIn : g_cfg.voiceOut; };
     o.set = [mic](const std::string& v) {
@@ -133,7 +143,7 @@ Opt device(const char* key, const char* label, const char* hint, bool mic) {
     };
     o.refresh = [mic](Opt& self) {
         std::vector<voice::Device> list = voice::devices(mic);
-        std::string def = "Windows default";
+        std::string def = kSystemDefault;
         for (auto& d : list)
             if (d.isDefault) def = "Default: " + d.name;
         self.choices = {{"", shortName(def)}};
@@ -149,8 +159,8 @@ Opt device(const char* key, const char* label, const char* hint, bool mic) {
 }
 
 void voiceRows(std::vector<Opt>& o) {
-    o.push_back(device("voice_input_device", "Microphone", "Where your voice comes from. Default follows Windows.", true));
-    o.push_back(device("voice_output_device", "Speakers or headphones", "Where the others' voices play. Default follows Windows.", false));
+    o.push_back(device("voice_input_device", "Microphone", kMicHint, true));
+    o.push_back(device("voice_output_device", "Speakers or headphones", kSpeakerHint, false));
     {
         Opt m{"mic_level", "Microphone and speakers", "Microphone level", "Speak: the bar moves. The tick is where the open microphone starts.", {{"", ""}}, false, false};
         m.transient = true;

@@ -10,8 +10,10 @@
 // Protocol: docs/PROTOCOL.md (the Rust side is proto/src/lib.rs).
 #include <climits>
 #include <mutex>
+#ifndef VIMP_RELAY_TRANSPORT
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#endif
 #include <windows.h>
 
 #include "server_endpoint.h"
@@ -99,9 +101,12 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
+#include "map_hooks.h"
 #include "blip_scale.h"
 #include "scripts.h"
+#ifdef _WIN32
 #include <MinHook.h>
+#endif
 #include "mapper.h"
 #include "scriptpeds.h"
 #include "scriptvehiclejobs.h"
@@ -133,12 +138,32 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "blast.h"
 #include "aim.h"
 #include "reloadsync.h"
+#ifdef _WIN32
 #include <io.h>
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
 #include "logup.h"
 #include "integrity.h"
+#ifndef _WIN32
+std::string vimpModDir();
+extern "C" {
+int vimp_stream_sync();
+int vimp_stream_state();
+const char* vimp_stream_status();
+int vimp_stream_add(const char* dir, char* out, int outLen);
+}
+#endif
 #include "crashlog.h"
 #include "pausecalc.h"
 #include "syncrates.h"
+#ifdef _WIN32
+#else
+#include "net_seam.h"
+#include <clipboard.hpp>
+#endif
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -691,8 +716,12 @@ std::vector<uint8_t> streamRevision() {
     // Only a game that took them says so: without vimp_stream.dll, or with its hook off (another game build), the
     // one byte 0 tells the server why this game does not have its files.
     using SyncFn = int (*)();
+#ifdef _WIN32
     HMODULE m = GetModuleHandleA("vimp_stream.dll");
     SyncFn sync = m ? reinterpret_cast<SyncFn>(GetProcAddress(m, "vimp_stream_state")) : nullptr;
+#else
+    SyncFn sync = vimp_stream_state;
+#endif
     if (!sync || sync() != 2) return {0};
     auto nib = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
     for (int i = 0; i < 64; i += 2) {
@@ -980,6 +1009,17 @@ std::string logBase(const std::string& name) {
     return dot == std::string::npos ? name : name.substr(0, dot);
 }
 
+#ifndef _WIN32
+crashlog::LogIdentity logIdentity(FILE* log) {
+    struct statx sx{};
+    if (statx(fileno(log), "", AT_EMPTY_PATH, STATX_INO | STATX_BTIME, &sx) != 0 || !(sx.stx_mask & STATX_BTIME)) return {};
+    crashlog::LogIdentity result;
+    result.volume = (static_cast<uint64_t>(sx.stx_dev_major) << 32) | sx.stx_dev_minor;
+    std::memcpy(result.index.data(), &sx.stx_ino, sizeof sx.stx_ino);
+    result.created = static_cast<uint64_t>(sx.stx_btime.tv_sec) * 10000000ull + sx.stx_btime.tv_nsec / 100;
+    return result;
+}
+#else
 crashlog::LogIdentity logIdentity(FILE* log) {
     const intptr_t raw = _get_osfhandle(_fileno(log));
     if (raw == -1) return {};
@@ -996,6 +1036,7 @@ crashlog::LogIdentity logIdentity(FILE* log) {
     result.created = static_cast<uint64_t>(basic.CreationTime.QuadPart);
     return result;
 }
+#endif
 
 void writeLogOriginMarker(FILE* log) {
     if (g_sessionMark.empty()) return;
@@ -1405,6 +1446,9 @@ void loadSettings() {
          ""
 #endif
     );
+#ifndef _WIN32
+    logf("platform: Linux, the game runs through PengVIn (not Windows)");
+#endif
     logf("options: car_clear %.1f, car_snap %.1f, car_pull %.1f, "
          "ahead_ms %d, lead_ms %d, voice %d, debug %d, dev %d",
          g_cfg.carClear, g_cfg.carSnap,
@@ -1437,14 +1481,16 @@ void loadSettings() {
 }
 
 // ---- network ------------------------------------------------------------------------------------
+#include "net_seam.h"
+#ifndef VIMP_RELAY_TRANSPORT
 SOCKET g_sock = INVALID_SOCKET;
 sockaddr_storage g_server{};
 int g_serverLen = 0;
 
-bool openSocket() {
+bool netOpen(const std::string& server) {
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { logf("WSAStartup failed"); return false; }
-    std::string host = g_cfg.server, port = "7788";
+    std::string host = server, port = "7788";
     size_t colon = host.rfind(':');
     if (colon != std::string::npos && host.find(':') == colon) {  // host:port (not a bare IPv6 address)
         port = host.substr(colon + 1);
@@ -1454,7 +1500,7 @@ bool openSocket() {
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
     if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) {
-        logf("cannot resolve %s", g_cfg.server.c_str());
+        logf("cannot resolve %s", server.c_str());
         return false;
     }
     std::memcpy(&g_server, res->ai_addr, res->ai_addrlen);
@@ -1469,9 +1515,51 @@ bool openSocket() {
     DWORD ret = 0;
     WSAIoctl(g_sock, _WSAIOW(IOC_VENDOR, 12) /* SIO_UDP_CONNRESET */, &off, sizeof off, nullptr, 0, &ret, nullptr,
              nullptr);
-    logf("socket ready for %s", g_cfg.server.c_str());
+    logf("socket ready for %s", server.c_str());
     return true;
 }
+
+bool netIsOpen() { return g_sock != INVALID_SOCKET; }
+
+void netSend(const void* data, size_t size) {
+    sendto(g_sock, static_cast<const char*>(data), static_cast<int>(size), 0, reinterpret_cast<const sockaddr*>(&g_server),
+           g_serverLen);
+}
+
+int netRecv(void* buf, size_t cap) { return recv(g_sock, static_cast<char*>(buf), static_cast<int>(cap), 0); }
+
+void netClose() {
+    if (g_sock != INVALID_SOCKET) closesocket(g_sock);
+}
+
+bool netHttpGet(const std::string& host, const std::string& port, const std::string& path, std::string* body) {
+    bool connected = false;
+    addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) == 0 && res) {
+        SOCKET sk = socket(res->ai_family, SOCK_STREAM, IPPROTO_TCP);
+        if (sk != INVALID_SOCKET) {
+            DWORD to = 1500;
+            setsockopt(sk, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&to), sizeof to);
+            setsockopt(sk, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&to), sizeof to);
+            if (connect(sk, res->ai_addr, static_cast<int>(res->ai_addrlen)) == 0) {
+                connected = true;
+                const std::string req = "GET " + path + " HTTP/1.0\r\nHost: vimp\r\nConnection: close\r\n\r\n";
+                send(sk, req.data(), static_cast<int>(req.size()), 0);
+                char buf[2048];
+                int n;
+                while (body->size() < 32768 && (n = recv(sk, buf, sizeof buf, 0)) > 0) body->append(buf, n);
+            }
+            closesocket(sk);
+        }
+        freeaddrinfo(res);
+    }
+    return connected;
+}
+#endif  // VIMP_RELAY_TRANSPORT
+
+bool openSocket() { return netOpen(g_cfg.server); }
 
 // Per second, for the "net:" line: datagrams and bytes each way.
 struct NetCount { uint32_t sent = 0, got = 0; uint64_t sentBytes = 0, gotBytes = 0; } g_net;
@@ -1483,20 +1571,18 @@ wire::SessionTokens g_tokens;
 wire::QuantDecoder g_quantDec;
 
 void sendMsg(const Writer& w) {
-    if (g_sock == INVALID_SOCKET) return;
+    if (!netIsOpen()) return;
     uint32_t tok = g_sessionToken.load(std::memory_order_relaxed);
     if (tok != 0 && w.b.size() >= 3 && w.b[2] != HELLO && w.b[2] != 6 /* INFO */) {
         std::vector<uint8_t> wrapped = wire::wrapToken(tok, w.b);
         ++g_net.sent;
         g_net.sentBytes += wrapped.size();
-        sendto(g_sock, reinterpret_cast<const char*>(wrapped.data()), static_cast<int>(wrapped.size()), 0,
-               reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
+        netSend(wrapped.data(), wrapped.size());
         return;
     }
     ++g_net.sent;
     g_net.sentBytes += w.b.size();
-    sendto(g_sock, reinterpret_cast<const char*>(w.b.data()), static_cast<int>(w.b.size()), 0,
-           reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
+    netSend(w.b.data(), w.b.size());
 }
 
 // ---- state --------------------------------------------------------------------------------------
@@ -3385,16 +3471,14 @@ namespace settings { std::string keyName(int vk); }  // settings.h, included lat
 void voiceStart() {
     if (!g_cfg.voice || g_voiceOn) return;
     g_voice.send = [](const std::vector<uint8_t>& d) {
-        if (g_sock == INVALID_SOCKET || g_myId < 0) return;
+        if (!netIsOpen() || g_myId < 0) return;
         uint32_t tok = g_sessionToken.load(std::memory_order_relaxed);
         if (tok != 0) {
             std::vector<uint8_t> wrapped = wire::wrapToken(tok, d);
-            sendto(g_sock, reinterpret_cast<const char*>(wrapped.data()), static_cast<int>(wrapped.size()), 0,
-                   reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
+            netSend(wrapped.data(), wrapped.size());
             return;
         }
-        sendto(g_sock, reinterpret_cast<const char*>(d.data()), static_cast<int>(d.size()), 0,
-               reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
+        netSend(d.data(), d.size());
     };
     g_voice.openMic = g_cfg.voiceMode == voice::Mode::Open;
     g_voice.setListenOnly(g_cfg.voiceMode == voice::Mode::Listen);
@@ -3919,7 +4003,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
 void receiveAll(uint64_t now) {
     uint8_t buf[1500];
     for (int i = 0; i < 256; ++i) {
-        int n = recv(g_sock, reinterpret_cast<char*>(buf), sizeof buf, 0);
+        int n = netRecv(buf, sizeof buf);
         if (n <= 0) break;
         ++g_net.got;
         g_net.gotBytes += static_cast<uint64_t>(n);
@@ -5757,7 +5841,7 @@ bool plausiblePtr(uint64_t v) { return v > 0x10000 && v < 0x7FFFFFFFFFFFull && (
 uint64_t modelInfoOf(uint32_t index) {
     uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base) return 0;
-    using Fn = uint64_t (*)(uint32_t);
+    using Fn = uint64_t (__fastcall*)(uint32_t);
     __try { return reinterpret_cast<Fn>(base + 0x4E929D0)(index); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 struct PoolModel { uint64_t key; uint32_t nameHash; int count; };
@@ -5839,7 +5923,7 @@ bool readF32(uintptr_t a, float& v) {
 uintptr_t resolveEntity(const void* handle) {
     uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base) return 0;
-    using Fn = uintptr_t (*)(const void*);
+    using Fn = uintptr_t (__fastcall*)(const void*);
     __try { return reinterpret_cast<Fn>(base + 0xC51680)(handle); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 // The 64-bit model key of any entity, read the way GET_ENTITY_MODEL does it in this build (checked in game on
@@ -10728,6 +10812,14 @@ struct Result {
 std::vector<Result> done;
 bool watching = false;  // a live change was given to vimp_stream.dll: its next sync summary goes to the chat
 
+#ifndef _WIN32
+std::string runFetch() {
+    std::string host = g_cfg.server, port = "7788";
+    const size_t colon = host.rfind(':');
+    if (colon != std::string::npos && host.find(':') == colon) { port = host.substr(colon + 1); host = host.substr(0, colon); }
+    return netStreamFetch(host, port, g_cfg.server, g_cfg.password);
+}
+#else
 std::string runFetch() {
     char host[MAX_PATH];
     DWORD got = GetEnvironmentVariableA("VIMP_NUI_HOST", host, sizeof host);
@@ -10763,6 +10855,7 @@ std::string runFetch() {
     const size_t nl = out.find_last_of('\n');
     return nl == std::string::npos ? out : out.substr(nl + 1);
 }
+#endif
 
 std::vector<std::string> split(const std::string& s) {
     std::vector<std::string> v;
@@ -10794,8 +10887,12 @@ void work() {
         const std::string line = runFetch();
         const auto f = split(line);
         using AddFn = int (*)(const char*, char*, int);
+#ifdef _WIN32
         HMODULE m = GetModuleHandleA("vimp_stream.dll");
         AddFn add = m ? reinterpret_cast<AddFn>(GetProcAddress(m, "vimp_stream_add")) : nullptr;
+#else
+        AddFn add = vimp_stream_add;
+#endif
         if (f.size() >= 3 && f[0] == "ready" && add) {
             char res[1024] = {};
             const int n = add(f[1].c_str(), res, sizeof res);
@@ -10863,6 +10960,7 @@ void streamTick() {
     static SyncFn sync = nullptr;
     static StatusFn status = nullptr;
     static int looked = 0, last = 0;
+#ifdef _WIN32
     if (!sync) {
         if (looked++ % 300) return;  // once every 300 frames until it is there (it never is without streamed files)
         HMODULE m = GetModuleHandleA("vimp_stream.dll");
@@ -10871,6 +10969,11 @@ void streamTick() {
         status = reinterpret_cast<StatusFn>(GetProcAddress(m, "vimp_stream_status"));
         if (!sync) return;
     }
+#else
+    sync = vimp_stream_sync;
+    status = vimp_stream_status;
+    (void)looked;
+#endif
     const int s = sync();
     // After a live change, what the game did with the files (vimp_stream.dll's sync summary), in words.
     static std::string lastStatus;
@@ -11649,8 +11752,27 @@ void scriptMain() {
         };
         env.myName = []() { return g_cfg.name; };
         env.serverEndpoint = []() -> std::string {
+#ifdef VIMP_RELAY_TRANSPORT
+            if (g_myId < 0) return {};
+            const std::string& a = g_cfg.server;
+            const size_t colon = a.rfind(':');
+            if (colon == std::string::npos || colon == 0) return {};
+            std::string host = a.substr(0, colon);
+            if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+            in6_addr v6{};
+            in_addr v4{};
+            if (inet_pton(AF_INET, host.c_str(), &v4) == 1) return host + a.substr(colon);
+            if (inet_pton(AF_INET6, host.c_str(), &v6) == 1) return "[" + host + "]" + a.substr(colon);
+            static std::string named, resolved;
+            if (named != a) {
+                named = a;
+                resolved = netResolveEndpoint(host, a.substr(colon + 1));
+            }
+            return resolved;
+#else
             if (g_myId < 0 || g_sock == INVALID_SOCKET) return {};
             return server_endpoint::numeric(g_server, g_serverLen);
+#endif
         };
         env.gameBuild = []() -> uint32_t { return ::vimp::gamehost::runtime_info().game_build_stamp(); };
         env.remotes = []() {
@@ -12046,6 +12168,15 @@ void scriptMain() {
             });
         }
     }).detach();
+#ifndef _WIN32
+    {
+        std::string v8 = runtimeDir("v8");
+        for (char& c : v8)
+            if (c == '\\') c = '/';
+        const std::string dir = vimpModDir();
+        integrity::setClientFiles({dir + "/mod.toml", dir + "/libvimp_mod.so", dir + "/vimp-linux-helper", v8 + "libvimp_js.so"});
+    }
+#endif
     integrity::start(g_self, &g_keepAlive);  // scans only once a server asks (HELLO_INTEGRITY)
     vimp::gamehost::register_script(vimp::gamehost::script_lifecycle(), g_self, spawnWorker);  // the test car and the scripts' cars, on a fiber of their own
     static_assert(player_spawn::kSlots == 8, "a fiber for each slot");
@@ -12076,19 +12207,19 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         g_keepAlive = false;
         // The BYE goes first, from fixed bytes: at process exit the other threads are gone, perhaps holding the lock
         // scriptUnregister takes, or the heap's, and then nothing after that point runs.
-        if (g_sock != INVALID_SOCKET) {
+        if (netIsOpen()) {
             uint32_t tok = g_sessionToken.load(std::memory_order_relaxed);
             if (tok != 0) {
                 char bye[8] = {'V', 'M', static_cast<char>(TOKEN_WRAP), 0, 0, 0, 0, static_cast<char>(BYE)};
                 std::memcpy(bye + 3, &tok, 4);
-                sendto(g_sock, bye, sizeof bye, 0, reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
+                netSend(bye, sizeof bye);
             } else {
                 static const char bye[] = {'V', 'M', static_cast<char>(BYE)};  // Writer(BYE), without allocating
-                sendto(g_sock, bye, sizeof bye, 0, reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
+                netSend(bye, sizeof bye);
             }
         }
         vimp::gamehost::unregister_scripts(vimp::gamehost::script_lifecycle(), module);
-        if (g_sock != INVALID_SOCKET) closesocket(g_sock);
+        netClose();
         if (!reserved) gameHudRestore();
         if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();

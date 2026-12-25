@@ -118,7 +118,7 @@ bool restPoints(Shape& shape, const unsigned char* rows, uint32_t liveCount, uin
 }
 
 const char* applyGeometry(uintptr_t base, uintptr_t object, uint32_t id, Shape& shape, RestoreBlock* data, bool clean) {
-    using Lookup = uintptr_t (*)(uint32_t);
+    using Lookup = uintptr_t (VIMP_GAMECALL *)(uint32_t);
     const auto fragmentComponent = reinterpret_cast<Lookup>(base + 0x04E25990);
     __try {
         const uintptr_t component = fragmentComponent(id);
@@ -127,10 +127,10 @@ const char* applyGeometry(uintptr_t base, uintptr_t object, uint32_t id, Shape& 
             return "missing fragment";
         const uintptr_t initialize = method(base, fragment, 0x180);
         if (!initialize) return "missing initializer";
-        reinterpret_cast<void (*)(uintptr_t, bool)>(initialize)(fragment, true);
+        reinterpret_cast<void (VIMP_GAMECALL *)(uintptr_t, bool)>(initialize)(fragment, true);
         const uintptr_t getController = method(base, fragment, 0x1B0);
         if (!getController) return "missing controller getter";
-        const uintptr_t controller = reinterpret_cast<uintptr_t (*)(uintptr_t)>(getController)(fragment);
+        const uintptr_t controller = reinterpret_cast<uintptr_t (VIMP_GAMECALL *)(uintptr_t)>(getController)(fragment);
         uintptr_t topology = 0, descriptors = 0, xyz = 0;
         uint32_t liveCount = 0;
         uint16_t active = 0xffff, groupCount = 0;
@@ -149,13 +149,13 @@ const char* applyGeometry(uintptr_t base, uintptr_t object, uint32_t id, Shape& 
         uintptr_t tag = 0;
         if (body && (!plausiblePtr(body) || !readU64(body + 8, tag) || (tag & ~uintptr_t(15)) != object))
             return "vehicle component changed";
-        reinterpret_cast<void (*)(uintptr_t, RestoreBlock*)>(base + 0x02989E20)(controller, data);
+        reinterpret_cast<void (VIMP_GAMECALL *)(uintptr_t, RestoreBlock*)>(base + 0x02989E20)(controller, data);
         if (body) {
-            reinterpret_cast<void (*)(uintptr_t, uintptr_t)>(base + 0x015A7A10)(tag, base + 0x0AB440C8);
+            reinterpret_cast<void (VIMP_GAMECALL *)(uintptr_t, uintptr_t)>(base + 0x015A7A10)(tag, base + 0x0AB440C8);
             uintptr_t again = 0;
             if (!readU64(body + 8, again) || again != tag || fragmentComponent(id) != component ||
                 !readU64(component + 0x18, again) || again != fragment) return "fragment changed after restore";
-            reinterpret_cast<void (*)(uintptr_t)>(base + 0x05DAF8E0)(tag);
+            reinterpret_cast<void (VIMP_GAMECALL *)(uintptr_t)>(base + 0x05DAF8E0)(tag);
         }
         return nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) {

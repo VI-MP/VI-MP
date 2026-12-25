@@ -17,6 +17,9 @@
 
 #[cfg(windows)]
 mod audio;
+#[cfg(not(windows))]
+#[path = "audio_stub.rs"]
+mod audio;
 mod client_digest;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod diag;
@@ -43,7 +46,6 @@ mod update_health;
 mod nui;
 #[cfg(windows)]
 mod nui_surface;
-#[cfg(windows)]
 mod window;
 
 use std::collections::BTreeMap;
@@ -66,6 +68,7 @@ vimp: VI:MP for larp, its forks, VIctory and Darner (GTA VI multiplayer)
   vimp servers add <name> <host[:port]>
   vimp servers remove <name>
   vimp info <host[:port]> [--json]       ask one server
+  vimp discord [status|link|unlink]      link this PC to your Discord account (servers that ask for it)
   vimp install [--larp DIR]              copy vimp.asi (and vimp.ini once) into the layer's mods,
                                          where they stay until `vimp remove`: the game opened from the layer's
                                          own launcher loads VI:MP offline, and F2 picks a server
@@ -151,8 +154,8 @@ fn config_path() -> PathBuf {
     if beside.exists() {
         return beside;
     }
-    match std::env::var_os("APPDATA") {
-        Some(a) => PathBuf::from(a).join("ViMP").join("config.ini"),
+    match runtime::config_base() {
+        Some(a) => a.join("ViMP").join("config.ini"),
         None => beside,
     }
 }
@@ -234,12 +237,23 @@ impl Ctx {
             .or_else(|| self.get("larp"))
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("VIMP_LARP").map(PathBuf::from).filter(|p| p.exists()));
+        #[cfg(not(windows))]
+        let p = p.or_else(|| if matches!(want, None | Some(Family::PengVin)) { runtime::find_pengvin() } else { None });
         let p = match (p, want) {
             (Some(p), _) => p,
             (None, Some(Family::Custom)) => exe_dir(),
             (None, _) => return Err("no game folder: pass --larp DIR or run `vimp config larp DIR` (larp, VIctory or Darner)".into()),
         };
-        Runtime::open(&p, want, self.get("runtime_command"), self.get("runtime_mods"))
+        let rt = Runtime::open(&p, want, self.get("runtime_command"), self.get("runtime_mods"))?;
+        #[cfg(not(windows))]
+        if matches!(rt.family, Family::Larp | Family::Victory | Family::Bogdy | Family::Darner) {
+            return Err(format!(
+                "{} is a Windows layer that runs under Wine or Proton, and this is the native Linux VI:MP: its client is not the Windows vimp.asi. \
+                 Use the Windows release of VI:MP in the same Wine prefix, or point --larp at a PengVIn install",
+                rt.label()
+            ));
+        }
+        Ok(rt)
     }
 }
 
@@ -289,6 +303,39 @@ enum Part {
     InUse,
     /// We have none to copy; the one already in larp\mods stays.
     Kept,
+}
+
+/// The client files.
+#[cfg(windows)]
+fn client_files(ctx: &Ctx) -> Vec<(&'static str, Option<PathBuf>)> {
+    vec![("vimp.asi", ctx.asi())]
+}
+
+/// On Linux the client is a PengVIn native mod: its manifest, its library and the helper that holds the network
+/// session (PengVIn cuts the game off from the network), in one folder of the mods directory.
+#[cfg(not(windows))]
+const MOD_DIR: &str = "vimp";
+
+#[cfg(not(windows))]
+fn client_files(ctx: &Ctx) -> Vec<(&'static str, Option<PathBuf>)> {
+    let d = exe_dir();
+    let at = |key: &str, name: &str| ctx.find(key, &[d.join(name), d.join("mod").join(name)]);
+    vec![
+        ("mod.toml", at("mod_toml", "mod.toml")),
+        ("libvimp_mod.so", at("mod_lib", "libvimp_mod.so")),
+        ("vimp-linux-helper", at("mod_helper", "vimp-linux-helper")),
+        ("vimp-linux-nui", at("mod_nui", "vimp-linux-nui")),
+    ]
+}
+
+#[cfg(windows)]
+fn client_dir(rt: &Runtime) -> PathBuf {
+    rt.mods.clone()
+}
+
+#[cfg(not(windows))]
+fn client_dir(rt: &Runtime) -> PathBuf {
+    rt.mods.join(MOD_DIR)
 }
 
 /// What VI:MP up to 0.3.x put beside vimp.asi to join it to the game. That part is inside vimp.asi now, and with the
@@ -357,7 +404,8 @@ fn is_our_loader(p: &Path) -> bool {
 /// The files of the client for this layer: vimp.asi in its mods folder, and VI:MP's loader beside its program when it
 /// has no mods loader of its own.
 fn client_targets(ctx: &Ctx, rt: &Runtime) -> Vec<(&'static str, Option<PathBuf>, PathBuf)> {
-    let mut v = vec![("vimp.asi", ctx.asi(), rt.mods.join("vimp.asi"))];
+    let mut v: Vec<(&'static str, Option<PathBuf>, PathBuf)> =
+        client_files(ctx).into_iter().map(|(name, src)| (name, src, client_dir(rt).join(name))).collect();
     if rt.loader {
         v.push((LOADER, ctx.loader(), loader_path(rt)));
     } else if let Some(src) = ctx.stream_dll() {
@@ -394,6 +442,18 @@ fn client_state(ctx: &Ctx, rt: &Runtime) -> Vec<(&'static str, &'static str, boo
         .collect()
 }
 
+#[cfg(not(windows))]
+fn missing_source(name: &str) -> String {
+    let key = match name {
+        "mod.toml" => "mod_toml",
+        "libvimp_mod.so" => "mod_lib",
+        "vimp-linux-nui" => "mod_nui",
+        _ => "mod_helper",
+    };
+    format!("{name} is missing: VI:MP brings it beside vimp (it is in the archive). Put it back there, or point `vimp config {key} <file>` at one")
+}
+
+#[cfg(windows)]
 fn missing_source(name: &str) -> String {
     match name {
         LOADER => "xinput1_4.dll (VI:MP's loader) is missing: this game layer loads no mods by itself, and VI:MP \
@@ -419,7 +479,7 @@ fn install_parts(ctx: &Ctx, rt: &Runtime, strict: bool) -> Result<Vec<(&'static 
             lp.display()
         ));
     }
-    let mods = rt.mods.clone();
+    let mods = client_dir(rt);
     let release = exe_dir();
     std::fs::create_dir_all(&mods).map_err(|e| format!("cannot make {}: {e}", mods.display()))?;
     let mut parts = Vec::new();
@@ -455,10 +515,13 @@ fn install_parts(ctx: &Ctx, rt: &Runtime, strict: bool) -> Result<Vec<(&'static 
         }
         parts.push((name, part));
     }
-    let ini = mods.join("vimp.ini");
-    if !ini.exists() {
-        if let Some(ex) = ctx.ini_example() {
-            std::fs::copy(&ex, &ini).map_err(|e| format!("cannot copy vimp.ini: {e}"))?;
+    #[cfg(windows)]
+    {
+        let ini = mods.join("vimp.ini");
+        if !ini.exists() {
+            if let Some(ex) = ctx.ini_example() {
+                std::fs::copy(&ex, &ini).map_err(|e| format!("cannot copy vimp.ini: {e}"))?;
+            }
         }
     }
     Ok(parts)
@@ -485,7 +548,7 @@ fn install(ctx: &Ctx, rt: &Runtime, strict: bool) -> Result<Vec<String>, String>
 /// not through `vimp play`, finds it there to list servers (F2) and to show resource pages.
 fn note_host(rt: &Runtime) {
     let Ok(me) = std::env::current_exe() else { return };
-    let path = rt.mods.join("vimp.ini");
+    let path = rt.client_ini();
     let mut ini = Ini::load(&path);
     let me = me.display().to_string();
     if ini.get("vimp", "nui_host").as_deref() != Some(me.as_str()) {
@@ -508,6 +571,17 @@ fn mods_guard() -> modguard::Guard {
 /// anything). Another mod's ViceHook.dll (`old_host`) is kept aside until the game ends, and nothing of ours takes its
 /// place; another multiplayer client in the same mods (`modguard::OTHER_CLIENTS`) too.
 fn client_wants(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguard::Want> {
+    #[cfg(not(windows))]
+    {
+        let _ = guard;
+        return client_targets(ctx, rt).into_iter().map(|(_, _, dst)| modguard::Want { dst, existing_is_ours: true }).collect();
+    }
+    #[cfg(windows)]
+    client_wants_windows(ctx, rt, guard)
+}
+
+#[cfg(windows)]
+fn client_wants_windows(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguard::Want> {
     client_targets(ctx, rt)
         .into_iter()
         .map(|(name, _, dst)| {
@@ -560,9 +634,26 @@ fn mods_cleanup() -> Vec<String> {
 }
 
 /// Whether a game VI:MP started still runs: someone alive (the guard, or a `vimp play` starting) holds the client.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn game_running() -> bool {
     mods_guard().in_use(&modguard::alive)
+}
+
+#[cfg(not(windows))]
+fn is_pengvin_game(args: &[&str]) -> bool {
+    args.first().is_some_and(|a| a.rsplit('/').next() == Some("pengvin")) && args.iter().skip(1).any(|a| *a == "run" || *a == "title")
+}
+
+#[cfg(not(windows))]
+fn game_running() -> bool {
+    let Ok(dir) = std::fs::read_dir("/proc") else { return false };
+    dir.flatten().filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit())).any(|e| {
+        std::fs::read(e.path().join("cmdline")).is_ok_and(|raw| {
+            let text = String::from_utf8_lossy(&raw);
+            let args: Vec<&str> = text.split('\0').collect();
+            is_pengvin_game(&args)
+        })
+    })
 }
 
 /// Ctrl+C or a closed console while `vimp play` holds the client and the guard does not yet: take it out.
@@ -710,7 +801,10 @@ fn cmd_remove(ctx: &Ctx, a: &mut Args) -> ExitCode {
     if let Err(e) = drop_old_host(&rt, &mods_guard(), false) {
         return fail(e);
     }
+    #[cfg(windows)]
     let mut files: Vec<PathBuf> = ["vimp.asi", "vimp.ini", STREAM_DLL].iter().map(|f| rt.mods.join(f)).collect();
+    #[cfg(not(windows))]
+    let mut files: Vec<PathBuf> = client_files(ctx).into_iter().map(|(name, _)| client_dir(&rt).join(name)).collect();
     files.retain(|f| !restored.contains(f));
     // The loader only if it is ours (another mod may have put an xinput1_4.dll there).
     if is_our_loader(&loader_path(&rt)) {
@@ -724,9 +818,38 @@ fn cmd_remove(ctx: &Ctx, a: &mut Args) -> ExitCode {
             println!("removed {}", p.display());
         }
     }
+    #[cfg(not(windows))]
+    let _ = std::fs::remove_dir(client_dir(&rt));
     ExitCode::SUCCESS
 }
 
+/// `vimp status` on Linux: the three files of the PengVIn mod, one word each.
+#[cfg(not(windows))]
+fn status_linux(ctx: &Ctx, rt: &Runtime, json: bool) -> ExitCode {
+    let states = client_state(ctx, rt);
+    let installed = states.iter().all(|(_, word, _)| matches!(*word, "ready" | "installed"));
+    if json {
+        let files: Vec<String> = states.iter().map(|(name, word, _)| format!("{}:{}", jstr(name), jstr(word))).collect();
+        println!(
+            "{{\"runtime\":\"{}\",\"mods\":{},\"installed\":{installed},\"files\":{{{}}}}}",
+            rt.family.word(),
+            jstr(&client_dir(rt).display().to_string()),
+            files.join(",")
+        );
+    } else {
+        println!("{} ({}):", client_dir(rt).display(), rt.label());
+        for (name, word, _) in &states {
+            println!("  {name}: {word}");
+        }
+    }
+    if installed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(3)
+    }
+}
+
+#[cfg_attr(not(windows), allow(unreachable_code))]
 fn cmd_status(ctx: &Ctx, a: &mut Args) -> ExitCode {
     let json = a.flag("--json");
     let rt = match ctx.runtime(a.opt("--larp"), a.opt("--runtime")) {
@@ -734,6 +857,8 @@ fn cmd_status(ctx: &Ctx, a: &mut Args) -> ExitCode {
         Err(e) => return fail(e),
     };
     a.done();
+    #[cfg(not(windows))]
+    return status_linux(ctx, &rt, json);
     let mods = rt.mods.clone();
     let state = |src: Option<PathBuf>, name: &str| -> &'static str {
         let dst = mods.join(name);
@@ -767,7 +892,7 @@ fn cmd_status(ctx: &Ctx, a: &mut Args) -> ExitCode {
             jstr(&rt.root.display().to_string()),
             rt.family.word(),
             jstr(&mods.display().to_string()),
-            mods.join("vimp.ini").exists()
+            rt.client_ini().exists()
         );
     } else {
         println!("{} ({}): vimp.asi {asi}", mods.display(), rt.label());
@@ -1001,6 +1126,27 @@ fn servers_for_game(ctx: &Ctx, public: bool, timeout: Duration) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn cmd_discord(a: &mut Args) -> ExitCode {
+    let sub = a.next().unwrap_or_else(|| "status".into());
+    a.done();
+    match sub.as_str() {
+        "status" => match gamelink::linked() {
+            Some((_, name)) => println!("linked to Discord as {name}"),
+            None => println!("not linked: `vimp discord link` opens the browser"),
+        },
+        "link" => match gamelink::link(&window::hub_base(), window::open_url) {
+            Ok(name) => println!("linked to Discord as {name}"),
+            Err(e) => return fail(e),
+        },
+        "unlink" => {
+            gamelink::unlink(&window::hub_base());
+            println!("unlinked");
+        }
+        _ => return fail("usage: vimp discord [status|link|unlink]"),
+    }
+    ExitCode::SUCCESS
+}
+
 fn cmd_info(a: &mut Args) -> ExitCode {
     let json = a.flag("--json");
     let Some(addr) = a.next() else { return fail("usage: vimp info <host[:port]>") };
@@ -1063,7 +1209,11 @@ fn game_exe(ctx: &Ctx, rt: &Runtime, given: Option<String>) -> Result<PathBuf, S
     } else if let Some(g) = std::env::var_os("VIMP_GAME").map(PathBuf::from).filter(|p| p.is_file()) {
         Ok(g)
     } else {
-        Err("game_scarlett_master.exe not found: pass --game EXE or `vimp config game EXE`".into())
+        Err(if rt.family == Family::PengVin {
+            "game_scarlett_master.exe not found: set PengVIn's title folder (`game` in its config.toml), pass --game EXE or `vimp config game EXE`".into()
+        } else {
+            "game_scarlett_master.exe not found: pass --game EXE or `vimp config game EXE`".into()
+        })
     }
 }
 
@@ -1130,11 +1280,8 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     // LarpCity's OneClickCnfConsole and <root>\options.ini, see Runtime::launcher_choices): the game must start
     // as when the player opens it from there unless VI:MP's own `--console` or config `console` overrides it.
     let chosen = rt.launcher_choices();
-    let console = a
-        .opt("--console")
-        .or_else(|| ctx.get("console").filter(|c| !c.eq_ignore_ascii_case("auto")))
-        .or_else(|| chosen.console.clone())
-        .unwrap_or_else(|| "x".into());
+    let console_given = a.opt("--console").or_else(|| ctx.get("console").filter(|c| !c.eq_ignore_ascii_case("auto")));
+    let console = console_given.clone().or_else(|| chosen.console.clone()).unwrap_or_else(|| "x".into());
     // One log per player: a second game on this PC must not fight the first one for it.
     let log = a.opt("--log").map(PathBuf::from).unwrap_or_else(|| rt.root.join(format!("vimp-play-{}.log", file_word(name.as_deref()))));
     let wait = a.flag("--wait");
@@ -1402,7 +1549,7 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     // they are downloaded now (streamcache.rs).
     if !dry {
         if let Some(addr) = resolve(&server) {
-            let can_stream = !rt.loader && ctx.stream_dll().is_some();
+            let can_stream = if cfg!(windows) { !rt.loader && ctx.stream_dll().is_some() } else { rt.family == Family::PengVin };
             let mut shown = String::new();
             let r = streamcache::fetch(&addr, &server, password.as_deref(), &streamcache::base(), can_stream, |done, total, file| {
                 if !file.is_empty() && file != shown {
@@ -1440,6 +1587,13 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         env.insert(k, v);
     }
 
+    if let Some(c) = console_given.filter(|_| rt.family == Family::PengVin) {
+        let series = if c.eq_ignore_ascii_case("s") || c.to_ascii_lowercase().ends_with("-s") { "series-s" } else { "series-x" };
+        extra.splice(0..0, ["--set".to_string(), format!("title.console={series}")]);
+    }
+    if let Some(saves) = env.remove(runtime::PENGVIN_SAVES_VAR) {
+        extra.splice(0..0, ["--set".to_string(), format!("paths.saves={saves}")]);
+    }
     let (larp_exe, args) = rt.command_line(&game, &console, &extra);
     let what = rt.family.word();
 
@@ -1648,8 +1802,43 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     }
     #[cfg(not(windows))]
     {
-        let _ = (c, wait, args, what, give_back);
-        fail("vimp play runs on Windows only")
+        use std::os::unix::process::CommandExt;
+        // Its own process group: the game outlives this terminal, unless --wait.
+        c.args(runtime::split_command(&args)).process_group(0);
+        let mut child = match c.spawn() {
+            Ok(ch) => ch,
+            Err(e) => {
+                give_back("not started");
+                return fail(format!("cannot start {}: {e}", larp_exe.display()));
+            }
+        };
+        let start = Instant::now();
+        while start.elapsed() < STARTUP {
+            match child.try_wait() {
+                Ok(Some(st)) if st.success() => {
+                    println!("{what} handed the game on and ended, log {}", log.display());
+                    return ExitCode::SUCCESS;
+                }
+                Ok(Some(st)) => {
+                    let tail = log_tail(&log, 6);
+                    return fail(format!(
+                        "{what} stopped at once ({st}): the game did not start. Its log: {}{}",
+                        log.display(),
+                        if tail.is_empty() { String::new() } else { format!("\n  {}", tail.join("\n  ")) }
+                    ));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(e) => return fail(format!("cannot watch {what}: {e}")),
+            }
+        }
+        println!("started {} (pid {}), log {}", rt.label(), child.id(), log.display());
+        if wait {
+            return match child.wait() {
+                Ok(s) => ExitCode::from(s.code().unwrap_or(1).clamp(0, 255) as u8),
+                Err(e) => fail(e.to_string()),
+            };
+        }
+        ExitCode::SUCCESS
     }
 }
 
@@ -1871,6 +2060,15 @@ fn no_inherit_std() {}
 
 // ---- host and bots ------------------------------------------------------------------------------
 
+#[cfg(windows)]
+pub(crate) const SERVER_EXE: &str = "vimp-server.exe";
+#[cfg(not(windows))]
+pub(crate) const SERVER_EXE: &str = "vimp-server";
+#[cfg(windows)]
+const BOT_EXE: &str = "vimp-bot.exe";
+#[cfg(not(windows))]
+const BOT_EXE: &str = "vimp-bot";
+
 fn run_beside(exe: &str, args: &[String]) -> ExitCode {
     let path = exe_dir().join(exe);
     if !path.is_file() {
@@ -1901,7 +2099,7 @@ fn cmd_host(a: &mut Args) -> ExitCode {
         }
     }
     a.done();
-    run_beside("vimp-server.exe", &args)
+    run_beside(SERVER_EXE, &args)
 }
 
 // ---- update -------------------------------------------------------------------------------------
@@ -2272,9 +2470,11 @@ fn open_link(_: &str) -> ExitCode {
 }
 
 #[cfg(not(windows))]
-fn open_window(_: bool) -> ExitCode {
-    print!("{USAGE}");
-    ExitCode::from(2)
+fn open_window(from_explorer: bool) -> ExitCode {
+    match window::run(from_explorer, None) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
 }
 
 /// Once per part that moved from the core into a resource (hostcfg::MOVED_TO_RESOURCES): the server\server.cfg
@@ -2328,6 +2528,7 @@ fn main() -> ExitCode {
     match cmd.as_str() {
         "servers" | "list" => cmd_servers(&mut ctx, &mut a),
         "info" => cmd_info(&mut a),
+        "discord" => cmd_discord(&mut a),
         "install" => cmd_install(&ctx, &mut a),
         "remove" | "uninstall" => cmd_remove(&ctx, &mut a),
         "status" => cmd_status(&ctx, &mut a),
@@ -2337,7 +2538,7 @@ fn main() -> ExitCode {
         // Started by vimp.asi when the server's streamed files change while the game runs; not for people.
         "stream-fetch" => cmd_stream_fetch(),
         "host" => cmd_host(&mut a),
-        "bots" => run_beside("vimp-bot.exe", &a.0.clone()),
+        "bots" => run_beside(BOT_EXE, &a.0.clone()),
         "config" => cmd_config(&mut ctx, &mut a),
         "update" | "upgrade" => cmd_update(&mut ctx, &mut a),
         // Started by vimp.asi for resource pages (cli/src/nui.rs); not for people.
@@ -2481,6 +2682,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
     /// A folder with a client to install and a larp that loads mods itself; gone with `Drop`.
     struct Bench {
         root: PathBuf,
@@ -2489,6 +2691,7 @@ mod tests {
         guard: modguard::Guard,
     }
 
+    #[cfg(windows)]
     impl Bench {
         fn new(name: &str) -> Bench {
             let root = std::env::temp_dir().join(format!("vimp-{name}-test-{}", std::process::id()));
@@ -2517,12 +2720,14 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     impl Drop for Bench {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn install_puts_the_client_in_when_missing_or_different() {
         let b = Bench::new("install");
@@ -2547,6 +2752,7 @@ mod tests {
         assert!(install_parts(&b.ctx, &b.larp, true).unwrap_err().starts_with("vimp.asi is missing"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn an_older_vimps_vicehook_goes_for_good() {
         // As VI:MP 0.3.x left it: installed to stay, in no manifest.
@@ -2562,6 +2768,7 @@ mod tests {
         assert_eq!(drop_old_host(&b.larp, &b.guard, true).unwrap(), false);
     }
 
+    #[cfg(windows)]
     #[test]
     fn another_mods_vicehook_is_set_aside_and_put_back() {
         let nobody = |_: &modguard::Session| false;
@@ -2587,6 +2794,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_vicehook_an_older_vimp_put_in_for_one_game_goes_and_what_it_replaced_is_set_aside() {
         // 0.3.x crashed while it played: its manifest lists its ViceHook.dll, with the player's own set aside.
@@ -2707,6 +2915,76 @@ mod tests {
         // larp's own data keeps its saves.
         assert!(slots(&from).join("SARC0001~aa").is_dir());
         assert_eq!(clear_saves(&to).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn pengvin_game_process_is_told_from_other_programs() {
+        assert!(super::is_pengvin_game(&["/home/u/.local/share/PengVIn/current/pengvin", "run", "--game", "/g"]));
+        assert!(super::is_pengvin_game(&["/v/pengvin", "title", "--handoff-fd", "7"]));
+        assert!(!super::is_pengvin_game(&["/usr/bin/pengvin", "setup", "mesa"]));
+        assert!(!super::is_pengvin_game(&["/usr/bin/vimp", "run"]));
+        assert!(!super::is_pengvin_game(&[""]));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_windows_layer_is_refused_on_linux_and_nothing_is_copied() {
+        let root = std::env::temp_dir().join(format!("vimp-wine-layer-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join("mods")).unwrap();
+        std::fs::write(root.join("bin").join("larp.exe"), b"..L\0A\0R\0P\0_\0N\0O\0_\0M\0O\0D\0S\0..").unwrap();
+        let ctx = Ctx { cfg: Ini::parse(""), cfg_path: PathBuf::new() };
+        let err = ctx.runtime(Some(root.display().to_string()), None).err().unwrap();
+        assert!(err.contains("Windows layer") && err.contains("Wine"), "{err}");
+        assert_eq!(std::fs::read_dir(root.join("mods")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn install_puts_the_pengvin_mod_in_when_missing_or_different() {
+        let root = std::env::temp_dir().join(format!("vimp-install-linux-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (src, mods) = (root.join("src"), root.join("mods"));
+        std::fs::create_dir_all(&src).unwrap();
+        for (name, body) in [("mod.toml", "toml"), ("libvimp_mod.so", "lib 2"), ("vimp-linux-helper", "helper"), ("vimp-linux-nui", "pages")] {
+            std::fs::write(src.join(name), body).unwrap();
+        }
+        let cfg = format!(
+            "[vimp]\nmod_toml={}\nmod_lib={}\nmod_helper={}\nmod_nui={}\n",
+            src.join("mod.toml").display(),
+            src.join("libvimp_mod.so").display(),
+            src.join("vimp-linux-helper").display(),
+            src.join("vimp-linux-nui").display()
+        );
+        let ctx = Ctx { cfg: Ini::parse(&cfg), cfg_path: PathBuf::new() };
+        let rt = Runtime::open(&root, Some(runtime::Family::Custom), Some("pengvin run".into()), Some(mods.display().to_string())).unwrap();
+        let dir = mods.join(MOD_DIR);
+
+        assert_eq!(client_state(&ctx, &rt)[1], ("libvimp_mod.so", "missing", true));
+        let parts = install_parts(&ctx, &rt, true).unwrap();
+        assert_eq!(parts, vec![("mod.toml", Part::Copied), ("libvimp_mod.so", Part::Copied), ("vimp-linux-helper", Part::Copied), ("vimp-linux-nui", Part::Copied)]);
+        assert_eq!(std::fs::read(dir.join("libvimp_mod.so")).unwrap(), b"lib 2");
+        assert!(install_parts(&ctx, &rt, true).unwrap().iter().all(|(_, p)| *p == Part::Same));
+
+        std::fs::write(dir.join("libvimp_mod.so"), b"lib 1").unwrap();
+        assert_eq!(client_state(&ctx, &rt)[1], ("libvimp_mod.so", "other version", true));
+        assert_eq!(install_parts(&ctx, &rt, true).unwrap()[1], ("libvimp_mod.so", Part::Copied));
+
+        std::fs::remove_file(src.join("libvimp_mod.so")).unwrap();
+        std::fs::remove_file(dir.join("libvimp_mod.so")).unwrap();
+        let cfg = format!(
+            "[vimp]\nmod_toml={}\nmod_helper={}\nmod_nui={}\n",
+            src.join("mod.toml").display(),
+            src.join("vimp-linux-helper").display(),
+            src.join("vimp-linux-nui").display()
+        );
+        let ctx = Ctx { cfg: Ini::parse(&cfg), cfg_path: PathBuf::new() };
+        assert_eq!(client_state(&ctx, &rt)[1], ("libvimp_mod.so", "missing", false));
+        assert!(install_parts(&ctx, &rt, true).unwrap_err().starts_with("libvimp_mod.so is missing"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

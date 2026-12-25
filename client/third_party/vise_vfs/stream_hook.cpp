@@ -10,10 +10,20 @@
 #  ifndef NOMINMAX
 #    define NOMINMAX
 #  endif
-#  include <Windows.h>
+#  include <windows.h>
 #  include "hook_memory.hpp"
+#  define VISE_VFS_PENGVIN 0
+#elif defined(VIMP_PENGVIN) && defined(__x86_64__)
+#  define VISE_VFS_STREAM_WIN64 1
+#  define VISE_VFS_PENGVIN 1
+#  include "pengvin_platform.hpp"
 #else
 #  define VISE_VFS_STREAM_WIN64 0
+#  define VISE_VFS_PENGVIN 0
+#endif
+
+#ifndef VISE_ABI
+#  define VISE_ABI
 #endif
 
 #include <array>
@@ -101,22 +111,24 @@ struct StreamingLookupKey {
 };
 static_assert(sizeof(StreamingLookupKey) == 16u, "StreamingLookupKey must be 16 bytes");
 
-using GetEntryIndexFn         = uint16_t (*)(void* self, const char* filename);
-using GetHash32Fn             = uint32_t (*)(void* self, uint32_t handle);
-using GetHash64Fn             = uint64_t (*)(void* self, uint32_t handle);
-using GetFileTypeIdFn         = uint32_t (*)(void* self, uint32_t handle);
-using IsResourceFn            = uint8_t  (*)(void* self, uint32_t handle);
-using GetCollectionFn         = void*    (*)(void* registry, uint32_t handle);
-using RegisterStreamingFileFn = uint32_t* (*)(uint32_t* out_str_index, uint32_t handle);
-using GetStreamingModuleFn    = void*    (*)(uint32_t type_id);
-using ModUsesHash64Fn         = uint8_t  (*)(void* mod);
-using ModFindSlotFn           = void     (*)(void* mod, uint32_t* out_local_idx, const StreamingLookupKey* key);
-using MakeStrIndexFn          = uint32_t* (*)(uint32_t base_index, uint32_t* out_str_index, uint32_t local_idx);
-using IsLoadedFn              = uint8_t  (*)(uint32_t str_index);
-using SetObjectHandleFn       = void     (*)(uint32_t* str_index, uint32_t handle);
-using SetResourceFlagFn       = void     (*)(uint32_t str_index, uint8_t is_resource);
+using GetEntryIndexFn         = uint16_t (VISE_ABI *)(void* self, const char* filename);
+using GetHash32Fn             = uint32_t (VISE_ABI *)(void* self, uint32_t handle);
+using GetHash64Fn             = uint64_t (VISE_ABI *)(void* self, uint32_t handle);
+using GetFileTypeIdFn         = uint32_t (VISE_ABI *)(void* self, uint32_t handle);
+using IsResourceFn            = uint8_t  (VISE_ABI *)(void* self, uint32_t handle);
+using GetCollectionFn         = void*    (VISE_ABI *)(void* registry, uint32_t handle);
+using RegisterStreamingFileFn = uint32_t* (VISE_ABI *)(uint32_t* out_str_index, uint32_t handle);
+using GetStreamingModuleFn    = void*    (VISE_ABI *)(uint32_t type_id);
+using ModUsesHash64Fn         = uint8_t  (VISE_ABI *)(void* mod);
+using ModFindSlotFn           = void     (VISE_ABI *)(void* mod, uint32_t* out_local_idx, const StreamingLookupKey* key);
+using MakeStrIndexFn          = uint32_t* (VISE_ABI *)(uint32_t base_index, uint32_t* out_str_index, uint32_t local_idx);
+using IsLoadedFn              = uint8_t  (VISE_ABI *)(uint32_t str_index);
+using SetObjectHandleFn       = void     (VISE_ABI *)(uint32_t* str_index, uint32_t handle);
+using SetResourceFlagFn       = void     (VISE_ABI *)(uint32_t str_index, uint8_t is_resource);
 
+#if !VISE_VFS_PENGVIN
 namespace hook_memory = vise::core::hook_memory;
+#endif
 constexpr std::size_t kStreamJumpSize = 5u;
 constexpr std::size_t kMovedPrologueSize = 6u; // Three complete push instructions.
 
@@ -185,6 +197,7 @@ Fn addr_to_fn(uintptr_t addr) noexcept {
     return fn;
 }
 
+#if !VISE_VFS_PENGVIN
 // The detour reads from the same few game structures for every file the game
 // registers; see ReadableRegions for why their regions are remembered.
 ReadableRegions g_readable_regions;
@@ -226,6 +239,12 @@ bool safe_read_bytes(uintptr_t addr, void* dst, size_t len) noexcept {
 #endif
 }
 
+#else
+bool safe_read_bytes(uintptr_t addr, void* dst, size_t len) noexcept {
+    return pengvin::read_self(addr, dst, len);
+}
+#endif
+
 bool safe_read_ptr(uintptr_t addr, uintptr_t& out) noexcept {
     out = 0u;
     return safe_read_bytes(addr, &out, sizeof(out));
@@ -246,6 +265,7 @@ bool safe_read_u32(uintptr_t addr, uint32_t& out) noexcept {
     return safe_read_bytes(addr, &out, sizeof(out));
 }
 
+#if !VISE_VFS_PENGVIN
 bool match_scarlett_image_at(uintptr_t base) noexcept {
     IMAGE_DOS_HEADER dos{};
     if (!safe_read_bytes(base, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE) {
@@ -334,6 +354,13 @@ bool prepare_trampoline(StreamTrampoline& code, uintptr_t target, uintptr_t deto
     hook_memory::write_abs_jmp64(code.relay.data(), detour);
     return RtlAddFunctionTable(&code.function, 1u, reinterpret_cast<DWORD64>(&code)) != 0;
 }
+
+#else
+uintptr_t find_scarlett_game_base() noexcept {
+    const auto& h = pengvin::host();
+    return h.image_size == kScarlettImageSize && h.timestamp == kScarlettTimestamp ? h.base : 0u;
+}
+#endif
 
 bool read_verified_raw_streamer(uintptr_t game_base,
                                 void*& out_instance,
@@ -685,7 +712,7 @@ std::size_t bind_pending_entries_live(StreamIndex* index,
 StreamSyncSummary sync_stream_entries(StreamIndex& index, RegisterStreamingFileFn original,
                                       EarlyAddonRetry* early_retry) noexcept;
 
-uint32_t* register_streaming_file_detour(uint32_t* out_str_index, uint32_t handle) {
+uint32_t* VISE_ABI register_streaming_file_detour(uint32_t* out_str_index, uint32_t handle) {
     const StreamCall call;
     const auto original = addr_to_fn<RegisterStreamingFileFn>(reinterpret_cast<uintptr_t>(
         call.original()));
@@ -699,6 +726,10 @@ uint32_t* register_streaming_file_detour(uint32_t* out_str_index, uint32_t handl
     const GetCollectionFn fn_get_collection = g_stream_hook.fn_get_collection;
     const uintptr_t game_base = g_stream_hook.game_base;
     const bool packfile = (handle >> 16u) != 0u;
+#if VISE_VFS_PENGVIN
+    pengvin::host().calls.fetch_add(1u, std::memory_order_relaxed);
+    if (packfile) pengvin::host().packfile_calls.fetch_add(1u, std::memory_order_relaxed);
+#endif
 
     // RawStreamer mutations belong on the mount or title thread. In particular,
     // a watcher that detects the singleton must never bind loose files itself.
@@ -804,6 +835,59 @@ StreamHookInstallResult StreamHook::install(StreamIndex* index,
     (void)log_user;
     set_detail_msg(out_detail, "Win64 host required for live RAGE9 RawStreamer/RegisterStreamingFile hook");
     return StreamHookInstallResult::UnsupportedPlatform;
+#elif VISE_VFS_PENGVIN
+    if (index == nullptr) {
+        set_detail_msg(out_detail, "StreamIndex pointer is null");
+        return StreamHookInstallResult::RawStreamerNotReady;
+    }
+    auto& host = pengvin::host();
+    const uintptr_t base = find_scarlett_game_base();
+    if (base == 0u) {
+        set_detail_msg(out_detail, "the title PengVIn runs is not GTA VI 1.0.2.1 (game_scarlett_master.exe)");
+        return StreamHookInstallResult::GameImageNotFound;
+    }
+    if (host.install_detour == nullptr) {
+        set_detail_msg(out_detail, "this PengVIn has no runtime detour");
+        return StreamHookInstallResult::UnsupportedPlatform;
+    }
+    const uintptr_t target_addr = base + kRvaRegisterStreamingFile;
+    std::array<uint8_t, 16u> observed_prologue{};
+    if (!safe_read_bytes(target_addr, observed_prologue.data(), observed_prologue.size()) ||
+        observed_prologue != kExpectedRegisterPrologue) {
+        set_detail_msg(out_detail, "strPackfileManager::RegisterStreamingFile prologue mismatch at RVA 0x0258E220");
+        return StreamHookInstallResult::PrologueMismatch;
+    }
+    std::unique_lock<std::shared_mutex> admission(g_stream_hook.admission.m);
+    if (g_stream_hook.installed.load(std::memory_order_relaxed)) {
+        return StreamHookInstallResult::AlreadyInstalled;
+    }
+    g_stream_hook.game_base = base;
+    g_stream_hook.fn_get_collection    = addr_to_fn<GetCollectionFn>(base + kRvaGetCollection);
+    g_stream_hook.fn_get_module         = addr_to_fn<GetStreamingModuleFn>(base + kRvaGetStreamingModuleByTypeId);
+    g_stream_hook.fn_make_str_index     = addr_to_fn<MakeStrIndexFn>(base + kRvaMakeStrIndex);
+    g_stream_hook.fn_is_loaded          = addr_to_fn<IsLoadedFn>(base + kRvaIsLoaded);
+    g_stream_hook.fn_set_object_handle  = addr_to_fn<SetObjectHandleFn>(base + kRvaSetObjectHandle);
+    g_stream_hook.fn_set_resource_flag  = addr_to_fn<SetResourceFlagFn>(base + kRvaSetResourceFlag);
+    g_stream_hook.index = index;
+    g_stream_hook.log_fn = log_fn;
+    g_stream_hook.log_user = log_user;
+    g_stream_hook.owner = this;
+    g_stream_hook.bind_at_mount = true;
+    g_stream_hook.early_addons = early_addons_requested_;
+    g_stream_hook.early_retry = {};
+    g_stream_hook.installed.store(true, std::memory_order_release);
+    static_assert(sizeof(g_stream_hook.trampoline) == sizeof(uintptr_t));
+    if (!host.install_detour(host.ctx, target_addr, kExpectedRegisterPrologue.data(), kExpectedRegisterPrologue.size(),
+                             reinterpret_cast<uintptr_t>(&register_streaming_file_detour),
+                             reinterpret_cast<uintptr_t*>(&g_stream_hook.trampoline))) {
+        g_stream_hook.installed.store(false, std::memory_order_release);
+        g_stream_hook.owner = nullptr;
+        set_detail_msg(out_detail, "PengVIn refused the RegisterStreamingFile detour");
+        return StreamHookInstallResult::PatchBusy;
+    }
+    g_stream_hook.patch_addr = reinterpret_cast<uint8_t*>(target_addr);
+    set_detail_msg(out_detail, "hooked strPackfileManager::RegisterStreamingFile (RVA 0x0258E220) through PengVIn");
+    return StreamHookInstallResult::Installed;
 #else
     if (index == nullptr) {
         set_detail_msg(out_detail, "StreamIndex pointer is null");
@@ -1078,7 +1162,10 @@ StreamSyncSummary StreamHook::sync_pending_on_main_thread() noexcept {
 }
 
 bool StreamHook::uninstall() noexcept {
-#if VISE_VFS_STREAM_WIN64
+#if VISE_VFS_PENGVIN
+    g_stream_hook.installed.store(false, std::memory_order_release);
+    return true;
+#elif VISE_VFS_STREAM_WIN64
     AcquireSRWLockExclusive(&g_stream_hook.admission);
     if (g_stream_hook.owner != this) {
         ReleaseSRWLockExclusive(&g_stream_hook.admission);

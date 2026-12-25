@@ -12,9 +12,9 @@
 namespace map_tint {
 namespace {
 using namespace std::string_view_literals;
-using Colour = void (*)(uintptr_t, uint32_t*);
-using Panel = uintptr_t (*)(uintptr_t);
-using Invalidate = void (*)(uintptr_t, uint32_t);
+using Colour = void(__fastcall*)(uintptr_t, uint32_t*);
+using Panel = uintptr_t(__fastcall*)(uintptr_t);
+using Invalidate = void(__fastcall*)(uintptr_t, uint32_t);
 std::atomic<void*> colour{}, invalidate{};
 std::atomic<bool> ready{}, active{};
 uintptr_t base{};
@@ -117,7 +117,7 @@ void refreshStripe(Invalidate dirty, uintptr_t stripe) noexcept {
     }
 }
 
-void onColour(uintptr_t e, uint32_t* out) noexcept {
+void __fastcall onColour(uintptr_t e, uint32_t* out) noexcept {
     reinterpret_cast<Colour>(colour.load())(e, out);
     if (!active.load(std::memory_order_acquire) || !e || !out) return;
     bool glyph = false;
@@ -131,7 +131,7 @@ void onColour(uintptr_t e, uint32_t* out) noexcept {
 
 // Rebinding a picture normally invalidates only the texture. A reused row
 // also needs a fresh colour pass even if focus never reaches this tab.
-void onPictureChange(uintptr_t e, uint32_t flags) noexcept {
+void __fastcall onPictureChange(uintptr_t e, uint32_t flags) noexcept {
     const auto dirty = reinterpret_cast<Invalidate>(invalidate.load());
     uintptr_t stripe = 0;
     bool glyph = false;

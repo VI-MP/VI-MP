@@ -16,9 +16,9 @@
 namespace map_categories {
 namespace {
 using namespace std::string_view_literals;
-using Binding = void (*)(void*, void*);
-using Event = void (*)(const uint32_t*, const uint32_t*);
-using Invoke = void (*)(void*);
+using Binding = void(__fastcall*)(void*, void*);
+using Event = void(__fastcall*)(const uint32_t*, const uint32_t*);
+using Invoke = void(__fastcall*)(void*);
 constexpr uint32_t kFocus = 0x984750E7, kChoose = 0xB841988C;
 constexpr uint32_t kMenu = 0x2992CAE8, kRows = 0x612EC968, kQueue = 0x7EE5DFB9;
 constexpr uint32_t kRight = 0x79B7A4BC, kLeft = 0x37418674, kBack = 0x48DA7A6D;
@@ -87,17 +87,17 @@ bool pinHandle(uintptr_t pin, uint32_t& handle) noexcept {
 }
 
 template<unsigned index>
-uint8_t search(const void* table, uint16_t count, uint32_t group, uint32_t key, const Filter** out) noexcept {
+uint8_t __fastcall search(const void* table, uint16_t count, uint32_t group, uint32_t key, const Filter** out) noexcept {
     if (out && filtering.load(std::memory_order_relaxed) && selected.load()) {
         if (publishFilter(out, index == 3 ? &highlightPins : &showPins)) return 1;
         pauseIntegration("map filter result write failed (0x22DDED0)");
         return 0;
     }
-    using Search = uint8_t (*)(const void*, uint16_t, uint32_t, uint32_t, const Filter**);
+    using Search = uint8_t(__fastcall*)(const void*, uint16_t, uint32_t, uint32_t, const Filter**);
     return reinterpret_cast<Search>(queries[index].load())(table, count, group, key, out);
 }
 
-uint8_t matchesPin(const void* data, uintptr_t pin, const Filter* node) noexcept {
+uint8_t __fastcall matchesPin(const void* data, uintptr_t pin, const Filter* node) noexcept {
     if (node == &children[1] || node == &highlightPins) {
         const auto view = selected.load();
         if (!view || !pin) return 0;
@@ -108,7 +108,7 @@ uint8_t matchesPin(const void* data, uintptr_t pin, const Filter* node) noexcept
         }
         return std::binary_search(view->keys.begin(), view->keys.end(), id);
     }
-    using Match = uint8_t (*)(const void*, uintptr_t, const Filter*);
+    using Match = uint8_t(__fastcall*)(const void*, uintptr_t, const Filter*);
     return reinterpret_cast<Match>(checkPin.load())(data, pin, node);
 }
 
@@ -240,7 +240,7 @@ void process() {
 
 // The pause-map script can run without ever polling the phone message binding.
 // This call runs with its frame and TLS in place, before the interpreter resumes.
-void onVisit(void* thread) noexcept {
+void drainPending() noexcept {
     static thread_local bool draining = false;
     if (pending.load(std::memory_order_relaxed) && ready && !draining && map_heap::owner()) {
         draining = true;
@@ -250,16 +250,20 @@ void onVisit(void* thread) noexcept {
         } catch (...) { pauseIntegration("updating the map"); }
         draining = false;
     }
+}
+
+void __fastcall onVisit(void* thread) noexcept {
+    drainPending();
     reinterpret_cast<Invoke>(visit.load())(thread);
 }
 
-void onType(void* cell, void* context) noexcept {
+void __fastcall onType(void* cell, void* context) noexcept {
     // The boolean return value may occupy the first argument's cell.
     if (ready) map_heap::onType(cell);
     reinterpret_cast<Binding>(addType.load())(cell, context);
 }
 
-void onRegister(void* cell, void* context) noexcept {
+void __fastcall onRegister(void* cell, void* context) noexcept {
     reinterpret_cast<Binding>(addSource.load())(cell, context);
     if (!ready) return;
     try {
@@ -280,7 +284,7 @@ void onRegister(void* cell, void* context) noexcept {
     } catch (...) { pauseIntegration("opening the map"); }
 }
 
-void onUnregister(void* cell, void* context) noexcept {
+void __fastcall onUnregister(void* cell, void* context) noexcept {
     if (ready && map_heap::active()) {
         std::lock_guard guard(ui);
         const bool activeBefore = map_heap::active();
@@ -392,7 +396,7 @@ bool handle(const uint32_t* listener, uint32_t* ev) {
     return false;
 }
 
-void onEvent(const uint32_t* listener, const uint32_t* event) noexcept {
+void __fastcall onEvent(const uint32_t* listener, const uint32_t* event) noexcept {
     uint32_t words[6];
     bool first = false;
     if (watching && readEvent(listener, event, words)) {
@@ -406,10 +410,12 @@ void onEvent(const uint32_t* listener, const uint32_t* event) noexcept {
     }
     reinterpret_cast<Event>(deliver.load())(listener, event);
     if (first) {
-        std::lock_guard guard(ui);
-        if (watching && !opened.installed) {
-            opened.firstFocus = true;
-            pending = true;
+        {
+            std::lock_guard guard(ui);
+            if (watching && !opened.installed) {
+                opened.firstFocus = true;
+                pending = true;
+            }
         }
     }
 }
@@ -424,7 +430,7 @@ bool delegateArgs(void* ptr, uint64_t (&args)[3]) noexcept {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void onInvoke(void* cell) noexcept {
+void __fastcall onInvoke(void* cell) noexcept {
     uint64_t args[3]{};
     const bool check = watching && delegateArgs(cell, args);
     reinterpret_cast<Invoke>(invoke.load())(cell);
@@ -448,7 +454,13 @@ const char* init(uintptr_t image, uint32_t build, Log log) noexcept {
     if (auto* why = detour(image, build, 0x44CD140, binding, reinterpret_cast<void*>(onType), addType)) return why;
     if (auto* why = detour(image, build, 0x44CCEE0, binding, reinterpret_cast<void*>(onRegister), addSource)) return why;
     if (auto* why = detour(image, build, 0x44CE460, binding, reinterpret_cast<void*>(onUnregister), dropSource)) return why;
+#ifdef _WIN32
     if (auto* why = redirect(image, build, 0x3DE204F, 0x3DE2540, reinterpret_cast<void*>(onVisit), visit)) return why;
+#else
+    if (auto* why = redirect(image, build, 0x3DE204F, 0x3DE2540, reinterpret_cast<void*>(onVisit), visit)) {
+        if (!observeScripts(drainPending)) trace("map: no visit hook (%s)", why);
+    }
+#endif
     if (auto* why = redirect(image, build, 0x547A705, 0xB449B0, reinterpret_cast<void*>(onEvent), deliver)) return why;
     if (auto* why = redirect(image, build, 0x2303B62, 0xB7B6B0, reinterpret_cast<void*>(onInvoke), invoke)) return why;
     constexpr auto check = "\x41\x56\x56\x57\x53\x48\x83\xEC\x28"sv;

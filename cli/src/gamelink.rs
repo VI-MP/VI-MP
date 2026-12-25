@@ -22,7 +22,7 @@ use crate::update::{self, Json};
 const LINK_WAIT: Duration = Duration::from_secs(300);
 
 fn file() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("VIMP").join("discord-link.txt"))
+    crate::runtime::local_base().map(|d| d.join("VIMP").join("discord-link.txt"))
 }
 
 fn hex64(s: &str) -> bool {
@@ -39,7 +39,7 @@ pub fn linked() -> Option<(String, String)> {
 }
 
 fn keep(token: &str, name: &str) -> Result<(), String> {
-    let f = file().ok_or("no LOCALAPPDATA")?;
+    let f = file().ok_or("no data folder")?;
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }

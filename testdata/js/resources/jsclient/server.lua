@@ -1,0 +1,5 @@
+RegisterNetEvent('jsclient:hello')
+AddEventHandler('jsclient:hello', function(text)
+    print('server got hello from js: ' .. tostring(text))
+    TriggerClientEvent('jsclient:reply', source, 'pong ' .. tostring(text))
+end)

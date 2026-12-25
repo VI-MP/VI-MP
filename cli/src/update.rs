@@ -323,7 +323,44 @@ pub struct Release {
 /// The release to install from GitHub's answer: one release (/releases/latest) or a list (/releases), for
 /// a channel. Stable never takes a pre-release; beta takes the newest version of all. Err if there is none
 /// with a Windows zip.
+/// Which release file this program takes: the Windows zip, or the Linux client archive.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Target {
+    Windows,
+    Linux,
+}
+
+impl Target {
+    pub const NATIVE: Target = if cfg!(windows) { Target::Windows } else { Target::Linux };
+
+    fn wants(self, name: &str) -> bool {
+        let n = name.to_ascii_lowercase();
+        match self {
+            Target::Windows => n.ends_with("-windows-x64.zip"),
+            Target::Linux => n.starts_with("vi-mp-client-") && n.ends_with("-linux-x64.tar.gz"),
+        }
+    }
+
+    fn missing(self) -> &'static str {
+        match self {
+            Target::Windows => "Windows zip",
+            Target::Linux => "Linux client archive",
+        }
+    }
+
+    fn program(self) -> &'static str {
+        match self {
+            Target::Windows => "vimp.exe",
+            Target::Linux => "vimp",
+        }
+    }
+}
+
 pub fn release_from(json: &str, channel: &str) -> Result<Release, String> {
+    release_from_for(Target::NATIVE, json, channel)
+}
+
+pub fn release_from_for(target: Target, json: &str, channel: &str) -> Result<Release, String> {
     let j = Json::parse(json).ok_or("GitHub's answer is not JSON")?;
     if let Some(m) = j.str("message") {
         return Err(format!("GitHub: {m}"));
@@ -338,7 +375,7 @@ pub fn release_from(json: &str, channel: &str) -> Result<Release, String> {
         if channel != "beta" && r.truthy("prerelease") {
             continue;
         }
-        match release_of(r) {
+        match release_of(r, target) {
             Ok(rel) => {
                 if best.as_ref().map_or(true, |b| newer(&rel.tag, &b.tag)) {
                     best = Some(rel);
@@ -352,7 +389,7 @@ pub fn release_from(json: &str, channel: &str) -> Result<Release, String> {
     best.ok_or_else(|| first_err.unwrap_or_else(|| format!("{REPO} has no {channel} release yet")))
 }
 
-fn release_of(j: &Json) -> Result<Release, String> {
+fn release_of(j: &Json, target: Target) -> Result<Release, String> {
     let tag = j.str("tag_name").ok_or("the release has no tag")?.to_string();
     if j.truthy("draft") {
         return Err(format!("{tag} is a draft"));
@@ -361,11 +398,11 @@ fn release_of(j: &Json) -> Result<Release, String> {
         Some(Json::Arr(a)) => a.as_slice(),
         _ => &[],
     };
-    let zip = assets
-        .iter()
-        .find(|a| a.str("name").is_some_and(|n| n.to_ascii_lowercase().ends_with("-windows-x64.zip")))
-        .or_else(|| assets.iter().find(|a| a.str("name").is_some_and(|n| n.to_ascii_lowercase().ends_with(".zip"))))
-        .ok_or_else(|| format!("{tag} has no Windows zip yet"))?;
+    let mut zip = assets.iter().find(|a| a.str("name").is_some_and(|n| target.wants(n)));
+    if target == Target::Windows {
+        zip = zip.or_else(|| assets.iter().find(|a| a.str("name").is_some_and(|n| n.to_ascii_lowercase().ends_with(".zip"))));
+    }
+    let zip = zip.ok_or_else(|| format!("{tag} has no {} yet", target.missing()))?;
     let sha256 = zip
         .str("digest")
         .and_then(|d| d.strip_prefix("sha256:"))
@@ -623,6 +660,10 @@ pub fn want(s: &str) -> Result<Want, String> {
 /// The releases in GitHub's answer that can be picked, the newest version first: no drafts, none without a
 /// Windows zip, none older than OLDEST_PICK.
 pub fn releases_from(json: &str) -> Result<Vec<Release>, String> {
+    releases_from_for(Target::NATIVE, json)
+}
+
+pub fn releases_from_for(target: Target, json: &str) -> Result<Vec<Release>, String> {
     let j = Json::parse(json).ok_or("GitHub's answer is not JSON")?;
     if let Some(m) = j.str("message") {
         return Err(format!("GitHub: {m}"));
@@ -633,7 +674,7 @@ pub fn releases_from(json: &str) -> Result<Vec<Release>, String> {
     };
     let mut out: Vec<Release> = list
         .into_iter()
-        .filter_map(|r| release_of(r).ok())
+        .filter_map(|r| release_of(r, target).ok())
         .filter(|r| compare(&r.tag, OLDEST_PICK) != std::cmp::Ordering::Less)
         .collect();
     out.sort_by(|a, b| compare(&b.tag, &a.tag));
@@ -864,7 +905,7 @@ pub fn extract(zip: &Path) -> Result<PathBuf, String> {
     let dir = zip.with_file_name("files");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let out = tool("tar").arg("-xf").arg(zip).arg("-C").arg(&dir).output().map_err(|e| format!("cannot run tar.exe: {e}"))?;
+    let out = tool("tar").arg("-xf").arg(zip).arg("-C").arg(&dir).output().map_err(|e| format!("cannot run tar: {e}"))?;
     if !out.status.success() {
         return Err(format!("cannot unzip the release: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -872,13 +913,18 @@ pub fn extract(zip: &Path) -> Result<PathBuf, String> {
 }
 
 fn release_root(dir: &Path) -> Result<PathBuf, String> {
-    if dir.join("vimp.exe").is_file() {
+    release_root_for(Target::NATIVE, dir)
+}
+
+fn release_root_for(target: Target, dir: &Path) -> Result<PathBuf, String> {
+    let program = target.program();
+    if dir.join(program).is_file() {
         return Ok(dir.to_path_buf());
     }
     let subs: Vec<PathBuf> = std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     match subs.as_slice() {
-        [one] if one.join("vimp.exe").is_file() => Ok(one.clone()),
-        _ => Err("the release zip has no vimp.exe".into()),
+        [one] if one.join(program).is_file() => Ok(one.clone()),
+        _ => Err(format!("the release has no {program}")),
     }
 }
 
@@ -1083,6 +1129,70 @@ pub fn update(rel: &Release, to: &Path, mut step: impl FnMut(&str), progress: im
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn release_from(json: &str, channel: &str) -> Result<Release, String> {
+        release_from_for(Target::Windows, json, channel)
+    }
+
+    fn releases_from(json: &str) -> Result<Vec<Release>, String> {
+        releases_from_for(Target::Windows, json)
+    }
+
+    fn release_root(dir: &Path) -> Result<PathBuf, String> {
+        release_root_for(Target::Windows, dir)
+    }
+
+    #[test]
+    fn linux_takes_the_client_archive_and_not_the_server_one() {
+        let api = r#"{"tag_name":"v0.9.0","assets":[
+            {"name":"VI-MP-server-v0.9.0-linux-x64.tar.gz","size":1,"browser_download_url":"https://x/s.tgz"},
+            {"name":"VI-MP-v0.9.0-windows-x64.zip","size":1,"browser_download_url":"https://x/w.zip"},
+            {"name":"VI-MP-client-v0.9.0-linux-x64.tar.gz","size":2,"browser_download_url":"https://x/c.tgz"}]}"#;
+        assert_eq!(release_from_for(Target::Linux, api, "stable").unwrap().asset, "VI-MP-client-v0.9.0-linux-x64.tar.gz");
+        assert_eq!(release_from_for(Target::Windows, api, "stable").unwrap().asset, "VI-MP-v0.9.0-windows-x64.zip");
+        let only_win = r#"{"tag_name":"v0.9.0","assets":[{"name":"VI-MP-v0.9.0-windows-x64.zip","size":1,"browser_download_url":"https://x/w.zip"}]}"#;
+        assert!(release_from_for(Target::Linux, only_win, "stable").unwrap_err().contains("no Linux client archive"));
+        let only_server = r#"{"tag_name":"v0.9.0","assets":[{"name":"VI-MP-server-v0.9.0-linux-x64.tar.gz","size":1,"browser_download_url":"https://x/s.tgz"}]}"#;
+        assert!(release_from_for(Target::Linux, only_server, "stable").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linux_client_archive_is_unpacked_and_installed_beside_vimp() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("vimp-linux-update-{}-{}", std::process::id(), now_ms_for_test()));
+        let (pack, to) = (root.join("pack"), root.join("install"));
+        let top = pack.join("VI-MP-client-v9.9.9-linux-x64");
+        std::fs::create_dir_all(top.join("base-save")).unwrap();
+        std::fs::write(top.join("vimp"), "new vimp").unwrap();
+        std::fs::set_permissions(top.join("vimp"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(top.join("mod.toml"), "new").unwrap();
+        std::fs::write(top.join("base-save").join("README.md"), "b").unwrap();
+        std::fs::write(top.join("config.ini"), "from the archive").unwrap();
+        let tgz = root.join("VI-MP-client-v9.9.9-linux-x64.tar.gz");
+        let made = Command::new("tar").arg("-czf").arg(&tgz).arg("-C").arg(&pack).arg("VI-MP-client-v9.9.9-linux-x64").status().unwrap();
+        assert!(made.success());
+
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("vimp"), "old vimp").unwrap();
+        std::fs::write(to.join("config.ini"), "mine").unwrap();
+
+        let unpacked = extract(&tgz).unwrap();
+        assert_eq!(unpacked.file_name().unwrap(), "VI-MP-client-v9.9.9-linux-x64");
+        let done = install(&unpacked, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("vimp")).unwrap(), "new vimp");
+        assert!(std::fs::metadata(to.join("vimp")).unwrap().permissions().mode() & 0o111 != 0);
+        assert_eq!(std::fs::read_to_string(to.join("config.ini")).unwrap(), "mine");
+        assert!(to.join("base-save").join("README.md").is_file());
+        assert!(done.replaced.contains(&"vimp".to_string()) && done.kept.contains(&"config.ini".to_string()));
+        assert!(to.join("vimp.old").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    fn now_ms_for_test() -> u128 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    }
 
     #[test]
     fn versions() {

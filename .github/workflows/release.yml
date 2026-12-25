@@ -14,7 +14,8 @@
 # the linux-server job). None of their names ends with -windows-x64.zip: the launcher's updater takes that one.
 # Jobs: version; then linux-server (x64, arm64), windows-rust, windows-rust-test and windows-client side by side;
 # windows packs the Windows files once windows-rust and windows-client are done; publish releases everything once
-# windows, windows-rust-test and linux-server are done. The Rust tests run beside the packing instead of before it.
+# windows, windows-rust-test and linux-server are done; the linux-client job is waited for but optional: a release without
+# its archive is published with a warning. The Rust tests run beside the packing instead of before it.
 # On a beta, macos-beta comes after publish and adds its zip to the release: no Mac to build on never holds it back.
 name: Release
 
@@ -164,6 +165,121 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: VI-MP-server-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # The native Linux client for PengVIn: vimp, the mod and its helper, the client C# API and, when the V8 pack is
+  # published, JavaScript. V8 is not built here (hours and about 30 GB): linux/js/build.sh makes the pack once
+  # per V8 version, and where it is published is the repository variables V8_LINUX_URL and V8_LINUX_SHA256.
+  # Without them the archive is made with no JavaScript, and says so.
+  linux-client:
+    needs: version
+    if: needs.version.outputs.skip != 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Rust toolchain
+        run: |
+          if ! command -v rustup > /dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-client
+          workspaces: |
+            .
+            linux/vimp-mod
+
+      - name: Set up the .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install the build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libopus-dev
+
+      - name: Build and test vimp
+        env:
+          RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=vimp
+        run: |
+          cargo build --release --locked -p vimp
+          cargo test --release --locked -q -p vimp
+
+      - name: Build the mod and its helpers
+        env:
+          RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=vimp
+        run: |
+          (cd linux/vimp-mod && cargo build --release --locked)
+          cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/linux --parallel
+          ctest --test-dir build/linux --output-on-failure -R '_unit$'
+          test -x build/linux/vimp-linux-nui
+
+      - name: Build the client C# API
+        run: dotnet build dotnet/CitizenFX.Core.Client -c Release -nologo -v q -o build/cs
+
+      - name: Fetch the V8 pack
+        env:
+          V8_URL: ${{ vars.V8_LINUX_URL }}
+          V8_SHA256: ${{ vars.V8_LINUX_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$V8_URL" ] || [ -z "$V8_SHA256" ]; then
+            echo "::warning::no V8 pack (V8_LINUX_URL, V8_LINUX_SHA256): this Linux client has no JavaScript"
+            echo "V8_DIR=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          curl --proto '=https' --tlsv1.2 -fsSL "$V8_URL" -o v8-pack.tar.gz
+          echo "$V8_SHA256  v8-pack.tar.gz" | sha256sum -c -
+          mkdir -p build/v8
+          tar xzf v8-pack.tar.gz -C build/v8
+          echo "V8_DIR=build/v8" >> "$GITHUB_ENV"
+
+      - name: Package
+        run: |
+          bash tools/package-client-linux.sh '${{ needs.version.outputs.version }}' target/release/vimp \
+            linux/vimp-mod/target/release/libvimp_mod.so build/linux/vimp-linux-helper build/linux/vimp-linux-nui \
+            linux/vimp-mod/mod.toml build/cs "$V8_DIR" dist
+
+      # The archive as a player gets it: every library vimp, the mod and the helper need is there on a clean
+      # Ubuntu 22.04 and Debian 12, and client.sha256 matches the files.
+      - name: Check it on Debian and Ubuntu
+        run: |
+          set -euo pipefail
+          archive=$(ls dist/VI-MP-client-v*-linux-x64.tar.gz)
+          name=$(basename "$archive" .tar.gz)
+          echo "newest glibc symbol it needs: $(objdump -T "dist/$name/vimp" "dist/$name/libvimp_mod.so" "dist/$name/vimp-linux-helper" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
+          for image in debian:12 ubuntu:22.04 ubuntu:24.04; do
+            tmp=$(mktemp -d)
+            tar xzf "$archive" -C "$tmp"
+            docker run --rm -v "$tmp/$name:/srv/vimp" "$image" sh -c \
+              'cd /srv/vimp && for f in vimp libvimp_mod.so vimp-linux-helper; do ! ldd "$f" | grep "not found" || exit 1; done && while IFS="	" read -r sum file; do case "$sum" in "#"*) continue ;; esac; echo "$sum  $file" | sha256sum -c - || exit 1; done < client.sha256'
+            echo "::notice::the Linux client's libraries and digest are right on $image"
+          done
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VI-MP-client-linux-x64
           path: dist/*.tar.gz
           if-no-files-found: error
 
@@ -428,7 +544,7 @@ jobs:
 
   # The release itself, once required platform builds and tests succeed.
   publish:
-    needs: [version, linux-server, windows, windows-rust-test]
+    needs: [version, linux-server, linux-client, windows, windows-rust-test]
     if: >-
       ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.skip != 'true' &&
           needs.linux-server.result == 'success' && needs.windows.result == 'success' &&
@@ -458,6 +574,16 @@ jobs:
             $f = "VI-MP-server-v$ver-linux-$arch.tar.gz"
             if (-not (Test-Path "dist/$f")) { throw "missing: dist/$f" }
             $lines.Add("$((Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLower())  $f")
+          }
+          $client = "VI-MP-client-v$ver-linux-x64.tar.gz"
+          if (Test-Path "dist/$client") {
+            $lines.Add("$((Get-FileHash "dist/$client" -Algorithm SHA256).Hash.ToLower())  $client")
+            # The client files' own hashes, as `linux/<path>`: what a server checks the native Linux client's report against.
+            foreach ($l in (tar -xzOf "dist/$client" "VI-MP-client-v$ver-linux-x64/client.sha256")) {
+              if ($l -match '^([0-9a-f]{64})\t(.+)$') { $lines.Add("$($Matches[1])  linux/$($Matches[2])") }
+            }
+          } else {
+            Write-Host "::warning::The Linux client was not built (linux-client: ${{ needs.linux-client.result }}), so this release has no Linux client archive."
           }
           [IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.txt'), (($lines -join "`r`n") + "`r`n"))
 
@@ -496,6 +622,8 @@ jobs:
           $runtimes = "dist/VI-MP-runtimes-v$ver-x64.zip"
           # The server alone, for hosts without the launcher.
           $servers = @("dist/VI-MP-server-v$ver-win64.zip", "dist/VI-MP-server-v$ver-linux-x64.tar.gz", "dist/VI-MP-server-v$ver-linux-arm64.tar.gz")
+          # The native Linux client, for PengVIn.
+          $linuxClient = @("dist/VI-MP-client-v$ver-linux-x64.tar.gz") | Where-Object { Test-Path $_ }
           $sumsFile = 'dist/SHA256SUMS.txt'
           $sumsFiles = @($sumsFile) + @("$sumsFile.sig" | Where-Object { Test-Path $_ })
           $notes = Join-Path $env:RUNNER_TEMP 'notes.md'
@@ -515,12 +643,12 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag already exists: replacing its platform assets and SHA256SUMS.txt only."
-            gh release upload $tag $zip $setup $runtimes @servers @sumsFiles --clobber
+            gh release upload $tag $zip $setup $runtimes @servers @linuxClient @sumsFiles --clobber
           } else {
             $flags = @('--title', "VI:MP v$ver", '--notes-file', $notes)
             if ('${{ github.ref_type }}' -eq 'tag') { $flags += '--verify-tag' } else { $flags += @('--target', '${{ github.sha }}') }
             if ('${{ needs.version.outputs.prerelease }}' -eq 'true') { $flags += @('--prerelease', '--latest=false') } else { $flags += '--latest' }
-            gh release create $tag $zip $setup $runtimes @servers @sumsFiles @flags
+            gh release create $tag $zip $setup $runtimes @servers @linuxClient @sumsFiles @flags
           }
           if ($LASTEXITCODE) { throw 'publishing the release failed' }
 

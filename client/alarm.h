@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <map>
 
-namespace alarm {
+namespace caralarm {
 
 constexpr uint32_t kTag = 0xA1A00000u;
 constexpr uint64_t kJoinMs = 30000;  // a copy made this long after the start still sounds; later it would sound on alone
@@ -45,4 +45,4 @@ struct Alarms {
     }
 };
 
-}  // namespace alarm
+}  // namespace caralarm

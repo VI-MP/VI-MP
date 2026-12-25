@@ -16,8 +16,12 @@ how to build, run and test the code.
 | Part | Windows | Linux |
 |---|---|---|
 | `proto/`, `server/`, `bot/`, `tools/netbench/` (Rust) | yes | yes |
-| `cli/` (`vimp.exe`: launcher window, CLI, updater) | yes | no |
+| `cli/` (`vimp.exe`: launcher window, CLI, updater) | yes | yes, for PengVIn (the window needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`; the updater takes the `VI-MP-client-v<version>-linux-x64.tar.gz` of a release) |
 | `client/` (`vimp.asi`, C++ with MSVC) | yes | no |
+
+The native Linux client (`linux/`, for PengVIn) builds with CMake and Cargo; its page helper `vimp-linux-nui`
+needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` and is skipped when they are missing; the mod needs `libopus-dev` to build
+(at run time it loads `libopus.so.0`, `libpulse-simple.so.0` or `libasound.so.2` only when voice starts, so each is optional). See `linux/PARITY.md`.
 
 So a server, protocol or bot change can be built and tested on Linux; anything touching the client or the launcher
 needs Windows, and anything that changes what players see needs a run in the game.

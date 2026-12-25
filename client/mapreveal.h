@@ -158,7 +158,7 @@ void settings(uint64_t now) {
 bool guardedIsMapActive(uint8_t* b, bool& out) {
     out = false;
     __try {
-        out = reinterpret_cast<bool (*)()>(b + kIsMapActiveRva)();
+        out = reinterpret_cast<bool (__fastcall*)()>(b + kIsMapActiveRva)();
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -167,7 +167,7 @@ bool guardedLaunchMap(uint8_t* b, int& resOut, bool& hasMapOut) {
     resOut = -1;
     hasMapOut = false;
     __try {
-        reinterpret_cast<void (*)()>(b + kUiAppInitRva)();
+        reinterpret_cast<void (__fastcall*)()>(b + kUiAppInitRva)();
         void* mgr = *reinterpret_cast<void**>(b + kUiAppMgrPtrRva);
         if (!mgr || reinterpret_cast<uintptr_t>(mgr) < 0x10000) return false;
         // Is "map" registered? (logged only: the launch is tried either way)
@@ -181,8 +181,8 @@ bool guardedLaunchMap(uint8_t* b, int& resOut, bool& hasMapOut) {
                     break;
                 }
         alignas(16) uint8_t params[32] = {};
-        reinterpret_cast<void (*)(void*, uint32_t)>(b + kParamsInitRva)(params, 0u);
-        using LaunchFn = int (*)(void*, uint32_t, uint32_t, void*, bool, bool);
+        reinterpret_cast<void (__fastcall*)(void*, uint32_t)>(b + kParamsInitRva)(params, 0u);
+        using LaunchFn = int (__fastcall*)(void*, uint32_t, uint32_t, void*, bool, bool);
         resOut = reinterpret_cast<LaunchFn>(b + kLaunchUiAppRva)(mgr, kMapAppHash, 0u, params, false, false);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -190,10 +190,10 @@ bool guardedLaunchMap(uint8_t* b, int& resOut, bool& hasMapOut) {
 
 bool guardedCloseMap(uint8_t* b) {
     __try {
-        reinterpret_cast<void (*)()>(b + kUiAppInitRva)();
+        reinterpret_cast<void (__fastcall*)()>(b + kUiAppInitRva)();
         void* mgr = *reinterpret_cast<void**>(b + kUiAppMgrPtrRva);
         if (!mgr || reinterpret_cast<uintptr_t>(mgr) < 0x10000) return false;
-        reinterpret_cast<void (*)(void*, uint32_t, bool, bool)>(b + kCloseUiAppRva)(mgr, kMapAppHash, false, false);
+        reinterpret_cast<void (__fastcall*)(void*, uint32_t, bool, bool)>(b + kCloseUiAppRva)(mgr, kMapAppHash, false, false);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

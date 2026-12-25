@@ -1,7 +1,7 @@
 // trace_test: JSONL trace channel without the game.
 #include "trace.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <cstdio>
 #include <cstring>

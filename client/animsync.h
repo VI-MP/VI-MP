@@ -54,7 +54,7 @@ constexpr int kPedOrderParts = 4;  // the first four: what an order (task, clear
 int g_pedGuard = -1;               // -1 not checked yet, 0 off, 1 on
 
 uint64_t pedPart(uintptr_t base, int i, uint32_t id) {
-    using Fn = uint64_t (*)(uint32_t);
+    using Fn = uint64_t (__fastcall*)(uint32_t);
     __try { return reinterpret_cast<Fn>(base + kPedParts[i].rva)(id); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
@@ -1433,11 +1433,11 @@ struct MeleeNow {
 // `give`: the set for a copy's task that found none.
 bool guardedMeleeMove(uintptr_t base, uint32_t id, MeleeNow& m, uint32_t give) {
     __try {
-        uint64_t tasks = reinterpret_cast<uint64_t (*)(uint32_t)>(base + kPedParts[0].rva)(id);
+        uint64_t tasks = reinterpret_cast<uint64_t (__fastcall*)(uint32_t)>(base + kPedParts[0].rva)(id);
         if (!tasks) return true;
         uint64_t mgr = *reinterpret_cast<const uint64_t*>(tasks + 0x650);
         if (!mgr) return true;
-        uint64_t task = reinterpret_cast<uint64_t (*)(uint64_t)>(base + kMeleeTaskFn.rva)(mgr);
+        uint64_t task = reinterpret_cast<uint64_t (__fastcall*)(uint64_t)>(base + kMeleeTaskFn.rva)(mgr);
         if (!task) return true;
         uint64_t action = *reinterpret_cast<const uint64_t*>(task + 0x128);
         if (action) {
@@ -2117,20 +2117,20 @@ bool carFnsReady() {
 template <typename T> T carFn(int i) { return reinterpret_cast<T>(g_carBase + kCarFns[i].rva); }
 
 bool scriptLock() {
-    __try { carFn<void (*)(void*)>(0)(reinterpret_cast<void*>(g_carBase + kScriptLockRva)); return true; }
+    __try { carFn<void (__fastcall*)(void*)>(0)(reinterpret_cast<void*>(g_carBase + kScriptLockRva)); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 void scriptUnlock() {
-    __try { carFn<void (*)(void*)>(1)(reinterpret_cast<void*>(g_carBase + kScriptLockRva)); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    __try { carFn<void (__fastcall*)(void*)>(1)(reinterpret_cast<void*>(g_carBase + kScriptLockRva)); } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 // The vehicle's controls store (0: none), with the lock held.
 uint64_t carStore(Vehicle v) {
     __try {
-        uintptr_t obj = carFn<uintptr_t (*)(const void*)>(2)(&v);
+        uintptr_t obj = carFn<uintptr_t (__fastcall*)(const void*)>(2)(&v);
         if (!obj) return 0;
         uint32_t id = *reinterpret_cast<const uint32_t*>(obj + 0x9C);
-        return carFn<uint64_t (*)(uint32_t)>(3)(id);
+        return carFn<uint64_t (__fastcall*)(uint32_t)>(3)(id);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return ~0ull;
     }
@@ -2138,8 +2138,8 @@ uint64_t carStore(Vehicle v) {
 
 bool carRead(uint64_t store, anim::Controls& c) {
     __try {
-        c.steer = carFn<float (*)(uint64_t)>(4)(store);
-        auto rd = carFn<void (*)(uint64_t, CtlVal*, uint64_t)>(5);
+        c.steer = carFn<float (__fastcall*)(uint64_t)>(4)(store);
+        auto rd = carFn<void (__fastcall*)(uint64_t, CtlVal*, uint64_t)>(5);
         CtlVal t{0, 1}, b{0, 1}, h{0, 1};
         rd(store, &t, kKeyThrottle);
         rd(store, &b, kKeyBrake);
@@ -2155,7 +2155,7 @@ bool carRead(uint64_t store, anim::Controls& c) {
 
 bool carWrite(uint64_t store, const anim::Controls& c) {
     __try {
-        auto wr = carFn<void (*)(uint64_t, uint64_t, const CtlVal*, uint32_t, uint32_t)>(6);
+        auto wr = carFn<void (__fastcall*)(uint64_t, uint64_t, const CtlVal*, uint32_t, uint32_t)>(6);
         CtlVal s{c.steer, 0}, t{c.throttle, 0}, b{c.brake, 0}, h{c.handbrake, 0};
         wr(store, kKeySteer, &s, 1, 0);
         wr(store, kKeyThrottle, &t, 1, 0);
@@ -2184,14 +2184,14 @@ constexpr uint32_t kApplyNow = 0xF9;  // bit 0: the controls written go to the c
 bool carBurnout(Vehicle v, uint64_t store, const anim::Controls& c, float dt) {
     __try {
         if (!anim::burnoutPedals(c) && !(*reinterpret_cast<const uint32_t*>(store + 0xFC) & kInBurnout)) return true;
-        uintptr_t obj = carFn<uintptr_t (*)(const void*)>(2)(&v);
+        uintptr_t obj = carFn<uintptr_t (__fastcall*)(const void*)>(2)(&v);
         if (!obj) return true;
-        uint64_t wheels = carFn<uint64_t (*)(uint32_t)>(7)(*reinterpret_cast<const uint32_t*>(obj + 0x9C));
+        uint64_t wheels = carFn<uint64_t (__fastcall*)(uint32_t)>(7)(*reinterpret_cast<const uint32_t*>(obj + 0x9C));
         if (!wheels) return true;
-        int down = carFn<int (*)(uint64_t, uint32_t)>(8)(wheels, 0);
+        int down = carFn<int (__fastcall*)(uint64_t, uint32_t)>(8)(wheels, 0);
         *reinterpret_cast<uint8_t*>(store + kApplyNow) |= 1;
         // The steering swings the tail and takes the engine's force from the wheels: with none, they only spin.
-        carFn<void (*)(uint64_t, float, float, int)>(9)(store, dt, c.steer, down);
+        carFn<void (__fastcall*)(uint64_t, float, float, int)>(9)(store, dt, c.steer, down);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

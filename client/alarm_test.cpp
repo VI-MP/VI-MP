@@ -6,7 +6,7 @@
 static int checks = 0, failed = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failed; std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
 
-using namespace alarm;
+using namespace caralarm;
 
 int main() {
     // As every version has sent it.

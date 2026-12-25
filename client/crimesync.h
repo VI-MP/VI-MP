@@ -28,7 +28,7 @@ struct State {
     std::map<uint16_t, WantedInfo> remoteWanted;
     std::map<uint32_t, uint8_t> crimeStates;  // loc_hash -> state
     std::unordered_set<uint16_t> alarmSent;
-    alarm::Alarms alarms;  // the others' cars whose alarm started or ended (alarm.h)
+    caralarm::Alarms alarms;  // the others' cars whose alarm started or ended (alarm.h)
     uint64_t stepAt = 0, sumAt = 0;
     uint32_t wantedTx = 0, wantedRx = 0, eventsTx = 0, eventsRx = 0, alarmsApplied = 0;
 } g;
@@ -100,9 +100,9 @@ inline void alarmCopies(uint64_t now) {
         if (rm.kind != ENTITY_VEHICLE || !rm.spawned || !g.alarms.told.count(net) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
         bool sounding = false;
         if (!guardedIsAlarm(rm.ped, sounding)) continue;
-        const alarm::Do d = g.alarms.step(net, sounding, now);
-        if (d == alarm::Do::Nothing) continue;
-        const bool on = d == alarm::Do::Start;
+        const caralarm::Do d = g.alarms.step(net, sounding, now);
+        if (d == caralarm::Do::Nothing) continue;
+        const bool on = d == caralarm::Do::Start;
         const bool done = guardedSetAlarm(rm.ped, on);
         if (done) ++g.alarmsApplied;
         if (g.alarmsApplied <= 20) logf("crime: vehicle %u: its alarm %s%s", net, on ? "sounds" : "ends", done ? "" : ": failed (guarded)");
@@ -176,7 +176,7 @@ inline void step(Ped me, uint64_t now) {
             if (on != was) {
                 if (on) g.alarmSent.insert(mv.net); else g.alarmSent.erase(mv.net);
                 Vector3 at = ENTITY::GET_ENTITY_COORDS(mv.veh, FALSE);
-                reportCrime(CRIME_ALARM, alarm::locOf(mv.net), at.x, at.y, at.z, on ? 1 : 0);
+                reportCrime(CRIME_ALARM, caralarm::locOf(mv.net), at.x, at.y, at.z, on ? 1 : 0);
             }
         }
     }

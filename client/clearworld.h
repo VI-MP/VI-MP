@@ -107,7 +107,7 @@ bool guardedMakeRef(uintptr_t obj, Entity& out, refbudget::For who = refbudget::
     out = Entity{};
     uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base || !obj) return false;
-    using Fn = void (*)(uintptr_t, Entity*, int);
+    using Fn = void (__fastcall*)(uintptr_t, Entity*, int);
     __try {
         const auto make = reinterpret_cast<Fn>(base + kMakeRefRva);
         make(obj, &out, 0);  // only one it has
