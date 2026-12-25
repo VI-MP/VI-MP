@@ -13,10 +13,10 @@ VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scri
 |---|---:|---|
 | CFX / VI:MP scripting API | 301 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
-| Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
-| Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
-| Guide-named GTA VI natives | 551 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
-| Unnamed GTA VI natives | 4,360 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
+| Confirmed GTA VI natives | 2,641 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 1159 named by VI:MP |
+| Community-named GTA VI natives | 357 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
+| Guide-named GTA VI natives | 546 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
+| Unnamed GTA VI natives | 3,285 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
 
 ## How GTA VI natives work in VI:MP
 
@@ -126,23 +126,23 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 
 | Namespace | Named | Confirmed | Guide (`_`) | Unnamed (`N_0x`) | Total |
 |---|---:|---:|---:|---:|---:|
-| `PED` | 425 | 265 | 121 | 308 | 733 |
-| `VEHICLE` | 327 | 206 | 16 | 182 | 509 |
-| `TASK` | 278 | 211 | 43 | 134 | 412 |
-| `ENTITY` | 183 | 136 | 34 | 132 | 315 |
-| `PLAYER` | 116 | 72 | 20 | 373 | 489 |
-| `GRAPHICS` | 106 | 63 | 24 | 64 | 170 |
-| `MISC` | 92 | 60 | 20 | 98 | 190 |
-| `AUDIO` | 86 | 53 | 11 | 152 | 238 |
-| `CAM` | 84 | 66 | 6 | 58 | 142 |
+| `PED` | 798 | 638 | 121 | 103 | 901 |
+| `VEHICLE` | 609 | 488 | 16 | 59 | 668 |
+| `TASK` | 496 | 435 | 40 | 45 | 541 |
+| `ENTITY` | 244 | 197 | 34 | 92 | 336 |
+| `PLAYER` | 194 | 151 | 19 | 324 | 518 |
+| `OBJECT` | 108 | 97 | 6 | 38 | 146 |
+| `GRAPHICS` | 105 | 62 | 24 | 62 | 167 |
+| `MISC` | 92 | 60 | 20 | 96 | 188 |
+| `AUDIO` | 86 | 53 | 11 | 146 | 232 |
+| `CAM` | 84 | 66 | 6 | 54 | 138 |
 | `WEAPON` | 81 | 43 | 26 | 23 | 104 |
-| `HUD` | 71 | 23 | 37 | 9 | 80 |
-| `OBJECT` | 58 | 46 | 7 | 54 | 112 |
-| `STREAMING` | 58 | 40 | 3 | 32 | 90 |
-| `NETWORK` | 48 | 35 | 3 | 34 | 82 |
-| `PATHFIND` | 43 | 28 | 15 | 23 | 66 |
+| `HUD` | 71 | 23 | 37 | 5 | 76 |
+| `STREAMING` | 58 | 40 | 3 | 30 | 88 |
+| `PATHFIND` | 57 | 42 | 15 | 22 | 79 |
+| `NETWORK` | 48 | 35 | 3 | 33 | 81 |
 | `ITEMDATABASE` | 41 | 4 | 36 | 17 | 58 |
-| `SCRIPT` | 32 | 26 | 2 | 11 | 43 |
+| `SCRIPT` | 32 | 26 | 2 | 10 | 42 |
 | `INTERIOR` | 24 | 20 | 1 | 4 | 28 |
 | `MAP` | 24 | 6 | 14 | 6 | 30 |
 | `INVENTORY` | 23 | 3 | 18 | 5 | 28 |
@@ -158,10 +158,10 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `AITRANSPORT` | 12 | 7 | 5 | 0 | 12 |
 | `DATABINDING` | 12 | 1 | 9 | 0 | 12 |
 | `COLLECTABLE` | 9 | 0 | 8 | 0 | 9 |
-| `POPULATION` | 8 | 4 | 3 | 2 | 10 |
+| `POPULATION` | 8 | 4 | 3 | 1 | 9 |
 | `DEBUG` | 7 | 7 | 0 | 0 | 7 |
 | `ITEMSET` | 7 | 6 | 1 | 0 | 7 |
-| `SHAPETEST` | 7 | 6 | 0 | 5 | 12 |
+| `SHAPETEST` | 7 | 6 | 0 | 4 | 11 |
 | `PHYSICS` | 6 | 5 | 0 | 0 | 6 |
 | `PROPSET` | 6 | 0 | 6 | 0 | 6 |
 | `UNLOCK` | 5 | 2 | 2 | 1 | 6 |
@@ -179,7 +179,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `AICOVERPOINT` | 1 | 1 | 0 | 0 | 1 |
 | `LOCALIZATION` | 1 | 1 | 0 | 0 | 1 |
 | `UIAPPS` | 1 | 0 | 1 | 0 | 1 |
-| `_UNNAMED` | 0 | 0 | 0 | 2617 | 2617 |
+| `_UNNAMED` | 0 | 0 | 0 | 2089 | 2089 |
 
 ## Confidence levels
 
@@ -200,8 +200,13 @@ GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), C
 
 - **360** native names brought by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game.
 - **44** native names brought by [ShibaJr-EXE](https://github.com/ShibaJr-EXE): names of natives called in the game first, with what each one did (2026-12-22, pull requests #604, #605, #607, #612 and #614).
+- **995** native names brought by [rage.tools](https://github.com/ragetools/vi-natives): Xbox Series 1.0.2.1 (xboxsx-930) handler and script research. Descriptive TASK names checked offline against PE 1794606036. No in-game verification.
+- **72** native names brought by [Savior (ChatGPT research)](https://chatgpt.com/): Static research on build 1.0.2.1 using OpenRage labels and handler evidence. Descriptive names, untested in game.
+- **6** native names brought by [VI:MP vehicle adapter research](https://github.com/FrsrG/vimp-task-bindings-staging): Offline target layout and interaction validation for vehicle storage.
+- **1** native names brought by [VI:MP fishing query research](https://github.com/VI-MP/VI-MP): Offline Xbox 1.0.2.1 fishing record and handle checks with OpenRage script references. Descriptive names.
+- **1** native names brought by [VI:MP lead route adapter research](https://github.com/FrsrG/vimp-task-bindings-staging): Offline lead route layout verification.
 - **371** of them from [NotHGM/gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) (MIT): the index the names were collected from (data/natives/natives.tsv)
-- **371** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
+- **383** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
 - **351** of them from [OnlyMoisties](https://github.com/OnlyMoisties/gta6-native-db) (none stated: names and hashes only): native names of the PS5 build 01.002.001
 - **2** of them from [RAGEngineer](https://github.com/RAGEngineer/GTAVI-Native-Database) (MIT): native names by namespace
 

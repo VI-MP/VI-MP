@@ -36,6 +36,7 @@ struct Env {
     std::string (*myName)() = nullptr;
     // Numeric address of the active game's remote peer (empty until WELCOME or after disconnect).
     std::string (*serverEndpoint)() = nullptr;
+    bool (*gravityWellReady)() = nullptr;
     // The loaded game's PE build stamp, or 0 if unknown.
     uint32_t (*gameBuild)() = nullptr;
     void (*say)(const std::string& line, concore::Level level) = nullptr;
@@ -95,6 +96,7 @@ struct Env {
     // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
     // away): its task natives would close the game.
     bool (*pedTakesOrders)(Entity ped) = nullptr;
+    bool (*ownsLocalScriptPed)(const std::string& resource, Entity ped) = nullptr;
     // Whether an entity's health may be set now. False for an animal that nothing has hurt yet: SET_ENTITY_HEALTH on it
     // hangs the game.
     bool (*takesHealth)(Entity e) = nullptr;
@@ -195,6 +197,7 @@ struct Env {
         int owner = 0;
         bool vehicle = false;
     };
+    bool (*ownsCurrentVehicle)(Entity vehicle) = nullptr;
     std::vector<Networked> (*networked)() = nullptr;
     std::vector<Entity> (*pool)(int type) = nullptr;
     void (*askControl)(int net) = nullptr;

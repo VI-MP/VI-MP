@@ -73,6 +73,18 @@ public:
         }
         return gone;
     }
+    // Reject duplicate slots as well as cross-resource or pending references.
+    bool ownsMadePed(const std::string& resource, const Ref& ref) const {
+        if (resource.empty()) return false;
+        bool found = false;
+        for (const Slot& slot : slots_) {
+            if (!slot.ticket || !slot.made || slot.ref.a != ref.a || slot.ref.b != ref.b) continue;
+            if (found || slot.res != resource) return false;
+            found = true;
+        }
+        return found;
+    }
+
     // The place of a ped a resource made (0 to kInAll - 1), or -1: not one of them.
     int slotOf(const Ref& ref) const {
         for (size_t i = 0; i < slots_.size(); ++i)

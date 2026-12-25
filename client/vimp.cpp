@@ -11652,6 +11652,20 @@ void scriptMain() {
             if (g_myId < 0 || g_sock == INVALID_SOCKET) return {};
             return server_endpoint::numeric(g_server, g_serverLen);
         };
+        env.gravityWellReady = []() -> bool {
+            if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u || g_myId < 0 || lobby::g_on) return false;
+            const auto me = pedread::local_ped();
+            if (!ui::worldReady(me, me.valid())) return false;
+            const auto base = reinterpret_cast<uintptr_t>(::vimp::host::gameBase());
+            if (!base || base > UINTPTR_MAX - 0x92D8270u) return false;
+            const auto slot = base + 0x92D8270u;
+            uint64_t registry = 0, buckets = 0, again = 0;
+            uint32_t count = 0;
+            return readU64(slot, registry) && registry && registry <= UINTPTR_MAX - 0x18u &&
+                   readU32(registry + 0x18u, count) && count &&
+                   readU64(registry + 0x10u, buckets) && buckets &&
+                   readU64(slot, again) && again == registry;
+        };
         env.gameBuild = []() -> uint32_t { return ::vimp::gamehost::runtime_info().game_build_stamp(); };
         env.remotes = []() {
             std::vector<scripts::Env::Remote> v;
@@ -11681,6 +11695,14 @@ void scriptMain() {
         env.pedsResourceStopped = scriptPedsStopped;
         env.deletePed = deleteScriptPed;
         env.pedTakesOrders = scriptPedTakesOrders;
+        env.ownsLocalScriptPed = [](const std::string& resource, Entity ped) {
+            if (g_pedGuard != 1 || !ped.valid() || !g_scriptPeds.ownsMadePed(resource, ped)) return false;
+            const auto same = [&](Entity e) { return ped.a == e.a && ped.b == e.b; };
+            if (same(pedread::local_ped())) return false;
+            for (const auto& entry : g_remotes) if (same(entry.second.ped)) return false;
+            for (const auto& entry : npcsync::g.mine) if (same(entry.second.ref)) return false;
+            return entity_view::exists(ped) && pedOrdersOk(ped);
+        };
         env.takesHealth = scriptTakesHealth;
         env.playPedAnim = scriptPedAnim;
         env.vehicleResult = scriptCarResult;
@@ -11704,6 +11726,27 @@ void scriptMain() {
         env.mapLoad = loadMap;
         env.mapUnload = [](const std::string& res) { g_maps.unload(res); };
         env.modelNameHash = [](Entity e) { return modelNameHashOf(e); };
+        env.ownsCurrentVehicle = [](Entity vehicle) {
+            if (!g_srvVehicles || g_myId <= 0 || !vehicle.valid() || !entity_view::exists(vehicle)) return false;
+            uint16_t net = 0;
+            for (const auto& pair : g_myVehicles) {
+                const auto& mv = pair.second;
+                if (mv.veh.a != vehicle.a || mv.veh.b != vehicle.b) continue;
+                if (net || !mv.net || mv.net >= 0xFF00 || mv.deleted || mv.parkAsked ||
+                    g_reclaim.count(mv.net) || g_deferredVehicleGrants.count(mv.net)) return false;
+                const auto owner = g_netOwner.find(mv.net);
+                const auto info = g_vehInfo.find(mv.net);
+                if (owner == g_netOwner.end() || owner->second != g_myId ||
+                    info == g_vehInfo.end() || info->second.owner != g_myId ||
+                    !mv.epoch || info->second.epoch != mv.epoch) return false;
+                net = mv.net;
+            }
+            if (!net) return false;
+            for (const auto& pair : g_myVehicles)
+                if (pair.second.net == net &&
+                    (pair.second.veh.a != vehicle.a || pair.second.veh.b != vehicle.b)) return false;
+            return true;
+        };
         env.networked = networkedEntities;
         env.pool = entityPool;
         env.askControl = askControl;
