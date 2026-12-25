@@ -1,0 +1,10 @@
+name = "VI:MP"
+version = "0.0.1"
+author = "VI:MP contributors"
+description = "VI:MP client on PengVIn: the game side of a native Linux client."
+library = "libvimp_mod.so"
+enabled = true
+abi = "1.4"
+# PengVIn cuts the title off from the network. A mod that needs it starts a helper program, and only a mod
+# that says so here may give that program the network (ProgramRun::NETWORK).
+network = true

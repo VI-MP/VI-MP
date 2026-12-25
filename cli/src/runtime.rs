@@ -41,6 +41,7 @@ pub enum Family {
     Suspect,
     Bogdy,
     Darner,
+    PengVin,
     Custom,
 }
 
@@ -52,6 +53,7 @@ impl Family {
             Family::Suspect => "suspect",
             Family::Bogdy => "bogdy",
             Family::Darner => "darner",
+            Family::PengVin => "pengvin",
             Family::Custom => "custom",
         }
     }
@@ -65,8 +67,9 @@ impl Family {
             "bogdy" | "victory-bogdy" | "victory_bogdy" | "victory-amd" | "victory_amd" => Ok(Some(Family::Bogdy)),
             "suspect" | "victory-suspect" => Ok(Some(Family::Suspect)),
             "darner" => Ok(Some(Family::Darner)),
+            "pengvin" => Ok(Some(Family::PengVin)),
             "custom" => Ok(Some(Family::Custom)),
-            o => Err(format!("runtime: {o} is not auto, larp, victory, bogdy, suspect, darner or custom")),
+            o => Err(format!("runtime: {o} is not auto, larp, victory, bogdy, suspect, darner, pengvin or custom")),
         }
     }
 
@@ -83,6 +86,7 @@ impl Family {
             Family::Suspect => "VIctory Suspect",
             Family::Bogdy => "VIctory Bogdy",
             Family::Darner => "Darner",
+            Family::PengVin => "PengVIn",
             Family::Custom => "a custom layer",
         }
     }
@@ -95,7 +99,7 @@ impl Family {
             Family::Suspect => "SUSPECT_",
             Family::Bogdy => "BOGDY_",
             Family::Darner => "DARNER_",
-            Family::Custom => "",
+            Family::PengVin | Family::Custom => "",
         }
     }
 
@@ -136,6 +140,7 @@ pub const BUILDS: &[Build] = &[
     Build { name: "VIcious Scarlett", family: Family::Victory, exes: &[], words: &["vicious"] },
     Build { name: "VIctory", family: Family::Victory, exes: &["victory.exe"], words: &["victory"] },
     Build { name: "Darner", family: Family::Darner, exes: &["darner.exe"], words: &["darner"] },
+    Build { name: "PengVIn", family: Family::PengVin, exes: &["pengvin"], words: &["pengvin"] },
 ];
 
 /// The known build a program of `family` in `root` is: a port named in the folder's name first (it kept the
@@ -166,9 +171,9 @@ pub struct Runtime {
 }
 
 /// The places a layer keeps its program: `bin\`, the folder itself, `target\release\`, `target\amd\`.
-fn places(dir: &Path) -> [PathBuf; 4] {
+fn places(dir: &Path) -> [PathBuf; 5] {
     let target = dir.join("target");
-    [dir.join("bin"), dir.to_path_buf(), target.join("release"), target.join("amd")]
+    [dir.join("bin"), dir.to_path_buf(), target.join("release"), target.join("amd"), dir.join("current")]
 }
 
 /// The program of `family` in `dir`, or in the usual places under it, by its known names.
@@ -255,11 +260,95 @@ pub fn in_source_tree(dir: &Path) -> bool {
     dir.ancestors().any(|d| d.join("Cargo.toml").is_file() || d.join(".git").exists())
 }
 
+pub fn local_base() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| xdg("XDG_DATA_HOME", ".local/share"))
+}
+
+pub fn config_base() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| xdg("XDG_CONFIG_HOME", ".config"))
+}
+
+pub fn cache_base() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| xdg("XDG_CACHE_HOME", ".cache"))
+}
+
+fn xdg(var: &str, fallback: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)))
+}
+
+/// The mods folder PengVIn loads: `mods` under `[title]` in its config.toml, else `<data>/PengVIn/mods`.
+fn pengvin_config() -> String {
+    let config = xdg("XDG_CONFIG_HOME", ".config").map(|c| c.join("PengVIn").join("config.toml"));
+    config.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+}
+
+fn pengvin_mods() -> PathBuf {
+    mods_from_config(&pengvin_config(), &xdg("XDG_DATA_HOME", ".local/share").unwrap_or_default().join("PengVIn"))
+}
+
+fn mods_from_config(text: &str, data: &Path) -> PathBuf {
+    let mut in_title = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_title = line == "[title]";
+        } else if in_title {
+            let value = line.strip_prefix("mods").and_then(|v| v.trim_start().strip_prefix('=')).map(|v| v.trim().trim_matches('"'));
+            if let Some(v) = value.filter(|v| !v.is_empty()) {
+                return PathBuf::from(v);
+            }
+        }
+    }
+    data.join("mods")
+}
+
+fn saves_from_config(text: &str, data: &Path) -> PathBuf {
+    let mut in_paths = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_paths = line == "[paths]";
+        } else if in_paths {
+            let value = line.strip_prefix("saves").and_then(|v| v.trim_start().strip_prefix('=')).map(|v| v.trim().trim_matches('"'));
+            if let Some(v) = value.filter(|v| !v.is_empty()) {
+                return PathBuf::from(v);
+            }
+        }
+    }
+    data.join("saves")
+}
+
+fn pengvin_saves() -> PathBuf {
+    saves_from_config(&pengvin_config(), &xdg("XDG_DATA_HOME", ".local/share").unwrap_or_default().join("PengVIn"))
+}
+
+pub const PENGVIN_SAVES_VAR: &str = "VIMP_PENGVIN_SAVES";
+
+/// The title folder PengVIn was given: `game` at the top of its config.toml, before any section.
+fn game_dir_from_config(text: &str) -> Option<PathBuf> {
+    let top = text.lines().map(str::trim).take_while(|l| !l.starts_with('['));
+    let value = top.filter_map(|l| l.strip_prefix("game")).find_map(|v| v.trim_start().strip_prefix('='))?;
+    Some(PathBuf::from(value.trim().trim_matches('"'))).filter(|p| !p.as_os_str().is_empty())
+}
+
+pub const GAME_EXE: &str = "game_scarlett_master.exe";
+
+/// A PengVIn on this PC: the `pengvin` program on the PATH, else the one a PengVIn install keeps under
+/// `<data>/PengVIn` (`current/pengvin`, or its own `target/release/pengvin`).
+#[cfg(not(windows))]
+pub fn find_pengvin() -> Option<PathBuf> {
+    let on_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).map(|d| d.join("pengvin"));
+    let data = xdg("XDG_DATA_HOME", ".local/share").map(|d| d.join("PengVIn"));
+    let installed = data.into_iter().flat_map(|d| [d.join("current").join("pengvin"), d.join("target").join("release").join("pengvin")]);
+    on_path.chain(installed).find(|p| p.is_file())
+}
+
 /// The folder people mean for a program: the one above `bin` or `target\<profile>`, else its own.
 fn root_of(exe: &Path) -> PathBuf {
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     let is = |p: &Path, n: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n));
-    if is(&dir, "bin") {
+    if is(&dir, "bin") || is(&dir, "current") {
         return dir.parent().map(Path::to_path_buf).unwrap_or(dir);
     }
     if (is(&dir, "release") || is(&dir, "amd")) && dir.parent().is_some_and(|t| is(t, "target")) {
@@ -299,7 +388,7 @@ pub fn detect(path: &Path, want: Option<Family>) -> Result<(Family, PathBuf, Pat
     }
     let order: Vec<Family> = match want {
         Some(f) => vec![f],
-        None => vec![Family::Larp, Family::Darner, Family::Suspect, Family::Bogdy, Family::Victory],
+        None => vec![Family::Larp, Family::Darner, Family::Suspect, Family::Bogdy, Family::Victory, Family::PengVin],
     };
     for &f in &order {
         if let Some(exe) = find_exe(path, f) {
@@ -416,6 +505,7 @@ impl Runtime {
             Family::Victory => (by_exe, true),
             // VIctory Bogdy loads <exe_dir>\mods itself (BOGDY_NO_MODS turns it off, and it leaves .asi files to ViceHook.dll).
             Family::Bogdy => (by_exe, !file_has(&exe, "BOGDY_NO_MODS")),
+            Family::PengVin => (pengvin_mods(), false),
             Family::Custom => unreachable!(),
         };
         Ok(Runtime { family, root, exe, mods, loader, command: None })
@@ -445,6 +535,7 @@ impl Runtime {
     pub fn var(&self, name: &str) -> Option<String> {
         match self.family {
             Family::Custom => None,
+            Family::PengVin => (name == "DATA_DIR").then(|| PENGVIN_SAVES_VAR.to_string()),
             Family::Victory if !matches!(name, "DATA_DIR" | "CACHE_DIR") => None,
             Family::Suspect if !matches!(
                 name,
@@ -648,6 +739,7 @@ impl Runtime {
                 .or_else(|| local().map(|l| l.join("bogdy").join("data")).filter(|d| d.is_dir()))
                 .or_else(|| Self::bogdy_home().map(|h| h.join("data"))),
             Family::Darner => local().map(|l| l.join("darner").join("data")),
+            Family::PengVin => Some(pengvin_saves()),
             Family::Custom => None,
         }
     }
@@ -677,7 +769,7 @@ impl Runtime {
                 .or_else(|| local().map(|l| l.join("bogdy").join("cache")).filter(|d| d.is_dir()))
                 .or_else(|| Self::bogdy_home().map(|h| h.join("bogdy-cache"))),
             Family::Darner => local().map(|l| l.join("darner").join("cache-next")),
-            Family::Custom => None,
+            Family::Custom | Family::PengVin => None,
         }
     }
 
@@ -687,15 +779,15 @@ impl Runtime {
         if self.family == Family::Larp && !in_source_tree(&self.root) {
             return Ok(self.root.join("vimp").join(player).join("data"));
         }
-        let app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
         #[cfg(target_os = "macos")]
         {
+            let app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
             let home = std::env::var_os("HOME").map(PathBuf::from);
             self.macos_vimp_data(player, app_data, home)
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Ok(app_data
+            Ok(local_base()
                 .map(|l| l.join("ViMP").join(self.family.word()))
                 .unwrap_or_else(|| self.root.join("vimp"))
                 .join(player)
@@ -727,11 +819,24 @@ impl Runtime {
         Ok(new)
     }
 
+    /// The client's own vimp.ini: beside vimp.asi in the layer's mods folder on Windows, in the client's data folder
+    /// under PengVIn (where the game, the F2 menu and `vimp install` read and write it).
+    pub fn client_ini(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.mods.join("vimp.ini")
+        } else {
+            self.mods.join(".pengvin").join("data").join("vimp.ini")
+        }
+    }
+
     /// The game the layer was pointed at: larp's game-dir.txt, Raptor's game-path.txt, VIctory Bogdy's
     /// game-folder.txt (or its launcher's config.json).
     /// larp's configure.cmd writes it with Windows PowerShell's `Set-Content -Encoding utf8`, which starts it with a
     /// byte order mark: not part of the path.
     pub fn known_game(&self) -> Option<PathBuf> {
+        if self.family == Family::PengVin {
+            return game_dir_from_config(&pengvin_config()).map(|d| d.join(GAME_EXE)).filter(|p| p.is_file());
+        }
         let from_entry = |raw: &str| -> Option<PathBuf> {
             let p = PathBuf::from(raw.trim_start_matches('\u{feff}').lines().next().unwrap_or("").trim().trim_matches('"'));
             if p.as_os_str().is_empty() {
@@ -774,6 +879,17 @@ impl Runtime {
             let mut args: Vec<String> = words.iter().skip(1).map(|w| q(w)).collect();
             args.extend(extra.iter().map(|e| q(e)));
             return (PathBuf::from(words.first().cloned().unwrap_or_default()), args.join(" "));
+        }
+        if self.family == Family::PengVin {
+            let mut args = String::from("run");
+            if let Some(dir) = game.parent().filter(|_| game.file_name().is_some_and(|n| n == GAME_EXE)) {
+                args.push_str(&format!(" --game {}", q(&dir.display().to_string())));
+            }
+            for e in extra {
+                args.push(' ');
+                args.push_str(&q(e));
+            }
+            return (self.exe.clone(), args);
         }
         let mut args = format!("run \"{}\" --console series-{} --execute", game.display(), if console == "s" { "s" } else { "x" });
         let mut options = extra.iter().take_while(|s| s.as_str() != "--");
@@ -1489,5 +1605,51 @@ mod tests {
         assert_eq!(Family::parse("victory-bogdy").unwrap(), Some(Family::Bogdy));
         assert_eq!(Family::parse("bogdy").unwrap(), Some(Family::Bogdy));
         assert!(Family::parse("xenia").is_err());
+    }
+
+    #[test]
+    fn pengvin_is_found_by_its_install_layout_and_runs_without_a_game_argument() {
+        let dir = std::env::temp_dir().join(format!("vimp-pengvin-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("current")).unwrap();
+        std::fs::write(dir.join("current").join("pengvin"), b"x").unwrap();
+        assert_eq!(Family::parse("pengvin").unwrap(), Some(Family::PengVin));
+        let (family, root, exe) = detect(&dir, None).unwrap();
+        assert_eq!((family, root.as_path(), exe.as_path()), (Family::PengVin, dir.as_path(), dir.join("current").join("pengvin").as_path()));
+        let (family, root, _) = detect(&dir.join("current").join("pengvin"), None).unwrap();
+        assert_eq!((family, root.as_path()), (Family::PengVin, dir.as_path()));
+        let rt = Runtime { family: Family::PengVin, root: dir.clone(), exe: exe.clone(), mods: dir.join("mods"), loader: false, command: None };
+        let (program, args) = rt.command_line(Path::new("/g d/game_scarlett_master.exe"), "x", &["--scene".to_string(), "a b".to_string()]);
+        assert_eq!((program, args.as_str()), (exe, "run --game \"/g d\" --scene \"a b\""));
+        assert_eq!(rt.command_line(Path::new("ignored"), "x", &[]).1, "run");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pengvin_title_folder_is_the_top_level_game_key() {
+        assert_eq!(game_dir_from_config("game = \"/x/y z\"\n[title]\ngame = \"/no\"\n"), Some(PathBuf::from("/x/y z")));
+        assert_eq!(game_dir_from_config("# c\n[title]\ngame = \"/no\"\n"), None);
+        assert_eq!(game_dir_from_config("game = \"\"\n"), None);
+        assert_eq!(game_dir_from_config("gamepad = \"x\"\n"), None);
+    }
+
+    #[test]
+    fn pengvin_saves_folder_comes_from_its_config_else_its_data_folder() {
+        let data = Path::new("/home/p/.local/share/PengVIn");
+        assert_eq!(saves_from_config("", data), data.join("saves"));
+        assert_eq!(saves_from_config("[title]\nsaves = \"/no\"\n", data), data.join("saves"));
+        assert_eq!(saves_from_config("[paths]\nsaves = \"/x/my saves\"\n", data), Path::new("/x/my saves"));
+        let rt = Runtime { family: Family::PengVin, root: data.to_path_buf(), exe: data.join("current").join("pengvin"), mods: data.join("mods"), loader: false, command: None };
+        assert_eq!(rt.var("DATA_DIR").as_deref(), Some(PENGVIN_SAVES_VAR));
+        assert_eq!(rt.var("CACHE_DIR"), None);
+    }
+
+    #[test]
+    fn pengvin_mods_folder_comes_from_its_config_else_its_data_folder() {
+        let data = Path::new("/home/p/.local/share/PengVIn");
+        assert_eq!(mods_from_config("", data), data.join("mods"));
+        assert_eq!(mods_from_config("[title]\nconsole = \"series-s\"\n", data), data.join("mods"));
+        assert_eq!(mods_from_config("[title]\nmods = \"/x/my mods\"\n", data), Path::new("/x/my mods"));
+        assert_eq!(mods_from_config("[other]\nmods = \"/no\"\n[title]\nmods_extra = 1\n", data), data.join("mods"));
     }
 }

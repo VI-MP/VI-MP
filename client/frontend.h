@@ -30,12 +30,12 @@ bool ready() {
 bool guardedLaunch(uint8_t* b, uint32_t app, int& res) {
     res = -1;
     __try {
-        reinterpret_cast<void (*)()>(b + mapreveal::kUiAppInitRva)();
+        reinterpret_cast<void (__fastcall*)()>(b + mapreveal::kUiAppInitRva)();
         void* mgr = *reinterpret_cast<void**>(b + mapreveal::kUiAppMgrPtrRva);
         if (!mgr || reinterpret_cast<uintptr_t>(mgr) < 0x10000) return false;
         alignas(16) uint8_t params[32] = {};
-        reinterpret_cast<void (*)(void*, uint32_t)>(b + mapreveal::kParamsInitRva)(params, 0u);
-        using LaunchFn = int (*)(void*, uint32_t, uint32_t, void*, bool, bool);
+        reinterpret_cast<void (__fastcall*)(void*, uint32_t)>(b + mapreveal::kParamsInitRva)(params, 0u);
+        using LaunchFn = int (__fastcall*)(void*, uint32_t, uint32_t, void*, bool, bool);
         res = reinterpret_cast<LaunchFn>(b + mapreveal::kLaunchUiAppRva)(mgr, app, 0u, params, false, false);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }

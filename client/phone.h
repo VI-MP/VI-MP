@@ -20,8 +20,12 @@
 //   phone button (dpad_up) as if the player pressed the arrow. Scripts cannot do it with SET_CONTROL_VALUE_NEXT_FRAME
 //   and INPUT_PHONE: the game ignored that in the staging test (2026-12-17), while the arrow took the phone out.
 // Every native here is guarded: their arguments come from GTAVI-Native-Database, not from a test.
+#ifdef _WIN32
 #include <intrin.h>
 #include <psapi.h>
+#else
+#include <vhshim.h>
+#endif
 
 #include "mouseblock.h"
 
@@ -43,6 +47,7 @@ std::atomic<int> g_pressVk{0};          // a key the game sees held until g_pres
 std::atomic<uint64_t> g_pressUntil{0};
 constexpr uint64_t kPressMs = 150;      // several frames, so a layer that reads the key once a frame sees it
 
+#ifdef _WIN32
 SHORT WINAPI hook(int vk) {
     if (vk > 0 && vk == g_pressVk.load(std::memory_order_relaxed) && GetTickCount64() < g_pressUntil.load(std::memory_order_relaxed))
         return static_cast<SHORT>(0x8000);
@@ -168,6 +173,44 @@ void step(const std::vector<int>& keys, bool on, uint64_t now) {
              "page the mouse's buttons");
 }
 
+#else
+// Linux: the game is another program's window, so there are no imports to repoint. The host keeps a key from it for a
+// frame (pv_block_key) and presses one for it (pv_inject_key); the same rules as on Windows are applied every frame.
+// A key the game is kept from while it is down is counted in g_kept, as on Windows.
+bool press(int vk, uint64_t ms) {
+    if (vk <= 0 || vk >= 256 || !pv_inject_key(vk, 1)) return false;
+    g_pressVk.store(vk, std::memory_order_relaxed);
+    g_pressUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+    return true;
+}
+
+void restore() {
+    if (const int vk = g_pressVk.exchange(0)) pv_inject_key(vk, 0);
+}
+
+void step(const std::vector<int>& keys, bool on, uint64_t now) {
+    bool want[256] = {};
+    bool any = false;
+    if (on)
+        for (int k : keys)
+            if (k > 0 && k < 256) want[k] = any = true;
+    for (int k : g_extra)
+        if (k > 0 && k < 256) want[k] = any = true;
+    if (now < g_escHideUntil.load(std::memory_order_relaxed)) want[VK_ESCAPE] = any = true;
+    if (const int vk = g_pressVk.load(std::memory_order_relaxed); vk && now >= g_pressUntil.load(std::memory_order_relaxed)) {
+        g_pressVk.store(0, std::memory_order_relaxed);
+        pv_inject_key(vk, 0);
+    }
+    for (int k = 0; k < 256; ++k) {
+        g_hide[k].store(want[k], std::memory_order_relaxed);
+        if (!want[k]) continue;
+        pv_block_key(k);
+        if (GetAsyncKeyState(k) & 0x8000) g_kept.fetch_add(1, std::memory_order_relaxed);
+    }
+    g_any.store(any, std::memory_order_relaxed);
+}
+
+#endif
 }  // namespace keyfilter
 
 namespace phone {

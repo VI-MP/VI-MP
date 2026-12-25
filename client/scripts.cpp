@@ -5053,7 +5053,11 @@ std::vector<std::string> profiler(const std::vector<std::string>& words) {
     const fs::path page = dir / "view.html";
     if (!write(page, prof::page(kProfilerHtml, std::move(json)))) return {"profiler view: the page cannot be written"};
     // Off this thread: starting a browser takes a moment, and the game waits for this one.
+#ifdef _WIN32
     std::thread([page] { ShellExecuteW(nullptr, L"open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }).detach();
+#else
+    std::thread([page] { ShellExecuteA(nullptr, "open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }).detach();
+#endif
     return {"Opening the recording in your browser (%LOCALAPPDATA%\\ViMP\\profiles\\view.html)"};
 }
 

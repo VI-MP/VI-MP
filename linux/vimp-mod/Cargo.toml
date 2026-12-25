@@ -1,0 +1,25 @@
+# VI:MP spike as a PengVIn native mod. The Rust half (src/) and the C++ stand-ins (compat/) are
+# PengVIn's ViceHook shim ("vhshim") as shipped in its Kerosene port, copied here unchanged apart
+# from the entry symbol name; see NOTICE.md. Stands alone: build with `cargo build --release`.
+[package]
+name = "vimp-mod"
+description = "VI:MP client spike on PengVIn's ViceHook shim"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later AND MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pengvin-mod = { path = "vendor/pengvin-mod" }
+
+[build-dependencies]
+cc = { version = "1.11.3", features = ["parallel"] }
+
+[profile.dev]
+opt-level = 2
+
+[workspace]

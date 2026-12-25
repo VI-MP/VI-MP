@@ -41,7 +41,7 @@ bool writeFloat(uintptr_t a, float v) {
 }
 bool callEntityFromId(uint32_t id, uintptr_t& out) {
     __try {
-        out = reinterpret_cast<uintptr_t (*)(uint32_t)>(g_base + kEntityFromId.rva)(id);
+        out = reinterpret_cast<uintptr_t (__fastcall*)(uint32_t)>(g_base + kEntityFromId.rva)(id);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -49,7 +49,7 @@ bool callEntityFromId(uint32_t id, uintptr_t& out) {
 }
 bool callSetFloatParam(uintptr_t store, uint32_t id, float v) {
     __try {
-        reinterpret_cast<void (*)(uintptr_t, uint32_t, float)>(g_base + kSetFloatParam.rva)(store, id, v);
+        reinterpret_cast<void (__fastcall*)(uintptr_t, uint32_t, float)>(g_base + kSetFloatParam.rva)(store, id, v);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

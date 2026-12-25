@@ -65,6 +65,7 @@ Rules first: [../CONTRIBUTING.md](../CONTRIBUTING.md) for people, [../AGENTS.md]
 | [ROADMAP.md](ROADMAP.md) | What the team plans next (Now, Next, Later); shown in the Discord's #roadmap |
 | [SYNC-STATUS.md](SYNC-STATUS.md) | How far the sync has got, situation by situation; published as vimp.app/status |
 | [ENGINE-ADDRESSES.md](ENGINE-ADDRESSES.md) | Every fixed game address the client depends on, and how each is checked |
+| [../linux/README.md](../linux/README.md), [../linux/PARITY.md](../linux/PARITY.md) | The Linux client (a PengVIn native mod): how to build and run it, and the register of everything it does less than Windows |
 | [NATIVE-HUNT.md](NATIVE-HUNT.md) | Finding what an unnamed native does: ViceHook's tracer and `tools/native_hunt.py` |
 | [TRACE.md](TRACE.md) | The client's trace channel (logs and sync snapshots as JSONL) |
 | [NETBENCH.md](NETBENCH.md), [NETBENCH-PHASE0.md](NETBENCH-PHASE0.md) | The network benchmark and its first report |

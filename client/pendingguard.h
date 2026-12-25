@@ -138,7 +138,7 @@ void made(Vehicle v) {
 
 bool guardedRemove(uintptr_t mgr, uintptr_t object) {
     __try {
-        reinterpret_cast<void (*)(uintptr_t, uintptr_t)>(g_base + kRemoveRva)(mgr, object);
+        reinterpret_cast<void (__fastcall*)(uintptr_t, uintptr_t)>(g_base + kRemoveRva)(mgr, object);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

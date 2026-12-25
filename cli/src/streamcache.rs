@@ -60,7 +60,7 @@ pub fn base() -> PathBuf {
     if let Some(d) = std::env::var_os("VIMP_STREAM_CACHE").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let local = crate::runtime::cache_base().unwrap_or_else(std::env::temp_dir);
     local.join("ViMP").join("cache").join("stream")
 }
 

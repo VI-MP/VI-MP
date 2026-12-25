@@ -1,7 +1,7 @@
 // trace.cpp — JSONL event bus for VI:MP client diagnostics.
 #include "trace.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <cstdio>
 #include <cstring>

@@ -69,12 +69,12 @@ pub struct Done {
     pub unsupported: bool,
 }
 
-/// The cache folder: VIMP_CACHE_DIR, else `%LOCALAPPDATA%\ViMP\cache\files` (beside the temp folder elsewhere).
+/// The cache folder: VIMP_CACHE_DIR, else `%LOCALAPPDATA%\ViMP\cache\files` (on Linux `~/.cache/ViMP/cache/files`).
 pub fn dir() -> PathBuf {
     if let Some(d) = std::env::var_os("VIMP_CACHE_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(d);
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let base = crate::runtime::cache_base().unwrap_or_else(std::env::temp_dir);
     base.join("ViMP").join("cache").join("files")
 }
 

@@ -59,6 +59,7 @@ inline bool isMouseButtonVk(int vk) {
     return vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
 }
 
+#ifdef _WIN32
 // The button downs and ups in a report's usButtonFlags (the wheel's two flags are not buttons).
 inline int buttonChanges(USHORT flags) {
     const USHORT b = flags & ~static_cast<USHORT>(RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL);
@@ -119,6 +120,8 @@ inline int scrubBuffer(void* buffer, UINT count, UINT bytes, Held& held, bool ta
     return n;
 }
 
+#else
+#endif
 // The log line when the mouse goes back to the game: how long it was kept from it and why, and what the game asked
 // for meanwhile. Nothing read in a second or more usually means the mouse did not move (a layer reads it only when it
 // does); with the camera turning all the same, the game reads it another way.
@@ -176,6 +179,7 @@ inline uintptr_t nextOf(const Chain* chains, int n, uintptr_t caller, uintptr_t 
 }
 
 // ---- mouseblock.cpp: the hooks ---------------------------------------------------------------------------------
+#ifdef _WIN32
 // True only while the game's raw mouse reader is filtered.
 bool filteringMouse();
 // The log (vimp.cpp's), once at start.
@@ -190,5 +194,40 @@ bool hideButton(int vk, SHORT real, void* caller);
 // vimp.asi unloads while the game goes on: every import pointed at the hooks goes back to what it held (user32's, or
 // another mod's hook).
 void restore();
+#else
+// Linux: the game is another program's window, not modules of ours with imports to repoint, so there is no raw input
+// to filter by hand. The host keeps the mouse from the title while pv_capture_mouse is on (and from the window's
+// focus on, only while it has it), whatever the game reads it with: this follows the same reason Windows does.
+namespace detail {
+inline void (*g_log)(const char*) = nullptr;
+inline bool g_on = false;
+inline uint64_t g_since = 0;
+inline std::string g_why;
+}  // namespace detail
+
+inline bool filteringMouse() { return detail::g_on; }
+inline void init(void (*log)(const char*)) { detail::g_log = log; }
+inline void step(bool pageHasCursor, const std::string& blockedBy, uint64_t now) {
+    const std::string why = reason(pageHasCursor, blockedBy);
+    const bool on = !why.empty();
+    if (on) pv_capture_mouse(1);  // every frame: the host captures only while the window has the focus
+    if (on && !detail::g_on) {
+        detail::g_since = now;
+        if (detail::g_log) detail::g_log(("mouse: kept from the game (" + why + ")").c_str());
+    } else if (!on && detail::g_on) {
+        pv_capture_mouse(0);
+        char line[256];
+        snprintf(line, sizeof line, "mouse: back to the game after %.1f s (%s)", (now - detail::g_since) / 1000.0, detail::g_why.c_str());
+        if (detail::g_log) detail::g_log(line);
+    }
+    if (on) detail::g_why = why;
+    detail::g_on = on;
+}
+inline bool hideButton(int, SHORT, void*) { return false; }  // the game's own reads are the host's to block
+inline void restore() {
+    if (detail::g_on) pv_capture_mouse(0);
+    detail::g_on = false;
+}
+#endif
 
 }  // namespace mouseblock

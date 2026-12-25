@@ -227,6 +227,14 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
 
   If Windows does not lock it up, no C# runs, and the log says why. That is always so under Wine, Proton and CrossOver.
   A resource that tries to get out (`dotnet/tests/BoxTest`) is a test of every change to the client.
+
+  On Linux the process is `vimp-linux-cs`, started in a [bubblewrap](https://github.com/containers/bubblewrap) box
+  (`linux/cs/cs_box.hpp`, `linux/core/cs_linux.cpp`): its own namespaces with no network, none of the player's files
+  (only `/usr`, the .NET folder and VI:MP's `cs` folder, all read only, and nothing anywhere can be written), an empty
+  environment, no capabilities and no display or session sockets. A seccomp filter then allows no second process, no
+  new program and no socket, and its private memory is limited to 2 GB. The same time limit applies. Where the box
+  cannot be made (no `bwrap`, or a system that forbids user namespaces), no C# runs, and the log says why.
+  `linux/cs/test.sh` runs a resource that tries to get out.
 - Node.js, the .NET runtime and V8 are in the release's runtimes zip as their makers publish them: `tools\fetch-node.ps1`,
   `tools\fetch-dotnet.ps1` and `tools\fetch-v8.ps1` download them when VI:MP is built, and check each against the
   SHA-256 or SHA-512 that nodejs.org, Microsoft and nuget.org publish for it.

@@ -17,6 +17,13 @@ struct Activity {
     uint64_t revision = 0;
 };
 
+#ifdef PENGVIN_NATIVE
+// The Linux launcher makes no mailbox, so there is nothing to publish to.
+class Mailbox {
+public:
+    bool publish(const Activity*) { return true; }
+};
+#else
 class Mailbox {
     HANDLE mapping = nullptr;
     char* view = nullptr;
@@ -56,4 +63,5 @@ public:
         return true;
     }
 };
+#endif
 } // namespace discord_presence

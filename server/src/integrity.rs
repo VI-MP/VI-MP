@@ -31,7 +31,8 @@ use vimp_proto::blob::{IntegrityFile, FILE_LOADED, FILE_SIGNED, FILE_UNREAD, PLA
 pub const PUTS_OUT: bool = false;
 
 /// The client's own files, by the name they have in the game (lower case).
-pub const CLIENT_FILES: [&str; 3] = ["vimp.asi", "vicehook.dll", "xinput1_4.dll"];
+pub const CLIENT_FILES: [&str; 7] =
+    ["vimp.asi", "vicehook.dll", "xinput1_4.dll", "mod.toml", "libvimp_mod.so", "vimp-linux-helper", "libvimp_js.so"];
 /// A client of this server's version or newer has this long after it joined to send its first report.
 pub const REPORT_MS: u64 = 120_000;
 /// How long an answer about a release is used before it is asked again (a release's files can be replaced).
@@ -114,10 +115,12 @@ pub fn parse_sums(text: &str) -> Option<Official> {
         let Some((hash, path)) = line.trim().split_once(char::is_whitespace) else { continue };
         let Some(h) = hex32(&hash.to_ascii_lowercase()) else { continue };
         let path = path.trim().replace('\\', "/").to_lowercase();
-        // The release's own copies only: vimp.asi and ViceHook.dll at its root, the loader in loader/.
-        let name = match path.as_str() {
-            "vimp.asi" | "vicehook.dll" => path.as_str(),
+        // The release's own copies only: vimp.asi and ViceHook.dll at its root, the loader in loader/, and the native
+        // Linux client's files (`linux/` in SHA256SUMS.txt, the archive's own paths in its client.sha256).
+        let name = match path.strip_prefix("linux/").unwrap_or(&path) {
+            "vimp.asi" | "vicehook.dll" | "mod.toml" | "libvimp_mod.so" | "vimp-linux-helper" => path.strip_prefix("linux/").unwrap_or(&path),
             "loader/xinput1_4.dll" => "xinput1_4.dll",
+            "v8/libvimp_js.so" => "libvimp_js.so",
             _ => continue,
         };
         let v = m.entry(name.to_string()).or_default();
@@ -270,7 +273,7 @@ pub fn judge(files: &[IntegrityFile], version: &str, official: &Official, lists:
             continue;
         }
         let is_client = CLIENT_FILES.contains(&f.name.as_str()) && f.place != PLACE_OTHER;
-        if f.name == "vimp.asi" && f.place == PLACE_MODS && f.flags & FILE_LOADED != 0 {
+        if matches!(f.name.as_str(), "vimp.asi" | "libvimp_mod.so") && f.place == PLACE_MODS && f.flags & FILE_LOADED != 0 {
             has_client = true;
         }
         if lists.allowed.iter().any(|r| r.fits(f)) {
@@ -303,7 +306,7 @@ pub fn judge(files: &[IntegrityFile], version: &str, official: &Official, lists:
         }
     }
     if !has_client {
-        v.problems.push("the report does not name a loaded mods\\vimp.asi".to_string());
+        v.problems.push("the report does not name a loaded mods\\vimp.asi (or libvimp_mod.so)".to_string());
     }
     if let Official::Unknown(why) = official {
         v.notes.push(format!("the files of VI:MP {version} could not be looked up ({why}): the client's own files went unchecked"));
@@ -375,6 +378,49 @@ mod tests {
         assert_eq!(parse_sums("# nothing\n"), None);
         let digest = format!("# VI:MP\n{}\tvimp.asi\n", hex(&[5; 32]));
         assert_eq!(parse_sums(&digest), Some(Official::Known(HashMap::from([("vimp.asi".to_string(), vec![[5; 32]])]))));
+    }
+
+    fn linux_release() -> Official {
+        let sums = format!(
+            "{}  VI-MP-v1.0.0-windows-x64.zip\n{}  linux/mod.toml\n{}  linux/libvimp_mod.so\n{}  linux/vimp-linux-helper\n{}  linux/v8/libvimp_js.so\n{}  linux/cs/other.dll\n",
+            hex(&[9; 32]),
+            hex(&[11; 32]),
+            hex(&[12; 32]),
+            hex(&[13; 32]),
+            hex(&[14; 32]),
+            hex(&[15; 32]),
+        );
+        parse_sums(&sums).unwrap()
+    }
+
+    fn linux_clean() -> Vec<IntegrityFile> {
+        vec![
+            file(PLACE_MODS, 0, 11, "mod.toml"),
+            file(PLACE_MODS, FILE_LOADED, 12, "libvimp_mod.so"),
+            file(PLACE_MODS, FILE_LOADED, 13, "vimp-linux-helper"),
+            file(PLACE_MODS, FILE_LOADED, 14, "libvimp_js.so"),
+        ]
+    }
+
+    #[test]
+    fn the_native_linux_client_is_judged_by_its_own_files() {
+        let Official::Known(m) = linux_release() else { panic!() };
+        assert_eq!(m.len(), 4, "only the client's own files are kept: {:?}", m.keys());
+        assert_eq!(m["libvimp_js.so"], vec![[14; 32]]);
+        assert!(judge(&linux_clean(), "1.0.0", &linux_release(), &Lists::default(), false).ok());
+
+        let mut f = linux_clean();
+        f[1].sha256 = [99; 32];
+        let v = judge(&f, "1.0.0", &linux_release(), &Lists::default(), false);
+        assert_eq!(v.problems.len(), 1, "{:?}", v.problems);
+        assert!(v.problems[0].starts_with("libvimp_mod.so ("), "{:?}", v.problems);
+
+        let mut f = linux_clean();
+        f.push(file(PLACE_MODS, FILE_LOADED, 50, "trainer.so"));
+        assert!(!judge(&f, "1.0.0", &linux_release(), &Lists::default(), false).ok());
+
+        let f: Vec<_> = linux_clean().into_iter().filter(|f| f.name != "libvimp_mod.so").collect();
+        assert!(!judge(&f, "1.0.0", &linux_release(), &Lists::default(), false).ok(), "no loaded client in the report");
     }
 
     #[test]

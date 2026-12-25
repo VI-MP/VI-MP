@@ -98,6 +98,10 @@ The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
   comes out without it, and re-running the failed job adds it). It bundles the own-source NUI helpers, is ad-hoc signed and not notarized.
   Apple silicon gets experimental Play with a separate compatible VODKA and Windows client; Intel is browse-only.
   It never matches the Windows updater suffix and does not replace the Windows asset. Stable is unchanged.
+- The native Linux client, `VI-MP-client-v<version>-linux-x64.tar.gz` ([PLAYING.md](PLAYING.md#on-linux)), with
+  `vimp` at its root or inside one folder, and its line in `SHA256SUMS.txt`. The Linux `vimp` takes this one, checked
+  the same way as the zip (the name must start with `VI-MP-client-`, so the server archive is never taken), and puts
+  the files beside itself, keeping `config.ini`.
 - The installer `VI-MP-Setup-v<version>-windows-x64.exe` (docs/INSTALLER.md) is for new players
   (vimp.app/download hands it out). The updater never takes it: it does not end in `.zip`.
 - The server alone, for people who host without the launcher ([HOSTING.md](HOSTING.md#1-start-a-server)):

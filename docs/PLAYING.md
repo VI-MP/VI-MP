@@ -19,6 +19,19 @@ what VI:MP does on your PC see [SECURITY.md](SECURITY.md).
   GIMZZY's...), VIctory or a fork of it (Raptor...), or Darner. larp is the one VI:MP is tested on; the others
   should work, untested. See [RUNTIMES.md](RUNTIMES.md). VI:MP includes none of them, nor the game.
 
+## On Linux
+
+The Windows steps below are for Windows. On Linux the game runs natively under PengVIn, and the client is a separate
+archive on the same release page: `VI-MP-client-v<version>-linux-x64.tar.gz`. It needs PengVIn set up and able to start
+the game; larp, VIctory and Darner are not offered on Linux (they would need Wine). Unpack it, keep the files together
+and run `./vimp`: the same launcher window opens, with a Settings page that has Linux's own rows. `./vimp play
+<host:port>` starts the game on a server from a terminal, and `./vimp update` takes the newest release's Linux archive.
+Your own PengVIn saves are never touched: each player name gets a save folder of its own,
+`~/.local/share/ViMP/pengvin/<name>/data`, which starts from a copy of your profile and settings (not your save slots),
+and Settings > "Start from" > Base save uses the `base-save` folder beside `vimp`. What works, and what does not yet,
+is in [../linux/PARITY.md](../linux/PARITY.md); the archive's own notes are
+[../packaging/README-CLIENT-LINUX.txt](../packaging/README-CLIENT-LINUX.txt).
+
 ## Install
 
 Pick one, from [Releases](https://github.com/VI-MP/VI-MP/releases):

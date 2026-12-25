@@ -21,3 +21,5 @@ vimp.db-*
 resources.key
 
 testdata/cs/resources/csclient/csclient.net.*
+linux/cs/test/obj/
+linux/cs/test/bin/

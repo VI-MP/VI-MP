@@ -117,7 +117,7 @@ bool verified(Address image, Address& checking) noexcept {
 uint32_t currentScript() noexcept {
     uint32_t id = 0;
     if (!protectedCall([&] {
-        game<void(*)(uint32_t*)>(0x4F61F00)(&id);
+        game<void(__fastcall*)(uint32_t*)>(0x4F61F00)(&id);
         return true;
     })) return 0;
     return id;
@@ -157,7 +157,7 @@ uint32_t findHandle(uint32_t expected) noexcept {
 }
 
 uint32_t registeredHandle(uint32_t expected) noexcept {
-    using Lock = void (*)(Address);
+    using Lock = void (__fastcall*)(Address);
     const auto lock = base + 0xAAD44E0;
     uint32_t handle = 0;
     if (!protectedCall([&] { game<Lock>(0x4B40)(lock); return true; })) return 0;
@@ -195,14 +195,14 @@ public:
     bool make_object(Address klass, Address& obj) noexcept override {
         obj = 0;
         return klass && guarded([&] {
-            game<void(*)(Address*, Address)>(0x7CD470)(&obj, klass);
+            game<void(__fastcall*)(Address*, Address)>(0x7CD470)(&obj, klass);
             return true;
         }) && obj;
     }
     bool make_array(Address klass, uint32_t n, Address& array) noexcept override {
         array = 0;
         return klass && n && n <= 2049 && guarded([&] {
-            array = game<Address(*)(uint32_t, uint32_t, Address)>(0xAEB590)(n, n, klass);
+            array = game<Address(__fastcall*)(uint32_t, uint32_t, Address)>(0xAEB590)(n, n, klass);
             return true;
         }) && array;
     }
@@ -236,31 +236,31 @@ public:
         return array && read_u32(array + kMapVmArrayLength, n) && i < n &&
                read_u64(array + kMapVmArrayRefTagOffset, tag) && tag == kMapVmArrayRefTag &&
                guarded([&] {
-                   game<void(*)(Address, uint32_t, Address)>(0x3DFDBB0)(array, i, value);
+                   game<void(__fastcall*)(Address, uint32_t, Address)>(0x3DFDBB0)(array, i, value);
                    return true;
                });
     }
     bool notify_field(Address field) noexcept override {
-        return field && guarded([&] { game<void(*)(Address)>(0x1517F10)(field); return true; });
+        return field && guarded([&] { game<void(__fastcall*)(Address)>(0x1517F10)(field); return true; });
     }
     bool notify_appended(Address field) noexcept override {
-        return field && guarded([&] { game<void(*)(Address)>(0x44D1310)(field); return true; });
+        return field && guarded([&] { game<void(__fastcall*)(Address)>(0x44D1310)(field); return true; });
     }
     bool notify_removed(Address field, uint32_t index) noexcept {
         return field && guarded([&] {
-            game<void(*)(Address, uint32_t)>(0x5E526E0)(field, index);
+            game<void(__fastcall*)(Address, uint32_t)>(0x5E526E0)(field, index);
             return true;
         });
     }
     bool rebuild_items(Address items, uint32_t count, uint32_t focus) noexcept override {
         return items && guarded([&] {
-            game<void(*)(Address, uint32_t, int32_t)>(0x230E4C0)(items + kMapVmFields, count, static_cast<int32_t>(focus));
+            game<void(__fastcall*)(Address, uint32_t, int32_t)>(0x230E4C0)(items + kMapVmFields, count, static_cast<int32_t>(focus));
             return true;
         });
     }
     bool bind_row(Address items, uint32_t index, uint32_t rel, uint32_t tmpl) noexcept override {
         return items && guarded([&] {
-            using Bind = void(*)(Address, uint32_t, uint32_t, uint32_t, uint32_t);
+            using Bind = void(__fastcall*)(Address, uint32_t, uint32_t, uint32_t, uint32_t);
             game<Bind>(0x230E230)(items + kMapVmFields, index, rel, index, tmpl);
             return true;
         });
@@ -268,7 +268,7 @@ public:
     Address resolve_handle(uint32_t handle) const noexcept override {
         Address object = 0;
         if (!(handle & 0x80000000u) || !guarded([&] {
-            object = game<Address(*)(uint32_t)>(0x1540FD0)(handle);
+            object = game<Address(__fastcall*)(uint32_t)>(0x1540FD0)(handle);
             return true;
         })) return 0;
         return object;
@@ -634,14 +634,25 @@ bool refresh() noexcept {
     if (!owner() || session.writing || session.laying) return false;
     return protectedCall([&] {
         const auto lock = base + 0xAAD44E0;
-        using LockFn = void(*)(Address);
+        using LockFn = void(__fastcall*)(Address);
         game<LockFn>(0x4B40)(lock);
+#ifdef _WIN32
         __try {
-            game<void(*)()>(0x2B181A0)();
-            game<void(*)()>(0x2B18100)();
+            game<void(__fastcall*)()>(0x2B181A0)();
+            game<void(__fastcall*)()>(0x2B18100)();
         } __finally {
             game<LockFn>(0x4D9DAB0)(lock);
         }
+#else
+        bool ran = false;
+        __try {
+            game<void(__fastcall*)()>(0x2B181A0)();
+            game<void(__fastcall*)()>(0x2B18100)();
+            ran = true;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        game<LockFn>(0x4D9DAB0)(lock);
+        if (!ran) return false;
+#endif
         return true;
     }) || disable("map refresh failed at 0x2B181A0 or 0x2B18100");
 }
@@ -665,7 +676,7 @@ bool install(const std::vector<Tab>& tabs, const std::vector<uint32_t>& hidden,
     }), heap, rollback);
 }
 
-bool deliver(uint32_t requiredCount, void (*original)(const uint32_t*, const uint32_t*),
+bool deliver(uint32_t requiredCount, void(__fastcall* original)(const uint32_t*, const uint32_t*),
              const uint32_t* listener, const uint32_t* event) noexcept {
     if (!original || !requiredCount || requiredCount > session.stock) return fail("invalid stock index");
     if (requiredCount <= session.visible.size()) {

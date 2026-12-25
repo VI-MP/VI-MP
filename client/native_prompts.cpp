@@ -53,13 +53,13 @@ constexpr uintptr_t kText = 0xB50, kTextHash = 0xB60, kUiState = 0xBD8, kGroupId
 // Manager fields: the registered prompts (+0x118, count u16 +0x120), the pending ones (+0x128, +0x130), its lock.
 constexpr uintptr_t kActive = 0x118, kActiveN = 0x120, kPending = 0x128, kPendingN = 0x130, kMgrLock = 0x1E0;
 
-using Lookup = uint8_t* (*)(int);
-using Build = void* (*)(void* desc, void* title, void* src, uint32_t id, int* mode, void* owner, int, float);
-using AddGroup = void (*)(void* mgr, void* desc);
-using StrMake = void* (*)(void* s, const char* text, int len);
-using StrFree = void (*)(void* s);
-using LockFn = void (*)(void* lock);
-using Rebuild = void (*)(void* prompt, int);
+using Lookup = uint8_t* (__fastcall*)(int);
+using Build = void* (__fastcall*)(void* desc, void* title, void* src, uint32_t id, int* mode, void* owner, int, float);
+using AddGroup = void (__fastcall*)(void* mgr, void* desc);
+using StrMake = void* (__fastcall*)(void* s, const char* text, int len);
+using StrFree = void (__fastcall*)(void* s);
+using LockFn = void (__fastcall*)(void* lock);
+using Rebuild = void (__fastcall*)(void* prompt, int);
 
 uintptr_t g_base = 0;
 bool g_ready = false, g_debug = false;

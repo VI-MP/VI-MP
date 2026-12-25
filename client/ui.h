@@ -17,6 +17,13 @@
 // Included by vimp.cpp inside its anonymous namespace, after the remotes, the settings and worldToScreen;
 // ui_kit.h and gamewindow.h are included at the top of vimp.cpp.
 #pragma once
+#include "net_seam.h"
+#ifdef _WIN32
+#else
+#include <clipboard.hpp>
+
+namespace console { void typed(const std::wstring& w); }  // console.h
+#endif
 
 namespace ui {
 
@@ -183,35 +190,17 @@ void askServerVersion(bool version = true) {
         std::string ver;
         bool answered = false;
         chatcmd::ServerChat chat;
-        addrinfo hints{}, *res = nullptr;
-        hints.ai_family = AF_UNSPEC;
-        hints.ai_socktype = SOCK_STREAM;
-        if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) == 0 && res) {
-            SOCKET sk = socket(res->ai_family, SOCK_STREAM, IPPROTO_TCP);
-            if (sk != INVALID_SOCKET) {
-                DWORD to = 1500;
-                setsockopt(sk, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&to), sizeof to);
-                setsockopt(sk, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&to), sizeof to);
-                if (connect(sk, res->ai_addr, static_cast<int>(res->ai_addrlen)) == 0) {
-                    const char req[] = "GET /info.json HTTP/1.0\r\nHost: vimp\r\nConnection: close\r\n\r\n";
-                    send(sk, req, sizeof req - 1, 0);
-                    std::string body;
-                    char buf[2048];
-                    int n;
-                    while (body.size() < 32768 && (n = recv(sk, buf, sizeof buf, 0)) > 0) body.append(buf, n);
-                    const std::string key = "\"server\":\"VI:MP ";
-                    size_t at = body.find(key);
-                    if (at != std::string::npos) {
-                        at += key.size();
-                        for (; at < body.size() && body[at] != '"' && ver.size() < 24; ++at)
-                            if (static_cast<unsigned char>(body[at]) >= 0x20) ver += body[at];
-                    }
-                    answered = body.find("\r\n\r\n") != std::string::npos;
-                    chat = chatcmd::serverChat(body);
-                }
-                closesocket(sk);
+        std::string body;
+        if (netHttpGet(host, port, "/info.json", &body)) {
+            const std::string key = "\"server\":\"VI:MP ";
+            size_t at = body.find(key);
+            if (at != std::string::npos) {
+                at += key.size();
+                for (; at < body.size() && body[at] != '"' && ver.size() < 24; ++at)
+                    if (static_cast<unsigned char>(body[at]) >= 0x20) ver += body[at];
             }
-            freeaddrinfo(res);
+            answered = body.find("\r\n\r\n") != std::string::npos;
+            chat = chatcmd::serverChat(body);
         }
         if (answered) setServerChat(chat);
         g_infoAsking = false;
@@ -481,6 +470,7 @@ void popChar(std::string& s) {
     if (!s.empty()) s.pop_back();
 }
 
+#ifdef _WIN32
 // A dead key and a letter as one character (´ + a = á), as Windows would compose them.
 std::wstring compose(wchar_t dead, wchar_t c) {
     wchar_t mark = dead == 0x00B4 || dead == L'\'' ? 0x0301 : dead == 0x00A8 || dead == L'"' ? 0x0308
@@ -492,6 +482,11 @@ std::wstring compose(wchar_t dead, wchar_t c) {
     return c == L' ' ? std::wstring(1, dead) : std::wstring(1, dead) + c;
 }
 
+#else
+// Dead keys do not reach us on Linux: the host's text feed (takeTyped) gives the finished character, so there is
+// nothing to compose.
+std::wstring compose(wchar_t dead, wchar_t c) { return std::wstring(1, dead) + c; }
+#endif
 // The characters a key makes with the keyboard layout of the game's window and the modifiers held now.
 // The modifiers as the key handler saw them go down and up: under larp GetAsyncKeyState may not see a Shift the
 // game got (the chat then made no / or ? on a Spanish keyboard, 2026-12-10), so both are asked.
@@ -502,6 +497,7 @@ bool g_capsSeen = false;
 
 bool modHeld(int vk) { return g_modDown[vk] || (GetAsyncKeyState(vk) & 0x8000) || (GetKeyState(vk) & 0x8000); }
 
+#ifdef _WIN32
 // The keyboard layout to read keys with: the foreground window's (what the player types with), else the
 // game window's, else ours.
 HKL typingLayout() {
@@ -538,8 +534,16 @@ std::wstring keyChars(DWORD vk, BYTE scan, bool& dead) {
     return n > 0 ? std::wstring(buf, n) : L"";
 }
 
+#else
+// Linux: what the player types comes from the host's text feed (takeTyped below), not from the key that was pressed.
+std::wstring keyChars(DWORD, BYTE, bool& dead) {
+    dead = false;
+    return L"";
+}
+#endif
 void sendChat(const std::string& line);  // vimp.cpp
 
+#ifdef _WIN32
 // Windows' clipboard, as text. The game's window owns what we put there (a null owner may make SetClipboardData fail).
 bool openClipboard() {
     for (int i = 0; i < 3; ++i) {
@@ -580,6 +584,17 @@ bool setClipboard(const std::string& text) {
     return ok;
 }
 
+#else
+// The clipboard through wl-clipboard or xclip (core/clipboard.cpp): PengVIn's mod API has none.
+std::string clipboardText() { return vimp_linux::clip::read(); }
+
+bool setClipboard(const std::string& text) {
+    if (text.empty()) return false;
+    const bool ok = vimp_linux::clip::write(text);
+    if (!ok) logf("chat: could not put %zu bytes on the clipboard (is wl-clipboard or xclip installed?)", text.size());
+    return ok;
+}
+#endif
 // A chat line as text, to copy: "Name: line", "* Name waves", or the line.
 std::string lineText(const kit::ChatLine& l) {
     if (l.kind == kit::CHAT_PLAYER) return l.name + ": " + l.body;
@@ -744,6 +759,39 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     if (!keep.empty()) g_line.insert(kit::narrow(keep), kMaxChatChars);
 }
 
+#ifdef _WIN32
+#else
+// Linux: the characters the player typed since the last frame, from the host's text feed (PengVIn gives the finished
+// character of each key). The feed is on only while the chat or the console has the keyboard; Ctrl+letter shortcuts
+// are the key handlers' own, so a letter that comes with Ctrl held is dropped. Called once a frame.
+void takeTyped() {
+    static bool on = false;
+    const bool want = g_typing || g_consoleOpen;
+    char buf[512];
+    if (want != on) {
+        on = want;
+        pv_want_text(want ? 1 : 0);
+        if (want) pv_drain_typed(buf, sizeof buf);
+        return;
+    }
+    if (!want) return;
+    const int n = pv_drain_typed(buf, sizeof buf);
+    if (n <= 0 || (modHeld(VK_CONTROL) || modHeld(VK_LCONTROL) || modHeld(VK_RCONTROL)) && !(modHeld(VK_MENU) || modHeld(VK_RMENU))) return;
+    std::wstring w = kit::wide(std::string(buf, static_cast<size_t>(n)));
+    if (g_consoleOpen) {
+        console::typed(w);
+        return;
+    }
+    std::wstring keep;
+    for (wchar_t c : w)
+        if (c >= 0x20 && c != 0x7F) keep += c;
+    if (keep.empty()) return;
+    std::lock_guard<std::mutex> lk(g_editMu);
+    if (!g_typing) return;
+    g_lastEdit = nowMs();
+    g_line.insert(kit::narrow(keep), kMaxChatChars);
+}
+#endif
 void chatLoad() {
     std::string k = iniString("chat_key", "Enter");
     if (int vk = keyByName(k)) g_chatKey = vk;
@@ -770,6 +818,10 @@ void countFrame(uint64_t now) {
 
 // The chat, every frame (kit::chatBox).
 void drawChat(uint64_t now) {
+#ifdef _WIN32
+#else
+    takeTyped();
+#endif
     // The server's commands again each minute while we are in it (a resource may register one).
     if (g_myId >= 0 && g_serverVerAsked && now - g_srvChatAt > 60000) {
         g_srvChatAt = now;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include "game_abi.h"
 #include <cstdint>
 #include <cstring>
 
@@ -14,9 +15,9 @@ constexpr int kPersonal = 1;
 constexpr uint32_t kPersonalKey = 0xA40B0CC4;
 constexpr uintptr_t kRegistry = 0x9E24DC0, kAdd = 0x1B962E0, kRemove = 0x16C3380, kFind = 0x5741B00;
 inline uintptr_t base = 0;
-using Change = void (*)(uintptr_t, int, int);
-using Find = int (*)(uint32_t, uintptr_t, int);
-using Lock = void (*)(uintptr_t);
+using Change = void (VIMP_GAMECALL *)(uintptr_t, int, int);
+using Find = int (VIMP_GAMECALL *)(uint32_t, uintptr_t, int);
+using Lock = void (VIMP_GAMECALL *)(uintptr_t);
 constexpr uintptr_t kGuard = 0xAAD44E0, kLock = 0x4B40, kUnlock = 0x4D9DAB0;
 constexpr uintptr_t kLookup = 0x15446D0, kReserve = 0xC1CB80;
 
@@ -109,7 +110,7 @@ inline const char* filter(Keys& keys, bool visible, Membership& m) {
         if (keys.values[i] == kPersonalKey) return nullptr;
     if (keys.count == keys.capacity) {
         if (keys.count > 4092) return "invalid_styles";
-        reinterpret_cast<void (*)(Keys*, uint32_t)>(base + kReserve)(&keys, keys.count + 4);
+        reinterpret_cast<void (VIMP_GAMECALL *)(Keys*, uint32_t)>(base + kReserve)(&keys, keys.count + 4);
     }
     if (!keys.values || keys.count >= keys.capacity) return "invalid_styles";
     keys.values[keys.count++] = kPersonalKey;
@@ -140,6 +141,45 @@ inline const char* set(int handle, bool visible, Membership& membership) {
     using namespace detail;
     if (handle <= 0) return "invalid_handle";
     if (!base) return "unsupported";
+#ifndef _WIN32
+    const char* result = nullptr;
+    bool faulted = false;
+    const auto lock = reinterpret_cast<Lock>(base + kLock);
+    const auto unlock = reinterpret_cast<Lock>(base + kUnlock);
+    __try {
+        lock(base + kGuard);
+        faulted = vimp::tryFinally(
+            [&] {
+                auto registry = read<uintptr_t>(base + kRegistry);
+                if (!registry || read<uint8_t>(registry + 0x30)) { result = "map_unavailable"; return; }
+                auto blip = reinterpret_cast<uintptr_t (VIMP_GAMECALL *)(int)>(base + kLookup)(handle);
+                if (blip && read<int>(blip + 0x140) != handle) blip = 0;
+                if (!blip && visible) { result = "blip_missing"; return; }
+                lock(registry + 0x10);
+                if (vimp::tryFinally(
+                        [&] {
+                            const bool addedBefore = membership.added;
+                            if (const char* reason = change(registry, handle, visible, membership)) { result = reason; return; }
+                            if (!blip) { membership.tagged = false; result = nullptr; return; }
+                            auto& keys = *reinterpret_cast<Keys*>(blip + 0x40);
+                            const char* reason = filter(keys, visible, membership);
+                            if (reason && visible && !addedBefore && membership.added)
+                                if (const char* rollback = change(registry, handle, false, membership)) { result = rollback; return; }
+                            result = reason;
+                        },
+                        [&] { unlock(registry + 0x10); }))
+                    result = "game_fault";
+            },
+            [&] { unlock(base + kGuard); });
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        faulted = true;
+    }
+    if (faulted || (result && std::strcmp(result, "game_fault") == 0)) {
+        base = 0;
+        return "game_fault";
+    }
+    return result;
+#else
     __try {
         reinterpret_cast<Lock>(base + kLock)(base + kGuard);
         __try {
@@ -172,5 +212,6 @@ inline const char* set(int handle, bool visible, Membership& membership) {
         base = 0;
         return "game_fault";
     }
+#endif
 }
 }  // namespace blip_legend

@@ -4,7 +4,7 @@
 namespace playerbones {
 using namespace bonepreview;
 uintptr_t base = 0;
-using Eval = uintptr_t (*)(void*, float*, uint8_t*, uintptr_t);
+using Eval = uintptr_t(__fastcall*)(void*, float*, uint8_t*, uintptr_t);
 Eval original = nullptr;
 constexpr uintptr_t evalRva = 0x04DA5740;
 SRWLOCK gate = SRWLOCK_INIT;
@@ -19,15 +19,15 @@ Batch batch{};
 bool failed = false;
 
 int parent(void* state, int id) {
-    return reinterpret_cast<int (*)(void*, int)>(base + 0x04DA5A50)(state, id);
+    return reinterpret_cast<int(__fastcall*)(void*, int)>(base + 0x04DA5A50)(state, id);
 }
 bool resolve(void*& ped, void*& state) {
     Entity e = PLAYER::PLAYER_PED_ID();
     if (!e.valid() || !PED::IS_PED_HUMAN(e)) return false;
     __try {
-        ped = reinterpret_cast<void* (*)(const void*)>(base + 0x0526E340)(&e);
+        ped = reinterpret_cast<void*(__fastcall*)(const void*)>(base + 0x0526E340)(&e);
         if (!ped) return false;
-        state = reinterpret_cast<void* (*)(void*)>(base + 0x04E258A0)(ped);
+        state = reinterpret_cast<void*(__fastcall*)(void*)>(base + 0x04E258A0)(ped);
         return state != nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -53,7 +53,7 @@ bool sample(void* state, void* ped, Scan* out) {
                 memcpy(b.position, q+4, sizeof b.position);
             }
             for (int j = 0; j < out->tagCount; ++j) {
-                int id = reinterpret_cast<int (*)(void*, uint32_t)>(base + 0x04BEA240)(ped, out->tags[j]);
+                int id = reinterpret_cast<int(__fastcall*)(void*, uint32_t)>(base + 0x04BEA240)(ped, out->tags[j]);
                 out->indices[j] = id >= 0 && id < count && out->bones[id].slot >= 0 ? id : -1;
             }
             return true;
@@ -66,16 +66,27 @@ bool sample(void* state, void* ped, Scan* out) {
             if (map[e.bone] != b.slot || parent(state, e.bone) != b.parent ||
                 map[b.parent] != rig.bones[b.parent].slot || !stage(changes[i], data+12*b.slot, e)) return false;
         }
+#ifdef _WIN32
         __try {
             write(changes, batch.count, false);
-            reinterpret_cast<void (*)(void*)>(base + 0x04DA4DB0)(state);
+            reinterpret_cast<void(__fastcall*)(void*)>(base + 0x04DA4DB0)(state);
         } __finally {
             write(changes, batch.count, true);
         }
+#else
+        write(changes, batch.count, false);
+        __try {
+            reinterpret_cast<void(__fastcall*)(void*)>(base + 0x04DA4DB0)(state);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            write(changes, batch.count, true);
+            return false;
+        }
+        write(changes, batch.count, true);
+#endif
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-uintptr_t evaluate(void* state, float* frame, uint8_t* records, uintptr_t defaults) {
+uintptr_t __fastcall evaluate(void* state, float* frame, uint8_t* records, uintptr_t defaults) {
     auto result = original(state, frame, records, defaults);
     if (state && active.load() == state && TryAcquireSRWLockExclusive(&gate)) {
         if (active.load() == state) {
@@ -104,6 +115,7 @@ bool install() {
         uint8_t bytes[10];
         if (!readBytes(base+c.offset, bytes, sizeof bytes) || memcmp(bytes,c.bytes,sizeof bytes)) return false;
     }
+#ifdef _WIN32
     auto status = MH_Initialize();
     if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) return false;
     auto target = reinterpret_cast<void*>(base+evalRva);
@@ -112,6 +124,13 @@ bool install() {
     MH_RemoveHook(target);
     original = nullptr;
     return false;
+#else
+    static std::atomic<void*> trampoline{};
+    if (map_hooks::hookFunction(base, evalRva, std::string_view(reinterpret_cast<const char*>(checks[5].bytes), 10),
+                                reinterpret_cast<void*>(&evaluate), trampoline)) return false;
+    original = reinterpret_cast<Eval>(trampoline.load());
+    return true;
+#endif
 }
 void clear(const std::string& name) {
     if (resource != name) return;
@@ -157,6 +176,8 @@ bool preview(const std::string& name, unsigned token, const Batch& next, unsigne
 }
 void shutdown() {
     active.store(nullptr);
+#ifdef _WIN32
     if (original) MH_DisableHook(reinterpret_cast<void*>(base+evalRva));
+#endif
 }
 }

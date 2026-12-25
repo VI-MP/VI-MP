@@ -15,7 +15,10 @@ use crate::update::{dev_build, sha256_file};
 pub const MANIFEST: &str = "client.sha256";
 
 /// Relative paths inside the install folder (forward slashes, as in the zip).
+#[cfg(windows)]
 pub const TRACKED: &[&str] = &["vimp.asi", "ViceHook.dll", "loader/xinput1_4.dll", "vimp_stream.dll"];
+#[cfg(not(windows))]
+pub const TRACKED: &[&str] = &["mod.toml", "libvimp_mod.so", "vimp-linux-helper", "vimp-linux-nui", "v8/libvimp_js.so"];
 
 pub fn manifest_path(dir: &Path) -> PathBuf {
     dir.join(MANIFEST)
@@ -75,13 +78,7 @@ fn load(dir: &Path) -> Result<BTreeMap<String, String>, String> {
 
 /// Maps a destination file name (in mods or beside the layer) to the manifest key.
 pub fn tracked_key(file_name: &str) -> Option<&'static str> {
-    match file_name {
-        "vimp.asi" => Some("vimp.asi"),
-        "ViceHook.dll" => Some("ViceHook.dll"),
-        "xinput1_4.dll" => Some("loader/xinput1_4.dll"),
-        "vimp_stream.dll" => Some("vimp_stream.dll"),
-        _ => None,
-    }
+    TRACKED.iter().copied().find(|k| k.rsplit('/').next() == Some(file_name))
 }
 
 /// Writes `client.sha256` from the tracked files that exist under `install_dir`.
@@ -177,22 +174,33 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vimp-digest-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("loader")).unwrap();
+        std::fs::create_dir_all(d.join("v8")).unwrap();
         d
     }
 
     #[test]
     fn manifest_round_trips() {
         let d = tmp("rt");
-        std::fs::write(d.join("vimp.asi"), b"asi").unwrap();
-        std::fs::write(d.join("ViceHook.dll"), b"vh").unwrap();
-        std::fs::write(d.join("loader").join("xinput1_4.dll"), b"ldr").unwrap();
+        for key in TRACKED.iter().take(3) {
+            std::fs::write(rel_path(&d, key), key.as_bytes()).unwrap();
+        }
         write_digest(&d).unwrap();
         let m = load(&d).unwrap();
         assert_eq!(m.len(), 3);
-        verify_source(&d, "vimp.asi", &d.join("vimp.asi")).unwrap();
-        std::fs::write(d.join("vimp.asi"), b"tampered").unwrap();
-        assert!(verify_source(&d, "vimp.asi", &d.join("vimp.asi")).unwrap_err().contains("does not match"));
+        let first = TRACKED[0];
+        verify_source(&d, first, &rel_path(&d, first)).unwrap();
+        std::fs::write(rel_path(&d, first), b"tampered").unwrap();
+        assert!(verify_source(&d, first, &rel_path(&d, first)).unwrap_err().contains("does not match"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_is_tracked_by_its_name_wherever_it_sits() {
+        for key in TRACKED {
+            let name = key.rsplit('/').next().unwrap();
+            assert_eq!(tracked_key(name), Some(*key));
+        }
+        assert_eq!(tracked_key("something-else.dll"), None);
     }
 
     #[test]

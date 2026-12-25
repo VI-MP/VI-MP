@@ -116,7 +116,7 @@ bool hasPart(Ped p, const GameFn& f) {
     if (!lookupsOk()) return false;
     uint32_t id = pedId(p);
     if (!id || (id & 0x3E0000) != 0x60000) return false;
-    using Fn = uint64_t (*)(uint32_t);
+    using Fn = uint64_t (__fastcall*)(uint32_t);
     __try { return reinterpret_cast<Fn>(g_base + f.rva)(id) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool hasHealth(Ped p) { return hasPart(p, kHealthPart); }
@@ -169,9 +169,9 @@ void woundsBroke(const char* what) {
 // `p` has a health part (hasHealth).
 bool guardedWound(uint32_t id, combat::Wound& w) {
     __try {
-        w.marked = (reinterpret_cast<uint32_t (*)(uint32_t)>(g_base + kWoundFns[0].rva)(id) & 0xFF) != 0;
+        w.marked = (reinterpret_cast<uint32_t (__fastcall*)(uint32_t)>(g_base + kWoundFns[0].rva)(id) & 0xFF) != 0;
         if (!w.marked) return true;
-        const uint64_t part = reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + kHealthPart.rva)(id);
+        const uint64_t part = reinterpret_cast<uint64_t (__fastcall*)(uint32_t)>(g_base + kHealthPart.rva)(id);
         const uint64_t state = part ? *reinterpret_cast<const uint64_t*>(part + 0x20) : 0;
         w.out = state && *reinterpret_cast<const uint32_t*>(state + 0xA8) == 4;
         return true;
@@ -187,7 +187,7 @@ combat::Wound readWound(Ped p) {
 }
 bool guardedEndWound(uintptr_t ped) {
     __try {
-        reinterpret_cast<void (*)(uintptr_t)>(g_base + kWoundFns[2].rva)(ped);
+        reinterpret_cast<void (__fastcall*)(uintptr_t)>(g_base + kWoundFns[2].rva)(ped);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

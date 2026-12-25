@@ -96,6 +96,21 @@ pub fn join_url(addr: &str) -> Option<String> {
 #[derive(Clone)]
 pub struct Mailbox(std::sync::Arc<std::sync::Mutex<crate::nui_surface::Shm>>);
 
+#[cfg(not(windows))]
+#[derive(Clone)]
+pub struct Mailbox;
+
+#[cfg(not(windows))]
+impl Mailbox {
+    pub fn create(_: &str) -> Option<Self> {
+        None
+    }
+
+    pub fn read(&self) -> Option<ScriptActivity> {
+        None
+    }
+}
+
 #[cfg(windows)]
 impl Mailbox {
     pub fn create(name: &str) -> Option<Self> {
@@ -265,6 +280,20 @@ impl Mode {
 
 #[cfg(windows)]
 pub use win::Client;
+
+#[cfg(not(windows))]
+pub struct Client;
+
+#[cfg(not(windows))]
+impl Client {
+    pub fn connect(_app_id: &str) -> Result<Client, String> {
+        Err("Discord presence is not built on Linux".to_string())
+    }
+
+    pub fn set(&mut self, _activity: Option<&str>) -> Result<(), String> {
+        Err("Discord presence is not built on Linux".to_string())
+    }
+}
 
 #[cfg(windows)]
 mod win {

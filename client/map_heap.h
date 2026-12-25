@@ -1,6 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#if !defined(_WIN32) && !defined(__fastcall)
+#define __fastcall __attribute__((ms_abi))
+#endif
 #include <vector>
 
 // The game owns all UI objects. Only pass handles and text keys across callbacks.
@@ -56,7 +59,7 @@ bool owner() noexcept;
 bool install(const std::vector<Tab>& tabs, const std::vector<uint32_t>& hidden,
              std::vector<Visible>& visible) noexcept;
 // False means the translated index was unsafe. Never forward it unconditionally.
-bool deliver(uint32_t requiredCount, void (*original)(const uint32_t*, const uint32_t*),
+bool deliver(uint32_t requiredCount, void(__fastcall* original)(const uint32_t*, const uint32_t*),
              const uint32_t* listener, const uint32_t* event) noexcept;
 bool show(uint32_t category, uint32_t heading, const std::vector<Row>& rows,
           uint32_t focus, bool moved) noexcept;

@@ -19,6 +19,8 @@ static void fault() { RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
 static void fault() { throw 1; }
 #endif
 
+#define VIMP_GAMECALL
+
 namespace test {
 
 void check(bool ok, const char* what) {

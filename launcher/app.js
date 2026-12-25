@@ -634,7 +634,9 @@
   // ---- settings ----
   // Functions, not lists: their labels follow the language.
   const OPTS = () => ({
-    runtime: [['', t('opt.runtime.auto')], ['larp', t('opt.runtime.larp')], ['victory', t('opt.runtime.victory')], ['bogdy', t('opt.runtime.bogdy')], ['suspect', t('opt.runtime.suspect')], ['darner', 'Darner'], ['custom', t('opt.runtime.custom')]],
+    runtime: st.info && st.info.settings && st.info.settings.linux
+      ? [['', t('opt.runtime.auto')], ['pengvin', t('opt.runtime.pengvin')], ['custom', t('opt.runtime.custom')]]
+      : [['', t('opt.runtime.auto')], ['larp', t('opt.runtime.larp')], ['victory', t('opt.runtime.victory')], ['bogdy', t('opt.runtime.bogdy')], ['suspect', t('opt.runtime.suspect')], ['darner', 'Darner'], ['custom', t('opt.runtime.custom')]],
     console: [['', t('opt.console.auto')], ['x', t('opt.console.x')], ['s', t('opt.console.s')]],
     auto_update: [['auto', t('opt.update.auto')], ['notify', t('opt.update.notify')], ['off', t('opt.update.off')]],
     update_channel: [['stable', t('opt.channel.stable')], ['beta', t('opt.channel.beta')]],
@@ -716,7 +718,8 @@
       <select id="s-${k}">${OPTS()[k].map(([val, l]) => `<option value="${val}" ${(v[k] || ({ auto_update: 'auto', update_channel: 'stable', news: 'on', discord: 'on' }[k] || '')) === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span></span>
       ${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
     // set.<key> is a row's label, set.<key>.hint the line under it.
-    const lh = (k) => [esc(t(`set.${k}`)), `set.${k}.hint` in I18N.en ? esc(t(`set.${k}.hint`)) : ''];
+    const lin = !!v.linux;
+    const lh = (k) => [esc(t(`set.${k}`)), lin && `set.${k}.hint.linux` in I18N.en ? esc(t(`set.${k}.hint.linux`)) : `set.${k}.hint` in I18N.en ? esc(t(`set.${k}.hint`)) : ''];
     if (mac) {
       $('#settings').innerHTML = `<h1>${esc(t('nav.settings'))}</h1>
         <h2>${esc(t('set.h.language'))}</h2>${pick('language', ...lh('language'))}
@@ -751,15 +754,15 @@
       return;
     }
     $('#settings').innerHTML = `<h1>${esc(t('nav.settings'))}</h1>
-      <div class="row"><label>${esc(t('set.setup'))}</label><span class="note">${esc(t('set.setup.hint'))}</span><div class="btn2" id="s-setup">${esc(t('set.setup.run'))}</div></div>
+      ${lin ? '' : `<div class="row"><label>${esc(t('set.setup'))}</label><span class="note">${esc(t('set.setup.hint'))}</span><div class="btn2" id="s-setup">${esc(t('set.setup.run'))}</div></div>`}
       <div class="row"><label>${esc(t('set.diag'))}</label><span class="note">${esc(t('set.diag.hint'))}</span><div class="btn2" id="s-diag">${esc(t('set.diag.run'))}</div>
         <div class="hint">${esc(t('set.diag.more'))} <a href="#" class="lnk" id="s-logs">${esc(t('set.diag.folder'))}</a></div></div>
       <h2>${esc(t('set.h.language'))}</h2>${pick('language', ...lh('language'))}
       <h2>${esc(t('set.h.profile'))}</h2>${text('name', ...lh('name'))}
-      ${pick('discord', ...lh('discord'))}
+      ${lin ? '' : pick('discord', ...lh('discord'))}
       <div class="row"><label>${esc(t('set.discord_link'))}</label><span class="note" id="s-dlink-note"></span><div class="btn2" id="s-dlink"></div>
         <div class="hint">${esc(t('set.discord_link.hint'))}</div></div>
-      <h2>${esc(t('set.h.game'))}</h2>${text('larp', ...lh('larp'), true)}
+      <h2>${esc(t('set.h.game'))}</h2>${lin ? text('larp', esc(t('set.larp.linux')), esc(t('set.larp.linux.hint')), true) : text('larp', ...lh('larp'), true)}
       ${pick('runtime', ...lh('runtime'))}
       ${pick('console', ...lh('console'))}
       ${text('game', ...lh('game'), true)}
@@ -787,6 +790,7 @@
       ${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
   };
   const audioRows = (g) => {
+    if (st.info && st.info.settings && st.info.settings.linux) return `<h2>${esc(t('audio.h'))}</h2><div class="hint">${esc(t('audio.linux'))}</div>`;
     const a = st.audio || {};
     return `<h2>${esc(t('audio.h'))}</h2>
       ${devPick(g, 'voice_input_device', esc(t('audio.mic')), a.inputs, esc(t('audio.mic.hint')))}
@@ -813,7 +817,7 @@
 
   const saveSettings = () => {
     const m = { cmd: 'settings' };
-    ['language', 'name', 'larp', 'runtime', 'console', 'game', 'auto_update', 'update_channel', 'news', 'discord'].forEach((k) => { m[k] = $(`#s-${k}`).value; });
+    ['language', 'name', 'larp', 'runtime', 'console', 'game', 'auto_update', 'update_channel', 'news', 'discord'].forEach((k) => { const el = $(`#s-${k}`); if (el) m[k] = el.value; });
     document.querySelectorAll('[data-game]').forEach((el) => { m[el.id.slice(2)] = el.value; });
     send(m);
   };
@@ -2184,7 +2188,7 @@
   if (!webview && !window.ipc) lastLang = new URLSearchParams(location.search).get('lang') || '';
   loadLang(lastLang).then(() => {
   if (webview) webview.addEventListener('message', (e) => { const m = e.data; if (m && window.vimp[m.fn]) window.vimp[m.fn](m.arg); });
-  if (webview || mac) send({ cmd: 'ready' });
+  if (webview || window.ipc || mac) send({ cmd: 'ready' });
   else {
     // Sample data, and a pretend host that keeps it (opened in a browser, for design work).
     window.vimp.update({ status: 'available', current: '0.2.8-beta.5', latest: '0.2.8-beta.6', mode: 'auto', channel: 'beta', pin: null, beta: true,

@@ -10,11 +10,15 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#ifndef _WIN32
+#include <cstring>
+#define strnlen_s(s, n) strnlen(s, n)
+#endif
 
 namespace map_tooltip {
 namespace {
-using Caption = void (*)(void*, const char*, uint32_t);
-using Resolve = const char* (*)(const char*, uint32_t);
+using Caption = void(__fastcall*)(void*, const char*, uint32_t);
+using Resolve = const char* (__fastcall*)(const char*, uint32_t);
 std::atomic<void*> original{};
 std::atomic<bool> ready{}, active{};
 Resolve resolve = nullptr;
@@ -65,7 +69,7 @@ bool compose(char (&out)[400], const char* literal, uint32_t key, const Detail& 
     }
 }
 
-void caption(void* cursor, const char* label, uint32_t key) noexcept {
+void __fastcall caption(void* cursor, const char* label, uint32_t key) noexcept {
     const auto next = reinterpret_cast<Caption>(original.load());
     if (active.load(std::memory_order_relaxed) && ready.load(std::memory_order_relaxed)) {
         const int id = selected(cursor, label, key);

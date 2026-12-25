@@ -1,6 +1,41 @@
 #include "js.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <asm/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdint>
+
+using ULONG_PTR = uintptr_t;
+
+inline void GetCurrentThreadStackLimits(ULONG_PTR* lo, ULONG_PTR* hi) {
+    uintptr_t teb = 0;
+    syscall(SYS_arch_prctl, ARCH_GET_GS, &teb);
+    *hi = teb ? reinterpret_cast<const uintptr_t*>(teb)[1] : 0;
+    *lo = teb ? reinterpret_cast<const uintptr_t*>(teb)[2] : 0;
+}
+
+inline uint64_t GetTickCount64() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+inline void Sleep(unsigned ms) { usleep(ms * 1000u); }
+
+union LARGE_INTEGER {
+    int64_t QuadPart;
+};
+
+inline void QueryPerformanceFrequency(LARGE_INTEGER* f) { f->QuadPart = 1000000000; }
+
+inline void QueryPerformanceCounter(LARGE_INTEGER* t) {
+    t->QuadPart = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -264,12 +299,14 @@ void watch() {
     }
 }
 
+#ifdef _WIN32
 std::wstring wide(const std::string& s) {
     int n = MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
     std::wstring w(static_cast<size_t>(n), L'\0');
     MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
     return w;
 }
+#endif
 
 v8::MaybeLocal<v8::Value> runScript(v8::Local<v8::Context> ctx, const std::string& name, const std::string& src,
                                     std::string& err) {
@@ -295,6 +332,7 @@ v8::MaybeLocal<v8::Value> runScript(v8::Local<v8::Context> ctx, const std::strin
 bool init(const std::string& dir, const Env& env, std::string& why) {
     if (g_ready) return true;
     g_env = env;
+#ifdef _WIN32
     for (const char* dll : {"v8.dll", "v8_libplatform.dll"}) {
         if (!LoadLibraryExW(wide(dir + dll).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
             const DWORD e = GetLastError();
@@ -306,6 +344,7 @@ bool init(const std::string& dir, const Env& env, std::string& why) {
             return false;
         }
     }
+#endif
     if (!v8::V8::InitializeICU((dir + "icudtl.dat").c_str())) {
         why = "icudtl.dat did not load from " + dir;
         return false;

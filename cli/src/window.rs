@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,8 +18,11 @@ use std::time::{Duration, Instant};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+#[cfg(windows)]
 use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows};
-use tao::window::{Icon, WindowBuilder};
+#[cfg(windows)]
+use tao::window::Icon;
+use tao::window::WindowBuilder;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 use wry::{WebContext, WebViewBuilder};
 
@@ -37,6 +41,23 @@ use vimp_proto::{
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(windows)]
+const LAUNCHER_URL: &str = "http://vimp.localhost/launcher/index.html";
+#[cfg(not(windows))]
+const LAUNCHER_URL: &str = "vimp://localhost/launcher/index.html";
+
+#[cfg(not(windows))]
+trait NoConsoleWindow {
+    fn creation_flags(&mut self, flags: u32) -> &mut Self;
+}
+
+#[cfg(not(windows))]
+impl NoConsoleWindow for Command {
+    fn creation_flags(&mut self, _flags: u32) -> &mut Self {
+        self
+    }
+}
 
 /// The community links in the page's footer. The page asks for one by name (`{cmd:'open', link}`); it cannot
 /// make us open any other address.
@@ -1024,6 +1045,7 @@ fn settings_json(ctx: &Ctx) -> String {
     }
     // The Discord account this PC is linked to (gamelink.rs): its name, "" when it has none to show; null: not linked.
     fields.push(format!("\"discordLink\":{}", crate::gamelink::linked().map(|(_, n)| jstr(&n)).unwrap_or_else(|| "null".into())));
+    fields.push(format!("\"linux\":{}", cfg!(not(windows))));
     format!("{{{}}}", fields.join(","))
 }
 
@@ -1075,7 +1097,7 @@ const GAME_SETTINGS: [(&str, &str); 35] = [
 
 /// The client's vimp.ini: in the mods folder of the game layer the launcher plays with.
 fn game_ini(ctx: &Ctx) -> Option<std::path::PathBuf> {
-    ctx.runtime(None, None).ok().map(|rt| rt.mods.join("vimp.ini"))
+    ctx.runtime(None, None).ok().map(|rt| rt.client_ini())
 }
 
 /// Checks one in-game setting; the value as it goes in vimp.ini.
@@ -1309,6 +1331,7 @@ fn setup_check_json(ctx: &Ctx, msg: &str) -> String {
     format!("{{\"seq\":{seq},\"layer\":{layer_json},\"game\":{game_json},\"client\":{client_json},\"name\":{name_json}}}")
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetLogicalDrives() -> u32;
@@ -1318,6 +1341,12 @@ extern "system" {
 /// Game layers already on this PC, for the quick setup to offer: folders named like one (larp, VODKA, minixs, VIctory,
 /// VIctory Bogdy, Raptor, Darner) at the top of each local disk and in its Games folder, and on the desktop, in Downloads and
 /// in Documents (plus VIctory Bogdy's launcher folder). Local disks only: a network drive that is gone would hang the look.
+#[cfg(not(windows))]
+fn find_layers() -> Vec<crate::runtime::Runtime> {
+    Vec::new()
+}
+
+#[cfg(windows)]
 fn find_layers() -> Vec<crate::runtime::Runtime> {
     const DRIVE_FIXED: u32 = 3;
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -2471,7 +2500,7 @@ impl Host {
     /// button (`update_restart`) instead.
     fn restart(self: &Arc<Self>) {
         self.set_update("restarting", &[]);
-        match relaunch(&exe_dir().join("vimp.exe")) {
+        match relaunch(&exe_dir().join(if cfg!(windows) { "vimp.exe" } else { "vimp" })) {
             Ok(()) => {
                 let _ = self.proxy.send_event(UserEvent::Win("close".into()));
             }
@@ -2911,10 +2940,11 @@ impl Host {
             diag::Part { name: "config.ini".into(), path: ctx.cfg_path.clone(), redact: true },
         ];
         let mut summary = format!(
-            "VI:MP diagnostics, {} UTC\nVI:MP {} ({})\nWindows: {}\nconfig.ini: {}\n",
+            "VI:MP diagnostics, {} UTC\nVI:MP {} ({})\n{}: {}\nconfig.ini: {}\n",
             diag::stamp(now_ms()),
             update::current(),
             std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+            if cfg!(windows) { "Windows" } else { "System" },
             windows_version(),
             ctx.cfg_path.display()
         );
@@ -2984,7 +3014,7 @@ impl Host {
     /// Starts vimp-server with the Host server screen's server.cfg (stopping the one we started before).
     /// The server stops when the window closes.
     fn host_start(&self, cfg: &HostCfg, path: &std::path::Path) -> Result<String, String> {
-        let server = exe_dir().join("vimp-server.exe");
+        let server = exe_dir().join(crate::SERVER_EXE);
         if !server.is_file() {
             return Err(format!("{} not found", server.display()));
         }
@@ -3157,290 +3187,394 @@ impl Host {
 }
 
 // ---- Win32 bits ---------------------------------------------------------------------------------
+#[cfg(windows)]
+mod win32 {
+    use super::*;
 
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
-    fn FreeConsole() -> i32;
-    fn SetStdHandle(which: u32, h: *mut core::ffi::c_void) -> i32;
-    fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
-    fn GlobalLock(h: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
-    fn GlobalUnlock(h: *mut core::ffi::c_void) -> i32;
-    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
-    fn WaitForSingleObject(h: *mut core::ffi::c_void, ms: u32) -> u32;
-    fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
-}
 
-/// After an update, the old vimp.exe closes as the new one opens: wait (5 s at most) until it is gone, so
-/// the two never share the window's WebView2 folder.
-/// Starts the vimp.exe an update put in place, detached from this one. Nothing is inherited: a window
-/// opened from Explorer has no console to hand on (see drop_own_console). If Windows refuses that, Explorer
-/// opens it instead (without VIMP_WAIT_PID: the new one then finds this one still closing, which is fine).
-fn relaunch(exe: &Path) -> Result<(), String> {
-    let direct = Command::new(exe)
-        .env("VIMP_UPDATED_FROM", update::current())
-        .env("VIMP_WAIT_PID", std::process::id().to_string())
-        .env_remove("VIMP_FAKE_VERSION")
-        .current_dir(exe.parent().unwrap_or(Path::new(".")))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
-    let e1 = match direct {
-        Ok(_) => return Ok(()),
-        Err(e) => e,
-    };
-    let explorer = std::env::var_os("SystemRoot")
-        .map(|r| PathBuf::from(r).join("explorer.exe"))
-        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-    match Command::new(explorer).arg(exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-        Ok(_) => Ok(()),
-        Err(e2) => Err(format!("{e1}; through Explorer: {e2}")),
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
+        fn FreeConsole() -> i32;
+        fn SetStdHandle(which: u32, h: *mut core::ffi::c_void) -> i32;
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
+        fn GlobalLock(h: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn GlobalUnlock(h: *mut core::ffi::c_void) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+        fn WaitForSingleObject(h: *mut core::ffi::c_void, ms: u32) -> u32;
+        fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
     }
-}
 
-/// Opens a folder in Explorer, or (select) the folder that holds a file, with the file picked.
-fn show_in_explorer(path: &Path, select: bool) -> bool {
-    let explorer = std::env::var_os("SystemRoot")
-        .map(|r| PathBuf::from(r).join("explorer.exe"))
-        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-    let _ = std::fs::create_dir_all(if select { path.parent().unwrap_or(path) } else { path });
-    let mut c = Command::new(explorer);
-    // A Windows path has no quote in it: `/select,"C:\a b\c.zip"` as Explorer reads it.
-    if select {
-        c.raw_arg(format!("/select,\"{}\"", path.display()));
-    } else {
-        c.raw_arg(format!("\"{}\"", path.display()));
-    }
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
-}
-
-/// What this vimp.exe says for `args` (vimp status), for the diagnostics.
-fn own_output(args: &[&str]) -> String {
-    let exe = std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe"));
-    match Command::new(exe).args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
-        Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim_end().to_string(),
-        Err(e) => format!("(cannot run: {e})"),
-    }
-}
-
-/// The lines of `tasklist` for these programs (the game, the build's program, vimp): which of them run now.
-fn running_programs(names: &[String]) -> String {
-    let mut c = Command::new("tasklist");
-    c.args(["/FO", "CSV", "/NH"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
-    let Ok(o) = c.output() else { return "(tasklist did not run)".into() };
-    let mut want: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
-    want.extend(["vimp.exe".into(), "vimp-server.exe".into()]);
-    let lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .filter(|l| {
-            let first = l.split(',').next().unwrap_or("").trim_matches('"').to_ascii_lowercase();
-            want.contains(&first)
-        })
-        .map(str::to_string)
-        .collect();
-    if lines.is_empty() { format!("(none of {})", want.join(", ")) } else { lines.join("\n") }
-}
-
-/// `ver`'s line: Windows' version.
-fn windows_version() -> String {
-    Command::new("cmd")
-        .args(["/C", "ver"])
-        .stdin(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default()
-}
-
-fn wait_for_old(pid: u32) {
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    let h = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
-    if !h.is_null() {
-        unsafe {
-            WaitForSingleObject(h, 5000);
-            CloseHandle(h);
-        }
-    }
-}
-
-#[link(name = "user32")]
-extern "system" {
-    fn OpenClipboard(owner: *mut core::ffi::c_void) -> i32;
-    fn EmptyClipboard() -> i32;
-    fn SetClipboardData(format: u32, h: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
-    fn CloseClipboard() -> i32;
-}
-
-/// Started from Explorer, the console that came with us is ours alone: let it go, so only the window shows.
-/// Our standard handles still name that console afterwards; a program started with them inherited fails
-/// with "The request is not supported" (os error 50), so they are cleared as well.
-fn drop_own_console() {
-    let mut ids = [0u32; 4];
-    if unsafe { GetConsoleProcessList(ids.as_mut_ptr(), 4) } == 1 {
-        unsafe { FreeConsole() };
-        // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
-        for which in [-10i32 as u32, -11i32 as u32, -12i32 as u32] {
-            unsafe { SetStdHandle(which, std::ptr::null_mut()) };
-        }
-    }
-}
-
-#[repr(C)]
-struct OpenFileName {
-    size: u32,
-    owner: *mut core::ffi::c_void,
-    instance: *mut core::ffi::c_void,
-    filter: *const u16,
-    custom_filter: *mut u16,
-    max_cust_filter: u32,
-    filter_index: u32,
-    file: *mut u16,
-    max_file: u32,
-    file_title: *mut u16,
-    max_file_title: u32,
-    initial_dir: *const u16,
-    title: *const u16,
-    flags: u32,
-    file_offset: u16,
-    file_extension: u16,
-    def_ext: *const u16,
-    cust_data: isize,
-    hook: *mut core::ffi::c_void,
-    template_name: *const u16,
-    reserved_ptr: *mut core::ffi::c_void,
-    reserved: u32,
-    flags_ex: u32,
-}
-
-#[link(name = "comdlg32")]
-extern "system" {
-    fn GetOpenFileNameW(ofn: *mut OpenFileName) -> i32;
-}
-
-/// Windows' Open dialog. `filter` is "label\0pattern\0...\0\0".
-fn pick_file(filter: &str, title: &str) -> Option<PathBuf> {
-    let filter: Vec<u16> = filter.encode_utf16().collect();
-    let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut file = vec![0u16; 1024];
-    let mut ofn = OpenFileName {
-        size: std::mem::size_of::<OpenFileName>() as u32,
-        owner: std::ptr::null_mut(),
-        instance: std::ptr::null_mut(),
-        filter: filter.as_ptr(),
-        custom_filter: std::ptr::null_mut(),
-        max_cust_filter: 0,
-        filter_index: 1,
-        file: file.as_mut_ptr(),
-        max_file: file.len() as u32,
-        file_title: std::ptr::null_mut(),
-        max_file_title: 0,
-        initial_dir: std::ptr::null(),
-        title: title.as_ptr(),
-        flags: 0x0008_0000 | 0x1000 | 0x0800 | 0x0008, // explorer, file and path must exist, no chdir
-        file_offset: 0,
-        file_extension: 0,
-        def_ext: std::ptr::null(),
-        cust_data: 0,
-        hook: std::ptr::null_mut(),
-        template_name: std::ptr::null(),
-        reserved_ptr: std::ptr::null_mut(),
-        reserved: 0,
-        flags_ex: 0,
-    };
-    if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
-        return None;
-    }
-    let end = file.iter().position(|c| *c == 0).unwrap_or(file.len());
-    Some(PathBuf::from(String::from_utf16_lossy(&file[..end])))
-}
-
-#[repr(C)]
-struct BrowseInfo {
-    owner: *mut core::ffi::c_void,
-    root: *const core::ffi::c_void,
-    display_name: *mut u16,
-    title: *const u16,
-    flags: u32,
-    callback: *mut core::ffi::c_void,
-    lparam: isize,
-    image: i32,
-}
-
-#[link(name = "shell32")]
-extern "system" {
-    fn SHBrowseForFolderW(bi: *mut BrowseInfo) -> *mut core::ffi::c_void;
-    fn SHGetPathFromIDListW(pidl: *const core::ffi::c_void, path: *mut u16) -> i32;
-    fn ShellExecuteW(
-        hwnd: *mut core::ffi::c_void,
-        op: *const u16,
-        file: *const u16,
-        params: *const u16,
-        dir: *const u16,
-        show: i32,
-    ) -> *mut core::ffi::c_void;
-}
-
-/// Opens a web address in the default browser (or the app that owns its scheme). Also used by `vimp nui`.
-pub(crate) fn open_url(url: &str) -> bool {
-    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let (op, file) = (wide("open"), wide(url));
-    let null = std::ptr::null();
-    // SW_SHOWNORMAL; anything above 32 means it worked
-    unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), null, null, 1) as isize > 32 }
-}
-
-#[link(name = "ole32")]
-extern "system" {
-    fn CoTaskMemFree(p: *mut core::ffi::c_void);
-}
-
-/// Windows' folder picker.
-fn pick_folder(title: &str) -> Option<PathBuf> {
-    let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut name = vec![0u16; 260];
-    let mut bi = BrowseInfo {
-        owner: std::ptr::null_mut(),
-        root: std::ptr::null(),
-        display_name: name.as_mut_ptr(),
-        title: title.as_ptr(),
-        flags: 0x0001 | 0x0040, // only file system folders, the resizable dialog with "Make new folder"
-        callback: std::ptr::null_mut(),
-        lparam: 0,
-        image: 0,
-    };
-    let pidl = unsafe { SHBrowseForFolderW(&mut bi) };
-    if pidl.is_null() {
-        return None;
-    }
-    let mut path = vec![0u16; 1024];
-    let ok = unsafe { SHGetPathFromIDListW(pidl, path.as_mut_ptr()) } != 0;
-    unsafe { CoTaskMemFree(pidl) };
-    let end = path.iter().position(|c| *c == 0).unwrap_or(0);
-    (ok && end > 0).then(|| PathBuf::from(String::from_utf16_lossy(&path[..end])))
-}
-
-fn clipboard(text: &str) -> bool {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
-            return false;
-        }
-        EmptyClipboard();
-        let h = GlobalAlloc(0x0002, wide.len() * 2); // GMEM_MOVEABLE
-        let ok = !h.is_null() && {
-            let p = GlobalLock(h) as *mut u16;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
-            }
-            GlobalUnlock(h);
-            !SetClipboardData(13, h).is_null() // CF_UNICODETEXT
+    /// After an update, the old vimp.exe closes as the new one opens: wait (5 s at most) until it is gone, so
+    /// the two never share the window's WebView2 folder.
+    /// Starts the vimp.exe an update put in place, detached from this one. Nothing is inherited: a window
+    /// opened from Explorer has no console to hand on (see drop_own_console). If Windows refuses that, Explorer
+    /// opens it instead (without VIMP_WAIT_PID: the new one then finds this one still closing, which is fine).
+    pub(super) fn relaunch(exe: &Path) -> Result<(), String> {
+        let direct = Command::new(exe)
+            .env("VIMP_UPDATED_FROM", update::current())
+            .env("VIMP_WAIT_PID", std::process::id().to_string())
+            .env_remove("VIMP_FAKE_VERSION")
+            .current_dir(exe.parent().unwrap_or(Path::new(".")))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        let e1 = match direct {
+            Ok(_) => return Ok(()),
+            Err(e) => e,
         };
-        CloseClipboard();
-        ok
+        let explorer = std::env::var_os("SystemRoot")
+            .map(|r| PathBuf::from(r).join("explorer.exe"))
+            .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+        match Command::new(explorer).arg(exe).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Ok(_) => Ok(()),
+            Err(e2) => Err(format!("{e1}; through Explorer: {e2}")),
+        }
+    }
+
+    /// Opens a folder in Explorer, or (select) the folder that holds a file, with the file picked.
+    pub(super) fn show_in_explorer(path: &Path, select: bool) -> bool {
+        let explorer = std::env::var_os("SystemRoot")
+            .map(|r| PathBuf::from(r).join("explorer.exe"))
+            .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+        let _ = std::fs::create_dir_all(if select { path.parent().unwrap_or(path) } else { path });
+        let mut c = Command::new(explorer);
+        // A Windows path has no quote in it: `/select,"C:\a b\c.zip"` as Explorer reads it.
+        if select {
+            c.raw_arg(format!("/select,\"{}\"", path.display()));
+        } else {
+            c.raw_arg(format!("\"{}\"", path.display()));
+        }
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+    }
+
+    /// What this vimp.exe says for `args` (vimp status), for the diagnostics.
+    pub(super) fn own_output(args: &[&str]) -> String {
+        let exe = std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe"));
+        match Command::new(exe).args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
+            Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim_end().to_string(),
+            Err(e) => format!("(cannot run: {e})"),
+        }
+    }
+
+    /// The lines of `tasklist` for these programs (the game, the build's program, vimp): which of them run now.
+    pub(super) fn running_programs(names: &[String]) -> String {
+        let mut c = Command::new("tasklist");
+        c.args(["/FO", "CSV", "/NH"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        let Ok(o) = c.output() else { return "(tasklist did not run)".into() };
+        let mut want: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+        want.extend(["vimp.exe".into(), "vimp-server.exe".into()]);
+        let lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| {
+                let first = l.split(',').next().unwrap_or("").trim_matches('"').to_ascii_lowercase();
+                want.contains(&first)
+            })
+            .map(str::to_string)
+            .collect();
+        if lines.is_empty() { format!("(none of {})", want.join(", ")) } else { lines.join("\n") }
+    }
+
+    /// `ver`'s line: Windows' version.
+    pub(super) fn windows_version() -> String {
+        Command::new("cmd")
+            .args(["/C", "ver"])
+            .stdin(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn wait_for_old(pid: u32) {
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        let h = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+        if !h.is_null() {
+            unsafe {
+                WaitForSingleObject(h, 5000);
+                CloseHandle(h);
+            }
+        }
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(owner: *mut core::ffi::c_void) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(format: u32, h: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn CloseClipboard() -> i32;
+    }
+
+    /// Started from Explorer, the console that came with us is ours alone: let it go, so only the window shows.
+    /// Our standard handles still name that console afterwards; a program started with them inherited fails
+    /// with "The request is not supported" (os error 50), so they are cleared as well.
+    pub(super) fn drop_own_console() {
+        let mut ids = [0u32; 4];
+        if unsafe { GetConsoleProcessList(ids.as_mut_ptr(), 4) } == 1 {
+            unsafe { FreeConsole() };
+            // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
+            for which in [-10i32 as u32, -11i32 as u32, -12i32 as u32] {
+                unsafe { SetStdHandle(which, std::ptr::null_mut()) };
+            }
+        }
+    }
+
+    #[repr(C)]
+    struct OpenFileName {
+        size: u32,
+        owner: *mut core::ffi::c_void,
+        instance: *mut core::ffi::c_void,
+        filter: *const u16,
+        custom_filter: *mut u16,
+        max_cust_filter: u32,
+        filter_index: u32,
+        file: *mut u16,
+        max_file: u32,
+        file_title: *mut u16,
+        max_file_title: u32,
+        initial_dir: *const u16,
+        title: *const u16,
+        flags: u32,
+        file_offset: u16,
+        file_extension: u16,
+        def_ext: *const u16,
+        cust_data: isize,
+        hook: *mut core::ffi::c_void,
+        template_name: *const u16,
+        reserved_ptr: *mut core::ffi::c_void,
+        reserved: u32,
+        flags_ex: u32,
+    }
+
+    #[link(name = "comdlg32")]
+    extern "system" {
+        fn GetOpenFileNameW(ofn: *mut OpenFileName) -> i32;
+    }
+
+    /// Windows' Open dialog. `filter` is "label\0pattern\0...\0\0".
+    pub(super) fn pick_file(filter: &str, title: &str) -> Option<PathBuf> {
+        let filter: Vec<u16> = filter.encode_utf16().collect();
+        let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut file = vec![0u16; 1024];
+        let mut ofn = OpenFileName {
+            size: std::mem::size_of::<OpenFileName>() as u32,
+            owner: std::ptr::null_mut(),
+            instance: std::ptr::null_mut(),
+            filter: filter.as_ptr(),
+            custom_filter: std::ptr::null_mut(),
+            max_cust_filter: 0,
+            filter_index: 1,
+            file: file.as_mut_ptr(),
+            max_file: file.len() as u32,
+            file_title: std::ptr::null_mut(),
+            max_file_title: 0,
+            initial_dir: std::ptr::null(),
+            title: title.as_ptr(),
+            flags: 0x0008_0000 | 0x1000 | 0x0800 | 0x0008, // explorer, file and path must exist, no chdir
+            file_offset: 0,
+            file_extension: 0,
+            def_ext: std::ptr::null(),
+            cust_data: 0,
+            hook: std::ptr::null_mut(),
+            template_name: std::ptr::null(),
+            reserved_ptr: std::ptr::null_mut(),
+            reserved: 0,
+            flags_ex: 0,
+        };
+        if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
+            return None;
+        }
+        let end = file.iter().position(|c| *c == 0).unwrap_or(file.len());
+        Some(PathBuf::from(String::from_utf16_lossy(&file[..end])))
+    }
+
+    #[repr(C)]
+    struct BrowseInfo {
+        owner: *mut core::ffi::c_void,
+        root: *const core::ffi::c_void,
+        display_name: *mut u16,
+        title: *const u16,
+        flags: u32,
+        callback: *mut core::ffi::c_void,
+        lparam: isize,
+        image: i32,
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHBrowseForFolderW(bi: *mut BrowseInfo) -> *mut core::ffi::c_void;
+        fn SHGetPathFromIDListW(pidl: *const core::ffi::c_void, path: *mut u16) -> i32;
+        fn ShellExecuteW(
+            hwnd: *mut core::ffi::c_void,
+            op: *const u16,
+            file: *const u16,
+            params: *const u16,
+            dir: *const u16,
+            show: i32,
+        ) -> *mut core::ffi::c_void;
+    }
+
+    /// Opens a web address in the default browser (or the app that owns its scheme). Also used by `vimp nui`.
+    pub(crate) fn open_url(url: &str) -> bool {
+        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (op, file) = (wide("open"), wide(url));
+        let null = std::ptr::null();
+        // SW_SHOWNORMAL; anything above 32 means it worked
+        unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), null, null, 1) as isize > 32 }
+    }
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoTaskMemFree(p: *mut core::ffi::c_void);
+    }
+
+    /// Windows' folder picker.
+    pub(super) fn pick_folder(title: &str) -> Option<PathBuf> {
+        let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut name = vec![0u16; 260];
+        let mut bi = BrowseInfo {
+            owner: std::ptr::null_mut(),
+            root: std::ptr::null(),
+            display_name: name.as_mut_ptr(),
+            title: title.as_ptr(),
+            flags: 0x0001 | 0x0040, // only file system folders, the resizable dialog with "Make new folder"
+            callback: std::ptr::null_mut(),
+            lparam: 0,
+            image: 0,
+        };
+        let pidl = unsafe { SHBrowseForFolderW(&mut bi) };
+        if pidl.is_null() {
+            return None;
+        }
+        let mut path = vec![0u16; 1024];
+        let ok = unsafe { SHGetPathFromIDListW(pidl, path.as_mut_ptr()) } != 0;
+        unsafe { CoTaskMemFree(pidl) };
+        let end = path.iter().position(|c| *c == 0).unwrap_or(0);
+        (ok && end > 0).then(|| PathBuf::from(String::from_utf16_lossy(&path[..end])))
+    }
+
+    pub(super) fn clipboard(text: &str) -> bool {
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                return false;
+            }
+            EmptyClipboard();
+            let h = GlobalAlloc(0x0002, wide.len() * 2); // GMEM_MOVEABLE
+            let ok = !h.is_null() && {
+                let p = GlobalLock(h) as *mut u16;
+                if !p.is_null() {
+                    std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+                }
+                GlobalUnlock(h);
+                !SetClipboardData(13, h).is_null() // CF_UNICODETEXT
+            };
+            CloseClipboard();
+            ok
+        }
+    }
+
+}
+
+#[cfg(windows)]
+pub(crate) use win32::*;
+
+#[cfg(not(windows))]
+mod unix_bits {
+    use super::*;
+
+    pub(super) fn relaunch(exe: &Path) -> Result<(), String> {
+        Command::new(exe)
+            .env("VIMP_UPDATED_FROM", update::current())
+            .env_remove("VIMP_FAKE_VERSION")
+            .current_dir(exe.parent().unwrap_or(Path::new(".")))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn wait_for_old(pid: u32) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Path::new(&format!("/proc/{pid}")).exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub(super) fn drop_own_console() {}
+
+    pub(super) fn show_in_explorer(path: &Path, select: bool) -> bool {
+        let dir = if select { path.parent().unwrap_or(path) } else { path };
+        let _ = std::fs::create_dir_all(dir);
+        open_url(&dir.display().to_string())
+    }
+
+    pub(super) fn own_output(args: &[&str]) -> String {
+        let exe = std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp"));
+        match Command::new(exe).args(args).stdin(Stdio::null()).output() {
+            Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim_end().to_string(),
+            Err(e) => format!("(cannot run: {e})"),
+        }
+    }
+
+    pub(super) fn running_programs(names: &[String]) -> String {
+        let Ok(o) = Command::new("ps").args(["-eo", "pid=,comm="]).stdin(Stdio::null()).output() else {
+            return "(ps did not run)".into();
+        };
+        let mut want: Vec<String> = names.iter().map(|n| n.trim_end_matches(".exe").to_ascii_lowercase()).collect();
+        want.extend(["vimp".into(), "vimp-server".into(), "vimp-linux-helper".into(), "vimp-linux-nui".into()]);
+        let lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| want.contains(&l.split_whitespace().nth(1).unwrap_or("").to_ascii_lowercase()))
+            .map(|l| l.trim().to_string())
+            .collect();
+        if lines.is_empty() { format!("(none of {})", want.join(", ")) } else { lines.join("\n") }
+    }
+
+    pub(super) fn windows_version() -> String {
+        let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Linux").trim_matches('"').to_string();
+        let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+        format!("{name}, kernel {}", kernel.trim())
+    }
+
+    fn zenity(args: &[&str]) -> Option<PathBuf> {
+        let out = Command::new("zenity").args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
+    }
+
+    pub(super) fn pick_file(_filter: &str, title: &str) -> Option<PathBuf> {
+        zenity(&["--file-selection", "--title", title])
+    }
+
+    pub(super) fn pick_folder(title: &str) -> Option<PathBuf> {
+        zenity(&["--file-selection", "--directory", "--title", title])
+    }
+
+    pub(crate) fn open_url(url: &str) -> bool {
+        Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+    }
+
+    pub(super) fn clipboard(text: &str) -> bool {
+        use std::io::Write;
+        for (prog, args) in [("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..])] {
+            if let Ok(mut c) = Command::new(prog).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+                if c.stdin.take().is_some_and(|mut s| s.write_all(text.as_bytes()).is_ok()) {
+                    return c.wait().is_ok_and(|s| s.success());
+                }
+            }
+        }
+        false
     }
 }
+
+#[cfg(not(windows))]
+pub(crate) use unix_bits::*;
 
 // ---- the window ---------------------------------------------------------------------------------
 
@@ -3464,13 +3598,18 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
     ));
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-    let window = WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title("VI:MP")
         .with_decorations(false)
         .with_inner_size(LogicalSize::new(1440.0, 860.0))
-        .with_min_inner_size(LogicalSize::new(1100.0, 640.0))
+        .with_min_inner_size(LogicalSize::new(1100.0, 640.0));
+    #[cfg(not(windows))]
+    let builder = builder.with_visible(false);
+    #[cfg(windows)]
+    let builder = builder
         .with_window_icon(Icon::from_resource(1, None).ok())
-        .with_taskbar_icon(Icon::from_resource(1, None).ok())
+        .with_taskbar_icon(Icon::from_resource(1, None).ok());
+    let window = builder
         .build(&event_loop)
         .map_err(|e| format!("cannot open the window: {e}"))?;
 
@@ -3579,17 +3718,33 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
         });
     }
 
+    #[cfg(windows)]
     let data = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("ViMP").join("webview"));
+    #[cfg(not(windows))]
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+        .map(|d| d.join("ViMP").join("webview"));
     let mut web = WebContext::new(data);
     let ipc_host = host.clone();
-    let webview = WebViewBuilder::new_with_web_context(&mut web)
+    let builder = WebViewBuilder::new_with_web_context(&mut web)
         .with_background_color((11, 9, 20, 255))
         .with_custom_protocol("vimp".into(), |_id, req| serve(req))
         .with_ipc_handler(move |req: Request<String>| ipc_host.on_message(req.body()))
         .with_devtools(std::env::var_os("VIMP_UI_DEVTOOLS").is_some())
-        .with_url("http://vimp.localhost/launcher/index.html")
-        .build(&window)
+        .with_url(LAUNCHER_URL);
+    #[cfg(windows)]
+    let webview = builder.build(&window);
+    #[cfg(not(windows))]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(window.default_vbox().ok_or("the window has no GTK box")?)
+    };
+    let webview = webview
         .map_err(|e| format!("cannot start WebView2 (is the WebView2 runtime installed?): {e}"))?;
+    #[cfg(not(windows))]
+    window.set_visible(true);
 
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;

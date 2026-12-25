@@ -6,7 +6,8 @@
 #include <cstdint>
 #include <cstring>
 
-#if defined(_WIN32) && defined(_MSC_VER)
+#include "game_abi.h"
+#ifdef VIMP_GAME_MEMORY
 #include <windows.h>
 #endif
 
@@ -31,7 +32,7 @@ inline bool compute(float width, float height, const float normalizers[4], float
     return true;
 }
 
-#if defined(_WIN32) && defined(_MSC_VER)
+#ifdef VIMP_GAME_MEMORY
 namespace detail {
 constexpr uintptr_t kLock = 0x4B40, kUnlock = 0x4D9DAB0, kGuard = 0xAAD44E0;
 constexpr uintptr_t kLookup = 0x15446D0, kNormalizers = 0x999AB38;
@@ -45,7 +46,7 @@ inline bool matches(uintptr_t image, uintptr_t offset, const char (&bytes)[N]) {
 // Only called with the game's map lock held. The sprite record and style are
 // shared. The two floats at icon+0x28 belong to this particular blip.
 inline const char* apply(int handle, float factor) {
-    using Lookup = unsigned char* (*)(int);
+    using Lookup = unsigned char* (VIMP_GAMECALL *)(int);
     auto* blip = reinterpret_cast<Lookup>(base + kLookup)(handle);
     if (!blip || *reinterpret_cast<const int*>(blip + 0x140) != handle) return "blip_missing";
     const auto* sprite = *reinterpret_cast<const unsigned char* const*>(blip + 0xE0);
@@ -92,9 +93,24 @@ inline const char* set(int handle, float factor) {
     if (handle <= 0) return "invalid_handle";
     if (!valid(factor)) return "invalid_scale";
     if (!base) return "unsupported";
-    using Lock = void (*)(void*);
+    using Lock = void (VIMP_GAMECALL *)(void*);
     void* guard = reinterpret_cast<void*>(base + kGuard);
     const char* error = nullptr;
+#ifndef _WIN32
+    bool faulted = false;
+    __try {
+        reinterpret_cast<Lock>(base + kLock)(guard);
+        faulted = vimp::tryFinally([&] { error = apply(handle, factor); },
+                                   [&] { reinterpret_cast<Lock>(base + kUnlock)(guard); });
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        faulted = true;
+    }
+    if (faulted) {
+        base = 0;
+        return "game_fault";
+    }
+    return error;
+#else
     __try {
         reinterpret_cast<Lock>(base + kLock)(guard);
         __try {
@@ -107,6 +123,14 @@ inline const char* set(int handle, float factor) {
         return "game_fault";
     }
     return error;
+#endif
+}
+#else
+inline const char* init(uintptr_t, uint32_t) { return "unsupported"; }
+inline const char* set(int handle, float factor) {
+    if (handle <= 0) return "invalid_handle";
+    if (!valid(factor)) return "invalid_scale";
+    return "unsupported";
 }
 #endif
 }  // namespace blip_scale

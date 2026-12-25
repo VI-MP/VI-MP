@@ -12,6 +12,7 @@
 // Include at file scope, after the declarations of drawRect, drawText, drawImage and createTexture.
 // Everything is in pixels of the game window; `U` is one pixel of the 1080p design.
 #pragma once
+#ifdef _WIN32
 #include <objidl.h>
 namespace Gdiplus { using std::max; using std::min; }
 #pragma warning(push)
@@ -19,6 +20,18 @@ namespace Gdiplus { using std::max; using std::min; }
 #include <gdiplus.h>
 #pragma warning(pop)
 #pragma comment(lib, "gdiplus.lib")
+#else
+#include <dirent.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <ui_fonts.hpp>
+#include <ui_render.hpp>
+#include <vhshim.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -73,6 +86,7 @@ inline void rect(float x, float y, float w, float h, uint32_t rgb, float a = 1.0
 
 // ---- GDI+ and the fonts -------------------------------------------------------------------------------
 inline bool g_ready = false, g_failed = false;
+#ifdef _WIN32
 inline Gdiplus::PrivateFontCollection* g_fonts = nullptr;
 inline Gdiplus::FontFamily* g_family[kFonts] = {};
 inline int g_style[kFonts] = {};
@@ -80,11 +94,20 @@ inline Gdiplus::Bitmap* g_scratch = nullptr;
 inline Gdiplus::Graphics* g_measure = nullptr;
 inline std::wstring g_tmp;
 inline CLSID g_png{};
+#else
+inline vimp_linux::text::Face g_face[kFonts];
+inline vimp_linux::text::Face g_chatFace, g_chatMore;
+inline vimp_linux::text::Face g_system;
+inline std::string g_tmp;
+inline std::map<int, std::string> g_path;
+inline int g_alive = 0;
+#endif
 inline int g_textures = 0;
 inline void (*g_log)(const char*) = nullptr;  // optional: one line per problem
 
 inline void say(const std::string& s) { if (g_log) g_log(s.c_str()); }
 
+#ifdef _WIN32
 inline std::wstring wide(const std::string& s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
     std::wstring w(n, L'\0');
@@ -102,8 +125,32 @@ inline std::string upper(const std::string& s) {
     if (!w.empty()) CharUpperBuffW(w.data(), static_cast<DWORD>(w.size()));
     return narrow(w);
 }
+#else
+inline std::wstring wide(const std::string& s) {
+    std::wstring w;
+    for (char32_t c : vimp_linux::text::decodeUtf8(s)) w.push_back(static_cast<wchar_t>(c));
+    return w;
+}
+inline std::string narrow(const std::wstring& w) {
+    std::string s;
+    for (wchar_t wc : w) {
+        const uint32_t c = static_cast<uint32_t>(wc);
+        if (c < 0x80) s.push_back(static_cast<char>(c));
+        else if (c < 0x800) { s.push_back(static_cast<char>(0xC0 | (c >> 6))); s.push_back(static_cast<char>(0x80 | (c & 0x3F))); }
+        else if (c < 0x10000) { s.push_back(static_cast<char>(0xE0 | (c >> 12))); s.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F))); s.push_back(static_cast<char>(0x80 | (c & 0x3F))); }
+        else { s.push_back(static_cast<char>(0xF0 | (c >> 18))); s.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3F))); s.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F))); s.push_back(static_cast<char>(0x80 | (c & 0x3F))); }
+    }
+    return s;
+}
+inline std::string upper(const std::string& s) {
+    std::vector<char> out(s.size() * 4 + 16);
+    const int n = pv_uppercase("", s.c_str(), out.data(), out.size());
+    return n > 0 || s.empty() ? std::string(out.data(), static_cast<size_t>(n > 0 ? n : 0)) : s;
+}
+#endif
 
 // The fonts are RCDATA 101.. in this module (ui_fonts.rc), in this order.
+#ifdef _WIN32
 inline bool init() {
     if (g_ready || g_failed) return g_ready;
     g_failed = true;
@@ -185,10 +232,89 @@ inline bool init() {
     g_ready = true;
     return true;
 }
+#else
+inline bool loadSystemFont() {
+    static const char* const paths[] = {
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    };
+    for (const char* path : paths) {
+        const int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        struct stat st{};
+        void* map = fstat(fd, &st) == 0 && st.st_size > 12 ? mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+        close(fd);
+        if (map == MAP_FAILED) continue;
+        if (g_system.load(static_cast<const uint8_t*>(map), static_cast<size_t>(st.st_size))) {
+            say(std::string("ui: system font for other scripts: ") + path);
+            return true;
+        }
+        munmap(map, static_cast<size_t>(st.st_size));
+    }
+    say("ui: no system font for other scripts: they draw as boxes");
+    return false;
+}
+inline bool init() {
+    if (g_ready || g_failed) return g_ready;
+    g_failed = true;
+    for (int i = 0; i < kFonts; ++i) {
+        size_t len = 0;
+        const uint8_t* data = vimp_ui_font(i, &len);
+        if (!data || !g_face[i].load(data, len)) { say("ui: font missing or unreadable"); return false; }
+    }
+    if (loadSystemFont())
+        for (int i = 0; i < kFonts; ++i) g_face[i].setFallback(&g_system, vimp_linux::text::matchWidth(g_face[i], g_system));
+    {
+        size_t len = 0;
+        const uint8_t* a = vimp_ui_font(4, &len);
+        const bool one = a && g_chatFace.load(a, len);
+        const uint8_t* b = vimp_ui_font(5, &len);
+        const bool two = b && g_chatMore.load(b, len);
+        if (!one || !two) { say("ui: chat font missing or unreadable"); return false; }
+        g_chatFace.setFallback(&g_chatMore, vimp_linux::text::matchWidth(g_chatFace, g_chatMore));
+    }
+    const char* dataDir = vhshim_data_dir();
+    if (!dataDir || !*dataDir) { say("ui: no data folder for the textures"); return false; }
+    const std::string root = std::string(dataDir) + "/vimp-ui";
+    mkdir(root.c_str(), 0700);
+    const unsigned long pid = static_cast<unsigned long>(getpid());
+    g_tmp = root + "/" + std::to_string(pid) + "-" + std::to_string(GetTickCount64());
+    if (DIR* d = opendir(root.c_str())) {
+        while (const dirent* e = readdir(d)) {
+            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+            const unsigned long owner = std::strtoul(e->d_name, nullptr, 10);
+            if (owner && owner != pid && (kill(static_cast<pid_t>(owner), 0) == 0 || errno == EPERM)) continue;
+            const std::string dir = root + "/" + e->d_name;
+            if (DIR* f = opendir(dir.c_str())) {
+                while (const dirent* fe = readdir(f)) {
+                    const std::string name = fe->d_name;
+                    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0) unlink((dir + "/" + name).c_str());
+                }
+                closedir(f);
+            }
+            rmdir(dir.c_str());
+        }
+        closedir(d);
+    }
+    mkdir(g_tmp.c_str(), 0700);
+    g_failed = false;
+    g_ready = true;
+    return true;
+}
+#endif
 
 struct Tex { int id = -1, w = 0, h = 0, pad = 0; float adv = 0; };
 
 // Saves `bmp` and makes it a ViceHook texture.
+#ifdef _WIN32
 inline int publish(Gdiplus::Bitmap& bmp) {
     std::wstring path = g_tmp + L"\\" + std::to_wstring(g_textures) + L".png";
     if (bmp.Save(path.c_str(), &g_png, nullptr) != Gdiplus::Ok) return -1;
@@ -196,11 +322,34 @@ inline int publish(Gdiplus::Bitmap& bmp) {
     ++g_made;
     return createTexture(narrow(path).c_str());
 }
+#else
+inline int publish(const vimp_linux::raster::Image& img) {
+    const std::string path = g_tmp + "/" + std::to_string(g_textures) + ".png";
+    const std::vector<uint8_t> png = vimp_linux::raster::encodePng(img);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return -1;
+    const size_t n = std::fwrite(png.data(), 1, png.size(), f);
+    std::fclose(f);
+    if (n != png.size()) return -1;
+    ++g_textures;
+    ++g_made;
+    const int id = createTexture(path.c_str());
+    if (id >= 0) { g_path[id] = path; ++g_alive; }
+    else { unlink(path.c_str()); say("ui: a texture was refused"); }
+    return id;
+}
+#endif
 
+#ifdef _WIN32
 inline bool mayRender() { return g_made < kPerFrame && g_textures < kMaxTextures; }
+#else
+constexpr int kAliveHigh = 176, kAliveLow = 128, kAliveMax = 232;
+inline bool mayRender() { return g_made < kPerFrame && g_alive < kAliveMax; }
+#endif
 
 // ---- text ---------------------------------------------------------------------------------------------
 // The advance of each character (with `track`, extra space after each, in thousandths of the size).
+#ifdef _WIN32
 inline float layout(const std::wstring& w, Font f, int px, int track, std::vector<float>* xs) {
     Gdiplus::Font font(g_family[f], static_cast<Gdiplus::REAL>(px), g_style[f], Gdiplus::UnitPixel);
     Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
@@ -218,6 +367,11 @@ inline float layout(const std::wstring& w, Font f, int px, int track, std::vecto
     }
     return w.empty() ? 0 : x - extra;
 }
+#else
+inline float layout(const std::wstring& w, Font f, int px, int track, std::vector<float>* xs) {
+    return vimp_linux::text::width(g_face[f], narrow(w), px, track, xs);
+}
+#endif
 
 inline std::map<std::string, float> g_adv;
 inline std::map<std::string, Tex> g_tex;
@@ -227,6 +381,18 @@ inline std::string key(const std::string& s, Font f, int px, int track) {
 }
 
 // The width of `s` at `size` pixels.
+#ifdef _WIN32
+inline const char* const kArrowUp = "↑";
+inline const char* const kArrowDown = "↓";
+inline const char* const kKeysChoose = "↑↓";
+inline const char* const kKeysChange = "←→";
+#else
+inline const char* const kArrowUp = "^";
+inline const char* const kArrowDown = "v";
+inline const char* const kKeysChoose = "UP/DOWN";
+inline const char* const kKeysChange = "LEFT/RIGHT";
+#endif
+
 inline float measure(const std::string& s, float size, Font f, int track = 0) {
     int px = std::max(6, static_cast<int>(size + 0.5f));
     if (s.empty()) return 0;
@@ -245,6 +411,7 @@ inline const Tex* textTex(const std::string& s, Font f, int px, int track, uint3
     auto it = g_tex.find(k);
     if (it != g_tex.end()) return &it->second;
     if (!mayRender()) return nullptr;
+#ifdef _WIN32
     std::wstring w = wide(s);
     std::vector<float> xs;
     Tex t;
@@ -283,6 +450,15 @@ inline const Tex* textTex(const std::string& s, Font f, int px, int track, uint3
     Gdiplus::SolidBrush ink(Gdiplus::Color(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
     g.FillPath(&ink, &path);
     t.id = publish(bmp);
+#else
+    const vimp_linux::uirender::Picture p = vimp_linux::uirender::text(g_face[f], s, px, track, rgb, shadow);
+    Tex t;
+    t.adv = p.adv;
+    t.pad = p.pad;
+    t.w = p.img.w;
+    t.h = p.img.h;
+    t.id = publish(p.img);
+#endif
     return &(g_tex[k] = t);
 }
 
@@ -318,6 +494,7 @@ inline int shapeTex(int kind, int w, int h, uint32_t rgb) {
     auto it = g_shapes.find(k);
     if (it != g_shapes.end()) return it->second;
     if (!init() || !mayRender() || w <= 0 || h <= 0) return -1;
+#ifdef _WIN32
     Gdiplus::Bitmap bmp(w, h, PixelFormat32bppARGB);
     Gdiplus::Graphics g(&bmp);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -333,6 +510,9 @@ inline int shapeTex(int kind, int w, int h, uint32_t rgb) {
         g.FillPolygon(&ink, p, 3);
     }
     return g_shapes[k] = publish(bmp);
+#else
+    return g_shapes[k] = publish(vimp_linux::uirender::shape(kind, w, h, rgb));
+#endif
 }
 
 // A parallelogram whose box is (x, y, w, h).
@@ -374,6 +554,10 @@ inline void dot(float cx, float cy, float d, uint32_t rgb, float a = 1.0f) {
 
 // ---- the wordmark: VI:MP ----------------------------------------------------------------------------------
 inline std::map<uint64_t, Tex> g_logos;
+#ifdef _WIN32
+#else
+inline std::map<std::string, Tex> g_plainTex;
+#endif
 
 // `size` is the type size; returns the width drawn. The colon is flamingo over aqua unless `mono`.
 inline float logo(float x, float y, float size, uint32_t rgb, bool mono, float a = 1.0f) {
@@ -383,6 +567,7 @@ inline float logo(float x, float y, float size, uint32_t rgb, bool mono, float a
     auto it = g_logos.find(k);
     if (it == g_logos.end()) {
         if (!mayRender()) return px * 1.9f;
+#ifdef _WIN32
         float vi = layout(L"VI", BLACK_IT, px, 0, nullptr), mp = layout(L"MP", BLACK_IT, px, 0, nullptr);
         float d = std::round(px * 0.17f), gapL = px * 0.07f, gapR = px * 0.09f, sk = lean(d);
         Tex t;
@@ -412,6 +597,15 @@ inline float logo(float x, float y, float size, uint32_t rgb, bool mono, float a
         g.FillPolygon(&top, a1, 4);
         g.FillPolygon(&low, a2, 4);
         t.id = publish(bmp);
+#else
+        const vimp_linux::uirender::Picture p = vimp_linux::uirender::logo(g_face[BLACK_IT], px, rgb, mono ? rgb : kFlamingo, mono ? rgb : kAqua);
+        Tex t;
+        t.pad = p.pad;
+        t.adv = p.adv;
+        t.w = p.img.w;
+        t.h = p.img.h;
+        t.id = publish(p.img);
+#endif
         it = g_logos.emplace(k, t).first;
     }
     const Tex& t = it->second;
@@ -428,12 +622,44 @@ inline float logoWidth(float size) {
 // ---- what the interface shows -------------------------------------------------------------------------------
 constexpr float kPlateA = 0.78f;
 
+#ifdef _WIN32
+#else
+// The host lets a mod hold 256 textures and Windows never frees one. Past kAliveHigh live pictures, the ones not drawn
+// for three frames go, longest idle first, down to kAliveLow; kAliveMax is what a frame can have in use at once.
+inline void evict() {
+    struct Ref { int64_t idle; int kind; const std::string* text; uint64_t shape; int id; };
+    std::vector<Ref> all;
+    int alive = 0;
+    for (auto& [k, t] : g_tex) if (t.id >= 0) { ++alive; all.push_back({pv_texture_idle(t.id), 0, &k, 0, t.id}); }
+    for (auto& [k, id] : g_shapes) if (id >= 0) { ++alive; all.push_back({pv_texture_idle(id), 1, nullptr, k, id}); }
+    for (auto& [k, t] : g_logos) if (t.id >= 0) { ++alive; all.push_back({pv_texture_idle(t.id), 2, nullptr, k, t.id}); }
+    for (auto& [k, t] : g_plainTex) if (t.id >= 0) { ++alive; all.push_back({pv_texture_idle(t.id), 3, &k, 0, t.id}); }
+    g_alive = alive;
+    if (alive <= kAliveHigh) return;
+    std::sort(all.begin(), all.end(), [](const Ref& a, const Ref& b) { return a.idle > b.idle; });
+    for (const Ref& r : all) {
+        if (g_alive <= kAliveLow || r.idle < 3) break;
+        pv_release_texture(r.id);
+        auto path = g_path.find(r.id);
+        if (path != g_path.end()) { unlink(path->second.c_str()); g_path.erase(path); }
+        if (r.kind == 0) g_tex.erase(*r.text);
+        else if (r.kind == 3) g_plainTex.erase(*r.text);
+        else if (r.kind == 1) g_shapes.erase(r.shape);
+        else g_logos.erase(r.shape);
+        --g_alive;
+    }
+}
+#endif
 inline void begin(int w, int h, float scale, uint64_t now) {
     W = std::max(320, w);
     H = std::max(200, h);
     U = static_cast<float>(H) / 1080.0f * scale;
     g_made = 0;
     g_now = now;
+#ifdef _WIN32
+#else
+    evict();
+#endif
 }
 
 inline std::string metres(float m) {
@@ -924,7 +1150,10 @@ inline void chatNote(const std::string& tag, const std::string& body, uint32_t c
 // Text in ViceHook's own face (Segoe UI SemiBold), for what players type: every new string drawn with `text`
 // costs a texture that is never freed, and a chat or its entry line makes new strings all the time.
 inline std::map<std::string, float> g_plainAdv;
+#ifdef _WIN32
 inline Gdiplus::FontFamily* g_segoe = nullptr;
+#else
+#endif
 
 inline float plainMeasure(const std::string& s, float size) {
     if (s.empty()) return 0;
@@ -933,6 +1162,7 @@ inline float plainMeasure(const std::string& s, float size) {
     auto it = g_plainAdv.find(k);
     if (it != g_plainAdv.end()) return it->second;
     float a = 0.5f * px * static_cast<float>(wide(s).size());
+#ifdef _WIN32
     if (init()) {
         if (!g_segoe) g_segoe = new Gdiplus::FontFamily(L"Segoe UI Semibold");
         if (g_segoe->IsAvailable()) {
@@ -945,6 +1175,9 @@ inline float plainMeasure(const std::string& s, float size) {
             a = std::ceil(box.Width);
         }
     }
+#else
+    if (g_ready) a = vimp_linux::text::width(g_chatFace, s, static_cast<float>(px), 0);
+#endif
     if (g_plainAdv.size() > 4000) g_plainAdv.clear();
     g_plainAdv[k] = a;
     return a;
@@ -967,6 +1200,28 @@ inline uint64_t plainWarm() {
 inline float plain(const std::string& s, float x, float y, float size, uint32_t rgb, float a = 1.0f) {
     if (s.empty()) return 0;
     float px = std::max(6.0f, std::round(size));
+#ifdef _WIN32
+#else
+    if (g_ready) {
+        const std::string k = s + '\x1f' + std::to_string(static_cast<int>(px)) + '.' + std::to_string(rgb);
+        auto it = g_plainTex.find(k);
+        if (it == g_plainTex.end() && mayRender()) {
+            const vimp_linux::uirender::Picture p = vimp_linux::uirender::plain(g_chatFace, s, static_cast<int>(px), rgb);
+            Tex t;
+            t.adv = p.adv;
+            t.pad = p.pad;
+            t.w = p.img.w;
+            t.h = p.img.h;
+            t.id = publish(p.img);
+            it = g_plainTex.emplace(k, t).first;
+        }
+        if (it != g_plainTex.end() && it->second.id >= 0) {
+            const Tex& t = it->second;
+            drawImage(t.id, (x - t.pad) / W, y / H, static_cast<float>(t.w) / W, static_cast<float>(t.h) / H, a);
+            return plainMeasure(s, px);
+        }
+    }
+#endif
     drawText(s.c_str(), (x + 1) / W, (y + 1) / H, px / H, rgba(0x000000, 0.75f * a), 0);
     drawText(s.c_str(), x / W, y / H, px / H, rgba(rgb, a), 0);
     return plainMeasure(s, px);
@@ -1480,7 +1735,7 @@ inline void menu(const MenuView& v) {
     logo(right - logoWidth(u(20)), ty + u(20), u(20), kMist2, true);
     float ry = ty + headH;
     last.clear();
-    if (first > 0) text("↑ MORE", x + w / 2, ty + headH - u(18), u(14), BOLD, kMist, 1, 1, false);
+    if (first > 0) text(kArrowUp + std::string(" MORE"), x + w / 2, ty + headH - u(18), u(14), BOLD, kMist, 1, 1, false);
     for (int i = first; i < end; ++i) {
         const MenuRow& r = v.rows[i];
         if (i == first || r.group != last) {
@@ -1534,13 +1789,16 @@ inline void menu(const MenuView& v) {
     }
     // The chosen row's hint, then the keys and the status.
     float fy = ry + u(8);
-    if (end < n) text("↓ MORE", x + w / 2, ry - u(15), u(14), BOLD, kMist, 1, 1, false);
+    if (end < n) text(kArrowDown + std::string(" MORE"), x + w / 2, ry - u(15), u(14), BOLD, kMist, 1, 1, false);
     rect(x, fy - u(2), w, u(1), kMist2, 0.5f);
     if (v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) && !v.rows[v.sel].hint.empty())
         text(v.rows[v.sel].hint, x + pad, fy + u(6), u(17), SEMI, kMist, 1, 0, false);
-    text("↑↓ CHOOSE · ←→ CHANGE · ESC CLOSE" + (v.pages.empty() ? std::string() : " · " + v.pages), x + pad, fy + u(30),
-         u(14), SEMI, kMist2, 1, 0, false, 100);
-    if (!v.status.empty()) text(upper(v.status), x + w - pad, fy + u(30), u(14), BOLD, kOk, 1, 2, false, 100);
+    const std::string keys = std::string(kKeysChoose) + " CHOOSE · " + kKeysChange + " CHANGE · ESC CLOSE" +
+                             (v.pages.empty() ? std::string() : " · " + v.pages);
+    const std::string status = upper(v.status);
+    const bool clash = !status.empty() && measure(keys, u(14), SEMI, 100) + measure(status, u(14), BOLD, 100) + u(24) > w - 2 * pad;
+    if (!clash) text(keys, x + pad, fy + u(30), u(14), SEMI, kMist2, 1, 0, false, 100);
+    if (!status.empty()) text(status, clash ? x + pad : x + w - pad, fy + u(30), u(14), BOLD, kOk, 1, clash ? 0 : 2, false, 100);
 }
 
 }  // namespace kit

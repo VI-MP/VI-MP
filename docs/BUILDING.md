@@ -16,8 +16,12 @@ how to build, run and test the code.
 | Part | Windows | Linux |
 |---|---|---|
 | `proto/`, `server/`, `bot/`, `tools/netbench/` (Rust) | yes | yes |
-| `cli/` (`vimp.exe`: launcher window, CLI, updater) | yes | no |
+| `cli/` (`vimp.exe`: launcher window, CLI, updater) | yes | yes, for PengVIn (the window needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`; the updater takes the `VI-MP-client-v<version>-linux-x64.tar.gz` of a release) |
 | `client/` (`vimp.asi`, C++ with MSVC) | yes | no |
+
+The native Linux client (`linux/`, for PengVIn) builds with CMake and Cargo; its page helper `vimp-linux-nui`
+needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` and is skipped when they are missing; the mod needs `libopus-dev` to build
+(at run time it loads `libopus.so.0`, `libpulse-simple.so.0` or `libasound.so.2` only when voice starts, so each is optional). See `linux/PARITY.md`.
 
 So a server, protocol or bot change can be built and tested on Linux; anything touching the client or the launcher
 needs Windows, and anything that changes what players see needs a run in the game.
@@ -42,6 +46,7 @@ needs Windows, and anything that changes what players see needs a run in the gam
   `tools\package-release.ps1` read it.
 - Only for client JavaScript (`-DVIMP_JS=ON`, as the release builds it): V8, with `tools\fetch-v8.ps1`
   ([JAVASCRIPT.md](JAVASCRIPT.md)).
+- On Linux, `linux/cs/test.sh` tries the box a server's C# runs in (needs `bwrap`, g++ and the .NET SDK).
 - Only for C# (`-DVIMP_CSHARP=ON`, as the release builds it): the .NET 10 SDK. `tools\build.cmd` then builds the
   server's C# host into `target\release\cs`, and a client built with C# gets its API in a `cs` folder
   ([CSHARP.md](CSHARP.md)).

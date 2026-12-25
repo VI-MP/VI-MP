@@ -49,7 +49,6 @@ fn read(path: &Path) -> Health {
         .unwrap_or_default()
 }
 
-#[cfg(any(windows, test))]
 pub(crate) fn load(config: &Path, channel: &str) -> Health {
     path(config, channel).as_deref().map(read).unwrap_or_default()
 }

@@ -1,0 +1,7 @@
+name = "VI:MP Linux Spike"
+version = "0.0.1"
+author = "VI:MP contributors"
+description = "Stage 0 PengVIn ABI proof: load, invoke one native, draw overlay status."
+library = "libvimp.so"
+enabled = true
+abi = "1.4"

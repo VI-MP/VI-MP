@@ -16,8 +16,10 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
+#include <vector>
 
 #include "voice.h"
 #include "wire.h"
@@ -173,9 +175,21 @@ int talkBot(int seconds, const char* where) {
     all.flags = 0;
     for (uint16_t id = 0; id < 64; ++id)
         if (id != A.id) all.players.push_back(id);
+    if (placed) all.flags = voice::kProximity;
     A.core.setRoute(all);
     int16_t tone[voice::kFrame], out[voice::kFrame * 2];
     double phase = 0;
+    // VIMP_TALK_PCM=file: speech (raw 48 kHz mono 16-bit) in place of the tone, repeated.
+    std::vector<int16_t> speech;
+    if (const char* f = std::getenv("VIMP_TALK_PCM")) {
+        if (FILE* fp = std::fopen(f, "rb")) {
+            int16_t buf[4096];
+            size_t n;
+            while ((n = std::fread(buf, sizeof(int16_t), 4096, fp)) > 0) speech.insert(speech.end(), buf, buf + n);
+            std::fclose(fp);
+        }
+    }
+    size_t speechAt = 0;
     uint64_t start = GetTickCount64(), next = start, lastPing = 0, lastReport = start;
     while (GetTickCount64() - start < static_cast<uint64_t>(seconds) * 1000) {
         uint64_t now = GetTickCount64();
@@ -189,6 +203,8 @@ int talkBot(int seconds, const char* where) {
             tone[i] = static_cast<int16_t>(6000 * std::sin(phase));
             phase += 2 * 3.14159265358979 * hz / voice::kRate;
         }
+        if (!speech.empty())
+            for (int i = 0; i < voice::kFrame; ++i) tone[i] = speech[speechAt++ % speech.size()];
         A.core.transmitFor(now, 40);
         A.core.capture(tone, now);
         A.receive(now);

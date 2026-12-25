@@ -37,6 +37,17 @@ pub fn server(link: &str) -> Option<String> {
 #[cfg(windows)]
 pub use win::*;
 
+#[cfg(not(windows))]
+pub fn register(_exe: &std::path::Path) {}
+
+#[cfg(not(windows))]
+pub fn note_version(_exe_dir: &std::path::Path, _version: &str) {}
+
+#[cfg(not(windows))]
+pub fn take() -> Option<String> {
+    None
+}
+
 #[cfg(windows)]
 mod win {
     use std::ffi::c_void;
