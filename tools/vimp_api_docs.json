@@ -4977,6 +4977,268 @@
     }
   ],
   "native_overrides": {
+    "HasPedLeftHandAttachment": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}], "returns": [{"type": "bool", "name": "result", "desc": "Query result."}], "summary": "HasPedLeftHandAttachment.", "notes": "Private output. Metadata and raw references are discarded. Raw alias retained and requires safe arguments. No runtime verification."},
+    "HasPedRightHandAttachment": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}], "returns": [{"type": "bool", "name": "result", "desc": "Query result."}], "summary": "HasPedRightHandAttachment.", "notes": "Private output. Metadata and raw references are discarded. Raw alias retained and requires safe arguments. No runtime verification."},
+    "GetPedItemInteractionQueryKind": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}], "returns": [{"type": "int", "name": "result", "desc": "Query result."}], "summary": "GetPedItemInteractionQueryKind.", "notes": "Private output. Metadata and raw references are discarded. Raw alias retained and requires safe arguments. No runtime verification."},
+    "ArePedMeleeActionDisableFlagsSet": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "lowWord", "type": "int", "desc": "lowWord"}, {"name": "highWord", "type": "int", "desc": "highWord"}], "returns": [{"type": "bool", "name": "result", "desc": "Query result."}], "summary": "ArePedMeleeActionDisableFlagsSet.", "notes": "Pass low and high words as signed integers preserving all 32 bits. Empty flag masks rejected. Raw alias retained and requires safe arguments. No runtime verification."},
+    "CanPedPickUpItemByKey": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "lowWord", "type": "int", "desc": "lowWord"}, {"name": "highWord", "type": "int", "desc": "highWord"}], "returns": [{"type": "bool", "name": "result", "desc": "Query result."}], "summary": "CanPedPickUpItemByKey.", "notes": "Pass low and high words as signed integers preserving all 32 bits. Empty flag masks rejected. Raw alias retained and requires safe arguments. No runtime verification."},
+    "SetPedMeleeAttackTimer": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "minMs", "type": "float", "desc": "minMs"}, {"name": "maxMs", "type": "float", "desc": "maxMs"}, {"name": "actionHash", "type": "int", "desc": "actionHash"}], "returns": [], "summary": "SetPedMeleeAttackTimer.", "notes": "Ordered finite milliseconds from 0 through 60000. Hash bits as signed int. Raw alias retained and requires safe arguments. No runtime verification."},
+    "SetPedTargetActionDisableFlags": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "lowWord", "type": "int", "desc": "lowWord"}, {"name": "highWord", "type": "int", "desc": "highWord"}], "returns": [], "summary": "SetPedTargetActionDisableFlags.", "notes": "Pass low and high words as signed integers preserving all 32 bits. Empty flag masks rejected. Raw alias retained and requires safe arguments. No runtime verification."},
+    "ClearPedTargetActionDisableFlags": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "lowWord", "type": "int", "desc": "lowWord"}, {"name": "highWord", "type": "int", "desc": "highWord"}], "returns": [], "summary": "ClearPedTargetActionDisableFlags.", "notes": "Pass low and high words as signed integers preserving all 32 bits. Empty flag masks rejected. Raw alias retained and requires safe arguments. No runtime verification."},
+    "ArePedTargetActionDisableFlagsSet": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "lowWord", "type": "int", "desc": "lowWord"}, {"name": "highWord", "type": "int", "desc": "highWord"}], "returns": [{"type": "bool", "name": "result", "desc": "Query result."}], "summary": "ArePedTargetActionDisableFlagsSet.", "notes": "Pass low and high words as signed integers preserving all 32 bits. Empty flag masks rejected. Raw alias retained and requires safe arguments. No runtime verification."},
+    "GetPedKnownLootTables": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}], "returns": [{"type": "uint", "name": "primary", "desc": "Loot table hash."}, {"type": "uint", "name": "secondary", "desc": "Loot table hash."}], "summary": "Reads two known loot table hashes.", "notes": "Zero denotes an empty entry. The original raw call is unchanged."},
+    "SetPedDecisionTarget": {"host_adapter": true, "summary": "Replaces decision targets with one other ped. The engine can clear prior targets if resolution fails.", "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "target", "type": "entity", "desc": "target"}], "returns": [], "notes": "Replaces decision targets with one other ped. The engine can clear prior targets if resolution fails. Raw alias requires safe arguments. Runtime untested."},
+    "RequestPedHandPropVisibility": {"host_adapter": true, "summary": "True selects left, false selects right. Option controls an extra flag, not visible state.", "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "leftHand", "type": "bool", "desc": "leftHand"}, {"name": "option", "type": "bool", "desc": "option"}], "returns": [], "notes": "True selects left, false selects right. Option controls an extra flag, not visible state. Raw alias requires safe arguments. Runtime untested."},
+    "ResetPedHandPropVisibility": {"host_adapter": true, "summary": "True selects left, false selects right. Clears the requester for the selected hand.", "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "leftHand", "type": "bool", "desc": "leftHand"}], "returns": [], "notes": "True selects left, false selects right. Clears the requester for the selected hand. Raw alias requires safe arguments. Runtime untested."},
+    "RequestPedTimedState": {"host_adapter": true, "summary": "Two signed words preserve the key bits. Duration 5000 or 10000 ms. Gameplay effect unverified.", "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "key0", "type": "int", "desc": "key0"}, {"name": "key1", "type": "int", "desc": "key1"}, {"name": "durationMs", "type": "int", "desc": "durationMs"}], "returns": [], "notes": "Two signed words preserve the key bits. Duration 5000 or 10000 ms. Gameplay effect unverified. Raw alias requires safe arguments. Runtime untested."},
+    "TryGetVehiclePaintItemRgb": {"host_adapter": true, "params": [{"name": "item", "type": "int", "desc": "item"}], "returns": [{"name": "result", "type": "bool", "desc": "result"}, {"name": "red", "type": "int", "desc": "red"}, {"name": "green", "type": "int", "desc": "green"}, {"name": "blue", "type": "int", "desc": "blue"}], "summary": "TryGetVehiclePaintItemRgb.", "notes": "Raw name retained. Safe arguments required. No addresses accepted. Runtime untested."},
+    "IsRouteVehicleGoingWrongWay": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}], "returns": [{"name": "result", "type": "bool", "desc": "result"}, {"name": "movingFast", "type": "bool", "desc": "movingFast"}, {"name": "reversingAgainstRoute", "type": "bool", "desc": "reversingAgainstRoute"}], "summary": "IsRouteVehicleGoingWrongWay.", "notes": "Raw name retained. Safe arguments required. No addresses accepted. Runtime untested."},
+    "SetVehicleControlInputFloat": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}, {"name": "key", "type": "int", "desc": "key"}, {"name": "value", "type": "float", "desc": "value"}, {"name": "flags", "type": "int", "desc": "flags"}], "returns": [], "summary": "SetVehicleControlInputFloat.", "notes": "Raw name retained. Safe arguments required. No addresses accepted. Runtime untested."},
+    "SetVehicleControlInputInt": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}, {"name": "key", "type": "int", "desc": "key"}, {"name": "value", "type": "int", "desc": "value"}, {"name": "flags", "type": "int", "desc": "flags"}], "returns": [], "summary": "SetVehicleControlInputInt.", "notes": "Raw name retained. Safe arguments required. No addresses accepted. Runtime untested."},
+    "SetVehicleControlInputEnabled": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}, {"name": "key", "type": "int", "desc": "key"}, {"name": "enabled", "type": "bool", "desc": "enabled"}], "returns": [], "summary": "SetVehicleControlInputEnabled.", "notes": "Raw name retained. Safe arguments required. No addresses accepted. Runtime untested."},
+    "TryGetVehicleControlInputInt": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}, {"name": "key", "type": "int", "desc": "key"}], "returns": [{"name": "result", "type": "bool", "desc": "result"}, {"name": "value", "type": "int", "desc": "value"}], "summary": "TryGetVehicleControlInputInt.", "notes": "Raw name retained. Safe arguments required. No addresses accepted. Runtime untested."},
+    "TryGetVehicleControlInputFloat": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}, {"name": "key", "type": "int", "desc": "key"}], "returns": [{"name": "result", "type": "bool", "desc": "result"}, {"name": "value", "type": "float", "desc": "value"}], "summary": "TryGetVehicleControlInputFloat.", "notes": "Raw name retained. Safe arguments required. No addresses accepted. Runtime untested."},
+    "GetVehicleTowingVehicle": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}], "returns": [{"name": "found", "type": "bool", "desc": "found"}, {"name": "parent", "type": "entity", "desc": "parent"}], "summary": "Returns a mapped parent handle or zero. Raw alias accepts one handle only.", "notes": "Returns a mapped parent handle or zero. Raw alias accepts one handle only. Runtime untested."},
+    "GetRandomVehicleInXyArea": {"host_adapter": true, "params": [{"name": "minX", "type": "float", "desc": "minX"}, {"name": "minY", "type": "float", "desc": "minY"}, {"name": "maxX", "type": "float", "desc": "maxX"}, {"name": "maxY", "type": "float", "desc": "maxY"}], "returns": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}], "summary": "Unfiltered area selection only. Optional legacy filter must be zero.", "notes": "Unfiltered area selection only. Optional legacy filter must be zero. Runtime untested."},
+    "FindVehiclePart": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle"}, {"name": "partHash", "type": "int", "desc": "partHash"}], "returns": [{"name": "found", "type": "bool", "desc": "found"}, {"name": "matchedHash", "type": "int", "desc": "matchedHash"}], "summary": "Host-owned result. Zero on failure.", "notes": "Host-owned result. Zero on failure. Runtime untested."},
+    "PickVehicleModelFromPopulationSet": {"host_adapter": true, "params": [{"name": "set", "type": "int", "desc": "set"}], "returns": [{"name": "low", "type": "int", "desc": "low"}, {"name": "high", "type": "int", "desc": "high"}, {"name": "variation", "type": "int", "desc": "variation"}], "summary": "Signed low and high words form one long in C#. Empty selection may return zero or -1.", "notes": "Signed low and high words form one long in C#. Empty selection may return zero or -1. Runtime untested."},
+    "DoesVehicleHaveAllTags": {"params": [{"name": "vehicle", "type": "entity", "desc": "Vehicle handle"}, {"name": "tags", "type": "integer[]", "desc": "Dense integer array or integer arguments"}], "returns": [{"name": "matched", "type": "bool", "desc": "Tag match"}], "summary": "Checks all requested tags on a vehicle instance.", "notes": "Requires 1 to 64 tag hashes. Returns false for invalid handles, absent tag components or a zero component key. No caller pointer."},
+    "DoesVehicleHaveAnyTag": {"params": [{"name": "vehicle", "type": "entity", "desc": "Vehicle handle"}, {"name": "tags", "type": "integer[]", "desc": "Dense integer array or integer arguments"}], "returns": [{"name": "matched", "type": "bool", "desc": "Tag match"}], "summary": "Checks any requested tags on a vehicle instance.", "notes": "Requires 1 to 64 tag hashes. Returns false for invalid handles, absent tag components or a zero component key. No caller pointer."},
+    "GetCurrentVehicleItem": {"summary":"Returns the current inventory item key as a signed 32-bit integer.","notes":"Returns zero when no fitted make confirms inventory availability, including vehicles that have an item but no fitted make. Zero does not prove an empty inventory."},
+    "GetAllVehicleTags": {"summary":"Returns up to 160 unsigned vehicle tag hashes in tag index order.","params":[{"name":"vehicle","type":"entity","desc":"Mapped vehicle handle."}],"returns":[{"name":"tags","type":"integer[]","desc":"Empty if the handle or component key is unavailable."}],"notes":"Pass only a vehicle handle. A zero key can hide present tags."},
+    "GetShopTypesForVehicleItem": {
+      "summary": "Returns the set shop-type indices (0\u201343) configured for this item.",
+      "params": [
+        {
+          "name": "item",
+          "type": "int",
+          "desc": "32-bit item key; invalid or unknown returns empty."
+        }
+      ],
+      "returns": [
+        {
+          "name": "types",
+          "type": "integer[]",
+          "desc": "Ascending shop-type indices; empty if none."
+        }
+      ],
+      "notes": "Host-owned fixed 44-element array, no input or output pointer from scripts. C# int[]. Exact build static validation only."
+    },
+    "GetShopTypesForModItem": {
+      "summary": "Returns the set shop-type indices (0\u201343) configured for this item.",
+      "params": [
+        {
+          "name": "item",
+          "type": "int",
+          "desc": "32-bit item key; invalid or unknown returns empty."
+        }
+      ],
+      "returns": [
+        {
+          "name": "types",
+          "type": "integer[]",
+          "desc": "Ascending shop-type indices; empty if none."
+        }
+      ],
+      "notes": "Host-owned fixed 44-element array, no input or output pointer from scripts. C# int[]. Exact build static validation only."
+    },
+    "GetVehicleMakeMetadataKey30FromModel": {
+      "summary": "Queries the vehicle make record for an opaque metadata value.",
+      "params": [
+        {
+          "name": "model",
+          "type": "uint64",
+          "desc": "Mapped vehicle handle or exact model key."
+        }
+      ],
+      "returns": [
+        {
+          "name": "key",
+          "type": "uint64",
+          "desc": "Opaque scalar key or zero; mapped memory addresses never exposed."
+        }
+      ],
+      "notes": "The underlying key interpretation remains static-only. No pointer argument is accepted, no address dereferencing. Runtime untested."
+    },
+    "GetVehicleMakeTextFromModel": {
+      "summary": "Queries the vehicle make record for an opaque metadata value.",
+      "params": [
+        {
+          "name": "model",
+          "type": "uint64",
+          "desc": "Mapped vehicle handle or exact model key."
+        }
+      ],
+      "returns": [
+        {
+          "name": "key",
+          "type": "uint64",
+          "desc": "Opaque scalar key or zero; mapped memory addresses never exposed."
+        }
+      ],
+      "notes": "The underlying key interpretation remains static-only. No pointer argument is accepted, no address dereferencing. Runtime untested."
+    },
+    "GetVehicleManufacturerTextureFromModel": {
+      "summary": "Queries the vehicle make record for an opaque metadata value.",
+      "params": [
+        {
+          "name": "model",
+          "type": "uint64",
+          "desc": "Mapped vehicle handle or exact model key."
+        }
+      ],
+      "returns": [
+        {
+          "name": "key",
+          "type": "uint64",
+          "desc": "Opaque scalar key or zero; mapped memory addresses never exposed."
+        }
+      ],
+      "notes": "The underlying key interpretation remains static-only. No pointer argument is accepted, no address dereferencing. Runtime untested."
+    },
+    "GetVehicleMakeTexture": {
+      "summary": "Queries the vehicle make record for an opaque metadata value.",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Mapped vehicle handle or exact model key."
+        }
+      ],
+      "returns": [
+        {
+          "name": "key",
+          "type": "uint64",
+          "desc": "Opaque scalar key or zero; mapped memory addresses never exposed."
+        }
+      ],
+      "notes": "The underlying key interpretation remains static-only. No pointer argument is accepted, no address dereferencing. Runtime untested."
+    },
+    "GetVehicleMakeTextInfoFromModel": {
+      "summary": "Queries the vehicle make record for an opaque metadata value.",
+      "params": [
+        {
+          "name": "model",
+          "type": "uint64",
+          "desc": "Mapped vehicle handle or exact model key."
+        }
+      ],
+      "returns": [
+        {
+          "name": "found",
+          "type": "bool",
+          "desc": "Lookup success and result passes address safety check."
+        },
+        {
+          "name": "textKey",
+          "type": "uint64",
+          "desc": "Opaque scalar key; zero if unavailable."
+        },
+        {
+          "name": "label",
+          "type": "uint",
+          "desc": "32-bit label hash."
+        }
+      ],
+      "notes": "The underlying key interpretation remains static-only. No pointer argument is accepted, no address dereferencing. Runtime untested."
+    },
+    "PreloadModItemAsset": {"summary":"Requests streaming for a registered vehicle item key.","notes":"Release the same key with N_0xc75afff3ee78692b after use. A request does not confirm loading."},
+    "DoesVehicleModelHaveAllTags": {
+      "params": [
+        {
+          "name": "model",
+          "type": "uint64",
+          "desc": "Exact 64-bit model key, represented as a Lua integer."
+        },
+        {
+          "name": "tags",
+          "type": "integer[]",
+          "desc": "Zero to 64 tag hashes as dense integer array, or flattened integer arguments."
+        }
+      ],
+      "returns": [
+        {
+          "name": "matched",
+          "type": "bool",
+          "desc": "True if all requested tag(s) match a valid model."
+        }
+      ],
+      "summary": "Checks whether a vehicle model has all requested tags.",
+      "notes": "Supports Lua model key and table or integer variadic arguments. C# accepts ulong model and params uint[] tags. Host owns the array; arbitrary pointers are rejected."
+    },
+    "DoesVehicleModelHaveAnyTag": {
+      "params": [
+        {
+          "name": "model",
+          "type": "uint64",
+          "desc": "Exact 64-bit model key, represented as a Lua integer."
+        },
+        {
+          "name": "tags",
+          "type": "integer[]",
+          "desc": "Zero to 64 tag hashes as dense integer array, or flattened integer arguments."
+        }
+      ],
+      "returns": [
+        {
+          "name": "matched",
+          "type": "bool",
+          "desc": "True if any requested tag(s) match a valid model."
+        }
+      ],
+      "summary": "Checks whether a vehicle model has any requested tags.",
+      "notes": "Supports Lua model key and table or integer variadic arguments. C# accepts ulong model and params uint[] tags. Host owns the array; arbitrary pointers are rejected."
+    },
+    "GetPedDamageSource": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}], "returns": [{"name": "source", "type": "entity", "desc": "source"}, {"name": "weaponHash", "type": "uint", "desc": "weaponHash"}], "summary": "Reads the damage record. Vehicle sources may resolve to their driver.", "notes": "The raw alias follows the same safe calling convention. No output pointers accepted."},
+    "GetPointForPedItemInteraction": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped"}, {"name": "option", "type": "bool", "desc": "option"}], "returns": [{"name": "found", "type": "bool", "desc": "found"}, {"name": "x", "type": "float", "desc": "x"}, {"name": "y", "type": "float", "desc": "y"}, {"name": "z", "type": "float", "desc": "z"}], "summary": "Reads the current interaction point. Missing results return false and zero coordinates.", "notes": "The raw alias follows the same safe calling convention. No output pointers accepted."},
+    "RequestPedRelaxRagdoll": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Mapped ped."}, {"name": "minimumMs", "type": "int", "desc": "Minimum milliseconds, nonnegative."}, {"name": "maximumMs", "type": "int", "desc": "At least the minimum and at most 60000."}], "returns": [{"type": "bool", "desc": "Request queued."}], "summary": "Requests a timed relax ragdoll.", "notes": "Relax mode only. The raw alias also requires these three arguments. The host owns the request block."},
+    "SetPedHairWetness": {"params": [{"name": "ped", "type": "entity", "desc": "Mapped, controllable ped."}, {"name": "amount", "type": "float", "desc": "Finite hair wetness amount, 0 to 1."}], "returns": [], "summary": "Sets the ped hair wetness appearance blend.", "notes": "Reference identifies hair appearance independently of body wetness. Exact wrapper resolves a ped and its shader component and applies an appearance scalar. Host validates ped class and finite normalized amount; does not promise visible effect or runtime success."},
+    "TaskVehicleEntryInteraction": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped."}, {"name": "vehicle", "type": "entity", "desc": "Vehicle."}, {"name": "mode", "type": "int", "desc": "Mode."}, {"name": "option", "type": "bool", "desc": "Option."}], "returns": [{"type": "bool", "desc": "Engine result."}], "summary": "TaskVehicleEntryInteraction.", "notes": "Only modes 1 and 2. Boolean meaning unverified."},
+    "TaskVehicleStorageInteraction": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped."}, {"name": "vehicle", "type": "entity", "desc": "Vehicle."}, {"name": "selector", "type": "int", "desc": "Selector."}], "returns": [{"type": "bool", "desc": "Engine result."}], "summary": "TaskVehicleStorageInteraction.", "notes": "Type 3 only. Nonzero uint32 selector, no optional item."},
+    "TaskWanderWithSpeed": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped."}, {"name": "magnitude", "type": "float", "desc": "Magnitude."}, {"name": "scalar", "type": "float", "desc": "Scalar."}, {"name": "flags", "type": "int", "desc": "Flags."}], "returns": [], "summary": "TaskWanderWithSpeed.", "notes": "Speed 0 to 1, type and gait 1, finite scalar, flags 0 to 15."},
+    "UpdatePedTaskTravelSpeed": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped."}, {"name": "magnitude", "type": "float", "desc": "Magnitude."}], "returns": [], "summary": "UpdatePedTaskTravelSpeed.", "notes": "Speed 0 to 1, type and gait 1."},
+    "TaskVehicleTransferInventoryItem": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped."}, {"name": "vehicle", "type": "entity", "desc": "Vehicle."}, {"name": "selector", "type": "int", "desc": "Selector."}, {"name": "inventoryId", "type": "int", "desc": "Inventoryid."}, {"name": "guid0", "type": "int", "desc": "Guid0."}, {"name": "guid1", "type": "int", "desc": "Guid1."}, {"name": "guid2", "type": "int", "desc": "Guid2."}, {"name": "guid3", "type": "int", "desc": "Guid3."}], "returns": [{"type": "bool", "desc": "Task result. Item removal can precede failure."}], "summary": "Transfers one inventory item during a vehicle interaction.", "notes": "Removes item before task dispatch. False does not imply rollback. Restricted to positive ID matching ped, supplied four-word GUID in script order, no second item. No guarantee of gameplay outcome. Review required before integration."},
+    "GetNavmeshRouteDistanceRemaining": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}], "returns": [{"name": "status", "type": "uint", "desc": "Engine status (observed 0, 2, 3); meanings not guaranteed."}, {"name": "distanceRemaining", "type": "float", "desc": "Remaining route distance, initialized to zero."}, {"name": "pathReady", "type": "bool", "desc": "Engine path flag, initialized to false."}], "summary": "Returns the navigation task status and remaining route distance with typed output values.", "notes": "Exact build 1.0.2.1: handler initializes two 4-byte outputs, writes float distance and a 0/1 flag; the original three-argument pointer-marker form remains callable. No live gameplay verification.", "example": "local status, distance, ready = GetNavmeshRouteDistanceRemaining(ped)"},
+    "UpdateTaskLeadAndConverseData": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped with an active lead-and-converse task."}, {"name": "recordingHash", "type": "uint", "desc": "Hash of loaded waypoint recording."}, {"name": "option", "type": "bool", "desc": "Engine Boolean setting, meaning unverified."}], "returns": [], "summary": "Requests an update of an active lead-and-converse task to a loaded recorded route.", "notes": "Restricted waypoint mode2. Preset key zero, other optional fields use corroborated constructor defaults; 19 raw cells packed by host. Both named and raw alias calls now require the three safe arguments. No gameplay test or task completion guarantee."},
+    "TaskLeadAndConverse": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped receiving the task."}, {"name": "otherPed", "type": "entity", "desc": "Other ped handle."}, {"name": "recordingHash", "type": "uint", "desc": "Loaded waypoint recording hash."}, {"name": "option", "type": "bool", "desc": "Engine Boolean, semantics unverified."}], "returns": [], "summary": "Requests a lead-and-converse task along a loaded recorded route.", "notes": "Mode2 only. Host packs exact 26 cells and supplies five negative default float sentinels, no user-provided pointer or raw structure. Raw hash row retained but input restricted to this signature. No live test."},
+    "TaskLeadPedOnWaypointRecording": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped receiving the task."}, {"name": "targetPed", "type": "entity", "desc": "Distinct second ped."}, {"name": "recording", "type": "uint", "desc": "Loaded waypoint recording hash."}, {"name": "setting00", "type": "float", "desc": "Finite setting at offset 0x00. Meaning unverified."}, {"name": "setting04", "type": "float", "desc": "Finite setting at offset 0x04. Meaning unverified."}, {"name": "setting08", "type": "float", "desc": "Finite setting at offset 0x08. Meaning unverified."}, {"name": "setting0C", "type": "float", "desc": "Finite setting at offset 0x0C. Meaning unverified."}, {"name": "setting10", "type": "float", "desc": "Finite setting at offset 0x10. Meaning unverified."}, {"name": "option14", "type": "bool", "desc": "Option byte at offset 0x14."}], "returns": [], "summary": "Requests a lead task on a loaded waypoint recording.", "notes": "Both aliases require the typed arguments. No caller pointers. No live verification."},
+    "TaskLeadPedOnWaypointRecordingWithSpeed": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped receiving the task."}, {"name": "targetPed", "type": "entity", "desc": "Distinct second ped."}, {"name": "recording", "type": "uint", "desc": "Loaded waypoint recording hash."}, {"name": "setting00", "type": "float", "desc": "Finite setting at offset 0x00. Meaning unverified."}, {"name": "setting04", "type": "float", "desc": "Finite setting at offset 0x04. Meaning unverified."}, {"name": "setting08", "type": "float", "desc": "Finite setting at offset 0x08. Meaning unverified."}, {"name": "setting0C", "type": "float", "desc": "Finite setting at offset 0x0C. Meaning unverified."}, {"name": "setting10", "type": "float", "desc": "Finite setting at offset 0x10. Meaning unverified."}, {"name": "option14", "type": "bool", "desc": "Option byte at offset 0x14."}, {"name": "magnitude", "type": "float", "desc": "Speed magnitude from zero to one."}], "returns": [], "summary": "Requests a lead task on a loaded waypoint recording.", "notes": "Both aliases require the typed arguments. No caller pointers. No live verification."},
+    "DeleteScenarioPoint": {"host_adapter": true, "params": [{"name": "scenarioPoint", "type": "entity", "desc": "Mapped scenario-point handle, e.g. returned by CreateScenarioPointHash."}], "returns": [], "summary": "Requests deletion of an existing scenario point.", "notes": "Named and raw-hash calls validate the mapped handle with DoesScenarioPointExist then pass a host-owned 16-byte reference. No caller pointer is accepted; the engine does not return deletion status. Original raw table and managed signature retained. Gameplay untested."},
+    "GetPositionAlongRoute": {"host_adapter": true, "params": [{"name": "recordingHash", "type": "uint", "desc": "Waypoint recording hash."}, {"name": "distance", "type": "float", "desc": "Finite non-negative route distance."}], "returns": [{"name": "found", "type": "bool", "desc": "Route lookup succeeded."}, {"name": "x", "type": "float", "desc": "Sampled route vector component."}, {"name": "y", "type": "float", "desc": "Sampled route vector component."}, {"name": "z", "type": "float", "desc": "Sampled route vector component."}, {"name": "auxX", "type": "float", "desc": "Auxiliary vector component; exact gameplay meaning unverified."}, {"name": "auxY", "type": "float", "desc": "Auxiliary vector component; exact gameplay meaning unverified."}, {"name": "auxZ", "type": "float", "desc": "Auxiliary vector component; exact gameplay meaning unverified."}], "summary": "Samples the position of a loaded waypoint recording at a distance along its route.", "notes": "Two aligned 16-byte output buffers owned by host; returns six numeric components. The engine Boolean reports existing route, not guaranteed in-range sample. No external pointer or live test."},
+    "CanStartItemInteraction": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}, {"name": "interactionKey", "type": "uint", "desc": "interactionKey."}], "returns": [{"type": "bool", "desc": "Engine result."}], "summary": "Nonzero lookup key only.", "notes": "Nonzero lookup key only. Host owns the writable record. Alternate selector and optional flags are zero. Offline only."},
+    "PlayEntityScriptedAnim": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}, {"name": "dictionary", "type": "uint", "desc": "dictionary."}, {"name": "clip", "type": "uint", "desc": "clip."}], "returns": [], "summary": "Restricted to a ped and a loaded dictionary.", "notes": "Restricted to a ped and a loaded dictionary. Default blends, no secondary task or transforms. Offline only."},
+    "TaskEnterNearestVehicle": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}], "returns": [{"type": "bool", "desc": "Engine result."}], "summary": "Requests a nearby vehicle search.", "notes": "Requests a nearby vehicle search. True reports submission only. Offline only."},
+    "CheckPedItemInteractionState": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}], "returns": [{"type": "bool", "desc": "Engine result."}], "summary": "Single-ped preset uses flag 4.", "notes": "Single-ped preset uses flag 4. Optional extended form takes ped, phaseMin, phaseMax, clipMin, clipMax and flags. Zero disables a bound. Supported flag mask 0x3E. Offline only."},
+    "StartPedItemInteractionByHash": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}, {"name": "itemHash", "type": "uint", "desc": "itemHash."}], "returns": [{"type": "bool", "desc": "Engine result."}], "summary": "Requests an item interaction by hash.", "notes": "Requests an item interaction by hash. No secondary object or custom flags. The result does not establish completion."},
+    "TaskVehicleFollowWaypointRecordingAdvanced": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}, {"name": "vehicle", "type": "entity", "desc": "vehicle."}, {"name": "recording", "type": "uint", "desc": "recording."}, {"name": "startIndex", "type": "int", "desc": "startIndex."}, {"name": "endIndex", "type": "int", "desc": "endIndex."}, {"name": "setting0C", "type": "int", "desc": "setting0C."}, {"name": "setting10", "type": "int", "desc": "setting10."}, {"name": "setting14", "type": "int", "desc": "setting14."}, {"name": "option18", "type": "bool", "desc": "option18."}, {"name": "option19", "type": "bool", "desc": "option19."}, {"name": "speed", "type": "float", "desc": "speed."}, {"name": "setting28", "type": "float", "desc": "setting28."}, {"name": "setting2C", "type": "int", "desc": "setting2C."}, {"name": "setting30", "type": "float", "desc": "setting30."}, {"name": "setting34", "type": "int", "desc": "setting34."}, {"name": "setting54", "type": "float", "desc": "setting54."}, {"name": "setting58", "type": "float", "desc": "setting58."}, {"name": "setting5C", "type": "int", "desc": "setting5C."}], "returns": [], "summary": "Requests playback for a seated driver.", "notes": "Requests playback for a seated driver. Loaded recording only. Ordered nonnegative indices below point count. Zero auxiliary profile only, no claim of gameplay defaults or network ownership. Vehicle task changes playback state. No runtime verification."},
+    "TaskVehicleFollowWaypointRecordingNoDriver": {"host_adapter": true, "params": [{"name": "vehicle", "type": "entity", "desc": "vehicle."}, {"name": "recording", "type": "uint", "desc": "recording."}, {"name": "startIndex", "type": "int", "desc": "startIndex."}, {"name": "endIndex", "type": "int", "desc": "endIndex."}, {"name": "setting0C", "type": "int", "desc": "setting0C."}, {"name": "setting10", "type": "int", "desc": "setting10."}, {"name": "setting14", "type": "int", "desc": "setting14."}, {"name": "option18", "type": "bool", "desc": "option18."}, {"name": "option19", "type": "bool", "desc": "option19."}, {"name": "speed", "type": "float", "desc": "speed."}, {"name": "setting28", "type": "float", "desc": "setting28."}, {"name": "setting2C", "type": "int", "desc": "setting2C."}, {"name": "setting30", "type": "float", "desc": "setting30."}, {"name": "setting34", "type": "int", "desc": "setting34."}, {"name": "setting54", "type": "float", "desc": "setting54."}, {"name": "setting58", "type": "float", "desc": "setting58."}, {"name": "setting5C", "type": "int", "desc": "setting5C."}, {"name": "extraValue", "type": "float", "desc": "extraValue."}, {"name": "extraOption", "type": "bool", "desc": "extraOption."}], "returns": [], "summary": "Requests vehicle playback with an empty driver seat.", "notes": "Requests vehicle playback with an empty driver seat. Loaded recording only. Ordered nonnegative indices below point count. Zero auxiliary profile only, no claim of gameplay defaults or network ownership. Vehicle task changes playback state. No runtime verification."},
+    "GetEntityScenarioPointCountUpTo128": {"host_adapter": true, "params": [{"name": "entity", "type": "entity", "desc": "entity."}], "returns": [{"type": "int", "desc": "Count capped at 128, or -1 on error."}], "summary": "Counts up to 128 scenario points attached to the entity.", "notes": "Counts up to 128 scenario points attached to the entity. Returns -1 on invalid input or inconsistent output. No handles exposed."},
+    "AppendPedConverseAreaTagList4B8": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}, {"name": "tagId", "type": "uint", "desc": "tagId."}], "returns": [], "summary": "Appends one nonzero tag to a conversation list.", "notes": "Appends one nonzero tag to a conversation list. The list offset distinguishes the target. Allow or block behavior is unverified."},
+    "AppendPedConverseVolumeTagList488": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}, {"name": "tagId", "type": "uint", "desc": "tagId."}], "returns": [], "summary": "Appends one nonzero tag to a conversation list.", "notes": "Appends one nonzero tag to a conversation list. The list offset distinguishes the target. Allow or block behavior is unverified."},
+    "AppendPedConverseAreaTagList4A8": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}, {"name": "tagId", "type": "uint", "desc": "tagId."}], "returns": [], "summary": "Appends one nonzero tag to a conversation list.", "notes": "Appends one nonzero tag to a conversation list. The list offset distinguishes the target. Allow or block behavior is unverified."},
+    "AppendPedConverseVolumeTagList478": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "ped."}, {"name": "tagId", "type": "uint", "desc": "tagId."}], "returns": [], "summary": "Appends one nonzero tag to a conversation list.", "notes": "Appends one nonzero tag to a conversation list. The list offset distinguishes the target. Allow or block behavior is unverified."},
+    "RegisterScenarioPointObjectTarget": {"host_adapter": true, "params": [{"name": "scenarioPoint", "type": "entity", "desc": "scenarioPoint."}, {"name": "objectHandle", "type": "entity", "desc": "objectHandle."}, {"name": "key", "type": "int", "desc": "key."}, {"name": "option", "type": "bool", "desc": "option."}], "returns": [{"type": "bool", "desc": "Engine result."}], "summary": "Registers a mapped object at a scenario point.", "notes": "Registers a mapped object at a scenario point. Opaque 32-bit key and Boolean. Both aliases accept only mapped handles. No live gameplay test."},
+    "GetScriptAreaScenarioPointCount": {"host_adapter": true, "params": [{"name": "area", "type": "int", "desc": "area."}], "returns": [{"type": "int", "desc": "Returned count up to 4096, or -1 on host failure."}], "summary": "Counts scenario points returned for a script area with type and options zero.", "notes": "Counts scenario points returned for a script area with type and options zero. Maximum 4096 candidates. Zero may indicate an unknown area. Raw form remains void."},
+    "GetAnimItemMotionClip": {"host_adapter": true, "params": [{"name": "itemHash", "type": "uint", "desc": "Animation item hash."}], "returns": [{"name": "found", "type": "bool", "desc": "Animation item was found and had the expected motion type."}, {"name": "dictionaryHash", "type": "uint", "desc": "Motion dictionary hash."}, {"name": "clipHash", "type": "uint", "desc": "Motion clip hash."}], "summary": "Resolves motion dictionary and clip hashes for an animation item.", "notes": "TASK catalogue animation helper; not a direct task-dispatch call. Exact handler writes two DWORD hashes after item lookup and type check. Host owns both output buffers. Original raw row remains but raw address arguments are rejected. Gameplay untested."},
+    "GetScenarioPointCountInBox": {"host_adapter": true, "params": [{"name": "x", "type": "float", "desc": "Box center X."}, {"name": "y", "type": "float", "desc": "Box center Y."}, {"name": "z", "type": "float", "desc": "Box center Z."}, {"name": "scaleX", "type": "float", "desc": "Positive box X scale."}, {"name": "scaleY", "type": "float", "desc": "Positive box Y scale."}, {"name": "scaleZ", "type": "float", "desc": "Positive box Z scale."}], "returns": [{"name": "count", "type": "int", "desc": "Number of points up to engine limit 4096; -1 if creation or validation fails."}], "summary": "Counts scenario points inside a temporary axis-aligned box.", "notes": "Restricted descriptive adapter. Creates an engine volbox with finite bounded coordinates and positive scale, counts using host-owned fixed-capacity storage, then requests deletion of that exact newly created volume before returning. No existing volume ID, external pointer, result handles, optional filters or rotation. Runtime untested."},
+    "GetAnimItemClipData": {"host_adapter": true, "params": [{"name": "itemHash", "type": "uint", "desc": "itemHash."}], "returns": [{"name": "found", "type": "bool", "desc": "found."}, {"name": "dictionaryHash", "type": "uint", "desc": "dictionaryHash."}, {"name": "clipHash", "type": "uint", "desc": "clipHash."}, {"name": "phase", "type": "float", "desc": "phase."}, {"name": "value36", "type": "float", "desc": "value36."}, {"name": "rate", "type": "float", "desc": "rate."}, {"name": "flags", "type": "uint", "desc": "flags."}], "summary": "Reads animation clip metadata.", "notes": "Reads animation clip metadata. Meaning of value36 unverified. Both aliases require one hash."},
+    "MarkAnimItemUsed": {"host_adapter": true, "params": [{"name": "item", "type": "int", "desc": "item."}, {"name": "owner0", "type": "uint", "desc": "owner0."}, {"name": "owner1", "type": "uint", "desc": "owner1."}, {"name": "owner2", "type": "uint", "desc": "owner2."}, {"name": "owner3", "type": "uint", "desc": "owner3."}], "returns": [{"name": "result", "type": "int", "desc": "result."}], "summary": "Requests a cooldown update using four owner words.", "notes": "Requests a cooldown update using four owner words. Returns 1 even when skipped. Original vector alias retained."},
+    "SelectAnimItemBasic": {"host_adapter": true, "params": [{"name": "setHash", "type": "uint", "desc": "Animation item set hash."}, {"name": "x", "type": "float", "desc": "Finite context component; engine uses spatial arithmetic."}, {"name": "y", "type": "float", "desc": "Finite context component; engine uses spatial arithmetic."}, {"name": "z", "type": "float", "desc": "Finite context component; engine uses spatial arithmetic."}], "returns": [{"name": "itemHash", "type": "uint", "desc": "Selected item hash, zero if no result."}], "summary": "Requests basic weighted animation item selection from an item set.", "notes": "Restricted descriptive TASK catalogue animation helper. Three finite context components within +/-100000, fourth word zero. Optional scalar filters set to zero, material sentinel -1, host-owned empty list; no caller pointer. Exact optional filter effects and successful gameplay selection are not established. Original raw row retained, unsafe arguments refused."},
+    "TaskVehicleBootInteraction": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}, {"name": "vehicle", "type": "entity", "desc": "Vehicle handle."}, {"name": "option", "type": "bool", "desc": "Engine option, meaning unverified."}], "returns": [{"type": "bool", "desc": "Engine result."}], "summary": "Requests a vehicle boot interaction.", "notes": "Only index 5 is supported. The raw form takes a vehicle handle, index 5 and a Boolean after the ped. No pointer input."},
+    "TaskRappelDownWallWithRope": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}, {"name": "rope", "type": "entity", "desc": "Existing mapped rope reference."}], "returns": [], "summary": "Requests a rappel using a ped and an existing rope reference.", "notes": "The named adapter supplies five unused zero cells between two 16-byte references. The raw alias retains the original arguments. A plain AddRope integer is not proven compatible."},
+    "TaskInvestigateAdvancedAtCoord": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}, {"name": "x", "type": "float", "desc": "Finite X."}, {"name": "y", "type": "float", "desc": "Finite Y."}, {"name": "z", "type": "float", "desc": "Finite Z."}], "returns": [], "summary": "Requests an investigation at a nonzero coordinate.", "notes": "Only the coordinate branch is exposed. The host supplies the 80-byte record with optional fields cleared. No in-game test."},
+    "TaskEntityInteractionAtCoord": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}, {"name": "selector", "type": "uint", "desc": "Nonzero unsigned 32-bit integer key."}, {"name": "x", "type": "float", "desc": "Finite X."}, {"name": "y", "type": "float", "desc": "Finite Y."}, {"name": "z", "type": "float", "desc": "Finite Z."}], "returns": [{"name": "success", "type": "bool", "desc": "Native success flag."}], "summary": "Requests an interaction at a coordinate using the specified selector.", "notes": "The host constructs a 96-byte coordinate record. Only type 2 and target mode 1 are supported. No game test."},
+    "TaskEntityInteractionMode2AtCoord": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}, {"name": "x", "type": "float", "desc": "Finite X."}, {"name": "y", "type": "float", "desc": "Finite Y."}, {"name": "z", "type": "float", "desc": "Finite Z."}], "returns": [{"name": "success", "type": "bool", "desc": "Native success flag."}], "summary": "Requests an interaction at a coordinate using the default selector.", "notes": "The host constructs a 96-byte coordinate record. Only type 2 and target mode 1 are supported. No game test."},
+    "TaskDropCarriedEntity": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}, {"name": "carriedEntity", "type": "entity", "desc": "First currently carried entity."}], "returns": [], "summary": "Requests a drop of the first entity the ped carries.", "notes": "Other targets are ignored. Optional drop fields are unavailable."},
+    "GetItemInteractionTargetData": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}], "returns": [{"name": "success", "type": "bool", "desc": "Native success flag."}, {"name": "target", "type": "entity", "desc": "Target handle."}, {"name": "word16", "type": "uint", "desc": "Word at offset 16."}, {"name": "word20", "type": "uint", "desc": "Word at offset 20."}, {"name": "x32", "type": "float", "desc": "Component at region 32."}, {"name": "y32", "type": "float", "desc": "Component at region 32."}, {"name": "z32", "type": "float", "desc": "Component at region 32."}, {"name": "x48", "type": "float", "desc": "Component at region 48."}, {"name": "y48", "type": "float", "desc": "Component at region 48."}, {"name": "z48", "type": "float", "desc": "Component at region 48."}], "summary": "Reads item interaction target data into host-owned storage.", "notes": "The two words and the components have no verified gameplay labels."},
+    "GetFishingTaskState": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}], "returns": [{"name": "success", "type": "bool", "desc": "Native success flag."}, {"name": "state", "type": "int", "desc": "Value on success."}], "summary": "Reads the fishing task state.", "notes": "The second result is only meaningful on success."},
+    "GetFishingReelInput": {"host_adapter": true, "params": [{"name": "ped", "type": "entity", "desc": "Ped handle."}], "returns": [{"name": "success", "type": "bool", "desc": "Native success flag."}, {"name": "input", "type": "float", "desc": "Value on success."}], "summary": "Reads the fishing task input.", "notes": "The second result is only meaningful on success."},
+    "AssistedMovementGetRouteProgress": {"host_adapter": true, "params": [], "returns": [{"name": "progress", "type": "int", "desc": "Route value or minus one."}, {"name": "index", "type": "int", "desc": "Index on success."}], "summary": "Reads the assisted movement route and index.", "notes": "Ignore the index if progress is -1."},
+    "OpenSequenceTask": {"host_adapter": true, "params": [], "returns": [{"name": "sequence", "type": "int", "desc": "Sequence ID."}], "summary": "Opens a task sequence and returns its ID.", "notes": "Use the returned value with CloseSequenceTask and ClearSequenceTask."},
+    "ClearSequenceTask": {"host_adapter": true, "params": [{"name": "sequence", "type": "int", "desc": "Signed 32-bit sequence ID."}], "returns": [{"name": "updated", "type": "int", "desc": "Updated sequence ID."}], "summary": "Clears a task sequence.", "notes": "An initialized integer pointer marker is also accepted."},
+    "WaypointRecordingGetNumPoints": {"host_adapter": true, "params": [{"name": "recording", "type": "int", "desc": "Waypoint recording key."}], "returns": [{"name": "success", "type": "bool", "desc": "Native success flag."}, {"name": "count", "type": "int", "desc": "Point count on success."}], "summary": "Reads a recording\u2019s point count.", "notes": "Ignore count on failure."},
+    "WaypointRecordingGetCoord": {"host_adapter": true, "params": [{"name": "recording", "type": "int", "desc": "Waypoint recording key."}, {"name": "index", "type": "int", "desc": "Point index."}], "returns": [{"name": "success", "type": "bool", "desc": "Native success flag."}, {"name": "coord", "type": "vector3", "desc": "Coordinate on success."}], "summary": "Reads a recorded waypoint position.", "notes": "Ignore coord on failure."},
+    "WaypointRecordingGetClosestWaypoint": {"host_adapter": true, "params": [{"name": "recording", "type": "int", "desc": "Waypoint recording key."}, {"name": "position", "type": "vector3", "desc": "Search position."}, {"name": "placeholder", "type": "any", "desc": "Pass nil in this position."}, {"name": "p3", "type": "int", "desc": "Fourth argument."}, {"name": "p4", "type": "int", "desc": "Fifth argument."}], "returns": [{"name": "success", "type": "bool", "desc": "Native success flag."}, {"name": "index", "type": "int", "desc": "Closest index on success."}], "summary": "Queries the closest recorded waypoint.", "notes": "Keep the nil placeholder before the final two arguments. Their meanings remain unverified."},
     "PlayerPedId": {
       "params": [],
       "returns": [{"name": "ped", "type": "entity", "desc": "Integer entity handle of the local player's ped."}],

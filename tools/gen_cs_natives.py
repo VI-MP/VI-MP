@@ -12,7 +12,7 @@ IN_LUA = {
     "NetworkHasControlOfNetworkId", "NetworkIsPlayerActive", "NetworkRequestControlOfNetworkId", "SetPlayerModel",
 }
 
-PARAM = {"i": "int", "h": "InputArgument", "f": "float", "b": "bool", "a": "InputArgument", "e": "int", "v": "Vector3"}
+PARAM = {"k": "ulong", "i": "int", "h": "InputArgument", "f": "float", "b": "bool", "a": "InputArgument", "e": "int", "v": "Vector3"}
 RESULT = {"-": "void", "k": "ulong", "i": "int", "h": "uint", "f": "float", "b": "bool", "a": "int", "e": "int", "v": "Vector3"}
 
 # Methods of the API class written by hand (API.cs and the shared part): a native named the same is not generated,
@@ -26,6 +26,15 @@ def hand_written():
     for path in HAND_WRITTEN:
         with open(path, encoding="utf-8") as f:
             names.update(HAND_METHOD.findall(f.read()))
+    # Keep the existing InputArgument pair alongside the typed out overload.
+    names.discard("GetNavmeshRouteDistanceRemaining")
+    # Preserve the original generated method next to the restricted typed form.
+    names.discard("TaskLeadAndConverse")
+    names.discard("DeleteScenarioPoint")
+    names.difference_update({"CanStartItemInteraction", "PlayEntityScriptedAnim"})
+    names.difference_update({'N_0x23abd12a62a2b452','N_0x9226881282a84ea0','N_0x925cced065f1d275','N_0xf5794c05d9290abc','N_0x71baf6da5f71a88f'})
+    names.difference_update({"N_0xe9dbc6aee3ca9477", "N_0xedf4bcce7422ed10"})
+    names.discard("N_0x6701043b76f92249")
     return names
 
 
@@ -61,9 +70,15 @@ def main():
         rtype = RESULT[ret]
         args = ["p%d" % i for i in range(len(params))]
         decl = ", ".join("%s %s" % (PARAM[t], a) for t, a in zip(params, args))
-        call = ", ".join(['"%s"' % name] + args)
+        call = ", ".join(['"%s"' % name] + [("unchecked((long)%s)" % a) if t == "k" else a for t, a in zip(params, args)])
         body = ("Run(%s)" if rtype == "void" else "Get<%s>(%%s)" % rtype) % call
+        if rtype == "ulong" and not name.startswith("N_") and name.startswith("GetVehicle"):
+            body = "unchecked((ulong)Get<long>(%s))" % call
         api.append("        public static %s %s(%s) => %s;" % (rtype, name, decl, body))
+        if params == "ki" and ret == "b":
+            raw = f"N_0x{nid:016x}"
+            if any(row[0] == raw and row[3] == "ai" for row in natives):
+                api.append(f'        public static bool {raw}(ulong p0, int p1) => Get<bool>("{raw}", unchecked((long)p0), p1);')
         if "v" in params:
             flat, pass_ = [], []
             for t, a in zip(params, args):

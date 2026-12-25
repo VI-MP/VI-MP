@@ -181,6 +181,8 @@ def build_catalogs(data_dir: pathlib.Path) -> tuple[dict, list, str]:
             }
             if v.get("aliases"):
                 rec["a"] = [pascal(a) for a in v["aliases"]]
+            if "legacy_params" in v:
+                rec["legacy_params"] = v["legacy_params"]
             if v.get("by"):
                 rec["by"] = v["by"]
                 rec["a"] = rec.get("a", []) + [f"N_0x{int(v['unnamed_alias'][3:], 16):016x}"]
@@ -194,6 +196,13 @@ def build_catalogs(data_dir: pathlib.Path) -> tuple[dict, list, str]:
                 rec["wrap"] = True
             if lua_name in overrides:
                 rec["ov"] = overrides[lua_name]
+                if rec["ov"].get("host_adapter"):
+                    # Keep the physical ABI for comparison, but document the Lua call.
+                    rec["raw_params"] = rec["p"]
+                    rec["p"] = [arg["type"] for arg in rec["ov"]["params"]]
+                    rec["raw_result"] = rec["r"]
+                    results = rec["ov"]["returns"]
+                    rec["r"] = results[0]["type"] if results else None
             named_entries.append(rec)
 
     # Sanity check against client/natives_fivem.inc
