@@ -1070,6 +1070,83 @@ function VimpIsLoadingScreenShown() end
 --- (CC BY 4.0, https://github.com/modpapi/scripthook-vi).
 --- Adapted here to VI:MP Lua ABI and editor annotations.
 
+--- Upper bound for breakable lock object indices. A slot may have no live object.
+---@param vehicle integer
+---@return integer
+function GetNumBreakableVehicleLockObjects(vehicle) end
+
+--- Checks whether a dynamic entity has every selected item flag in the low 60 bits of the mask.
+--- Pass an exact integer in Lua or ulong in C#. The upper four bits are ignored. An invalid dynamic entity returns false. This query reads item flags and does not check interaction or carry state.
+---@param entity VimpEntityHandle
+---@param mask integer
+---@return boolean
+function HasEntityItemFlags(entity, mask) end
+
+--- Checks whether the owned-entity resource registry has room for this entity or already contains it.
+---@param entity VimpEntityHandle
+---@return boolean
+function CanAddOwnedEntity(entity) end
+
+---@param player integer
+---@return boolean
+---@return integer
+function GetPlayerIdealAimTargetBone(player) end
+
+---@param player integer
+---@return boolean
+---@return VimpEntityHandle
+function GetPlayerCurrentFocusEntity(player) end
+
+---@param key integer
+---@param id integer
+---@return boolean
+function HasPlayerDataEntryById(key, id) end
+
+---@param key integer
+---@param firstValue integer
+---@param secondValue integer
+---@return boolean
+function HasPlayerDataEntryByPair(key, firstValue, secondValue) end
+
+---@param key integer
+---@param track integer
+---@param index integer
+---@return boolean
+function HasPlayerDataTrackEntry(key, track, index) end
+
+---@return boolean
+function IsPlayerDataTableAvailable() end
+
+---@param player integer
+---@return boolean
+---@return VimpEntityHandle entity Zero when the record has no entity.
+function GetPlayerCurrentFocusInfo(player) end
+
+---@param areaType integer
+---@return boolean
+---@return integer id
+---@return integer nameHash
+---@return integer type
+function GetCurrentPlayerScriptAreaOfType(areaType) end
+
+---Checks a position and angle against the ped fishing conditions. An active fishing task is optional.
+---@param ped VimpEntityHandle
+---@param position vector3
+---@param angleRadians number
+---@return boolean passes
+function DoesPedPassFishingPositionCheck(ped, position, angleRadians) end
+
+--- False before world readiness or for ID -1. Supply the original type hash and ID from CreateGravityWell.
+---@param typeHash integer
+---@param id integer
+---@return boolean
+function DoesGravityWellExist(typeHash, id) end
+
+--- Reads ped component slot 32, byte offset 18, bit 6. Missing data returns false. Vehicle occupancy is unproven.
+---@param ped VimpEntityHandle
+---@return boolean
+function IsPedComponent32Byte18Bit6Set(ped) end
+
 --- Checks whether a vehicle model has all requested tags.
 ---@overload fun(model: integer, ...: integer): boolean
 ---@param model integer
@@ -1084,10 +1161,130 @@ function DoesVehicleModelHaveAllTags(model, tags) end
 ---@return boolean
 function DoesVehicleModelHaveAnyTag(model, tags) end
 
+--- Checks a packed 64-bit request ID and token with a 32-bit kind. A valid request need not be loaded.
+---@param idAndToken integer
+---@param kind integer
+---@return boolean
+function IsRequestHandleValid(idAndToken, kind) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return number
+function GetVehicleSpatialFallbackValue(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+function ResetPedBuddyAreas(arg1) end
+
+--- Requires control of the ped. Installs override 4 on component 0x47. False is an active override.
+---@param ped VimpEntityHandle
+---@param enabled boolean
+function ApplyPedComponent47Override4(ped, enabled) end
+
+--- Requires control of the ped. Removes override 4 on component 0x47, leaving its stored value inactive.
+---@param ped VimpEntityHandle
+function ClearPedComponent47Override4(ped) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 VimpEntityHandle
+function AddPedBuddyReference(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 VimpEntityHandle
+function DropPedBuddyReference(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+function ClearPedBuddyReferences(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+function ClearPedInventoryOverride50(arg1) end
+
 --- Returns up to 160 unsigned vehicle tag hashes in tag index order.
 ---@param vehicle VimpEntityHandle
 ---@return integer[]
 function GetAllVehicleTags(vehicle) end
+
+---Vehicle-local bounds. Missing or degenerate bounds return false and zeros.
+---@param vehicle VimpEntityHandle
+---@return boolean success
+---@return number minX
+---@return number minY
+---@return number minZ
+---@return number maxX
+---@return number maxY
+---@return number maxZ
+function GetVehicleBounds(vehicle) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function AreVehiclePhysicsEntriesClear(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsVehicleGatedFlag224Bit2Set(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsTrainComponentD8Bit2Set(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsVehicleParkingFlag7Set(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsVehicleAttachmentByteA0Nonzero(arg1) end
+
+--- Requires control of the ped. Overwrites all 64 melee action disable flags, including existing choices. Clearing cannot restore the previous mask.
+---@param ped VimpEntityHandle
+function ApplyAllPedMeleeActionDisableFlags(ped) end
+
+--- Requires control of the ped. Overwrites all 64 melee action disable flags, including existing choices. Clearing cannot restore the previous mask.
+---@param ped VimpEntityHandle
+function ClearAllPedMeleeActionDisableFlags(ped) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+function ClearBoatMotionScalar(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 number
+function ApplyBoatGroundingScalar(arg1, arg2) end
+
+--- Sets the indicated flag on a currently owned vehicle with the matching component. No gameplay effect is guaranteed.
+---@param vehicle VimpEntityHandle
+---@param enabled boolean
+function ApplyTowArmFlag123(vehicle, enabled) end
+
+--- Sets the indicated flag on a currently owned vehicle with the matching component. No gameplay effect is guaranteed.
+---@param vehicle VimpEntityHandle
+---@param enabled boolean
+function ApplyTowArmFlag125(vehicle, enabled) end
+
+--- Sets the indicated flag on a currently owned vehicle with the matching component. No gameplay effect is guaranteed.
+---@param vehicle VimpEntityHandle
+---@param enabled boolean
+function ApplyTrainFlag9(vehicle, enabled) end
+
+--- Reads a ped flag used in interaction checks. A missing ped or component returns false.
+---@param ped VimpEntityHandle
+---@return boolean
+function IsPedInteractionFlag244Set(ped) end
+
+--- Reads a ped flag used in interaction checks. A missing ped or component returns false.
+---@param ped VimpEntityHandle
+---@return boolean
+function IsPedInteractionFlag245Set(ped) end
 
 --- Returns the set shop-type indices (0–43) configured for this item.
 ---@param item integer
@@ -1098,6 +1295,11 @@ function GetShopTypesForVehicleItem(item) end
 ---@param item integer
 ---@return integer[]
 function GetShopTypesForModItem(item) end
+
+--- Requires control of the ped. Changes bit 3 at +0x5C of component 0x20043, creating the component if absent.
+---@param ped VimpEntityHandle
+---@param enabled boolean
+function ChangePedComponent43Flag3(ped, enabled) end
 
 --- Checks all requested tags on a vehicle instance.
 ---@overload fun(vehicle: VimpEntityHandle, ...: integer): boolean
@@ -1112,6 +1314,26 @@ function DoesVehicleHaveAllTags(vehicle, tags) end
 ---@param tags integer[]
 ---@return boolean
 function DoesVehicleHaveAnyTag(vehicle, tags) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsFishingRodFlag29Bit3Set(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return VimpEntityHandle
+function GetFishingRodLinkedEntity(arg1) end
+
+--- Requires authority over the ped. Sets AI field +0x184 to a finite value in [0, 1].
+---@param ped VimpEntityHandle
+---@param value number
+function SetPedAiScalar184(ped, value) end
+
+--- Requires authority over the ped. Sets +0x1C8 on component 0x20043, creating it if absent. Only 2, 3 and 4 are supported.
+---@param ped VimpEntityHandle
+---@param value 2|3|4
+function SetPedComponent43Mode1C8(ped, value) end
 
 --- Client native from the runtime catalogue (corroborated).
 ---@param arg1 VimpEntityHandle
@@ -1137,6 +1359,1108 @@ function GetEntityHeading(entity) end
 ---@param arg1 VimpEntityHandle
 ---@return number
 function GetEntitySpeed(arg1) end
+
+--- Local slot zero only. Accepts (2.8, 0.125) or (-1, 0.5). Negative fields are unchanged.
+---@param first number
+---@param second number
+function ApplyLocalPlayerSpecialAbilityParams(first, second) end
+
+--- Client native from the runtime catalogue (vimp).
+function ClearRelationshipValueUpperBound() end
+
+--- Client native from the runtime catalogue (vimp).
+function ClearRelationshipValueLowerBound() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return number
+function GetRelationshipValue() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return VimpModelKey|string
+function GetRelationshipTier() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipLevelLow() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipLevelMedium() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipLevelSuppressed() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsSwitchPartnerActive() end
+
+--- Reads the local player's saved anchor position.
+---@return VimpVector3
+function GetLocalPlayerSaveAnchorPosition() end
+
+--- Checks whether the local story player can switch to the supplied ped.
+---@param ped VimpEntityHandle
+---@return boolean
+function IsProtagonistPedReadyForSwitch(ped) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@return VimpModelKey|string
+function GetScriptedInteractionCooldownState(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipGoodOrBetter() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipValueMaxed() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return integer
+function GetRelationshipState() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipBelowGood() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipHigh() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipLevelLocked() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipLevelMax() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsProtagonistRelationshipLevelMin() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return number
+function GetSuspicionLevelOfPed(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1? boolean
+function SetIsSwitchPartnerActive(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@return integer
+function GetPartnerPlayerCharacterHash() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsPlayerSpawned() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return number
+function GetModifierForAiWeaponDamage() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return integer
+function GetLocalPlayerPedStateCode() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsWantedLevelDisabled(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@return boolean
+function AreAnyPedsSuspiciousOfPlayer(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@param arg2 VimpEntityHandle
+---@return boolean
+function IsEntityBlockedForPlayerTargeting(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@param arg2 VimpEntityHandle
+---@return boolean
+function IsVehicleBlockedForPlayerInteraction(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@return boolean
+function DoesLocalPlayerInteractiveFocusExist(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@param arg2 VimpEntityHandle
+---@return boolean
+function IsEntityInPlayerVehicleTargetingBlockList(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsIncludedInPedInteractiveFocus(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@return integer
+function GetDiscoverableLinkedNameHash(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@param arg2 integer
+---@param arg3 integer
+---@return boolean
+function IsDiscoveredCharacterNameKnown(arg1, arg2, arg3) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@param arg2 integer
+---@return integer
+function GetPlayerLevelThresholdValue(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1? boolean
+function SetIdentityDiscoveryFeedEnabled(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1? boolean
+function SetIdentityDiscoveryBlocked(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsPlayerCharacterSwapActive() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsLocalPlayerVehicleControlTaskStateTwo() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return integer
+function GetDiscoverableNameHashForModel(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsLocalPlayerPropertyDd068f98InRange1To10() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return integer
+function GetStandardNameHashForPedModel(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+function ResetPlayerVehicleTypeMask() end
+
+--- Client native from the runtime catalogue (vimp).
+function ResetPlayerProximityDistanceOverride() end
+
+--- Client native from the runtime catalogue (vimp).
+function ClearPlayerActionCategoryMask() end
+
+--- Client native from the runtime catalogue (vimp).
+function ResetPlayerBehaviourOverrideFlags() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+function AddPlayerActionCategoryBlocks(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@param arg2? boolean
+function SetPlayerBehaviourOverrideFlags(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+function BlockPlayerActivityFlags(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+function UnlockPlayerActivityFlags(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+function ClearLocalPlayerPositionOffsetFromVehicle() end
+
+--- Client native from the runtime catalogue (vimp).
+function ResetScriptedPlayerMoveSpeedMultiplier() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 number
+---@param arg2? boolean
+function SetScriptedPlayerMoveSpeedMultiplier(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 number
+function SetModifierForAiWeaponDamage(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@param arg2 integer
+---@return VimpModelKey|string
+function BuildDiscoverableCharacterNameHashFromKey(arg1, arg2) end
+
+--- Controls the local player's infinite underwater breath flag.
+---@param enabled boolean
+function ConfigureLocalPlayerInfiniteBreath(enabled) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsPropStorageBusy(arg1) end
+
+--- Reads the road node speed limit during initialized gameplay. Returns -1 for an invalid or unloaded node.
+---@param nodeId integer
+---@param milesPerHour? boolean
+---@return number
+function GetRoadNodeSpeedLimit(nodeId, milesPerHour) end
+
+--- Checks the registered area flag used by navmesh blocking.
+---@param areaId integer
+---@return boolean
+function HasAreaNavmeshBlockingFlag(areaId) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+function SetRelationshipState(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function HasLocalPlayerEventMask2WithinGameDay() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function HasLocalPlayerEventMask1WithinGameDay() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 number
+---@param arg2 number
+---@param arg3 number
+---@param arg4 integer
+---@param arg5 number
+function AdjustLocalPlayerInteractiveFocusAtCoordsWithHeading(arg1, arg2, arg3, arg4, arg5) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 number
+---@param arg2 number
+---@param arg3 number
+---@param arg4 integer
+function AdjustLocalPlayerInteractiveFocusAtCoords(arg1, arg2, arg3, arg4) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 boolean
+function ApplyLocalSpecialFocusSelector(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+function ApplyLocalPlayerStateHashOverride(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+function ClearLocalPlayerStateHashOverride() end
+
+--- Client native from the runtime catalogue (vimp).
+function ResetLocalSpecialAbilitySlotZeroPartOne() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsLocalSpecialAbilitySlotZeroActive() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsLocalSpecialAbilitySlotZeroEnabled() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsPlayerThresholdOverrideRequested() end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsLocalPlayerTeleportInactive() end
+
+--- Client native from the runtime catalogue (vimp).
+function MarkLocalPlayerStatePlaying() end
+
+--- Client native from the runtime catalogue (vimp).
+function MarkLocalPlayerStateDead() end
+
+--- Client native from the runtime catalogue (vimp).
+function MarkLocalPlayerStateArrested() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1? boolean
+function SetTimeOfLastArrestOrDeath(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@return boolean
+function IsPlayerGlobalRequirementIndexSet() end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function DoesEntitySupportObjectJoints(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@return number
+function GetDefaultDoorAutomaticDistance(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsPropADoor(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@param arg2 VimpModelKey
+---@return boolean
+function IsDoorFlagSet(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return boolean
+function HasDoorBarredFlag(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@param arg2 number
+---@return boolean
+function IsDoorOpen(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return boolean
+function HasDoorUnlockOverrideFlag(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return number
+function GetDoorTargetOpenRatio(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return boolean
+function HasDoorInUseFlag(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return boolean
+function HasDoorStuckFlag(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return boolean
+function HasDoorPhysicsFlag(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return boolean
+function IsBrokenDoor(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpModelKey
+---@return boolean
+function HasDoorBreachableFlag(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function HasObjectDamageFlag(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function HasPropStorage(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpVector3
+---@param arg2 VimpVector3
+---@param arg3 VimpVector3
+---@return VimpVector3
+function GetOffsetFromCoordAndRotationInWorldCoords(arg1, arg2, arg3) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return integer
+function GetObjectItemTypeHash(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return VimpModelKey|string
+function GetEntityItemUseLimit(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return number
+function GetEntityItemUseRatio(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function HasEntityItemUseCount(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return VimpModelKey|string
+function GetEntityItemUseCount(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsObjectItemFlagSetOrTimeReached(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return number
+function GetTotalPathLengthOfObject(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function DoesObjectExist(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function HasObjectItemUseCount(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2? boolean
+function ConfigurePrivatePropFragmentBit31(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2? boolean
+function ConfigurePrivatePropDamageBit0(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return boolean
+function HasEntityObjectJoint(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return boolean
+function IsGroupJointBroken(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return number
+function GetDriveArticulatedJointSpeedStrength(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return number
+function GetObjectJointDriveMagnitude(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return boolean
+function IsGroupJointLatched(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function DoesEntityHaveObjectJoints(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpVector3
+---@param arg2 VimpVector3
+---@param arg3 VimpVector3
+---@param arg4 number
+---@param arg5? boolean
+---@param arg6? boolean
+---@return boolean
+function IsCoordInAngledArea(arg1, arg2, arg3, arg4, arg5, arg6) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpVector3
+---@param arg2 number
+---@param arg3 VimpModelKey
+---@param arg4? boolean
+---@return boolean
+function CheckObjectOfTypeAtCoords(arg1, arg2, arg3, arg4) end
+
+---@param entity VimpEntityHandle
+---@param groupHash integer
+---@param nameHash integer
+---@return boolean, integer
+function GetObjectEffectParamWord(entity, groupHash, nameHash) end
+
+---@param entity VimpEntityHandle
+---@param groupHash integer
+---@param nameHash integer
+---@return boolean, number
+function GetObjectEffectParamFloat(entity, groupHash, nameHash) end
+
+---@param entity VimpEntityHandle
+---@return boolean, integer, integer, integer, integer
+function TryGetObjectGuidWords(entity) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 number
+function SetLocalObjectFragmentDamageScale(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 number
+function SetLocalObjectBreakScale(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return VimpEntityHandle
+function GetFishingTackleEntity(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsFishingRodStateBit3Set(arg1) end
+
+---@param entity VimpEntityHandle
+---@return integer
+function GetObjectModelExtensionHash(entity) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3 integer
+---@param arg4? boolean
+function ApplyLocalObjectEffectBool(arg1, arg2, arg3, arg4) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3 integer
+---@param arg4 number
+function ApplyLocalObjectEffectFloat(arg1, arg2, arg3, arg4) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3 integer
+---@param arg4 integer
+function ApplyLocalObjectEffectInt(arg1, arg2, arg3, arg4) end
+
+---Zero position can also indicate no path.
+---@param entity VimpEntityHandle
+---@param sample number 0..100000
+---@return number x
+---@return number y
+---@return number z
+function GetObjectPathSamplePosition(entity, sample) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 number
+function ApplyPrivateFishingRodScalar94(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 number
+function ApplyPrivateFishingRodLineTension(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3? boolean
+function ApplyPrivateFishingRodStateFlags(arg1, arg2, arg3) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2? boolean
+function ApplyPrivateFishingRodBit13(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 number
+function ApplyPrivateFishingRodScalar9c(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+function DisableLocalObjectJointDrive(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function HasEntityActivePropClaim(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsEntityInHeldState(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsEntityAnimalTypeIndexZero(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function HasEntityCarryStateMask(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function HasEntityCarryFlag(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsEntityInParentCarryList(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function HasEntityBeenDamagedByAnyEntity(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return integer
+function GetInventoryHashFromEntity(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return integer
+function GetEntityAppearanceStateHash(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return integer
+function GetEntityLinkedInteractionHash(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return integer
+function GetEntityFactionHash(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return integer
+function GetEntityDamageState(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return integer
+function GetEntityLootCashAmount(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3 integer
+---@return boolean
+function HasEntityBeenDamagedByAnyOfType(arg1, arg2, arg3) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return boolean
+function HasEntityTag(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2? boolean
+---@return boolean
+function IsEntityCarryBlockFlagSet(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return boolean
+function IsEntityItemInteractionMaskBitSet(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return boolean
+function IsEntityInteractionSlotEnabled(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 VimpEntityHandle
+---@return boolean
+function GetHasEntityDamagedEntity(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return boolean
+function IsEntityModelSlotBelowCount(arg1, arg2) end
+
+---@param entity VimpEntityHandle
+---@return boolean ok
+---@return number minX
+---@return number minY
+---@return number minZ
+---@return number maxX
+---@return number maxY
+---@return number maxZ
+function GetEntityLocalBoundingBox(entity) end
+
+---@param prop VimpEntityHandle
+---@param enabled boolean
+function ConfigureLocalPropTowFlag(prop, enabled) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+function ClearLocalPropLockonPosition(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return integer
+function GetEntityBoneIndexByTag(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return integer
+function GetEntityRenderTargetHash(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return VimpEntityHandle
+function GetEntityInteractionTarget(arg1) end
+
+--- Returns the last-drawn bone translation in skeleton-local coordinates, not world coordinates.
+---@param entity VimpEntityHandle
+---@param boneIndex integer
+---@return VimpVector3
+function GetLastDrawnPositionOfEntityBone(entity, boneIndex) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 VimpEntityHandle
+---@return number
+function GetEntityDamageFromEntity(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return VimpEntityHandle
+function GetEntityMostRecentDamager(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 VimpEntityHandle
+---@return boolean
+function WasEntityOwnedByEntity(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 VimpEntityHandle
+---@param arg3 integer
+---@param arg4 number
+---@return boolean
+function HasEntityBeenDamagedByEntityRecently(arg1, arg2, arg3, arg4) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 VimpEntityHandle
+---@param arg3 integer
+---@param arg4 integer
+---@param arg5? boolean
+---@param arg6? boolean
+---@return boolean
+function HasEntityBeenDamagedByEntityWithDamageType(arg1, arg2, arg3, arg4, arg5, arg6) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 VimpEntityHandle
+---@param arg3? boolean
+---@param arg4? boolean
+---@return boolean
+function IsEntityLastDamagedByEntity(arg1, arg2, arg3, arg4) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsEntityLinkedToArticulatedModel(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsEntityInActiveScriptedScene(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 number
+---@return boolean
+function DoesEntityScreenExtentMeetThreshold(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+function ClearLocalPropInteractionType(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+function ClearLocalPropInteractionMode(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+function ClearLocalPropInteractionAnimHash(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+function ClearLocalPropInteractionDistance(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3 integer
+---@return boolean
+function IsEntityInBoundsOfScriptArea(arg1, arg2, arg3) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3 integer
+---@return boolean
+function IsEntityInsideScriptArea(arg1, arg2, arg3) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return boolean
+function IsEntityRenderTargetOfTypeReady(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return boolean
+function IsEntityInWaterPhysically(arg1) end
+
+---@param entity VimpEntityHandle
+---@param source VimpEntityHandle
+---@return number amount
+---@return integer damageType
+function GetLastEntityDamageBySource(entity, source) end
+
+---First matching entry in forward history order. Zero maxAge disables filtering.
+---@param entity VimpEntityHandle
+---@param damageType integer
+---@param maxAge integer
+---@return number amount
+function GetFirstMatchingEntityDamageByType(entity, damageType, maxAge) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2? boolean
+function SetLocalPropAttachmentFlag(arg1, arg2) end
+
+---@param entity VimpEntityHandle
+---@return boolean success
+---@return number width
+---@return number height
+function GetNormalizedScreenSizeOfEntity(entity) end
+
+---@param entity VimpEntityHandle
+---@return boolean success
+---@return integer state #Signed byte, -1 can also indicate success
+function GetEntityItemStateByte(entity) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+function ClearLocalPropLootInteractionKey(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3? boolean
+---@return VimpEntityHandle
+function GetOwnedEntity(arg1, arg2, arg3) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@return VimpEntityHandle
+function GetEntityAttachedAtSlot(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return VimpEntityHandle
+function GetEntityAttachedToPedRightHand(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@return VimpEntityHandle
+function GetEntityAttachedToPedLeftHand(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 integer
+---@param arg3 boolean
+---@param arg4 integer
+---@return VimpVector3
+function GetLastDrawnRotationOfEntityBone(arg1, arg2, arg3, arg4) end
+
+---@param entity VimpEntityHandle
+---@param pointHash integer
+---@return boolean success
+---@return number x
+---@return number y
+---@return number z
+---@return number auxX
+---@return number auxY
+---@return number auxZ
+---@return boolean specialVariant #Types 8/9. Other types return a zero auxiliary vector.
+function GetInteractionPointCoords(entity, pointHash) end
+
+---@param entity VimpEntityHandle
+---@param pointHash integer
+---@param world boolean
+---@return boolean success
+---@return number x
+---@return number y
+---@return number z
+---@return number auxX
+---@return number auxY
+---@return number auxZ
+function GetInteractionPointTransform(entity, pointHash, world) end
+
+---Without callback. Mask 1 ped, 2 vehicle, 4 object, 8 other.
+---@param tag integer
+---@param typeMask integer 1..15
+---@return integer count
+function CountEntitiesWithTag(tag, typeMask) end
+
+---Zero can also mean unavailable or not an object.
+---@param entity VimpEntityHandle
+---@return integer carryType
+function GetCarriableObjectCarryType(entity) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@return boolean
+function IsRoadSpawnSearchComplete(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@param arg2 integer
+---@return boolean
+function DoesRoadNodeHaveFlag(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpVector3
+---@param arg2? boolean
+---@return boolean
+function IsPointNearRoad(arg1, arg2) end
+
+--- Latest route created by this resource, up to 60 seconds after creation.
+---@param route integer
+---@param fraction number # 0..1
+---@return boolean ok
+---@return number x
+---@return number y
+---@return number z
+---@return number dirX
+---@return number dirY
+---@return number dirZ
+function GetSimulatedRouteCoordAndDirection(route, fraction) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 integer
+---@param arg2 VimpVector3
+---@return integer
+function GetJunctionEntranceClosestToCoords(arg1, arg2) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpVector3
+---@return integer
+function GetJunctionLightPhaseCountAtCoords(arg1) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 number
+---@param arg2 number
+---@return boolean
+function IsRoadNodeRegionLoadedOrUnassigned(arg1, arg2) end
+
+---@param x number
+---@param y number
+---@param z number
+---@return boolean success
+---@return integer value #Node type or junction id, -1 on failure
+function GetJunctionIdClosestToCoords(x, y, z) end
+
+---@return boolean success
+---@return integer value #Node type or junction id, -1 on failure
+function GetCurrentLocalPathNodeType() end
+
+--- Returns vehicle node coordinates during initialized gameplay. Invalid or unloaded nodes return 0, 0, 0.
+---@overload fun(nodeId: integer, result: any)
+---@param nodeId integer
+---@return number x
+---@return number y
+---@return number z
+function GetVehicleNodePosition(nodeId) end
+
+---@param nodeId integer
+---@return boolean success
+---@return integer value #Node type or junction id, -1 on failure
+function GetVehicleNodeType(nodeId) end
+
+---Searches two-link nodes with bit 3 at +0x0c. Advances the engine random search cache.
+---@param x number
+---@param y number
+---@param z number
+---@param radius number #Greater than zero, at most 100
+---@param requireZeroField boolean #Also require byte +0x2e to be zero
+---@return boolean success
+---@return number x
+---@return number y
+---@return number z
+---@return integer nodeId
+function GetRandomRoadNodeWithBit3(x, y, z, radius, requireZeroField) end
+
+---Projects a point onto a nearby road link without extra flag or height filters.
+---@param x number
+---@param y number
+---@param z number
+---@param radius number #Greater than zero, at most 50
+---@return boolean success
+---@return number x
+---@return number y
+---@return number z
+function FindClosestPointOnRoad(x, y, z, radius) end
+
+---Initialized gameplay. Coordinates must be finite and within +/-100000.
+---@param x number
+---@param y number
+---@param z number
+---@return integer streetHash
+---@return integer crossingHash
+function GetStreetNameAtCoord(x, y, z) end
+
+--- Reads motion flag group 2, relative bit 1. Missing ped or motion data returns false.
+---@param ped VimpEntityHandle
+---@return boolean
+function IsPedMotionFlagSet2Bit1(ped) end
+
+--- Client native from the runtime catalogue (vimp).
+---@param arg1 VimpEntityHandle
+---@param arg2 number
+---@param arg3 number
+---@param arg4 number
+---@param arg5 number
+---@param arg6 number
+---@param arg7 number
+function AddPedBuddyAreaDefault(arg1, arg2, arg3, arg4, arg5, arg6, arg7) end
+
+--- Associates a resource-owned blip with an existing local player record.
+---@param recordKey integer
+---@param blip integer
+function AttachBlipToLocalPlayerRecord(recordKey, blip) end
 
 --- Client native from the runtime catalogue (corroborated).
 ---@param model VimpModelKey|string
@@ -1165,3 +2489,19 @@ function SetEntityHeading(entity, heading) end
 --- Client native from the runtime catalogue (corroborated).
 ---@param model VimpModelKey|string
 function SetModelAsNoLongerNeeded(model) end
+
+---Tests local ped property 0xDD068F98 for state 5 or 6. No arrest semantics assumed.
+---@return boolean
+function IsLocalPlayerPropertyDd068f98State5Or6() end
+
+--- Gets three Euler rotation components for an entity bone. The frame and units are unverified.
+---@param entity VimpEntityHandle
+---@param boneIndex integer
+---@param alternatePose boolean
+---@param rotationOrder integer
+---@return VimpVector3
+function GetEntityBoneEulerRotation(entity, boneIndex, alternatePose, rotationOrder) end
+
+---Sets the maximum wanted score. Negative restores the default.
+---@param score integer
+function SetMaxWantedScore(score) end

@@ -27,13 +27,22 @@ def hand_written():
         with open(path, encoding="utf-8") as f:
             names.update(HAND_METHOD.findall(f.read()))
     # Keep the existing InputArgument pair alongside the typed out overload.
+    names.discard("GetEntityPlayerIsFreeAimingAt")
+    names.discard("GetPlayerFreeAimClosestEntity")
+    names.discard("GetPlayerTargetEntity")
+    names.discard("GetPlayerInteractionTargetEntity")
+    names.discard("GetDiscoverableNameHashAndTypeForEntity")
+    names.discard("GetPedCurrentMoveBlendRatio")
+    names.discard("GetVehicleNodePosition")
     names.discard("GetNavmeshRouteDistanceRemaining")
     # Preserve the original generated method next to the restricted typed form.
     names.discard("TaskLeadAndConverse")
+    names.discard("GetGroupSize")
     names.discard("DeleteScenarioPoint")
     names.difference_update({"CanStartItemInteraction", "PlayEntityScriptedAnim"})
     names.difference_update({'N_0x23abd12a62a2b452','N_0x9226881282a84ea0','N_0x925cced065f1d275','N_0xf5794c05d9290abc','N_0x71baf6da5f71a88f'})
     names.difference_update({"N_0xe9dbc6aee3ca9477", "N_0xedf4bcce7422ed10"})
+    names.discard("GetPedLastDamageBone")
     names.discard("N_0x6701043b76f92249")
     return names
 
@@ -76,6 +85,9 @@ def main():
             body = "unchecked((ulong)Get<long>(%s))" % call
         api.append("        public static %s %s(%s) => %s;" % (rtype, name, decl, body))
         if params == "ki" and ret == "b":
+            # This full-width signature belongs only to the named request predicate.
+            if nid == 0x9C41AE345C272F36:
+                continue
             raw = f"N_0x{nid:016x}"
             if any(row[0] == raw and row[3] == "ai" for row in natives):
                 api.append(f'        public static bool {raw}(ulong p0, int p1) => Get<bool>("{raw}", unchecked((long)p0), p1);')

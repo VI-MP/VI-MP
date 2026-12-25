@@ -33,6 +33,231 @@ namespace CitizenFX.Core.Native
             selector != 0 && inventoryId > 0 && (guid0 | guid1) != 0 && (guid2 | guid3) != 0 &&
             Get<bool>("TaskVehicleTransferInventoryItem", ped, vehicle, selector, inventoryId, guid0, guid1, guid2, guid3);
 
+
+        public static bool GetNormalizedScreenSizeOfEntity(int entity, out float width, out float height)
+        {
+            width = height = 0;
+            List<object> r = Resource.Current.Call("GetNormalizedScreenSizeOfEntity", entity);
+            if (r.Count != 3 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            width = (float)Conv.To(r[1], typeof(float));
+            height = (float)Conv.To(r[2], typeof(float));
+            return true;
+        }
+
+        // A successful read can also return -1. The gameplay meaning is unresolved.
+        public static bool GetEntityItemStateByte(int entity, out int value)
+        {
+            value = -1;
+            List<object> r = Resource.Current.Call("GetEntityItemStateByte", entity);
+            if (r.Count != 2 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            value = (int)Conv.To(r[1], typeof(int));
+            return true;
+        }
+
+        public static bool GetInteractionPointCoords(int entity, int pointHash, out Vector3 position, out Vector3 auxiliary, out bool specialVariant)
+        {
+            position = auxiliary = new Vector3(0, 0, 0);
+            specialVariant = false;
+            List<object> r = Resource.Current.Call("GetInteractionPointCoords", entity, pointHash);
+            if (r.Count != 8 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            position = new Vector3((float)Conv.To(r[1], typeof(float)), (float)Conv.To(r[2], typeof(float)), (float)Conv.To(r[3], typeof(float)));
+            auxiliary = new Vector3((float)Conv.To(r[4], typeof(float)), (float)Conv.To(r[5], typeof(float)), (float)Conv.To(r[6], typeof(float)));
+            specialVariant = (bool)Conv.To(r[7], typeof(bool));
+            return true;
+        }
+
+        public static bool GetInteractionPointTransform(int entity, int pointHash, bool world, out Vector3 position, out Vector3 auxiliary)
+        {
+            position = auxiliary = new Vector3(0, 0, 0);
+            List<object> r = Resource.Current.Call("GetInteractionPointTransform", entity, pointHash, world);
+            if (r.Count != 7 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            position = new Vector3((float)Conv.To(r[1], typeof(float)), (float)Conv.To(r[2], typeof(float)), (float)Conv.To(r[3], typeof(float)));
+            auxiliary = new Vector3((float)Conv.To(r[4], typeof(float)), (float)Conv.To(r[5], typeof(float)), (float)Conv.To(r[6], typeof(float)));
+            return true;
+        }
+        public static uint CountEntitiesWithTag(uint tag, int typeMask) =>
+            Get<uint>("CountEntitiesWithTag", unchecked((int)tag), typeMask);
+
+        public static int GetCarriableObjectCarryType(int entity) =>
+            Get<int>("GetCarriableObjectCarryType", entity);
+
+        // Returns false and zero vectors if the engine supplied no valid bounds.
+        public static bool GetEntityLocalBoundingBox(int entity, out Vector3 min, out Vector3 max)
+        {
+            min = max = new Vector3(0, 0, 0);
+            List<object> r = Resource.Current.Call("GetEntityLocalBoundingBox", entity);
+            if (r.Count != 7 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            min = new Vector3((float)Conv.To(r[1], typeof(float)), (float)Conv.To(r[2], typeof(float)), (float)Conv.To(r[3], typeof(float)));
+            max = new Vector3((float)Conv.To(r[4], typeof(float)), (float)Conv.To(r[5], typeof(float)), (float)Conv.To(r[6], typeof(float)));
+            return true;
+        }
+
+
+        /// <summary>Returns a vehicle node position during initialized gameplay. Missing nodes return zero.</summary>
+        public static Vector3 GetVehicleNodePosition(int nodeId)
+        {
+            List<object> result = Resource.Current.Call("GetVehicleNodePosition", nodeId);
+            if (result.Count != 3)
+                return new Vector3(0, 0, 0);
+            return new Vector3((float)Conv.To(result[0], typeof(float)),
+                               (float)Conv.To(result[1], typeof(float)),
+                               (float)Conv.To(result[2], typeof(float)));
+        }
+
+        public static bool GetVehicleNodeType(int nodeId, out int nodeType)
+        {
+            nodeType = -1;
+            List<object> r = Resource.Current.Call("GetVehicleNodeType", nodeId);
+            if (r.Count != 2 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            nodeType = (int)Conv.To(r[1], typeof(int));
+            return true;
+        }
+
+        public static bool GetCurrentLocalPathNodeType(out int nodeType)
+        {
+            nodeType = -1;
+            List<object> r = Resource.Current.Call("GetCurrentLocalPathNodeType");
+            if (r.Count != 2 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            nodeType = (int)Conv.To(r[1], typeof(int));
+            return true;
+        }
+
+        public static bool GetJunctionIdClosestToCoords(float x, float y, float z, out int junctionId)
+        {
+            junctionId = -1;
+            List<object> r = Resource.Current.Call("GetJunctionIdClosestToCoords", x, y, z);
+            if (r.Count != 2 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            junctionId = (int)Conv.To(r[1], typeof(int));
+            return true;
+        }
+
+        // Uses the engine random search cache. Radius is restricted to (0, 100].
+        public static bool GetRandomRoadNodeWithBit3(float x, float y, float z, float radius, bool requireZeroField, out Vector3 position, out int nodeId)
+        {
+            position = new Vector3(0, 0, 0);
+            nodeId = -1;
+            List<object> r = Resource.Current.Call("GetRandomRoadNodeWithBit3", x, y, z, radius, requireZeroField);
+            if (r.Count != 5 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            position = new Vector3((float)Conv.To(r[1], typeof(float)), (float)Conv.To(r[2], typeof(float)), (float)Conv.To(r[3], typeof(float)));
+            nodeId = (int)Conv.To(r[4], typeof(int));
+            return true;
+        }
+
+        // Unfiltered road links, radius in (0, 50]. This returns the projected point only.
+        public static bool FindClosestPointOnRoad(float x, float y, float z, float radius, out Vector3 position)
+        {
+            position = new Vector3(0, 0, 0);
+            List<object> r = Resource.Current.Call("FindClosestPointOnRoad", x, y, z, radius);
+            if (r.Count != 4 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            position = new Vector3((float)Conv.To(r[1], typeof(float)), (float)Conv.To(r[2], typeof(float)), (float)Conv.To(r[3], typeof(float)));
+            return true;
+        }
+        // Initialized gameplay only. Street hashes are zero when no match is found.
+        public static void GetStreetHashesAtCoord(float x, float y, float z, out uint street, out uint crossing)
+        {
+            List<object> r = Resource.Current.Call("GetStreetNameAtCoord", x, y, z);
+            street = r.Count == 2 ? (uint)Conv.To(r[0], typeof(uint)) : 0u;
+            crossing = r.Count == 2 ? (uint)Conv.To(r[1], typeof(uint)) : 0u;
+        }
+
+        public static bool TryGetVehicleNodeProperties(float x, float y, float z, out int value, out uint flags)
+        {
+            List<object> r = Resource.Current.Call("GetVehicleNodeProperties", x, y, z);
+            bool found = r.Count == 3 && (bool)Conv.To(r[0], typeof(bool));
+            value = found ? (int)Conv.To(r[1], typeof(int)) : 0;
+            flags = found ? (uint)Conv.To(r[2], typeof(uint)) : 0u;
+            return found;
+        }
+
+        // Samples the resource's most recently created route for up to 60 seconds.
+        public static bool GetSimulatedRouteCoordAndDirection(int route, float fraction, out Vector3 position, out Vector3 direction)
+        {
+            position = direction = new Vector3(0, 0, 0);
+            List<object> r = Resource.Current.Call("GetSimulatedRouteCoordAndDirection", route, fraction);
+            if (r.Count != 7 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            position = new Vector3((float)Conv.To(r[1], typeof(float)), (float)Conv.To(r[2], typeof(float)), (float)Conv.To(r[3], typeof(float)));
+            direction = new Vector3((float)Conv.To(r[4], typeof(float)), (float)Conv.To(r[5], typeof(float)), (float)Conv.To(r[6], typeof(float)));
+            return true;
+        }
+
+        public static bool GetPlayerCurrentFocusInfo(int player, out int entity)
+        {
+            List<object> r = Resource.Current.Call("GetPlayerCurrentFocusInfo", player);
+            bool ok = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool));
+            entity = ok ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return ok;
+        }
+
+        public static bool GetCurrentPlayerScriptAreaOfType(int areaType, out uint id, out uint nameHash, out uint type)
+        {
+            List<object> r = Resource.Current.Call("GetCurrentPlayerScriptAreaOfType", areaType);
+            bool ok = r.Count == 4 && (bool)Conv.To(r[0], typeof(bool));
+            id = ok ? (uint)Conv.To(r[1], typeof(uint)) : 0u;
+            nameHash = ok ? (uint)Conv.To(r[2], typeof(uint)) : 0u;
+            type = ok ? (uint)Conv.To(r[3], typeof(uint)) : 0u;
+            return ok;
+        }
+
+        public static bool GetPlayerIdealAimTargetBone(int player, out uint tag)
+        {
+            List<object> r = Resource.Current.Call("GetPlayerIdealAimTargetBone", player);
+            tag = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool)) ? (uint)Conv.To(r[1], typeof(uint)) : 0u;
+            return tag != 0;
+        }
+
+        public static bool GetPlayerCurrentFocusEntity(int player, out int entity)
+        {
+            List<object> r = Resource.Current.Call("GetPlayerCurrentFocusEntity", player);
+            entity = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool)) ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return entity != 0;
+        }
+
+        public static bool HasPlayerDataEntryById(int key, int id) =>
+            Get<bool>("HasPlayerDataEntryById", key, id);
+
+        public static bool HasPlayerDataEntryByPair(int key, int firstValue, int secondValue) =>
+            Get<bool>("HasPlayerDataEntryByPair", key, firstValue, secondValue);
+
+        public static bool HasPlayerDataTrackEntry(int key, int track, int index) =>
+            Get<bool>("HasPlayerDataTrackEntry", key, track, index);
+
+        public static bool IsPlayerDataTableAvailable() =>
+            Get<bool>("IsPlayerDataTableAvailable");
+
+        public static bool GetObjectEffectParamWord(int entity, uint groupHash, uint nameHash, out uint value)
+        {
+            List<object> r = Resource.Current.Call("GetObjectEffectParamWord", entity, groupHash, nameHash);
+            bool ok = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool));
+            value = ok ? (uint)Conv.To(r[1], typeof(uint)) : 0;
+            return ok;
+        }
+
+        public static bool GetObjectEffectParamFloat(int entity, uint groupHash, uint nameHash, out float value)
+        {
+            List<object> r = Resource.Current.Call("GetObjectEffectParamFloat", entity, groupHash, nameHash);
+            bool ok = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool));
+            value = ok ? (float)Conv.To(r[1], typeof(float)) : 0;
+            return ok;
+        }
+
+        public static bool TryGetObjectGuidWords(int entity, out uint word0, out uint word1, out uint word2, out uint word3)
+        {
+            List<object> r = Resource.Current.Call("TryGetObjectGuidWords", entity);
+            bool ok = r.Count == 5 && (bool)Conv.To(r[0], typeof(bool));
+            word0 = ok ? (uint)Conv.To(r[1], typeof(uint)) : 0;
+            word1 = ok ? (uint)Conv.To(r[2], typeof(uint)) : 0;
+            word2 = ok ? (uint)Conv.To(r[3], typeof(uint)) : 0;
+            word3 = ok ? (uint)Conv.To(r[4], typeof(uint)) : 0;
+            return ok;
+        }
+
+        public static void GetGroupSize(int group, out int leaderPresent, out int memberCount)
+        {
+            List<object> r = Resource.Current.Call("GetGroupSize", group);
+            leaderPresent = r.Count == 2 ? (int)Conv.To(r[0], typeof(int)) : 0;
+            memberCount = r.Count == 2 ? (int)Conv.To(r[1], typeof(int)) : 0;
+        }
+
         // Returns the engine status and typed output values, without caller pointers.
         public static uint GetNavmeshRouteDistanceRemaining(int ped, out float distanceRemaining, out bool pathReady)
         {
@@ -44,6 +269,13 @@ namespace CitizenFX.Core.Native
             pathReady = (bool)Conv.To(r[2], typeof(bool));
             return (uint)Conv.To(r[0], typeof(uint));
         }
+
+        /// <summary>Updates local ability slot zero with (2.8, 0.125) or (-1, 0.5). The third field is preserved.</summary>
+        public static void ApplyLocalPlayerSpecialAbilityParams(float first, float second) =>
+            Run("ApplyLocalPlayerSpecialAbilityParams", first, second);
+
+        public static void TaskGoDirectToCoord(int ped, float x, float y, float z, float blend, int timeoutMs, bool option18, float scalar1C) =>
+            Run("TaskGoDirectToCoord", ped, x, y, z, blend, timeoutMs, option18, scalar1C);
 
         // Requests an active lead-and-converse task update for a loaded recorded route.
         public static void UpdateTaskLeadAndConverseData(int ped, uint recordingHash, bool option) =>
@@ -61,8 +293,32 @@ namespace CitizenFX.Core.Native
             Run("TaskLeadPedOnWaypointRecordingWithSpeed", ped, targetPed, recording,
                 setting00, setting04, setting08, setting0C, setting10, option14, magnitude);
 
+        public static uint GetObjectModelExtensionHash(int entity) =>
+            Get<uint>("GetObjectModelExtensionHash", entity);
+
+        public static void TaskFollowPavementAtCoord(int ped, float x, float y, float z, float blend, int timeoutMs, float scalar18, float headingRadians) =>
+            Run("TaskFollowPavementAtCoord", ped, x, y, z, blend, timeoutMs, scalar18, headingRadians);
+
         // Scenario point handles are mapped into the host's 16-byte reference.
         public static void DeleteScenarioPoint(int scenarioPoint) => Run("DeleteScenarioPoint", scenarioPoint);
+
+        public static Vector3 GetObjectPathSamplePosition(int entity, float sample)
+        {
+            List<object> r = Resource.Current.Call("GetObjectPathSamplePosition", entity, sample);
+            if (r.Count != 3) return new Vector3(0, 0, 0);
+            return new Vector3((float)Conv.To(r[0], typeof(float)), (float)Conv.To(r[1], typeof(float)), (float)Conv.To(r[2], typeof(float)));
+        }
+
+        // Vehicle-local bounds. Missing or degenerate geometry returns false and zero vectors.
+        public static bool GetVehicleBounds(int vehicle, out Vector3 minimum, out Vector3 maximum)
+        {
+            minimum = maximum = new Vector3(0, 0, 0);
+            List<object> r = Resource.Current.Call("GetVehicleBounds", vehicle);
+            if (r.Count != 7 || !(bool)Conv.To(r[0], typeof(bool))) return false;
+            minimum = new Vector3((float)Conv.To(r[1], typeof(float)), (float)Conv.To(r[2], typeof(float)), (float)Conv.To(r[3], typeof(float)));
+            maximum = new Vector3((float)Conv.To(r[4], typeof(float)), (float)Conv.To(r[5], typeof(float)), (float)Conv.To(r[6], typeof(float)));
+            return true;
+        }
 
         // Gets sampled route position and an engine auxiliary vector; true means the route was found.
         public static bool GetPositionAlongRoute(uint recordingHash, float distance, out Vector3 position, out Vector3 auxiliary)
@@ -121,6 +377,16 @@ namespace CitizenFX.Core.Native
         /// <summary>Number of scenario points returned for a script area with default options. Searches at most 4096 candidates. Zero may also mean an unknown area. Returns -1 on host failure.</summary>
         public static int GetScriptAreaScenarioPointCount(int area) =>
             Get<int>("GetScriptAreaScenarioPointCount", area);
+
+        public static float GetLastEntityDamageBySource(int entity, int source, out uint damageType)
+        {
+            List<object> r = Resource.Current.Call("GetLastEntityDamageBySource", entity, source);
+            damageType = r.Count == 2 ? (uint)Conv.To(r[1], typeof(uint)) : 0u;
+            return r.Count == 2 ? (float)Conv.To(r[0], typeof(float)) : 0f;
+        }
+
+        public static float GetFirstMatchingEntityDamageByType(int entity, uint damageType, int maxAge) =>
+            Get<float>("GetFirstMatchingEntityDamageByType", entity, unchecked((int)damageType), maxAge);
 
         // Resolve an animation item to its motion dictionary and clip hashes.
         public static bool GetAnimItemMotionClip(uint itemHash, out uint dictionaryHash, out uint clipHash)
@@ -269,6 +535,14 @@ namespace CitizenFX.Core.Native
             value = r.Count == 2 ? (float)Conv.To(r[1], typeof(float)) : default(float);
             return r.Count == 2 && (bool)Conv.To(r[0], typeof(bool));
         }
+        public static bool GetPedLastDamageBone(int ped, out uint bone)
+        {
+            List<object> r = Resource.Current.Call("GetPedLastDamageBone", ped);
+            bool ok = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool));
+            bone = ok ? (uint)Conv.To(r[1], typeof(uint)) : 0x6686685Cu;
+            return ok;
+        }
+
         public static uint GetPedKnownLootTables(int ped, out uint secondary)
         {
             var r = Resource.Current.Call("GetPedKnownLootTables", ped);
@@ -312,6 +586,9 @@ namespace CitizenFX.Core.Native
             Run("TaskRappelDownWallWithRope", ped, rope);
 
         // Advanced investigation, coordinate branch only; optional references are absent.
+        public static void TaskCoordinateInvestigation(int ped, float x, float y, float z, int flags) =>
+            Run("TaskCoordinateInvestigation", ped, x, y, z, flags);
+
         public static void TaskInvestigateAdvancedAtCoord(int ped, float x, float y, float z) =>
             Run("TaskInvestigateAdvancedAtCoord", ped, x, y, z);
 
@@ -345,12 +622,74 @@ namespace CitizenFX.Core.Native
             return true;
         }
 
+        public static bool TryGetVehicleTrailerVehicle(int vehicle, out int trailer)
+        {
+            List<object> values = Resource.Current.Call("GetVehicleTrailerVehicle", vehicle);
+            trailer = values.Count == 2 && (bool)Conv.To(values[0], typeof(bool))
+                ? (int)Conv.To(values[1], typeof(int)) : 0;
+            return trailer > 0;
+        }
+
+        // Restricted to |coordinate| <= 100000 and radius 0..1000. Flags keep their original indices.
+        public static bool TryGetClosestPed(float x, float y, float z, float radius,
+            bool p2, bool p3, bool p5, bool p6, bool p7, bool p8, out int ped)
+        {
+            List<object> r = Resource.Current.Call("GetClosestPed", x, y, z, radius, p2, p3, p5, p6, p7, p8);
+            ped = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool)) ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return ped != 0;
+        }
+
         public static bool TryGetFishingTaskState(int ped, out int state)
         {
             List<object> r = Resource.Current.Call("GetFishingTaskState", ped, null);
             bool ok = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool));
             state = ok ? (int)Conv.To(r[1], typeof(int)) : 0;
             return ok;
+        }
+
+        public static bool GetPedCurrentMoveBlendRatio(int ped, out float x, out float y)
+        {
+            List<object> r = Resource.Current.Call("GetPedCurrentMoveBlendRatio", ped);
+            bool ok = r.Count == 3 && (bool)Conv.To(r[0], typeof(bool));
+            x = ok ? (float)Conv.To(r[1], typeof(float)) : 0f;
+            y = ok ? (float)Conv.To(r[2], typeof(float)) : 0f;
+            return ok;
+        }
+
+        public static bool GetEntityPlayerIsFreeAimingAt(int player, out int entity)
+        {
+            if (player != 0) { entity = 0; return false; }
+            List<object> r = Resource.Current.Call("GetEntityPlayerIsFreeAimingAt", player);
+            entity = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool)) ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return entity != 0;
+        }
+
+        public static bool GetPlayerFreeAimClosestEntity(int player, out int entity)
+        {
+            List<object> r = Resource.Current.Call("GetPlayerFreeAimClosestEntity", player);
+            entity = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool)) ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return entity != 0;
+        }
+
+        public static bool GetPlayerTargetEntity(int player, out int entity)
+        {
+            List<object> r = Resource.Current.Call("GetPlayerTargetEntity", player);
+            entity = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool)) ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return entity != 0;
+        }
+
+        public static bool GetPlayerInteractionTargetEntity(int player, out int entity, bool flag1, bool flag2)
+        {
+            List<object> r = Resource.Current.Call("GetPlayerInteractionTargetEntity", player, flag1, flag2);
+            entity = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool)) ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return entity != 0;
+        }
+
+        public static uint GetDiscoverableNameHashAndTypeForEntity(int entity, out uint type)
+        {
+            List<object> r = Resource.Current.Call("GetDiscoverableNameHashAndTypeForEntity", entity);
+            type = r.Count == 2 ? (uint)Conv.To(r[1], typeof(uint)) : 4u;
+            return r.Count == 2 ? (uint)Conv.To(r[0], typeof(uint)) : 0u;
         }
 
         public static bool TryGetFishingReelInput(int ped, out float value)
@@ -374,6 +713,14 @@ namespace CitizenFX.Core.Native
             bool ok = r.Count == 2 && (bool)Conv.To(r[0], typeof(bool));
             value = ok ? (T)Conv.To(r[1], typeof(T)) : default(T);
             return ok;
+        }
+
+        public static void GetSpawnpointSearchPosition(int index, out float x, out float y, out float z)
+        {
+            List<object> r = Resource.Current.Call("SpawnpointsGetSearchResult", index);
+            x = r.Count == 3 ? (float)Conv.To(r[0], typeof(float)) : 0f;
+            y = r.Count == 3 ? (float)Conv.To(r[1], typeof(float)) : 0f;
+            z = r.Count == 3 ? (float)Conv.To(r[2], typeof(float)) : 0f;
         }
 
         public static bool TryGetWaypointRecordingCount(int recording, out int count) =>

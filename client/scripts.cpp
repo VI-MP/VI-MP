@@ -58,6 +58,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -141,8 +142,13 @@ struct BlipOptions {
 };
 
 struct Vm {
+    int32_t sampleRoute = 0;
+    uint64_t sampleRouteAt = 0;
     discord_presence::Activity presence;
     std::map<lua_Integer, tuning::Equipment> tuningCaptures;
+    // Only unshared CreateObject requests issued and collected by this VM qualify.
+    std::set<int> pendingPrivateProps;
+    std::set<int> privatePropHandles;
     std::map<int, BlipOptions> blips;
     bool pendingBlips = false;
     std::string name;
@@ -289,6 +295,11 @@ int handleOf(const Entity& e) {
 Entity entityOf(lua_Integer h) {
     if (h <= 0 || h >= static_cast<lua_Integer>(g_ents.size())) return Entity{};
     return g_ents[static_cast<size_t>(h)];
+}
+
+bool ownsLocalProp(Vm* owner, lua_Integer handle) {
+    return owner && handle > 0 && handle <= INT32_MAX &&
+           owner->privatePropHandles.count(static_cast<int>(handle)) && entityOf(handle).valid();
 }
 
 Vm* findVm(const std::string& name);
@@ -858,6 +869,27 @@ const NativeDef* findNative(const char* name) {
 }
 
 const NativeDef* findNativeById(uint64_t id) {
+    // Preserve the original numeric route alongside the corrected PATHFIND name.
+    if (id == 0x9A14672A29C1B934ull) return findNative("DoesLatestBriefStringExist");
+    if (id == 0xD4D958DC886674C1ull) return findNative("GetVehicleAcceleration");
+    if (id == 0x44D7211106D733B8ull) return findNative("GetVehicleNumOfBrokenLoosenParts");
+    if (id == 0x3F29BC097139E9E0ull) return findNative("N_0x3f29bc097139e9e0");
+    if (id == 0x4670BDA1B8A2937Bull) return findNative("N_0x4670bda1b8a2937b");
+    if (id == 0x54A7A9BEF9C3D1B2ull) return findNative("N_0x54a7a9bef9c3d1b2");
+    if (id == 0x5F097CD78E049BE2ull) return findNative("N_0x5f097cd78e049be2");
+    if (id == 0x78EDA3613BACC1C1ull) return findNative("N_0x78eda3613bacc1c1");
+    if (id == 0x80F03F9F84F9BF26ull) return findNative("N_0x80f03f9f84f9bf26");
+    if (id == 0x9A6A856B3A41D3ABull) return findNative("N_0x9a6a856b3a41d3ab");
+    if (id == 0xA124491FF5466661ull) return findNative("N_0xa124491ff5466661");
+    if (id == 0xA9E47CBABF8E33DDull) return findNative("N_0xa9e47cbabf8e33dd");
+    if (id == 0xC0A47B91D6754971ull) return findNative("N_0xc0a47b91d6754971");
+    if (id == 0xDFF0F2C237224174ull) return findNative("N_0xdff0f2c237224174");
+    if (id == 0xE51744387071BD00ull) return findNative("N_0xe51744387071bd00");
+    if (id == 0xEB7F0F5F5731E5B8ull) return findNative("N_0xeb7f0f5f5731e5b8");
+    if (id == 0xEA51341D15921F32ull) return findNative("SetMaxWantedLevel2");
+    if (id == 0x10F7701F2CDFDC59ull) return findNative("SetVehicleActiveForPedNavigation");
+    if (id == 0xEAD93914F4F2AE6Full) return findNative("N_0xead93914f4f2ae6f");
+    if (id == 0xD02B687D871EB9E6ull) return findNative("N_0xd02b687d871eb9e6");
     // Numeric invocation uses the old argument list, not the two-handle convenience form.
     if (id == 0xF0472BBAAAD07D6Dull) return findNative("N_0xf0472bbaaad07d6d");
     if (id == 0x485347F7F7732E64ull) return findNative("N_0x485347f7f7732e64");
@@ -887,9 +919,13 @@ const NativeDef* findNativeById(uint64_t id) {
     if (id == 0x3CF3A8C6822394F8ull) return findNative("N_0x3cf3a8c6822394f8");
     if (id == 0x36B0DA5231CFE40Bull) return findNative("N_0x36b0da5231cfe40b");
     if (id == 0x8F32D78F7BC2CA1Dull) return findNative("N_0x8f32d78f7bc2ca1d");
+    if (id == 0x5B05B42C8B16249Bull) return findNative("N_0x5b05b42c8b16249b");
+    if (id == 0x5C14911DCD0BCDF9ull) return findNative("N_0x5c14911dcd0bcdf9");
+    if (id == 0x2B88CDD863B13AF6ull) return findNative("N_0x2b88cdd863b13af6");
     static std::map<uint64_t, const NativeDef*> byId;
     if (byId.empty())
         for (size_t i = 0; i < kNativeCount; ++i) byId[kNatives[i].id] = &kNatives[i];
+    if (id == 0xFA37CC1E975D99EEull) return findNative("N_0xfa37cc1e975d99ee");
     auto f = byId.find(id);
     return f == byId.end() ? nullptr : f->second;
 }
@@ -1411,6 +1447,192 @@ constexpr uint64_t kIntoVehicle = 0x61E3F9C208A4F29Dull;   // SET_PED_INTO_VEHIC
 constexpr uint64_t kWarpIntoVehicle = 0xEE3A097B6582F6EBull;  // TASK_WARP_PED_INTO_VEHICLE
 
 int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) {
+    // Restrict the named fishing query to finite coordinates and one turn in radians.
+    if (first == 1 && d->id == 0x96F1441FCF093B9Aull && !strcmp(d->name, "DoesPedPassFishingPositionCheck")) {
+        if (!lua_isinteger(L, 1)) return luaL_argerror(L, 1, "expected a ped handle");
+        float xyz[4]{};
+        int angleIndex = 3;
+        if (nativeVec(L, 2, xyz) >= 3) {
+            if (lua_gettop(L) != 3) return luaL_error(L, "expected ped, vector, angle");
+        } else if (lua_type(L, 2) == LUA_TTABLE) {
+            if (lua_gettop(L) != 3) return luaL_error(L, "expected ped, vector, angle");
+            for (int j = 0; j < 3; ++j) {
+                lua_rawgeti(L, 2, j + 1);
+                const bool valid = lua_type(L, -1) == LUA_TNUMBER;
+                const double value = lua_tonumber(L, -1);
+                lua_pop(L, 1);
+                if (!valid || !std::isfinite(value) || std::abs(value) > 100000.0) return luaL_argerror(L, 2, "invalid coordinate");
+                xyz[j] = static_cast<float>(value);
+            }
+        } else {
+            if (lua_gettop(L) != 5) return luaL_error(L, "expected ped, x, y, z, angle");
+            for (int j = 0; j < 3; ++j) {
+                const double value = lua_tonumber(L, j + 2);
+                if (lua_type(L, j + 2) != LUA_TNUMBER || !std::isfinite(value) || std::abs(value) > 100000.0)
+                    return luaL_argerror(L, j + 2, "invalid coordinate");
+                xyz[j] = static_cast<float>(value);
+            }
+            angleIndex = 5;
+        }
+        for (int j = 0; j < 3; ++j)
+            if (!std::isfinite(xyz[j]) || std::abs(xyz[j]) > 100000.0f) return luaL_argerror(L, 2, "invalid coordinates");
+        const double angle = lua_tonumber(L, angleIndex);
+        if (lua_type(L, angleIndex) != LUA_TNUMBER || !std::isfinite(angle) || std::abs(angle) > 3.1415927410125732)
+            return luaL_argerror(L, angleIndex, "expected angle in radians from -pi to pi");
+        Entity ped = entityOf(lua_tointeger(L, 1));
+        if (!ped.valid()) { lua_pushboolean(L, false); return 1; }
+        vimp::gamehost::detail::ScriptCells query(d->id);
+        query.push(ped.a);
+        query.push(ped.b);
+        query.push_vec3(xyz[0], xyz[1], xyz[2]);
+        query.push_float(static_cast<float>(angle));
+        const auto* result = query.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff));
+        return 1;
+    }
+    // Each named call updates one local buddy reference, never a group membership.
+    if (first == 1 && ((d->id == 0xCB3636BCC4F7AAC1ull && !strcmp(d->name, "AddPedBuddyReference")) ||
+                       (d->id == 0x8453F121B238CB53ull && !strcmp(d->name, "DropPedBuddyReference")))) {
+        if (!owner || owner->name.empty() || !g_env.ownsLocalScriptPed || !g_env.pedTakesOrders ||
+            lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isinteger(L, 2)) return 0;
+        const auto a = lua_tointeger(L, 1);
+        const auto b = lua_tointeger(L, 2);
+        if (a <= 0 || b <= 0 || a > INT32_MAX || b > INT32_MAX || a == b) return 0;
+        const Entity ped = entityOf(a);
+        const Entity other = entityOf(b);
+        if (!ped.valid() || !other.valid() || (ped.a == other.a && ped.b == other.b)) return 0;
+        const auto check = [](Entity e, uint64_t id) {
+            vimp::gamehost::detail::ScriptCells query(id);
+            query.push(e.a);
+            query.push(e.b);
+            const auto* result = query.finish();
+            return result && (result[0] & 0xff);
+        };
+        const auto eligible = [&](Entity e) {
+            return g_env.ownsLocalScriptPed(owner->name, e) && check(e, 0xD225B15A307E896Eull) &&
+                   check(e, 0xB24B442EEC7E6F09ull) && g_env.pedTakesOrders(e);
+        };
+        if (!eligible(ped) || !eligible(other)) return 0;
+        vimp::gamehost::detail::ScriptCells call(d->id);
+        call.push(ped.a);
+        call.push(ped.b);
+        call.push(other.a);
+        call.push(other.b);
+        call.finish();
+        return 0;
+    }
+    // The owner may clear only its own ped's local reference slots.
+    if (first == 1 && d->id == 0x00D2F92BE706DCA6ull && !strcmp(d->name, "ClearPedBuddyReferences")) {
+        if (!owner || owner->name.empty() || !g_env.ownsLocalScriptPed || !g_env.pedTakesOrders ||
+            lua_gettop(L) != 1 || !lua_isinteger(L, 1)) return 0;
+        const auto h = lua_tointeger(L, 1);
+        if (h <= 0 || h > INT32_MAX) return 0;
+        const Entity ped = entityOf(h);
+        if (!ped.valid() || !g_env.ownsLocalScriptPed(owner->name, ped)) return 0;
+        const auto check = [&](uint64_t id) {
+            vimp::gamehost::detail::ScriptCells query(id);
+            query.push(ped.a);
+            query.push(ped.b);
+            const auto* result = query.finish();
+            return result && (result[0] & 0xff);
+        };
+        if (!check(0xD225B15A307E896Eull) || !check(0xB24B442EEC7E6F09ull) ||
+            !g_env.pedTakesOrders(ped)) return 0;
+        vimp::gamehost::detail::ScriptCells call(d->id);
+        call.push(ped.a);
+        call.push(ped.b);
+        call.finish();
+        return 0;
+    }
+    // Readiness does not establish ownership. Scope this check to the new named calls.
+    if (first == 1) {
+        bool requiresOwnedPed = false;
+        switch (d->id) {
+        case 0x5C14911DCD0BCDF9ull: requiresOwnedPed = !strcmp(d->name, "SetPedAiScalar184"); break;
+        case 0x2B88CDD863B13AF6ull: requiresOwnedPed = !strcmp(d->name, "SetPedComponent43Mode1C8"); break;
+        case 0x4370DDF79A0D1F61ull: requiresOwnedPed = !strcmp(d->name, "ApplyAllPedMeleeActionDisableFlags"); break;
+        case 0x9DE5C2D4763927E9ull: requiresOwnedPed = !strcmp(d->name, "ClearAllPedMeleeActionDisableFlags"); break;
+        case 0xDFF0F2C237224174ull: requiresOwnedPed = !strcmp(d->name, "ResetPedBuddyAreas"); break;
+        case 0x45E5B9B501DFA9A8ull: requiresOwnedPed = !strcmp(d->name, "AddPedBuddyAreaDefault"); break;
+        case 0xD7E6EB2F7F2ABEB3ull: requiresOwnedPed = !strcmp(d->name, "ApplyPedComponent47Override4"); break;
+        case 0x16949799D9A3FD3Aull: requiresOwnedPed = !strcmp(d->name, "ClearPedComponent47Override4"); break;
+        case 0xF2D80404A37AEBABull: requiresOwnedPed = !strcmp(d->name, "TaskCoordinateInvestigation"); break;
+        case 0xB18F2271E4EB8ABEull: requiresOwnedPed = !strcmp(d->name, "TaskFollowPavementAtCoord"); break;
+        case 0xB0E190742894A84Bull: requiresOwnedPed = !strcmp(d->name, "TaskGoDirectToCoord"); break;
+        case 0xE56DFA02B0C7B1A4ull: requiresOwnedPed = !strcmp(d->name, "ChangePedComponent43Flag3"); break;
+        case 0x62B93B18D3732493ull: requiresOwnedPed = !strcmp(d->name, "ClearPedInventoryOverride50"); break;
+        default: break;
+        }
+        if (requiresOwnedPed) {
+            if (!owner || owner->name.empty() || !g_env.ownsLocalScriptPed || !lua_isinteger(L, first)) return 0;
+            const auto h = lua_tointeger(L, first);
+            if (h <= 0 || h > INT32_MAX) return 0;
+            const Entity ped = entityOf(h);
+            if (!ped.valid() || !g_env.ownsLocalScriptPed(owner->name, ped)) return 0;
+            const auto checkPed = [&](uint64_t id) {
+                vimp::gamehost::detail::ScriptCells query(id);
+                query.push(ped.a);
+                query.push(ped.b);
+                const auto* result = query.finish();
+                return result && (result[0] & 0xff);
+            };
+            if (!checkPed(0xD225B15A307E896Eull) || !checkPed(0xB24B442EEC7E6F09ull)) return 0;
+        }
+    }
+    // Closest ped, scalar coordinates and six explicit Boolean filters.
+    // A legacy output marker at slot 7 always falls through to the normal marshaller.
+    if (d->id == 0x58807E9B3CC54789ull && first == 1 && lua_gettop(L) == 10 &&
+        !strcmp(d->name, "GetClosestPed") && lua_type(L, 1) == LUA_TNUMBER && lua_isboolean(L, 7)) {
+        float value[4]{};
+        for (int i = 0; i < 4; ++i) {
+            const double v = lua_tonumber(L, i + 1);
+            if (lua_type(L, i + 1) != LUA_TNUMBER || !std::isfinite(v) ||
+                std::abs(v) > 100000.0 || (i == 3 && (v < 0 || v > 1000.0)))
+                return luaL_argerror(L, i + 1, "expected bounded coordinates and radius in [0, 1000]");
+            value[i] = static_cast<float>(v);
+        }
+        for (int i = 5; i <= 10; ++i)
+            if (!lua_isboolean(L, i)) return luaL_argerror(L, i, "expected a Boolean filter");
+        alignas(16) Entity selected{};
+        static_assert(sizeof(selected) == 16);
+        vimp::gamehost::detail::ScriptCells query(d->id);
+        query.push_vec3(value[0], value[1], value[2]);
+        query.push_float(value[3]);
+        query.push(lua_toboolean(L, 5));
+        query.push(lua_toboolean(L, 6));
+        query.push(reinterpret_cast<uint64_t>(&selected));
+        for (int i = 7; i <= 10; ++i) query.push(lua_toboolean(L, i));
+        const auto* status = query.finish();
+        const int ped = status && (*status & 0xff) && selected.valid() ? handleOf(selected) : 0;
+        lua_pushboolean(L, ped != 0);
+        lua_pushinteger(L, ped);
+        return 2;
+    }
+
+    // Named single-handle form. The native leaves the output untouched on failure.
+    if (first == 1 && d->id == 0x613CF8BE307985DCull && lua_gettop(L) == 1 &&
+        !strcmp(d->name, "GetVehicleTrailerVehicle")) {
+        if (!lua_isinteger(L, first))
+            return luaL_argerror(L, first, "expected an integer vehicle handle");
+        const auto h = lua_tointeger(L, first);
+        int trailer = 0;
+        if (h > 0 && h <= INT32_MAX) {
+            const Entity vehicle = entityOf(h);
+            if (vehicle.valid()) {
+                alignas(16) Entity output{};
+                static_assert(sizeof(output) == 16);
+                vimp::gamehost::detail::ScriptCells query(d->id);
+                query.push(vehicle.a);
+                query.push(vehicle.b);
+                query.push(reinterpret_cast<uint64_t>(&output));
+                const auto* result = query.finish();
+                if (result && (result[0] & 0xff) && output.valid()) trailer = handleOf(output);
+            }
+        }
+        lua_pushboolean(L, trailer > 0);
+        lua_pushinteger(L, trailer > 0 ? trailer : 0);
+        return 2;
+    }
     int32_t sequenceId = 0;
     if (d->id == 0x63B77273C7BEBDD1ull) {
         auto* marker = static_cast<PointerArg*>(luaL_testudata(L, first, kPointerMeta));
@@ -1420,12 +1642,37 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             sequenceId = static_cast<int32_t>(lua_tointeger(L, first));
         else return luaL_argerror(L, first, "expected sequence ID or initialized integer pointer");
     }
+    // The handler's disabled branch ignores the key and forces the last flag off.
+    if (first == 1 && d->id == 0x62B93B18D3732493ull && !strcmp(d->name, "ClearPedInventoryOverride50")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one ped handle");
+        const auto h = lua_tointeger(L, 1);
+        if (h <= 0 || h > INT32_MAX) return 0;
+        const Entity ped = entityOf(h);
+        if (!ped.valid() || !g_env.pedTakesOrders || !g_env.pedTakesOrders(ped)) return 0;
+        vimp::gamehost::detail::ScriptCells clear(d->id);
+        clear.push(ped.a);
+        clear.push(ped.b);
+        clear.push(0);
+        clear.push(0);
+        clear.push(0);
+        (void)clear.finish();
+        return 0;
+    }
     // Both key predicates consume a QWORD even through their legacy any aliases.
     NativeDef keyCall{};
     if (d->id == 0x68495DFA15517D68ull || d->id == 0xD6AEBF3B054E328Cull) {
         keyCall = *d;
         keyCall.args = "ki";
         d = &keyCall;
+    }
+    // A 12-byte request handle is passed by value, never as an address.
+    if (first == 1 && d->id == 0x9C41AE345C272F36ull && !strcmp(d->name, "IsRequestHandleValid")) {
+        if (!lua_isinteger(L, first) || !lua_isinteger(L, first + 1))
+            return luaL_error(L, "expected packed request ID/token and integer kind");
+        const auto kind = lua_tointeger(L, first + 1);
+        if (kind < INT32_MIN || kind > static_cast<int64_t>(UINT32_MAX))
+            return luaL_argerror(L, first + 1, "expected a 32-bit request kind");
     }
     // Validate before nativeInit and before constructing objects a Lua error would skip.
     if (strchr(d->args, 'k')) {
@@ -1450,6 +1697,1140 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         adapterCells.reset();
         return result;
     };
+    // The raw capacity test can report free space even for a missing entity.
+    if (first == 1 && d->id == 0xE53F76C4D9FAB147ull && !strcmp(d->name, "CanAddOwnedEntity")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_argerror(L, 1, "expected one mapped entity handle");
+        const Entity entity = entityOf(lua_tointeger(L, 1));
+        if (!entity.valid()) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        const auto query = [&](uint64_t id) {
+            vimp::gamehost::detail::ScriptCells call(id);
+            call.push(entity.a);
+            call.push(entity.b);
+            const auto* result = call.finish();
+            return result && (result[0] & 0xff);
+        };
+        lua_pushboolean(L, query(0xD1F0E9882BD42914ull) && query(d->id));  // DoesEntityExist
+        return 1;
+    }
+    // Named output overloads only. Keep the raw hash and explicit marker paths intact.
+    if (first == 1 && (
+        (d->id == 0x13EB5E998516C3BAull && lua_gettop(L) == 1 && !strcmp(d->name, "GetPlayerFreeAimClosestEntity")) ||
+        (d->id == 0x6637598F5199C222ull && lua_gettop(L) == 1 && !strcmp(d->name, "GetPlayerTargetEntity")) ||
+        (d->id == 0x3CD0DB1EC11E0857ull && lua_gettop(L) == 3 && lua_type(L, 2) != LUA_TUSERDATA && !strcmp(d->name, "GetPlayerInteractionTargetEntity")))) {
+        const bool interaction = d->id == 0x3CD0DB1EC11E0857ull;
+        if (!lua_isinteger(L, 1)) return luaL_argerror(L, 1, "expected a local player index");
+        if (interaction && (lua_type(L, 2) != LUA_TBOOLEAN || lua_type(L, 3) != LUA_TBOOLEAN))
+            return luaL_error(L, "expected two interaction flags");
+        int handle = 0;
+        // 1.0.2.1 resolves only index zero. Avoid truncating arbitrary values to a byte.
+        if (lua_tointeger(L, 1) == 0) {
+            alignas(16) Entity target{};
+            beginCells(d->id);
+            pushCell(0);
+            pushCell(reinterpret_cast<uint64_t>(&target));
+            if (interaction) {
+                pushCell(lua_toboolean(L, 2) ? 1 : 0);
+                pushCell(lua_toboolean(L, 3) ? 1 : 0);
+            }
+            const auto* result = finishCells();
+            if (result && (result[0] & 0xff) && target.valid()) handle = handleOf(target);
+        }
+        lua_pushboolean(L, handle != 0);
+        lua_pushinteger(L, handle);
+        return 2;
+    }
+    if (first == 1 && d->id == 0xC4007492FEC69C85ull && lua_gettop(L) == 1 &&
+        !strcmp(d->name, "GetDiscoverableNameHashAndTypeForEntity")) {
+        if (!lua_isinteger(L, 1)) return luaL_argerror(L, 1, "expected a mapped entity handle");
+        const auto handle = lua_tointeger(L, 1);
+        const Entity subject = handle > 0 && handle <= INT32_MAX ? entityOf(handle) : Entity{};
+        uint32_t hash = 0, type = 4;
+        if (subject.valid()) {
+            beginCells(d->id);
+            pushCell(subject.a);
+            pushCell(subject.b);
+            pushCell(reinterpret_cast<uint64_t>(&type));
+            const auto* result = finishCells();
+            if (result) hash = static_cast<uint32_t>(result[0]);
+            else type = 4;
+        }
+        lua_pushinteger(L, hash);
+        lua_pushinteger(L, type);
+        return 2;
+    }
+
+    // Model-only lookup. The two optional keys must stay zero to bypass the
+    // unguarded secondary registry. Leave the legacy three-cell ABI intact.
+    if (first == 1 && d->id == 0xCE0179A02562841Dull &&
+        !strcmp(d->name, "GetStandardNameHashForPedModel")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one exact 64-bit model key");
+        beginCells(d->id);
+        pushCell(static_cast<uint64_t>(lua_tointeger(L, 1)));
+        pushCell(0);
+        pushCell(0);
+        const auto result = finishCells();
+        lua_pushinteger(L, result ? static_cast<int32_t>(result[0]) : 0);
+        return 1;
+    }
+    // The native reads only the low byte of its player argument. Do not let
+    // truncated user-supplied indices select the local player on the named path.
+    if (first == 1 && d->id == 0xA0AE833CB17398C0ull &&
+        !strcmp(d->name, "ClearLocalPlayerPositionOffsetFromVehicle")) {
+        if (lua_gettop(L) != 0)
+            return luaL_error(L, "expected no arguments for local vehicle offset reset");
+        beginCells(d->id);
+        pushCell(0);
+        finishCells();
+        return 0;
+    }
+    // Limit the named movement override to the range observed in scripts.
+    if (first == 1 && d->id == 0x80F03F9F84F9BF26ull &&
+        !strcmp(d->name, "SetScriptedPlayerMoveSpeedMultiplier")) {
+        const int count = lua_gettop(L);
+        if (count < 1 || count > 2 || lua_type(L, 1) != LUA_TNUMBER ||
+            (count == 2 && lua_type(L, 2) != LUA_TBOOLEAN))
+            return luaL_error(L, "expected a speed multiplier and optional boolean");
+        const double value = lua_tonumber(L, 1);
+        if (!(value >= 0.0 && value <= 10.0))
+            return luaL_argerror(L, 1, "expected a finite multiplier from 0 to 10");
+        const float multiplier = static_cast<float>(value);
+        uint32_t bits;
+        memcpy(&bits, &multiplier, sizeof(bits));
+        beginCells(d->id);
+        pushCell(bits);
+        pushCell(count == 2 && lua_toboolean(L, 2) ? 1 : 0);
+        finishCells();
+        return 0;
+    }
+    // Avoid truncating a large positive score into the negative reset sentinel.
+    if (first == 1 && d->id == 0xEA51341D15921F32ull &&
+        !strcmp(d->name, "SetMaxWantedScore")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one signed integer wanted score");
+        const auto score = lua_tointeger(L, 1);
+        if (score < INT32_MIN || score > INT32_MAX)
+            return luaL_argerror(L, 1, "wanted score must fit a signed 32-bit integer");
+    }
+    // The named form accepts only the two selector values used by coastguardstealhelis.
+    // Numeric and raw calls retain the original ped and integer signature.
+    if (first == 1 && d->id == 0xD552A25ECFC8B5DDull && !strcmp(d->name, "ApplyLocalSpecialFocusSelector")) {
+        if (lua_gettop(L) != first || lua_type(L, first) != LUA_TBOOLEAN)
+            return luaL_argerror(L, first, "expected one boolean for the local focus selector");
+        const bool enabled = lua_toboolean(L, first) != 0;
+        if (!g_env.pedTakesOrders) return 0;
+        beginCells(0x6471F11FF69D8A77ull);
+        const auto* local = finishCells();
+        if (!local) return 0;
+        Entity ped{};
+        static_assert(sizeof(ped) == 16);
+        memcpy(&ped, local, sizeof(ped));
+        if (!ped.valid()) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* check = finishCells();
+        if (!check || !(check[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(enabled ? 0x25A7CF01u : 0u);
+        finishCells();
+        return 0;
+    }
+    // Local slot only. The paired cleanup restores the game default, not a saved value.
+    const bool setLocalState = d->id == 0xFB9613A8A15AECAFull &&
+        !strcmp(d->name, "ApplyLocalPlayerStateHashOverride");
+    if (first == 1 && (setLocalState || (d->id == 0xDAAF288E4A0E2383ull &&
+            !strcmp(d->name, "ClearLocalPlayerStateHashOverride")))) {
+        if (lua_gettop(L) != (setLocalState ? 1 : 0) ||
+            (setLocalState && (!lua_isinteger(L, 1) || lua_tointeger(L, 1) != 0x5F6F612F)))
+            return luaL_error(L, "expected only the observed override key 0x5F6F612F or no arguments for reset");
+        vimp::gamehost::detail::ScriptCells stateCall(d->id);
+        stateCall.push(0);
+        if (setLocalState) stateCall.push(0x5F6F612Fu);
+        stateCall.finish();
+        return 0;
+    }
+    // shared.cs uses slot 0, part 1. Never forward a caller-supplied slot index.
+    if (first == 1 && d->id == 0xFBAEC2554BC03245ull && !strcmp(d->name, "ResetLocalSpecialAbilitySlotZeroPartOne")) {
+        if (lua_gettop(L) != 0) return luaL_argerror(L, first, "expected no arguments");
+        if (!g_env.pedTakesOrders) return 0;
+        beginCells(0x6471F11FF69D8A77ull);
+        const auto* local = finishCells();
+        if (!local) return 0;
+        Entity ped{};
+        static_assert(sizeof(ped) == 16);
+        memcpy(&ped, local, sizeof(ped));
+        if (!ped.valid()) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* check = finishCells();
+        if (!check || !(check[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(0);
+        pushCell(1);
+        finishCells();
+        return 0;
+    }
+    // Both handlers read slot[scriptIndex] unchecked. The local forms only query slot zero.
+    if (first == 1 &&
+        ((d->id == 0x82569A0F4E9DDC34ull && !strcmp(d->name, "IsLocalSpecialAbilitySlotZeroActive")) ||
+         (d->id == 0xA062B76B21937A68ull && !strcmp(d->name, "IsLocalSpecialAbilitySlotZeroEnabled")))) {
+        const auto missing = [L]() { lua_pushboolean(L, false); return 1; };
+        if (lua_gettop(L) != 0) return luaL_argerror(L, first, "expected no arguments");
+        if (!g_env.pedTakesOrders) return missing();
+        beginCells(0x6471F11FF69D8A77ull);
+        const auto* local = finishCells();
+        if (!local) return missing();
+        Entity ped{};
+        static_assert(sizeof(ped) == 16);
+        memcpy(&ped, local, sizeof(ped));
+        if (!ped.valid()) return missing();
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* check = finishCells();
+        if (!check || !(check[0] & 0xff) || !g_env.pedTakesOrders(ped)) return missing();
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(0);
+        const auto* result = finishCells();
+        lua_pushboolean(L, result && (result[0] & 0xff));
+        return 1;
+    }
+    if (first == 1 && d->id == 0x8D34043E3C6231B9ull && !strcmp(d->name, "IsLocalPlayerTeleportInactive")) {
+        if (lua_gettop(L) != 0) return luaL_argerror(L, first, "expected no arguments");
+        beginCells(d->id);
+        pushCell(0); // Player 0 only. The second legacy Boolean is never read.
+        pushCell(0);
+        const auto* result = finishCells();
+        lua_pushboolean(L, result && (result[0] & 0xff));
+        return 1;
+    }
+    // The second slot is compared to record keys. Disable the separate third-slot registry.
+    if (first == 1 && d->id == 0xDC3E99DC717BEE65ull &&
+        !strcmp(d->name, "BuildDiscoverableCharacterNameHashFromKey")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1))
+            return luaL_argerror(L, 1, "expected a model and one key");
+        if (!lua_isinteger(L, 2))
+            return luaL_argerror(L, 2, "expected an integer key");
+        const auto key = lua_tointeger(L, 2);
+        if (key < INT32_MIN || key > 0xffffffffLL)
+            return luaL_argerror(L, 2, "key outside DWORD range");
+        beginCells(d->id);
+        pushCell(static_cast<uint64_t>(lua_tointeger(L, 1)));
+        pushCell(static_cast<uint32_t>(key));
+        pushCell(0);
+        const auto* result = finishCells();
+        lua_pushinteger(L, result ? static_cast<uint32_t>(result[0]) : 0);
+        return 1;
+    }
+    // Restrict the named form to the three values observed in game scripts.
+    if (first == 1 && d->id == 0x3F29BC097139E9E0ull &&
+        !strcmp(d->name, "SetRelationshipState")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one integer relationship state");
+        const auto state = lua_tointeger(L, 1);
+        if (state != 0 && state != 1 && state != 3)
+            return luaL_argerror(L, 1, "supported relationship states are 0, 1 and 3");
+        beginCells(d->id);
+        pushCell(static_cast<uint32_t>(state));
+        finishCells();
+        return 0;
+    }
+    // Only update an existing local preset. Zero entity cells select the
+    // coordinate path and the native checks the active preset before copying.
+    const bool focusHeading = d->id == 0x1347937AA833A71Aull &&
+        !strcmp(d->name, "AdjustLocalPlayerInteractiveFocusAtCoordsWithHeading");
+    if (first == 1 && (focusHeading || (d->id == 0xB4C04754C63F26C5ull &&
+            !strcmp(d->name, "AdjustLocalPlayerInteractiveFocusAtCoords")))) {
+        if (lua_gettop(L) != (focusHeading ? 5 : 4) || !lua_isinteger(L, 4))
+            return luaL_error(L, "expected x, y, z, preset key and heading only for the heading form");
+        const auto key = lua_tointeger(L, 4);
+        if (key < INT32_MIN || key > static_cast<lua_Integer>(UINT32_MAX))
+            return luaL_error(L, "expected a 32-bit preset key");
+        float xyz[3];
+        for (int i = 0; i < 3; ++i) {
+            const double v = lua_tonumber(L, i+1);
+            if (lua_type(L, i+1) != LUA_TNUMBER || !std::isfinite(v) || std::abs(v) > 100000.0)
+                return luaL_error(L, "expected finite coordinates within +/-100000");
+            xyz[i] = static_cast<float>(v);
+        }
+        if (xyz[0] == 0 && xyz[1] == 0 && xyz[2] == 0)
+            return luaL_error(L, "zero vector does not select a focus target");
+        float heading = 0;
+        if (focusHeading) {
+            const double v = lua_tonumber(L, 5);
+            if (lua_type(L, 5) != LUA_TNUMBER || !std::isfinite(v) || std::abs(v) > 3.1415927410125732)
+                return luaL_error(L, "expected heading in radians from -pi to pi");
+            heading = static_cast<float>(v);
+        }
+        vimp::gamehost::detail::ScriptCells focusCall(d->id);
+        focusCall.push(0);
+        focusCall.push_vec3(xyz[0], xyz[1], xyz[2]);
+        focusCall.push(0);
+        focusCall.push(0);
+        if (focusHeading) focusCall.push(0);
+        focusCall.push(static_cast<uint32_t>(key));
+        if (focusHeading) {
+            focusCall.push_float(heading);
+            focusCall.push_vec3(0, 0, 0);
+        }
+        focusCall.finish();
+        return 0;
+    }
+    // A single input pointer to a full object reference, never a script address.
+    if (first == 1 && d->id == 0x24F3F576C9731D15ull && !strcmp(d->name, "GetObjectItemTypeHash")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_argerror(L, 1, "expected one object handle");
+        alignas(16) Entity object = entityOf(lua_tointeger(L, 1));
+        static_assert(sizeof(object) == 16);
+        if (!object.valid()) { lua_pushinteger(L, 0); return 1; }
+        beginCells(d->id);
+        pushCell(reinterpret_cast<uint64_t>(&object));
+        const auto* result = finishCells();
+        lua_pushinteger(L, result ? static_cast<int32_t>(result[0]) : 0);
+        return 1;
+    }
+    if (first == 1 &&
+        ((d->id == 0x0FF370C83441E757ull && !strcmp(d->name, "ConfigurePrivatePropFragmentBit31")) ||
+         (d->id == 0x263424AFBCBFBE12ull && !strcmp(d->name, "ConfigurePrivatePropDamageBit0")))) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isboolean(L, 2))
+            return luaL_argerror(L, 1, "expected a local prop handle and a boolean");
+        if (!ownsLocalProp(owner, lua_tointeger(L, 1)))
+            return luaL_argerror(L, 1, "expected an unshared prop created by this resource");
+        const auto object = entityOf(lua_tointeger(L, 1));
+        beginCells(d->id);
+        pushCell(object.a);
+        pushCell(object.b);
+        pushCell(lua_toboolean(L, 2) ? 1 : 0);
+        finishCells();
+        return 0;
+    }
+    // Signed negative bone indexes can pass an engine upper-bound-only check.
+    // Scope the preflight to the named OBJECT calls. Keep raw/hash dispatch intact.
+    if (first == 1 && (
+            (d->id == 0x36281907A619C964ull && !strcmp(d->name, "HasEntityObjectJoint")) ||
+            (d->id == 0x1BBAD5B14554E7F0ull && !strcmp(d->name, "GetDriveArticulatedJointSpeedStrength")) ||
+            (d->id == 0xF7ADED1969731342ull && !strcmp(d->name, "GetObjectJointDriveMagnitude")) ||
+            (d->id == 0x6289CDECA0F87635ull && !strcmp(d->name, "IsGroupJointBroken")) ||
+            (d->id == 0xC7AE675388554FF1ull && !strcmp(d->name, "IsGroupJointLatched")))) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isinteger(L, 2))
+            return luaL_error(L, "expected object handle and bone index");
+        const auto h = lua_tointeger(L, 1);
+        const auto bone = lua_tointeger(L, 2);
+        if (h <= 0 || h > INT32_MAX || bone < 0 || bone > INT32_MAX)
+            return luaL_error(L, "expected positive handle and nonnegative int32 bone index");
+        const Entity obj = entityOf(static_cast<int>(h));
+        const bool scalar = d->id == 0x1BBAD5B14554E7F0ull || d->id == 0xF7ADED1969731342ull;
+        bool present = false;
+        if (obj.valid()) {
+            beginCells(0x36281907A619C964ull);
+            pushCell(obj.a); pushCell(obj.b); pushCell(static_cast<uint32_t>(bone));
+            const auto result = finishCells();
+            present = result && static_cast<uint32_t>(result[0]) != 0;
+        }
+        if (!present || d->id == 0x36281907A619C964ull) {
+            if (scalar) lua_pushnumber(L, 0);
+            else lua_pushboolean(L, present);
+            return 1;
+        }
+    }
+    // Only the named queries own these output buffers. Raw calls keep their original ABI.
+    if (first == 1 && (
+        (d->id == 0x04D5B3652DDC5779ull && !strcmp(d->name, "GetObjectEffectParamWord")) ||
+        (d->id == 0x0BA017E7BE1AA375ull && !strcmp(d->name, "GetObjectEffectParamFloat")) ||
+        (d->id == 0xEAD93914F4F2AE6Full && !strcmp(d->name, "TryGetObjectGuidWords")))) {
+        const bool guid = d->id == 0xEAD93914F4F2AE6Full;
+        const bool real = d->id == 0x0BA017E7BE1AA375ull;
+        if (lua_gettop(L) != (guid ? 1 : 3) || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected an entity handle and any required effect keys");
+        const auto handle = lua_tointeger(L, 1);
+        uint32_t keys[2]{};
+        if (!guid) {
+            for (int i = 0; i != 2; ++i) {
+                if (!lua_isinteger(L, 2 + i))
+                    return luaL_error(L, "expected integer effect keys");
+                const auto key = lua_tointeger(L, 2 + i);
+                if (key < INT32_MIN || key > static_cast<int64_t>(UINT32_MAX))
+                    return luaL_error(L, "effect keys must fit 32 bits");
+                keys[i] = static_cast<uint32_t>(key);
+            }
+        }
+        const Entity target = handle > 0 && handle <= INT32_MAX ? entityOf(static_cast<int>(handle)) : Entity{};
+        alignas(16) uint32_t words[4]{};
+        alignas(16) float number = 0;
+        bool ok = false;
+        if (target.valid()) {
+            beginCells(d->id);
+            pushCell(target.a);
+            pushCell(target.b);
+            if (!guid) { pushCell(keys[0]); pushCell(keys[1]); }
+            pushCell(real ? reinterpret_cast<uint64_t>(&number) : reinterpret_cast<uint64_t>(words));
+            const auto* result = finishCells();
+            ok = result && (result[0] & 0xff) && (!real || std::isfinite(number));
+        }
+        lua_pushboolean(L, ok);
+        if (real) lua_pushnumber(L, ok ? number : 0.0f);
+        else for (int i = 0; i < (guid ? 4 : 1); ++i) lua_pushinteger(L, ok ? words[i] : 0);
+        return guid ? 5 : 2;
+    }
+    // Local aliases require the creating resource's unshared prop and an observed scale range.
+    if (first == 1 &&
+        ((d->id == 0x9CD391093154AB0Bull && !strcmp(d->name, "SetLocalObjectFragmentDamageScale")) ||
+         (d->id == 0xE809A77600466002ull && !strcmp(d->name, "SetLocalObjectBreakScale")))) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1))
+            return luaL_argerror(L, 1, "expected a local prop handle and a scale");
+        if (lua_type(L, 2) != LUA_TNUMBER)
+            return luaL_argerror(L, 2, "expected a numeric scale");
+        const double scale = lua_tonumber(L, 2);
+        if (!std::isfinite(scale) || scale < 0 || scale > 100)
+            return luaL_argerror(L, 2, "expected a finite scale from 0 to 100");
+        const lua_Integer handle = lua_tointeger(L, 1);
+        if (!owner || handle <= 0 || handle > INT32_MAX || !ownsLocalProp(owner, handle)) return 0;
+        const Entity object = entityOf(handle);
+        if (!object.valid()) return 0;
+        beginCells(d->id);
+        pushCell(object.a);
+        pushCell(object.b);
+        pushFloatCell(static_cast<float>(scale));
+        finishCells();
+        return 0;
+    }
+    // The named query accepts only a mapped handle. The legacy hash keeps its pointer ABI.
+    if (first == 1 && d->id == 0xAA9383B0DA81FB6Cull && !strcmp(d->name, "GetObjectModelExtensionHash")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one object handle");
+        const auto handle = lua_tointeger(L, 1);
+        alignas(16) Entity object = handle > 0 && handle <= INT32_MAX ? entityOf(static_cast<int>(handle)) : Entity{};
+        static_assert(sizeof(object) == 16);
+        uint32_t key = 0;
+        if (object.valid()) {
+            beginCells(d->id);
+            pushCell(reinterpret_cast<uint64_t>(&object));
+            const auto* result = finishCells();
+            if (result) key = static_cast<uint32_t>(result[0]);
+        }
+        lua_pushinteger(L, key);
+        return 1;
+    }
+    // Only script-observed effect keys on props created privately by this VM.
+    if (first == 1 &&
+        ((d->id == 0xF96D5A8E41EFEA9Dull && !strcmp(d->name, "ApplyLocalObjectEffectBool")) ||
+         (d->id == 0x95D8CC32BFAFCE0Bull && !strcmp(d->name, "ApplyLocalObjectEffectFloat")) ||
+         (d->id == 0x76F4E17736ADDD93ull && !strcmp(d->name, "ApplyLocalObjectEffectInt")))) {
+        if (lua_gettop(L) != 4 || !lua_isinteger(L, 1) ||
+            !lua_isinteger(L, 2) || !lua_isinteger(L, 3))
+            return luaL_error(L, "expected local object, group key, parameter key and value");
+        const auto handle = lua_tointeger(L, 1);
+        const auto group = lua_tointeger(L, 2);
+        const auto param = lua_tointeger(L, 3);
+        if (group < INT32_MIN || group > static_cast<int64_t>(UINT32_MAX) ||
+            param < INT32_MIN || param > static_cast<int64_t>(UINT32_MAX))
+            return luaL_error(L, "effect keys must fit 32 bits");
+        const auto g = static_cast<uint32_t>(group);
+        const auto p = static_cast<uint32_t>(param);
+        const bool flag = d->id == 0xF96D5A8E41EFEA9Dull;
+        const bool real = d->id == 0x95D8CC32BFAFCE0Bull;
+        uint32_t word = 0;
+        float fraction = 0;
+        if (flag) {
+            if (g != 0x2DEEFADDu || (p != 0x41A508E6u && p != 0x267D2908u) || !lua_isboolean(L, 4))
+                return luaL_error(L, "unsupported Boolean effect key or value");
+            word = lua_toboolean(L, 4) ? 1 : 0;
+        } else if (real) {
+            if (g != 0x2DEEFADDu || p != 0x6C041910u || lua_type(L, 4) != LUA_TNUMBER)
+                return luaL_error(L, "unsupported float effect key or value");
+            const double value = lua_tonumber(L, 4);
+            if (!std::isfinite(value) || value < 0 || value > 1)
+                return luaL_argerror(L, 4, "expected finite value in [0, 1]");
+            fraction = static_cast<float>(value);
+        } else {
+            if (g != 0x8BC157A3u || p != 0x888E1F12u || !lua_isinteger(L, 4) ||
+                lua_tointeger(L, 4) < INT32_MIN || lua_tointeger(L, 4) > INT32_MAX)
+                return luaL_error(L, "expected mission timer key and signed 32-bit value");
+            word = static_cast<uint32_t>(lua_tointeger(L, 4));
+        }
+        if (!ownsLocalProp(owner, handle))
+            return luaL_argerror(L, 1, "expected an unshared prop created by this resource");
+        const auto object = entityOf(handle);
+        beginCells(d->id);
+        pushCell(object.a); pushCell(object.b);
+        pushCell(g); pushCell(p);
+        if (real) pushFloatCell(fraction);
+        else pushCell(word);
+        finishCells();
+        return 0;
+    }
+    // Named position only. The SDK owns 16 result cells; this handler writes ten.
+    if (first == 1 && d->id == 0xFCE6DF4CC56FA9C8ull && !strcmp(d->name, "GetObjectPathSamplePosition")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || lua_type(L, 2) != LUA_TNUMBER)
+            return luaL_error(L, "expected object and numeric path sample");
+        const auto h = lua_tointeger(L, 1);
+        const double sample = lua_tonumber(L, 2);
+        if (!(sample >= 0 && sample <= 100000))
+            return luaL_error(L, "path sample outside 0..100000");
+        const Entity object = h > 0 && h <= INT32_MAX ? entityOf(static_cast<int>(h)) : Entity{};
+        float xyz[3]{};
+        if (object.valid()) {
+            beginCells(d->id);
+            pushCell(object.a);
+            pushCell(object.b);
+            pushFloatCell(static_cast<float>(sample));
+            const auto* result = finishCells();
+            if (result) std::memcpy(xyz, result + 2, sizeof(xyz));
+        }
+        for (float v : xyz) lua_pushnumber(L, v);
+        return 3;
+    }
+    // Only named, resource-owned prop calls. The native also accepts a ped and
+    // redirects to its held item, so reject that path before dispatch.
+    if (first == 1 && (
+            (d->id == 0x13271B19192BEE83ull && !strcmp(d->name, "ApplyPrivateFishingRodScalar94")) ||
+            (d->id == 0x73406ED11F4030B6ull && !strcmp(d->name, "ApplyPrivateFishingRodLineTension")) ||
+            (d->id == 0x0F456975F69039B3ull && !strcmp(d->name, "ApplyPrivateFishingRodStateFlags")) ||
+            (d->id == 0x778A1EDA835E6355ull && !strcmp(d->name, "ApplyPrivateFishingRodBit13")) ||
+            (d->id == 0xD24BF2C8F2E87588ull && !strcmp(d->name, "ApplyPrivateFishingRodScalar9c")))) {
+        const bool flags = d->id == 0x0F456975F69039B3ull;
+        const bool toggle = d->id == 0x778A1EDA835E6355ull;
+        if (lua_gettop(L) != (flags ? 3 : 2) || !lua_isinteger(L, 1) ||
+            !ownsLocalProp(owner, lua_tointeger(L, 1)))
+            return luaL_argerror(L, 1, "expected an unshared prop created by this resource");
+        const auto rod = entityOf(lua_tointeger(L, 1));
+        if (flags) {
+            if (!lua_isinteger(L, 2))
+                return luaL_argerror(L, 2, "expected an integer state mask");
+            const auto mask = lua_tointeger(L, 2);
+            if (mask != 128 && mask != 256 && mask != 2048)
+                return luaL_argerror(L, 2, "expected 128, 256 or 2048");
+        }
+        float scalar = 0;
+        if (flags || toggle) {
+            if (!lua_isboolean(L, flags ? 3 : 2))
+                return luaL_argerror(L, flags ? 3 : 2, "expected boolean");
+        } else {
+            const double v = lua_tonumber(L, 2);
+            if (lua_type(L, 2) != LUA_TNUMBER || !std::isfinite(v) || v < 0 || v > 1)
+                return luaL_argerror(L, 2, "expected a finite value from 0 to 1");
+            scalar = static_cast<float>(v);
+        }
+        beginCells(0x5C8A0210F5D85AB9ull);
+        pushCell(rod.a); pushCell(rod.b);
+        const auto typeResult = finishCells();
+        if (!typeResult || !(typeResult[0] & 0xff))
+            return luaL_argerror(L, 1, "expected an object, not a ped or vehicle");
+        beginCells(d->id);
+        pushCell(rod.a); pushCell(rod.b);
+        if (flags) pushCell(static_cast<uint32_t>(lua_tointeger(L, 2)));
+        if (flags || toggle) pushCell(lua_toboolean(L, flags ? 3 : 2) ? 1 : 0);
+        else pushFloatCell(scalar);
+        finishCells();
+        return 0;
+    }
+    // Remove only an existing drive on this resource's private object.
+    if (first == 1 && d->id == 0x40BAB5B3BF4A5426ull && !strcmp(d->name, "DisableLocalObjectJointDrive")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isinteger(L, 2))
+            return luaL_error(L, "expected local object and joint index");
+        const auto h = lua_tointeger(L, 1);
+        const auto bone = lua_tointeger(L, 2);
+        if (bone <= 0 || bone > INT16_MAX)
+            return luaL_error(L, "expected positive int16 joint index");
+        if (!ownsLocalProp(owner, h)) return 0;
+        const Entity obj = entityOf(static_cast<int>(h));
+        if (!obj.valid()) return 0;
+        beginCells(0x36281907A619C964ull);
+        pushCell(obj.a); pushCell(obj.b); pushCell(static_cast<uint32_t>(bone));
+        const auto result = finishCells();
+        if (!result || !static_cast<uint32_t>(result[0])) return 0;
+        beginCells(d->id);
+        pushCell(obj.a); pushCell(obj.b); pushCell(0); pushCell(static_cast<uint32_t>(bone));
+        pushFloatCell(0.0f); pushFloatCell(0.0f);
+        finishCells();
+        return 0;
+    }
+    // Never expose native addresses to the caller. Preserve the original numeric and raw ABI.
+    if (first == 1 && d->id == 0x5BEB396E809C3855ull && !strcmp(d->name, "GetEntityLocalBoundingBox")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one entity handle");
+        const auto h = lua_tointeger(L, 1);
+        const Entity e = h > 0 && h <= INT32_MAX ? entityOf(static_cast<int>(h)) : Entity{};
+        alignas(16) float bounds[2][4]{};
+        bool ok = e.valid();
+        if (ok) {
+            // Sentinel distinguishes a no-write from a valid all-zero box.
+            for (auto& row : bounds)
+                for (auto& f : row) f = std::numeric_limits<float>::quiet_NaN();
+            beginCells(d->id);
+            pushCell(e.a); pushCell(e.b);
+            pushCell(reinterpret_cast<uint64_t>(bounds[0]));
+            pushCell(reinterpret_cast<uint64_t>(bounds[1]));
+            finishCells();
+            for (int i = 0; i < 3; ++i)
+                ok = ok && std::isfinite(bounds[0][i]) && std::isfinite(bounds[1][i]) &&
+                     bounds[0][i] <= bounds[1][i];
+        }
+        lua_pushboolean(L, ok);
+        for (const auto& row : bounds)
+            for (int i = 0; i < 3; ++i) lua_pushnumber(L, ok ? row[i] : 0.0f);
+        return 7;
+    }
+    if (first == 1 && (
+        (d->id == 0x2120C1A1A2CE9F84ull && !strcmp(d->name, "ConfigureLocalPropTowFlag")) ||
+        (d->id == 0x75EDE2B7C4BC2672ull && !strcmp(d->name, "ClearLocalPropLockonPosition")))) {
+        const bool tow = d->id == 0x2120C1A1A2CE9F84ull;
+        if (lua_gettop(L) != (tow ? 2 : 1) || !lua_isinteger(L, 1) || (tow && !lua_isboolean(L, 2)))
+            return luaL_error(L, "expected local prop handle and required flag for towing");
+        const auto h = lua_tointeger(L, 1);
+        if (!ownsLocalProp(owner, h)) return 0;
+        const Entity obj = entityOf(static_cast<int>(h));
+        if (!obj.valid()) return 0;
+        beginCells(0x5C8A0210F5D85AB9ull);
+        pushCell(obj.a); pushCell(obj.b);
+        const auto result = finishCells();
+        if (!result || !static_cast<uint32_t>(result[0])) return 0;
+        beginCells(d->id);
+        pushCell(obj.a); pushCell(obj.b);
+        if (tow) pushCell(lua_toboolean(L, 2) ? 1 : 0);
+        finishCells();
+        return 0;
+    }
+    // Only clear slots on the caller's unshared props. Never create an interaction record.
+    if (first == 1 && (
+        (d->id == 0x19438C0E76A3F5C0ull && !strcmp(d->name, "ClearLocalPropInteractionType")) ||
+        (d->id == 0x5F1BAD05D88F4B02ull && !strcmp(d->name, "ClearLocalPropInteractionMode")) ||
+        (d->id == 0x71510E0E24F643D8ull && !strcmp(d->name, "ClearLocalPropInteractionAnimHash")) ||
+        (d->id == 0x4773360D08FBE3F7ull && !strcmp(d->name, "ClearLocalPropInteractionDistance")))) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isinteger(L, 2))
+            return luaL_error(L, "expected private prop and interaction slot");
+        const auto h = lua_tointeger(L, 1);
+        const auto slot = lua_tointeger(L, 2);
+        if (slot < 0 || slot > 3)
+            return luaL_error(L, "expected interaction slot 0..3");
+        if (!ownsLocalProp(owner, h)) return 0;
+        const Entity obj = entityOf(static_cast<int>(h));
+        if (!obj.valid()) return 0;
+        beginCells(0x5C8A0210F5D85AB9ull);
+        pushCell(obj.a); pushCell(obj.b);
+        const auto result = finishCells();
+        if (!result || !static_cast<uint32_t>(result[0])) return 0;
+        beginCells(d->id);
+        pushCell(obj.a); pushCell(obj.b); pushCell(static_cast<uint32_t>(slot));
+        if (d->id == 0x4773360D08FBE3F7ull) pushFloatCell(-1.0f);
+        finishCells();
+        return 0;
+    }
+    // The source query writes one mandatory type key. Keep its address inside the host.
+    if (first == 1 && ((d->id == 0x0B9CD4714F596CF2ull && !strcmp(d->name, "GetLastEntityDamageBySource")) ||
+                       (d->id == 0x0576C0D444F18393ull && !strcmp(d->name, "GetFirstMatchingEntityDamageByType")))) {
+        const bool bySource = d->id == 0x0B9CD4714F596CF2ull;
+        if (lua_gettop(L) != (bySource ? 2 : 3) || !lua_isinteger(L, 1) || !lua_isinteger(L, 2) ||
+            (!bySource && !lua_isinteger(L, 3)))
+            return luaL_error(L, "expected entity and source or type key and age");
+        const auto h = lua_tointeger(L, 1);
+        const auto other = lua_tointeger(L, 2);
+        const auto age = bySource ? 0 : lua_tointeger(L, 3);
+        if (!bySource && (other < INT32_MIN || other > 4294967295LL || age < 0 || age > INT32_MAX))
+            return luaL_error(L, "expected DWORD type and nonnegative int32 age");
+        const Entity entity = h > 0 && h <= INT32_MAX ? entityOf(static_cast<int>(h)) : Entity{};
+        const Entity source = bySource && other > 0 && other <= INT32_MAX ? entityOf(static_cast<int>(other)) : Entity{};
+        float amount = 0;
+        alignas(16) uint32_t type = 0;
+        if (entity.valid() && (!bySource || source.valid())) {
+            beginCells(d->id);
+            pushCell(entity.a); pushCell(entity.b);
+            if (bySource) {
+                pushCell(source.a); pushCell(source.b);
+                pushCell(reinterpret_cast<uint64_t>(&type));
+            } else {
+                pushCell(static_cast<uint32_t>(other));
+                pushCell(static_cast<uint32_t>(age));
+            }
+            const auto* result = finishCells();
+            if (result) std::memcpy(&amount, result, sizeof(amount));
+            else type = 0;
+        }
+        lua_pushnumber(L, amount);
+        if (bySource) lua_pushinteger(L, type);
+        return bySource ? 2 : 1;
+    }
+    // Only existing attachment state on a prop created privately by this VM.
+    if (first == 1 && d->id == 0xFA37CC1E975D99EEull && !strcmp(d->name, "SetLocalPropAttachmentFlag")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isboolean(L, 2))
+            return luaL_error(L, "expected private prop and Boolean attachment flag");
+        const auto h = lua_tointeger(L, 1);
+        if (!ownsLocalProp(owner, h)) return 0;
+        const Entity prop = entityOf(static_cast<int>(h));
+        if (!prop.valid()) return 0;
+        beginCells(0x5C8A0210F5D85AB9ull);
+        pushCell(prop.a); pushCell(prop.b);
+        const auto result = finishCells();
+        if (!result || !static_cast<uint32_t>(result[0])) return 0;
+        beginCells(d->id);
+        pushCell(prop.a); pushCell(prop.b);
+        pushCell(lua_toboolean(L, 2) ? 1 : 0);
+        finishCells();
+        return 0;
+    }
+    // Named ENTITY outputs only. Preserve raw aliases and numeric hash calls.
+    if (first == 1 && (
+            (d->id == 0x2B2BAEAC460E8369ull && !strcmp(d->name, "GetNormalizedScreenSizeOfEntity")) ||
+            (d->id == 0xD792AE61AEF08048ull && !strcmp(d->name, "GetEntityItemStateByte")))) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one entity handle");
+        const auto h = lua_tointeger(L, 1);
+        const Entity e = h > 0 && h <= INT32_MAX ? entityOf(static_cast<int>(h)) : Entity{};
+        const bool screen = d->id == 0x2B2BAEAC460E8369ull;
+        alignas(16) float size[4]{};
+        alignas(16) int state = -1;
+        bool ok = false;
+        if (e.valid()) {
+            beginCells(d->id);
+            pushCell(e.a);
+            pushCell(e.b);
+            pushCell(screen ? reinterpret_cast<uint64_t>(size) : reinterpret_cast<uint64_t>(&state));
+            const auto* r = finishCells();
+            ok = r && r[0] != 0;
+        }
+        lua_pushboolean(L, ok);
+        if (screen) {
+            lua_pushnumber(L, ok ? size[0] : 0.0f);
+            lua_pushnumber(L, ok ? size[1] : 0.0f);
+            return 3;
+        }
+        lua_pushinteger(L, ok ? state : -1);
+        return 2;
+    }
+    // The zero-key branch edits only an existing interaction component.
+    if (first == 1 && d->id == 0x44726F38EDF74992ull && !strcmp(d->name, "ClearLocalPropLootInteractionKey")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one private prop handle");
+        const auto h = lua_tointeger(L, 1);
+        if (!ownsLocalProp(owner, h)) return 0;
+        const Entity obj = entityOf(static_cast<int>(h));
+        if (!obj.valid()) return 0;
+        beginCells(0x5C8A0210F5D85AB9ull);
+        pushCell(obj.a); pushCell(obj.b);
+        const auto result = finishCells();
+        if (!result || !static_cast<uint32_t>(result[0])) return 0;
+        beginCells(d->id);
+        pushCell(obj.a); pushCell(obj.b); pushCell(0);
+        finishCells();
+        return 0;
+    }
+    // Interaction point outputs are aligned 16-byte slots, plus a separate variant byte for coordinates.
+    if (first == 1 && (
+            (d->id == 0x29903C7A0C637A32ull && !strcmp(d->name, "GetInteractionPointCoords")) ||
+            (d->id == 0x90764633157666D2ull && !strcmp(d->name, "GetInteractionPointTransform")))) {
+        const bool coords = d->id == 0x29903C7A0C637A32ull;
+        if (lua_gettop(L) != (coords ? 2 : 3) || !lua_isinteger(L, 1) || !lua_isinteger(L, 2)
+            || (!coords && !lua_isboolean(L, 3)))
+            return luaL_error(L, "expected entity, point hash and (transform only) world flag");
+        const auto h = lua_tointeger(L, 1);
+        const auto key = lua_tointeger(L, 2);
+        if (key < INT32_MIN || key > 0xffffffffLL)
+            return luaL_error(L, "expected a 32-bit point hash");
+        const Entity e = h > 0 && h <= INT32_MAX ? entityOf(static_cast<int>(h)) : Entity{};
+        alignas(16) float a[4]{}, b[4]{};
+        alignas(16) unsigned char variant{};
+        bool ok = false;
+        if (e.valid()) {
+            beginCells(d->id);
+            pushCell(e.a);
+            pushCell(e.b);
+            pushCell(static_cast<uint32_t>(key));
+            pushCell(reinterpret_cast<uint64_t>(a));
+            pushCell(reinterpret_cast<uint64_t>(b));
+            pushCell(coords ? reinterpret_cast<uint64_t>(&variant) : (lua_toboolean(L, 3) ? 1u : 0u));
+            const auto* r = finishCells();
+            ok = r && r[0] != 0;
+        }
+        const bool second = !coords || variant != 0;
+        for (int i = 0; i < 3; ++i)
+            ok = ok && std::isfinite(a[i]) && (!second || std::isfinite(b[i]));
+        lua_pushboolean(L, ok);
+        for (int i = 0; i < 3; ++i) lua_pushnumber(L, ok ? a[i] : 0.0f);
+        for (int i = 0; i < 3; ++i) lua_pushnumber(L, ok && second ? b[i] : 0.0f);
+        if (coords) lua_pushboolean(L, ok && second);
+        return coords ? 8 : 7;
+    }
+    // Null filter selects the native's count-only branch. No script array or callback.
+    if (first == 1 && d->id == 0xE692F121AA0A2CCAull && !strcmp(d->name, "CountEntitiesWithTag")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isinteger(L, 2))
+            return luaL_error(L, "expected tag hash and entity type mask");
+        const auto key = lua_tointeger(L, 1);
+        const auto mask = lua_tointeger(L, 2);
+        if (key < INT32_MIN || key > 4294967295LL || mask < 1 || mask > 15)
+            return luaL_error(L, "expected DWORD tag and mask 1..15");
+        beginCells(d->id);
+        pushCell(static_cast<uint32_t>(key)); pushCell(static_cast<uint32_t>(mask)); pushCell(0);
+        const auto* result = finishCells();
+        lua_pushinteger(L, result ? static_cast<uint32_t>(result[0]) : 0);
+        return 1;
+    }
+    // Restrict the named subset to objects, avoiding the ped-specific fallback.
+    if (first == 1 && d->id == 0xB40DF5812D83D419ull && !strcmp(d->name, "GetCarriableObjectCarryType")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected one object handle");
+        const auto h = lua_tointeger(L, 1);
+        const Entity object = h > 0 && h <= INT32_MAX ? entityOf(static_cast<int>(h)) : Entity{};
+        int32_t type = 0;
+        if (object.valid()) {
+            beginCells(0x5C8A0210F5D85AB9ull);
+            pushCell(object.a); pushCell(object.b);
+            const auto* proof = finishCells();
+            if (proof && proof[0] == 1) {
+                beginCells(d->id);
+                pushCell(object.a); pushCell(object.b);
+                const auto* result = finishCells();
+                if (result) std::memcpy(&type, result, sizeof(type));
+            }
+        }
+        lua_pushinteger(L, type);
+        return 1;
+    }
+    // Only a recent route created by this VM can enter the named sampling path.
+    if (first == 1 && d->id == 0xC192853F65E4A3DCull && !strcmp(d->name, "GetSimulatedRouteCoordAndDirection")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || lua_type(L, 2) != LUA_TNUMBER)
+            return luaL_error(L, "expected simulated route and fraction");
+        const auto route = lua_tointeger(L, 1);
+        const double fraction = lua_tonumber(L, 2);
+        if (!std::isfinite(fraction) || fraction < 0 || fraction > 1)
+            return luaL_error(L, "expected a fraction from 0 to 1");
+        alignas(16) float out[2][4]{};
+        bool ok = false;
+        if (owner && route > 0 && route == owner->sampleRoute &&
+                GetTickCount64() - owner->sampleRouteAt <= 60000) {
+            beginCells(0xC3486628DBF6EAFBull);  // SimulatedRouteIsLoaded
+            pushCell(static_cast<uint32_t>(route));
+            const auto loaded = finishCells();
+            if (loaded && (loaded[0] & 0xff)) {
+                for (auto& vec : out)
+                    for (auto& f : vec) f = std::numeric_limits<float>::quiet_NaN();
+                beginCells(d->id);
+                pushCell(static_cast<uint32_t>(route));
+                pushFloatCell(static_cast<float>(fraction));
+                pushCell(reinterpret_cast<uint64_t>(out[0]));
+                pushCell(reinterpret_cast<uint64_t>(out[1]));
+                finishCells();
+                ok = true;
+                for (const auto& vec : out)
+                    for (int i = 0; i < 3; ++i) ok = ok && std::isfinite(vec[i]);
+            }
+        }
+        lua_pushboolean(L, ok);
+        for (const auto& vec : out)
+            for (int i = 0; i < 3; ++i) lua_pushnumber(L, ok ? vec[i] : 0.0f);
+        return 7;
+    }
+    // The single-argument named form uses an aligned, host-owned output.
+    if (first == 1 && lua_gettop(L) == 1 && d->id == 0xDB211E0471728D00ull &&
+            !strcmp(d->name, "GetVehicleNodePosition")) {
+        if (!lua_isinteger(L, 1))
+            return luaL_error(L, "expected a vehicle node id");
+        const auto id = lua_tointeger(L, 1);
+        if (id < INT32_MIN || id > 0xffffffffLL)
+            return luaL_error(L, "node id outside 32-bit range");
+        alignas(16) float position[4]{};
+        beginCells(d->id);
+        pushCell(static_cast<uint32_t>(id));
+        pushCell(reinterpret_cast<uint64_t>(position));
+        finishCells();
+        const bool finite = std::isfinite(position[0]) && std::isfinite(position[1]) && std::isfinite(position[2]);
+        for (int axis = 0; axis < 3; ++axis)
+            lua_pushnumber(L, finite ? position[axis] : 0.0f);
+        return 3;
+    }
+    // Three scalar coordinates select owned output storage during initialized gameplay.
+    // Existing vector + two markers, five arguments and numeric calls stay on their original paths.
+    if (first == 1 && lua_gettop(L) == 3 && lua_type(L, 1) == LUA_TNUMBER &&
+        ((d->id == 0x4B3E1B3FD14BEF8Dull && !strcmp(d->name, "GetStreetNameAtCoord")) ||
+         (d->id == 0x578EFCBCA05A775Eull && !strcmp(d->name, "GetVehicleNodeProperties")))) {
+        float xyz[3];
+        for (int i = 0; i < 3; ++i) {
+            if (lua_type(L, i + 1) != LUA_TNUMBER)
+                return luaL_error(L, "expected three coordinates");
+            const double value = lua_tonumber(L, i + 1);
+            if (!std::isfinite(value) || std::abs(value) > 100000.0)
+                return luaL_error(L, "coordinate outside supported range");
+            xyz[i] = static_cast<float>(value);
+        }
+        const bool properties = d->id == 0x578EFCBCA05A775Eull;
+        alignas(16) uint32_t a = 0, b = 0;
+        beginCells(d->id);
+        adapterCells->push_vec3(xyz[0], xyz[1], xyz[2]);
+        pushCell(reinterpret_cast<uint64_t>(&a));
+        pushCell(reinterpret_cast<uint64_t>(&b));
+        const auto result = finishCells();
+        if (properties) {
+            const bool ok = result && (result[0] & 0xff);
+            if (!ok) a = b = 0;
+            lua_pushboolean(L, ok);
+        }
+        lua_pushinteger(L, a);
+        lua_pushinteger(L, b);
+        return properties ? 3 : 2;
+    }
+    if (first == 1 && (
+            (d->id == 0x37E7EAF72A7ECC79ull && !strcmp(d->name, "IsRoadNodeRegionLoadedOrUnassigned")) ||
+            (d->id == 0x59B3347D71B7FBF2ull && !strcmp(d->name, "GetJunctionIdClosestToCoords")) ||
+            (d->id == 0x9DD1D317E14F1501ull && !strcmp(d->name, "GetCurrentLocalPathNodeType")) ||
+            (d->id == 0xFBB64A2F78B3A94Cull && !strcmp(d->name, "GetVehicleNodeType")))) {
+        const bool region = d->id == 0x37E7EAF72A7ECC79ull;
+        const bool junction = d->id == 0x59B3347D71B7FBF2ull;
+        const bool byId = d->id == 0xFBB64A2F78B3A94Cull;
+        const int n = region ? 2 : junction ? 3 : byId ? 1 : 0;
+        if (lua_gettop(L) != n)
+            return luaL_error(L, "unexpected path query arguments");
+        float point[3]{};
+        uint32_t node = 0;
+        if (byId) {
+            if (!lua_isinteger(L, 1)) return luaL_error(L, "expected a node id");
+            const auto id = lua_tointeger(L, 1);
+            if (id < INT32_MIN || id > 0xffffffffLL)
+                return luaL_error(L, "node id outside 32-bit range");
+            node = static_cast<uint32_t>(id);
+        } else {
+            for (int i = 0; i < n; ++i) {
+                if (lua_type(L, i + 1) != LUA_TNUMBER)
+                    return luaL_error(L, "expected a coordinate");
+                point[i] = static_cast<float>(lua_tonumber(L, i + 1));
+                if (!std::isfinite(point[i]) || std::abs(point[i]) > 100000.0f) return luaL_error(L, "coordinate outside supported range");
+            }
+        }
+        alignas(16) int value = -1;
+        beginCells(d->id);
+        if (byId) pushCell(node);
+        if (junction) adapterCells->push_vec3(point[0], point[1], point[2]);
+        if (region) {
+            // Both XY floats occupy one cell.
+            uint64_t xy;
+            memcpy(&xy, point, sizeof xy);
+            pushCell(xy);
+        } else pushCell(reinterpret_cast<uint64_t>(&value));
+        const auto* r = finishCells();
+        const bool ok = r && r[0] != 0;
+        lua_pushboolean(L, ok);
+        if (region) return 1;
+        lua_pushinteger(L, ok ? value : -1);
+        return 2;
+    }
+    if (first == 1 && d->id == 0xA0F855F83DB2884Bull && !strcmp(d->name, "GetRandomRoadNodeWithBit3")) {
+        if (lua_gettop(L) != 5 || !lua_isboolean(L, 5))
+            return luaL_error(L, "expected x, y, z, radius, requireZeroField");
+        float p[4]{};
+        for (int i = 0; i < 4; ++i) {
+            if (lua_type(L, i + 1) != LUA_TNUMBER)
+                return luaL_error(L, "expected a number");
+            p[i] = static_cast<float>(lua_tonumber(L, i + 1));
+            if (!std::isfinite(p[i]) || (i < 3 && std::abs(p[i]) > 100000.0f)) return luaL_error(L, "coordinate outside supported range");
+        }
+        // Keep the search local, within the largest observed story example used here.
+        if (p[3] <= 0 || p[3] > 100) return luaL_error(L, "radius must be in (0, 100]");
+        alignas(16) float pos[4]{};
+        alignas(16) uint32_t node = 0;
+        beginCells(d->id);
+        adapterCells->push_vec3(p[0], p[1], p[2]);
+        pushFloatCell(p[3]);
+        pushCell(0);
+        pushCell(lua_toboolean(L, 5) ? 1u : 0u);
+        pushCell(0);
+        pushCell(reinterpret_cast<uint64_t>(pos));
+        pushCell(reinterpret_cast<uint64_t>(&node));
+        const auto* r = finishCells();
+        const bool ok = r && r[0] && (node & 0xffffu) < 4800 &&
+            std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]);
+        lua_pushboolean(L, ok);
+        for (int i = 0; i < 3; ++i) lua_pushnumber(L, ok ? pos[i] : 0.0f);
+        lua_pushinteger(L, ok ? static_cast<int32_t>(node) : -1);
+        return 5;
+    }
+    // A single host-owned road query. Keep the original raw pointer ABI untouched.
+    if (first == 1 && d->id == 0x3C43E9F6C5800962ull && !strcmp(d->name, "FindClosestPointOnRoad")) {
+        if (lua_gettop(L) != 4) return luaL_error(L, "expected x, y, z and radius");
+        struct alignas(16) RoadQuery {
+            float position[4];
+            float radius;
+            uint32_t include, exclude;
+            float vertical;
+            uint32_t link, reserved[3];
+            float closest[4], extra[4], tail[4];
+        };
+        static_assert(sizeof(RoadQuery) == 0x60);
+        RoadQuery q{};
+        for (int i = 0; i < 4; ++i) {
+            if (lua_type(L, i + 1) != LUA_TNUMBER) return luaL_error(L, "expected numeric road input");
+            const float v = static_cast<float>(lua_tonumber(L, i + 1));
+            if (!std::isfinite(v) || (i < 3 && std::abs(v) > 100000.0f)) return luaL_error(L, "coordinate outside supported range");
+            if (i == 3) q.radius = v;
+            else q.position[i] = v;
+        }
+        if (q.radius <= 0 || q.radius > 50) return luaL_error(L, "radius must be in (0, 50]");
+        q.vertical = -1.0f;
+        q.link = 0xffffffffu;
+        beginCells(d->id);
+        pushCell(reinterpret_cast<uint64_t>(&q));
+        const auto* r = finishCells();
+        const bool ok = r && r[0] && (q.link & 0xffffu) < 4800 &&
+            std::isfinite(q.closest[0]) && std::isfinite(q.closest[1]) && std::isfinite(q.closest[2]);
+        lua_pushboolean(L, ok);
+        for (int i = 0; i < 3; ++i) lua_pushnumber(L, ok ? q.closest[i] : 0.0f);
+        return 4;
+    }
+    // Each output is a separate float written synchronously on success.
+    if (d->id == 0x2D3AC8F409FE9A1Eull && first == 1 && lua_gettop(L) == 1 &&
+        !strcmp(d->name, "GetPedCurrentMoveBlendRatio")) {
+        if (!lua_isinteger(L, first))
+            return luaL_argerror(L, first, "expected an integer ped handle");
+        const auto h = lua_tointeger(L, first);
+        float x = 0.0f, y = 0.0f;
+        bool ok = false;
+        if (h > 0 && h <= INT32_MAX) {
+            const Entity ped = entityOf(static_cast<int>(h));
+            if (ped.valid()) {
+                // Legacy marker and hash calls continue through the existing dispatcher.
+                vimp::gamehost::detail::ScriptCells blend(d->id);
+                blend.push(ped.a);
+                blend.push(ped.b);
+                blend.push(reinterpret_cast<uint64_t>(&x));
+                blend.push(reinterpret_cast<uint64_t>(&y));
+                const uint64_t* result = blend.finish();
+                ok = result && (result[0] & 0xff) && std::isfinite(x) && std::isfinite(y);
+            }
+        }
+        lua_pushboolean(L, ok);
+        lua_pushnumber(L, ok ? x : 0.0f);
+        lua_pushnumber(L, ok ? y : 0.0f);
+        return 3;
+    }
+
+    // Only the new named form adds readiness and failure-sentinel checks.
+    if (d->id == 0x3811EA41E678F3BFull && first == 1 &&
+        !strcmp(d->name, "DoesGravityWellExist")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isinteger(L, 2))
+            return luaL_error(L, "expected integer gravity well type and ID");
+        const auto type = lua_tointeger(L, 1);
+        const auto id = lua_tointeger(L, 2);
+        if (type < INT32_MIN || type > static_cast<int64_t>(UINT32_MAX) ||
+            id < INT32_MIN || id > static_cast<int64_t>(UINT32_MAX) ||
+            static_cast<uint32_t>(id) == UINT32_MAX ||
+            !g_env.gravityWellReady || !g_env.gravityWellReady()) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        beginCells(d->id);
+        pushCell(static_cast<uint32_t>(type));
+        pushCell(static_cast<uint32_t>(id));
+        const auto result = finishCells();
+        lua_pushboolean(L, result && (result[0] & 0xff));
+        return 1;
+    }
+    // Only all 64 indices guarantee complete mask initialization on both TLS paths.
+    if (first == 1 && ((d->id == 0x4370DDF79A0D1F61ull && !strcmp(d->name, "ApplyAllPedMeleeActionDisableFlags")) ||
+                       (d->id == 0x9DE5C2D4763927E9ull && !strcmp(d->name, "ClearAllPedMeleeActionDisableFlags")))) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "%s requires one ped handle", d->name);
+        const auto handle = lua_tointeger(L, 1);
+        if (handle < 1 || handle > INT32_MAX || !g_env.pedTakesOrders) return 0;
+        const Entity ped = entityOf(handle);
+        if (!ped.valid()) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* type = finishCells();
+        if (!type || !(type[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        alignas(16) uint32_t indices[74] = {};
+        indices[2] = indices[3] = 64;
+        indices[4] = sizeof(uint32_t);
+        for (uint32_t bit = 0; bit < 64; ++bit) indices[10 + bit] = bit;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(reinterpret_cast<uint64_t>(indices));
+        (void)finishCells();
+        return 0;
+    }
+    // Reset only the selected ped's buddy-area list. Keep legacy raw calls unchanged.
+    if (d->id == 0xDFF0F2C237224174ull && first == 1 && !strcmp(d->name, "ResetPedBuddyAreas")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "ResetPedBuddyAreas requires one integer ped handle");
+        const auto h = lua_tointeger(L, 1);
+        if (h <= 0 || h > INT32_MAX || !g_env.pedTakesOrders) return 0;
+        const Entity ped = entityOf(static_cast<int>(h));
+        if (!ped.valid()) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* isPedResult = finishCells();
+        if (!isPedResult || !(isPedResult[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        finishCells();
+        return 0;
+    }
+    // The named calls set the indicated flag directly. Raw calls retain the original polarity.
+    if ((d->id == 0x5B8FBCE89C08F648ull && !strcmp(d->name, "ApplyTowArmFlag125")) ||
+        (d->id == 0x11ECF43F24F334C0ull && !strcmp(d->name, "ApplyTowArmFlag123")) ||
+        (d->id == 0x1440C81C22EFF31Eull && !strcmp(d->name, "ApplyTrainFlag9"))) {
+        if (lua_gettop(L) != first + 1 || !lua_isinteger(L, first) || lua_type(L, first + 1) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s: expected vehicle and boolean", d->name);
+        const auto handle = lua_tointeger(L, first);
+        if (handle <= 0 || handle > INT32_MAX)
+            return luaL_error(L, "%s: invalid vehicle", d->name);
+        const Entity vehicle = entityOf(static_cast<int>(handle));
+        if (!vehicle.valid() || !g_env.ownsCurrentVehicle || !g_env.ownsCurrentVehicle(vehicle)) return 0;
+        const bool enabled = lua_toboolean(L, first + 1) != 0;
+        const bool argument = d->id == 0x11ECF43F24F334C0ull ? !enabled : enabled;
+        beginCells(d->id);
+        pushCell(vehicle.a);
+        pushCell(vehicle.b);
+        pushCell(argument ? 1 : 0);
+        finishCells();
+        return 0;
+    }
+    // The native reads a player byte. The named API always uses local slot zero.
+    if (first == 1 && d->id == 0xF646A4510EBC893Full &&
+        !strcmp(d->name, "ConfigureLocalPlayerInfiniteBreath")) {
+        if (lua_gettop(L) != 1 || lua_type(L, 1) != LUA_TBOOLEAN)
+            return luaL_argerror(L, 1, "expected an explicit infinite breath Boolean");
+        const bool enabled = lua_toboolean(L, 1) != 0;
+        beginCells(d->id);
+        pushCell(0);
+        pushCell(enabled ? 1 : 0);
+        finishCells();
+        return 0;
+    }
+    // Accept only blips created by this VM. The game retains just the integer ID.
+    if (first == 1 && d->id == 0xD53B89EF900F8F54ull &&
+        !strcmp(d->name, "AttachBlipToLocalPlayerRecord")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || !lua_isinteger(L, 2))
+            return luaL_error(L, "expected a record key and a resource-owned blip handle");
+        const auto key = lua_tointeger(L, 1);
+        if (key == 0 || key < INT32_MIN || key > static_cast<lua_Integer>(UINT32_MAX))
+            return luaL_argerror(L, 1, "expected a nonzero 32-bit record key");
+        const auto handle = lua_tointeger(L, 2);
+        if (handle <= 0 || handle > INT32_MAX || !owner ||
+            !owner->blips.count(static_cast<int>(handle)))
+            return luaL_argerror(L, 2, "expected a blip created by this resource");
+        beginCells(0xBF7F4C4E327D05E8ull);  // DOES_BLIP_EXIST
+        pushCell(static_cast<uint32_t>(handle));
+        const auto* exists = finishCells();
+        if (!exists || !(exists[0] & 0xff)) return 0;
+        beginCells(d->id);
+        pushCell(static_cast<uint32_t>(key));
+        pushCell(static_cast<uint32_t>(handle));
+        finishCells();
+        return 0;
+    }
     // Current vehicle item reads component 0x1e without a null check.
     // A fitted make item proves that the same component exists; no witness means
     // return zero conservatively, even if the vehicle has no fitted make item.
@@ -1472,6 +2853,124 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         lua_pushinteger(L, result ? static_cast<int32_t>(result[0]) : 0);
         return 1;
     }
+    // Focus success describes the record. Its entity is optional even on success.
+    if (first == 1 && d->id == 0xB845C964C7984C2Eull && !strcmp(d->name, "GetPlayerCurrentFocusInfo")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected a local player index");
+        struct alignas(16) FocusRecord { Entity entity; uint8_t reserved[48]; };
+        static_assert(sizeof(FocusRecord) == 64);
+        FocusRecord record{};
+        bool ok = false;
+        if (lua_tointeger(L, 1) == 0) {
+            beginCells(d->id);
+            pushCell(0);
+            pushCell(reinterpret_cast<uint64_t>(&record));
+            const auto* result = finishCells();
+            ok = result && (result[0] & 0xff);
+        }
+        lua_pushboolean(L, ok);
+        lua_pushinteger(L, ok && record.entity.valid() ? handleOf(record.entity) : 0);
+        return 2;
+    }
+    if (first == 1 && d->id == 0x4C4D76F1366EEE3Aull && !strcmp(d->name, "GetCurrentPlayerScriptAreaOfType")) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected a script area type");
+        const auto areaType = lua_tointeger(L, 1);
+        uint32_t area[4]{};
+        bool ok = false;
+        if (areaType >= 0 && areaType <= 9) {
+            beginCells(d->id);
+            pushCell(reinterpret_cast<uint64_t>(area));
+            pushCell(static_cast<uint64_t>(areaType));
+            const auto* result = finishCells();
+            ok = result && (result[0] & 0xff);
+        }
+        lua_pushboolean(L, ok);
+        lua_pushinteger(L, ok ? area[0] : 0);
+        lua_pushinteger(L, ok ? area[1] : 0);
+        lua_pushinteger(L, ok ? area[3] : 0);
+        return 4;
+    }
+
+    // These names own their output buffers. Legacy hash dispatch keeps its original ABI.
+    if (first == 1 && (
+        (d->id == 0x71A21D7AE3FF7F6Cull && !strcmp(d->name, "GetPlayerIdealAimTargetBone")) ||
+        (d->id == 0xC60B3730990C83E4ull && !strcmp(d->name, "GetPlayerCurrentFocusEntity")))) {
+        if (lua_gettop(L) != 1 || !lua_isinteger(L, 1))
+            return luaL_error(L, "expected a local player index");
+        const bool bone = d->id == 0x71A21D7AE3FF7F6Cull;
+        uint32_t tag = 0;
+        alignas(16) Entity target{};
+        int handle = 0;
+        if (lua_tointeger(L, 1) == 0) {
+            beginCells(d->id);
+            pushCell(0);
+            pushCell(bone ? reinterpret_cast<uint64_t>(&tag) : reinterpret_cast<uint64_t>(&target));
+            const auto* result = finishCells();
+            if (!result || !(result[0] & 0xff)) tag = 0;
+            else if (!bone && target.valid()) handle = handleOf(target);
+        }
+        lua_pushboolean(L, bone ? tag != 0 : handle != 0);
+        lua_pushinteger(L, bone ? tag : static_cast<uint32_t>(handle));
+        return 2;
+    }
+
+    // The native result is an engine record, including a non-null fallback on failure.
+    // Only the independent byte written to the final argument indicates a match.
+    if (first == 1 && (
+        (d->id == 0x27BFC989DE9F7B5Bull && !strcmp(d->name, "HasPlayerDataEntryById")) ||
+        (d->id == 0x2F989D7004B07C3Full && !strcmp(d->name, "HasPlayerDataEntryByPair")) ||
+        (d->id == 0x55413AD8FBD994C2ull && !strcmp(d->name, "HasPlayerDataTrackEntry")) ||
+        (d->id == 0xA55825FFCF7E16EFull && !strcmp(d->name, "IsPlayerDataTableAvailable")))) {
+        const int count = d->id == 0xA55825FFCF7E16EFull ? 0 : d->id == 0x27BFC989DE9F7B5Bull ? 2 : 3;
+        if (lua_gettop(L) != count) return luaL_error(L, "wrong number of player data keys");
+        uint32_t keys[3]{};
+        for (int i = 0; i < count; ++i) {
+            if (!lua_isinteger(L, i + 1)) return luaL_argerror(L, i + 1, "expected a 32-bit key");
+            const auto value = lua_tointeger(L, i + 1);
+            if (value < INT32_MIN || value > static_cast<int64_t>(UINT32_MAX))
+                return luaL_argerror(L, i + 1, "key outside 32-bit range");
+            keys[i] = static_cast<uint32_t>(value);
+        }
+        if (d->id == 0x55413AD8FBD994C2ull && (keys[1] > 3 || keys[2] > INT32_MAX)) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        uint8_t found = 0;
+        beginCells(d->id);
+        for (int i = 0; i < count; ++i) pushCell(keys[i]);
+        pushCell(reinterpret_cast<uint64_t>(&found));
+        const bool completed = finishCells() != nullptr;
+        lua_pushboolean(L, completed && found == 1);
+        return 1;
+    }
+
+    // Keep the native failure sentinel and all 32 bits of the bone identifier.
+    if (d->id == 0x42615B6328A69F09ull && first == 1 && lua_gettop(L) == 1 &&
+        !strcmp(d->name, "GetPedLastDamageBone")) {
+        if (!lua_isinteger(L, first))
+            return luaL_argerror(L, first, "expected an integer ped handle");
+        const auto h = lua_tointeger(L, first);
+        constexpr uint32_t missing = 0x6686685Cu;
+        uint32_t bone = missing;
+        bool ok = false;
+        if (h > 0 && h <= INT32_MAX) {
+            const Entity ped = entityOf(static_cast<int>(h));
+            if (ped.valid()) {
+                // Legacy marker and hash calls continue through the existing dispatcher.
+                vimp::gamehost::detail::ScriptCells query(d->id);
+                query.push(ped.a);
+                query.push(ped.b);
+                query.push(reinterpret_cast<uint64_t>(&bone));
+                const uint64_t* result = query.finish();
+                ok = result && (result[0] & 0xff);
+            }
+        }
+        lua_pushboolean(L, ok);
+        lua_pushinteger(L, ok ? bone : missing);
+        return 2;
+    }
+
     // The instance tag set contains five DWORDs. Each set bit emits at most one hash.
     if (d->id == 0x6701043B76F92249ull) {
         if (lua_gettop(L) != first || !lua_isinteger(L, first))
@@ -1504,6 +3003,34 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             lua_rawseti(L, -2, i+1);
         }
         return 1;
+    }
+    // Add a default buddy area with two XYZ lanes. Preserve the legacy raw alias.
+    if (d->id == 0x45E5B9B501DFA9A8ull && first == 1 && !strcmp(d->name, "AddPedBuddyAreaDefault")) {
+        if (lua_gettop(L) != 7 || !lua_isinteger(L, 1))
+            return luaL_error(L, "AddPedBuddyAreaDefault requires a ped handle and six coordinates");
+        alignas(16) float area[12] = {0, 0, 0, 0, 0, 0, 0, 0, 2, 5, 7, 0};
+        static_assert(sizeof(area) == 48);
+        for (int i = 0; i < 6; ++i) {
+            const double v = lua_tonumber(L, i + 2);
+            if (lua_type(L, i + 2) != LUA_TNUMBER || !std::isfinite(v) || std::abs(v) > 100000.0)
+                return luaL_argerror(L, i + 2, "expected a finite coordinate within +/-100000");
+            area[i + i / 3] = static_cast<float>(v);
+        }
+        const auto h = lua_tointeger(L, 1);
+        if (h <= 0 || h > INT32_MAX || !g_env.pedTakesOrders) return 0;
+        const Entity ped = entityOf(static_cast<int>(h));
+        if (!ped.valid()) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* isPedResult = finishCells();
+        if (!isPedResult || !(isPedResult[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(reinterpret_cast<uint64_t>(area));
+        finishCells();
+        return 0;
     }
     // Both shop-type collectors loop over a fixed 44-bit mask, so no VM allocation is needed.
     if (d->id == 0xE9DBC6AEE3CA9477ull || d->id == 0xEDF4BCCE7422ED10ull) {
@@ -1578,6 +3105,62 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         const uint64_t key = result ? result[0] : 0;
         lua_pushinteger(L, safeKey(key) ? static_cast<lua_Integer>(key) : 0);
         return 1;
+    }
+    if (d->id == 0x9CD285459F2C40F9ull && !strcmp(d->name, "GetVehicleBounds")) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s: expected one vehicle handle", d->name);
+        const auto handle = lua_tointeger(L, first);
+        const Entity vehicle = handle > 0 && handle <= INT32_MAX ? entityOf(static_cast<int>(handle)) : Entity{};
+        alignas(16) float corners[2][4] = {};
+        bool ok = false;
+        if (vehicle.valid()) {
+            for (auto& corner : corners)
+                for (int i = 0; i < 3; ++i) corner[i] = std::nanf("");
+            beginCells(d->id);
+            pushCell(vehicle.a);
+            pushCell(vehicle.b);
+            pushCell(reinterpret_cast<uint64_t>(corners[0]));
+            pushCell(reinterpret_cast<uint64_t>(corners[1]));
+            finishCells();
+            ok = true;
+            for (int i = 0; i < 3; ++i)
+                ok = ok && std::isfinite(corners[0][i]) && std::isfinite(corners[1][i]) && corners[0][i] < corners[1][i];
+        }
+        lua_pushboolean(L, ok);
+        for (const auto& corner : corners)
+            for (int i = 0; i < 3; ++i) lua_pushnumber(L, ok ? corner[i] : 0.0f);
+        return 7;
+    }
+    if (d->id == 0xE01AA75E6EB59490ull && !strcmp(d->name, "ClearBoatMotionScalar")) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s: expected vehicle", d->name);
+        const auto handle = lua_tointeger(L, first);
+        if (handle <= 0 || handle > INT32_MAX)
+            return luaL_error(L, "%s: invalid vehicle", d->name);
+        const Entity vehicle = entityOf(static_cast<int>(handle));
+        if (!vehicle.valid() || !g_env.ownsCurrentVehicle || !g_env.ownsCurrentVehicle(vehicle)) return 0;
+        beginCells(d->id);
+        pushCell(vehicle.a);
+        pushCell(vehicle.b);
+        pushFloatCell(0.0f);
+        finishCells();
+        return 0;
+    }
+    if (d->id == 0xBDCF7852670F10D8ull && !strcmp(d->name, "ApplyBoatGroundingScalar")) {
+        if (lua_gettop(L) != first + 1 || !lua_isinteger(L, first) || lua_type(L, first+1) != LUA_TNUMBER)
+            return luaL_error(L, "%s: expected vehicle and scalar", d->name);
+        const auto handle = lua_tointeger(L, first);
+        const auto scalar = lua_tonumber(L, first+1);
+        if (handle <= 0 || handle > INT32_MAX || !std::isfinite(scalar) || std::abs(scalar) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: invalid vehicle or scalar", d->name);
+        const Entity vehicle = entityOf(static_cast<int>(handle));
+        if (!vehicle.valid() || !g_env.ownsCurrentVehicle || !g_env.ownsCurrentVehicle(vehicle)) return 0;
+        beginCells(d->id);
+        pushCell(vehicle.a);
+        pushCell(vehicle.b);
+        pushFloatCell(static_cast<float>(scalar));
+        finishCells();
+        return 0;
     }
     // Guard handlers which otherwise assume a live model or control component.
     if (d->id == 0x5410392A22E7E34Dull || d->id == 0x3D56226E656A4724ull ||
@@ -1713,6 +3296,27 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         return 1;
     }
 
+    // Group references share the two-cell handle transport. Both outputs are DWORDs.
+    if (d->id == 0xA35F65BA7219601Cull && first == 1 && lua_gettop(L) == 1 &&
+        !strcmp(d->name, "GetGroupSize")) {
+        if (!lua_isinteger(L, first))
+            return luaL_argerror(L, first, "expected an integer group handle");
+        const auto handle = lua_tointeger(L, first);
+        const Entity group = handle > 0 && handle <= INT32_MAX ? entityOf(static_cast<int>(handle)) : Entity{};
+        int32_t leader = 0, members = 0;
+        if (group.valid()) {
+            vimp::gamehost::detail::ScriptCells query(d->id);
+            query.push(group.a);
+            query.push(group.b);
+            query.push(reinterpret_cast<uint64_t>(&leader));
+            query.push(reinterpret_cast<uint64_t>(&members));
+            query.finish();
+        }
+        lua_pushinteger(L, leader);
+        lua_pushinteger(L, members);
+        return 2;
+    }
+
     // Vehicle interaction event 0x15 requires a locally controllable ped.
     if (d->id == 0x45CA593B91381B6Full) {
         if (lua_gettop(L) != first + 2 || !lua_isinteger(L, first) ||
@@ -1742,6 +3346,43 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         finishCells();
         return 0;
     }
+    // This build indexes the ability array without checking the slot. Offer only
+    // local slot zero and the two records observed in scripts. A negative field
+    // preserves its previous value. The third field always remains unchanged.
+    if (first == 1 && d->id == 0xF6D6BFE6D03EA251ull &&
+        !strcmp(d->name, "ApplyLocalPlayerSpecialAbilityParams")) {
+        if (lua_gettop(L) != 2 || lua_type(L, 1) != LUA_TNUMBER || lua_type(L, 2) != LUA_TNUMBER)
+            return luaL_error(L, "expected two special ability parameters");
+        const auto firstValue = lua_tonumber(L, 1);
+        const auto secondValue = lua_tonumber(L, 2);
+        if (!(firstValue >= -1.0 && firstValue <= 3.0 && secondValue >= -1.0 && secondValue <= 3.0))
+            return luaL_error(L, "special ability parameters outside supported range");
+        const float a = static_cast<float>(firstValue);
+        const float b = static_cast<float>(secondValue);
+        if (!((a == 2.8f && b == 0.125f) || (a == -1.0f && b == 0.5f)))
+            return luaL_error(L, "supported parameter pairs are (2.8, 0.125) and (-1, 0.5)");
+        if (!g_env.pedTakesOrders) return 0;
+        beginCells(0x6471F11FF69D8A77ull); // PlayerPedId
+        const auto* local = finishCells();
+        if (!local) return 0;
+        Entity ped{};
+        memcpy(&ped, local, sizeof ped);
+        if (!ped.valid()) return 0;
+        beginCells(0xD225B15A307E896Eull); // IsEntityAPed
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* check = finishCells();
+        if (!check || !(check[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        alignas(16) const float params[4] = {a, b, -1.0f, 0.0f};
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(0);
+        pushCell(reinterpret_cast<uint64_t>(params));
+        finishCells();
+        return 0;
+    }
+
     // Vehicle part and population outputs stay on the host.
     if (d->id == 0x282FA1C2890CEA5Full || d->id == 0x132937CB80C520A3ull) {
         const bool part = d->id == 0x282FA1C2890CEA5Full;
@@ -1835,6 +3476,27 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         lua_pushinteger(L, selected.valid() ? handleOf(selected) : 0);
         return 1;
     }
+    // The game checks completion and the upper limit but sign-extends the index.
+    if (d->id == 0x380A916FD7F381C5ull && first == 1 && lua_gettop(L) == 1 &&
+        !strcmp(d->name, "SpawnpointsGetSearchResult")) {
+        if (!lua_isinteger(L, first))
+            return luaL_argerror(L, first, "expected a zero-based spawnpoint index");
+        const auto index = lua_tointeger(L, first);
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        if (index >= 0 && index <= INT32_MAX) {
+            vimp::gamehost::detail::ScriptCells query(d->id);
+            query.push(static_cast<uint32_t>(index));
+            query.push(reinterpret_cast<uint64_t>(&x));
+            query.push(reinterpret_cast<uint64_t>(&y));
+            query.push(reinterpret_cast<uint64_t>(&z));
+            query.finish();
+        }
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        return 3;
+    }
+
     // VEHICLE control keys are restricted to index zero. Never accept script addresses.
     switch (d->id) {
     case 0xCC9674C536710C5Cull:
@@ -2285,6 +3947,33 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         if (senses) { lua_pushboolean(L,result && (result[0]&0xff)); return 1; }
         return 0;
     }
+    // Only these named setters restrict values and require control of the ped.
+    if (first == 1 && ((d->id == 0x5C14911DCD0BCDF9ull && !strcmp(d->name, "SetPedAiScalar184")) ||
+                       (d->id == 0x2B88CDD863B13AF6ull && !strcmp(d->name, "SetPedComponent43Mode1C8")))) {
+        const bool scalar = d->id == 0x5C14911DCD0BCDF9ull;
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) ||
+            (scalar ? lua_type(L, 2) != LUA_TNUMBER : !lua_isinteger(L, 2)))
+            return luaL_error(L, "%s requires a ped handle and a numeric value", d->name);
+        const auto value = lua_tonumber(L, 2);
+        if (scalar ? (!std::isfinite(value) || value < 0 || value > 1) : (value < 2 || value > 4))
+            return luaL_argerror(L, 2, scalar ? "expected a finite number in [0,1]" : "expected mode 2, 3 or 4");
+        const auto handle = lua_tointeger(L, 1);
+        if (handle <= 0 || handle > INT32_MAX) return 0;
+        const Entity ped = entityOf(static_cast<int>(handle));
+        if (!ped.valid() || !g_env.pedTakesOrders) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* type = finishCells();
+        if (!type || !(type[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        if (scalar) pushFloatCell(static_cast<float>(value));
+        else pushCell(static_cast<uint32_t>(value));
+        (void)finishCells();
+        return 0;
+    }
     // PED scalar writes: fail closed without local ped authority, and validate all cells.
     if (d->id == 0x5024FE6DF99FBFD5ull ||
         d->id == 0xB296653CEE857CE8ull ||
@@ -2336,6 +4025,27 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         lua_pushinteger(L, static_cast<lua_Integer>(hashes >> 32));
         return 2;
     }
+    // The engine does not bound the bit index. Only bit 3 is exposed here.
+    if (first == 1 && d->id == 0xE56DFA02B0C7B1A4ull && !strcmp(d->name, "ChangePedComponent43Flag3")) {
+        if (lua_gettop(L) != 2 || !lua_isinteger(L, 1) || lua_type(L, 2) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s requires a ped handle and a boolean", d->name);
+        const auto handle = lua_tointeger(L, 1);
+        if (handle < 1 || handle > INT32_MAX || !g_env.pedTakesOrders) return 0;
+        const Entity ped = entityOf(handle);
+        if (!ped.valid()) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* type = finishCells();
+        if (!type || !(type[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(3u);
+        pushCell(lua_toboolean(L, 2) ? 1u : 0u);
+        (void)finishCells();
+        return 0;
+    }
     // PED singleton lists. The hand selector is true for left, false for right.
     if (d->id == 0xC9B528B5CB1222A6ull || d->id == 0xD3DC4A2C27EBE4E7ull ||
         d->id == 0xFF89AC1327885E72ull) {
@@ -2371,6 +4081,29 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         pushCell(ped.b);
         pushCell(reinterpret_cast<uint64_t>(data));
         if (request) pushCell(lua_toboolean(L,first+2) ? 1 : 0);
+        (void)finishCells();
+        return 0;
+    }
+    // Override value false still installs the override. Only the clear call removes it.
+    if (first == 1 && ((d->id == 0xD7E6EB2F7F2ABEB3ull && !strcmp(d->name, "ApplyPedComponent47Override4")) ||
+                       (d->id == 0x16949799D9A3FD3Aull && !strcmp(d->name, "ClearPedComponent47Override4")))) {
+        const bool apply = d->id == 0xD7E6EB2F7F2ABEB3ull;
+        if (lua_gettop(L) != (apply ? 2 : 1) || !lua_isinteger(L, 1) ||
+            (apply && lua_type(L, 2) != LUA_TBOOLEAN))
+            return luaL_error(L, "%s: expected a ped handle and a boolean only for apply", d->name);
+        const auto handle = lua_tointeger(L, 1);
+        if (handle < 1 || handle > INT32_MAX || !g_env.pedTakesOrders) return 0;
+        const Entity ped = entityOf(handle);
+        if (!ped.valid()) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const auto* type = finishCells();
+        if (!type || !(type[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        if (apply) pushCell(lua_toboolean(L, 2) ? 1u : 0u);
         (void)finishCells();
         return 0;
     }
@@ -2945,6 +4678,51 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         (void)taskCall3.finish();
         return 0;
     }
+    // TASK_FOLLOW_PAVEMENT_TO_COORD uses four packed cells after the ped reference.
+    if (d->id == 0xB18F2271E4EB8ABEull && first == 1 &&
+        !strcmp(d->name, "TaskFollowPavementAtCoord")) {
+        if (lua_gettop(L) != 8 || !lua_isinteger(L, 1) || !lua_isinteger(L, 6) ||
+            lua_type(L, 7) != LUA_TNUMBER)
+            return luaL_error(L, "expected ped, x, y, z, blend, timeoutMs, scalar18, headingRadians");
+        const auto handle = lua_tointeger(L, 1), timeout = lua_tointeger(L, 6);
+        if (handle <= 0 || handle > INT32_MAX || timeout < -1 || timeout == 0 || timeout > INT32_MAX)
+            return luaL_error(L, "invalid ped or timeout");
+        auto numberIn = [&](int slot, double limit) {
+            const double value = lua_tonumber(L, slot);
+            return lua_type(L, slot) == LUA_TNUMBER && std::isfinite(value) && std::abs(value) <= limit;
+        };
+        if (!numberIn(2, 1e6) || !numberIn(3, 1e6) || !numberIn(4, 1e6) ||
+            !numberIn(5, 3) || static_cast<float>(lua_tonumber(L, 5)) <= 0 || !numberIn(7, 100) || lua_tonumber(L, 7) < 0 ||
+            !numberIn(8, 3.141593))
+            return luaL_error(L, "invalid coordinate, movement blend or scalar");
+        uint64_t record[4] = {};
+        auto putFloat = [&](unsigned offset, int slot) {
+            const float value = static_cast<float>(lua_tonumber(L, slot));
+            memcpy(reinterpret_cast<char*>(record) + offset, &value, sizeof(value));
+        };
+        putFloat(0, 2);
+        putFloat(4, 3);
+        putFloat(8, 4);
+        putFloat(0x10, 5);
+        const auto ms = static_cast<int32_t>(timeout);
+        memcpy(reinterpret_cast<char*>(record) + 0x14, &ms, sizeof(ms));
+        putFloat(0x18, 7);
+        putFloat(0x1c, 8);
+        const Entity ped = entityOf(static_cast<int>(handle));
+        if (!ped.valid() || !g_env.pedTakesOrders) return 0;
+        vimp::gamehost::detail::ScriptCells check(0xD225B15A307E896Eull);
+        check.push(ped.a);
+        check.push(ped.b);
+        const auto* ok = check.finish();
+        if (!ok || !(ok[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        vimp::gamehost::detail::ScriptCells direct(d->id);
+        direct.push(ped.a);
+        direct.push(ped.b);
+        for (auto cell : record) direct.push(cell);
+        (void)direct.finish();
+        return 0;
+    }
+
     // Both spellings use the checked waypoint route and an owned script-speed record.
     if (d->id == 0x593B20376E51EA4Aull) {
         if (lua_gettop(L) != first + 9 || !lua_isinteger(L, first) ||
@@ -3500,6 +5278,52 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         (void)taskCall39.finish();
         return 0;
     }
+    // TASK_GO_STRAIGHT_TO_COORD takes a packed 80-byte record, not ten separate scalars.
+    if (d->id == 0xB0E190742894A84Bull && first == 1 &&
+        !strcmp(d->name, "TaskGoDirectToCoord")) {
+        if (lua_gettop(L) != 8 || !lua_isinteger(L, 1) || !lua_isinteger(L, 6) ||
+            lua_type(L, 7) != LUA_TBOOLEAN)
+            return luaL_error(L, "expected ped, x, y, z, blend, timeoutMs, option18, scalar1C");
+        const auto handle = lua_tointeger(L, 1), timeout = lua_tointeger(L, 6);
+        if (handle <= 0 || handle > INT32_MAX || timeout < -1 || timeout == 0 || timeout > INT32_MAX)
+            return luaL_error(L, "invalid ped or timeout");
+        auto numberIn = [&](int slot, double limit) {
+            const double value = lua_tonumber(L, slot);
+            return lua_type(L, slot) == LUA_TNUMBER && std::isfinite(value) && std::abs(value) <= limit;
+        };
+        if (!numberIn(2, 1e6) || !numberIn(3, 1e6) || !numberIn(4, 1e6) ||
+            !numberIn(5, 3) || static_cast<float>(lua_tonumber(L, 5)) <= 0 || !numberIn(8, 100) || lua_tonumber(L, 8) < 0)
+            return luaL_error(L, "invalid coordinate, movement blend or scalar");
+        uint64_t record[10] = {};
+        auto putFloat = [&](unsigned offset, int slot) {
+            const float value = static_cast<float>(lua_tonumber(L, slot));
+            memcpy(reinterpret_cast<char*>(record) + offset, &value, sizeof(value));
+        };
+        putFloat(0, 2);
+        putFloat(4, 3);
+        putFloat(8, 4);
+        putFloat(0x10, 5);
+        const auto ms = static_cast<int32_t>(timeout);
+        memcpy(reinterpret_cast<char*>(record) + 0x14, &ms, sizeof(ms));
+        record[3] = lua_toboolean(L, 7) ? 1 : 0;
+        putFloat(0x1c, 8);
+        const float heading = 40000.0f; // 11F2B40 sentinel, no entity or direction vector.
+        memcpy(&record[4], &heading, sizeof(heading));
+        const Entity ped = entityOf(static_cast<int>(handle));
+        if (!ped.valid() || !g_env.pedTakesOrders) return 0;
+        vimp::gamehost::detail::ScriptCells check(0xD225B15A307E896Eull);
+        check.push(ped.a);
+        check.push(ped.b);
+        const auto* ok = check.finish();
+        if (!ok || !(ok[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        vimp::gamehost::detail::ScriptCells direct(d->id);
+        direct.push(ped.a);
+        direct.push(ped.b);
+        for (auto cell : record) direct.push(cell);
+        (void)direct.finish();
+        return 0;
+    }
+
     // Named lead-and-converse creation: exact 26 cells, recorded waypoint
     // route only, both ped handles, five engine-default distance settings.
     if (d->id == 0xCC398F7355E68EE2ull) {
@@ -3686,6 +5510,36 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         const uint64_t* result = taskCall52.finish();
         lua_pushboolean(L, result && (result[0] & 0xff) != 0);
         return 1;
+    }
+
+    // TASK_INVESTIGATE reads the flags at +0x28, skipping the cell at +0x20.
+    if (d->id == 0xF2D80404A37AEBABull && first == 1 &&
+        !strcmp(d->name, "TaskCoordinateInvestigation")) {
+        if (lua_gettop(L) != 5 || !lua_isinteger(L, 1) || !lua_isinteger(L, 5) ||
+            lua_type(L, 2) != LUA_TNUMBER || lua_type(L, 3) != LUA_TNUMBER ||
+            lua_type(L, 4) != LUA_TNUMBER)
+            return luaL_error(L, "expected ped, x, y, z, flags");
+        const auto handle = lua_tointeger(L, 1), flags = lua_tointeger(L, 5);
+        const double x = lua_tonumber(L, 2), y = lua_tonumber(L, 3), z = lua_tonumber(L, 4);
+        if (handle <= 0 || handle > INT32_MAX || flags < 0 || flags > 0x7fff ||
+            !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+            std::abs(x) > 1e6 || std::abs(y) > 1e6 || std::abs(z) > 1e6)
+            return luaL_error(L, "invalid ped, coordinate or 15-bit investigation flags");
+        const Entity ped = entityOf(static_cast<int>(handle));
+        if (!ped.valid() || !g_env.pedTakesOrders) return 0;
+        vimp::gamehost::detail::ScriptCells check(0xD225B15A307E896Eull);
+        check.push(ped.a);
+        check.push(ped.b);
+        const auto* ok = check.finish();
+        if (!ok || !(ok[0] & 0xff) || !g_env.pedTakesOrders(ped)) return 0;
+        vimp::gamehost::detail::ScriptCells investigate(d->id);
+        investigate.push(ped.a);
+        investigate.push(ped.b);
+        investigate.push_vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+        investigate.push(0);
+        investigate.push(static_cast<uint32_t>(flags));
+        (void)investigate.finish();
+        return 0;
     }
 
     // The advanced investigate call needs an 80-byte record; expose its coordinate-only branch.
@@ -4067,6 +5921,20 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             && nslots && slots[0].type == 'i' && lua_type(L, first) == LUA_TUSERDATA)
         memcpy(&removed, slots[0].bytes, sizeof removed);
     const uint64_t* r = call.finish();
+    // Track only the latest ID, without changing create/delete dispatch or results.
+    if (d->id == 0x547C02B702A44CA5ull || d->id == 0x04D9119AB6F82F1Bull) {
+        const bool creating = d->id == 0x547C02B702A44CA5ull;
+        const auto routeId = creating ? (r ? static_cast<int32_t>(r[0]) : -1) :
+                                        static_cast<int32_t>(argInt(L, first));
+        if (routeId > 0) {
+            for (auto& vm : g_vms)
+                if (vm->sampleRoute == routeId) vm->sampleRoute = 0;
+        }
+        if (creating && owner) {
+            owner->sampleRoute = routeId > 0 ? routeId : 0;
+            owner->sampleRouteAt = GetTickCount64();
+        }
+    }
     if (attaches) g_env.attached(att);
     if (removed > 0) {
         int remaining;
@@ -5900,6 +7768,11 @@ int h_spawn_object(lua_State* L) {
     int t = g_env.askObject(static_cast<uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
                             static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)),
                             lua_toboolean(L, 5) != 0, lua_toboolean(L, 6) != 0);
+    if (t > 0 && !lua_toboolean(L, 6)) {
+        auto& pending = vmOf(L)->pendingPrivateProps;
+        pending.insert(t);
+        if (pending.size() > 128) pending.erase(pending.begin());
+    }
     if (t <= 0) lua_pushnil(L);
     else lua_pushinteger(L, t);
     return 1;
@@ -5907,6 +7780,14 @@ int h_spawn_object(lua_State* L) {
 int h_object_result(lua_State* L) {
     Entity e{};
     int r = g_env.objectResult ? g_env.objectResult(static_cast<int>(luaL_checkinteger(L, 1)), &e) : -1;
+    if (r != 0) {
+        auto* vm = vmOf(L);
+        const auto ticket = lua_tointeger(L, 1);
+        if (ticket > 0 && ticket <= INT32_MAX &&
+            vm->pendingPrivateProps.erase(static_cast<int>(ticket)) &&
+            r > 0 && e.valid() && vm->privatePropHandles.size() < 4096)
+            vm->privatePropHandles.insert(handleOf(e));
+    }
     if (r == 0) lua_pushnil(L);
     else if (r < 0 || !e.valid()) lua_pushboolean(L, 0);
     else lua_pushinteger(L, handleOf(e));
