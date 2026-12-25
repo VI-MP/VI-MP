@@ -8,6 +8,8 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include "vehicle_shop_types.h"
+#include "vehicle_model_tags.h"
 #include <windows.h>
 #include <shellapi.h>
 
@@ -19,6 +21,19 @@
 #include "frame_capture.h"
 #include "shot.h"
 #include "script_guard.h"
+#include "item_target_output.h"
+#include "drop_carried_input.h"
+#include "task_interaction_coord_input.h"
+#include "task_investigate_coord_input.h"
+#include "rappel_rope_cells.h"
+#include "anim_record.h"
+#include "vehicle_waypoint.h"
+#include "scenario_count.h"
+#include "scenario_search.h"
+#include "lead_settings.h"
+#include "lead-converse-update-record.h"
+#include "speed_input.h"
+#include "task_vehicle_boot_input.h"
 #include "loadscreen.h"
 #include "kvp_namespace.h"
 #include "script_sandbox.h"
@@ -52,6 +67,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <thread>
 #include <unordered_map>
@@ -842,6 +858,35 @@ const NativeDef* findNative(const char* name) {
 }
 
 const NativeDef* findNativeById(uint64_t id) {
+    // Numeric invocation uses the old argument list, not the two-handle convenience form.
+    if (id == 0xF0472BBAAAD07D6Dull) return findNative("N_0xf0472bbaaad07d6d");
+    if (id == 0x485347F7F7732E64ull) return findNative("N_0x485347f7f7732e64");
+    if (id == 0x4ADD532BD741B248ull) return findNative("N_0x4add532bd741b248");
+    if (id == 0x8852786E0E699005ull) return findNative("N_0x8852786e0e699005");
+    if (id == 0x26DCE7A7FFB4EFE4ull) return findNative("N_0x26dce7a7ffb4efe4");
+    if (id == 0xC554E190C71CC675ull) return findNative("N_0xc554e190c71cc675");
+    if (id == 0xC16F576B054990ACull) return findNative("N_0xc16f576b054990ac");
+    if (id == 0x593B20376E51EA4Aull) return findNative("N_0x593b20376e51ea4a");
+    if (id == 0x996762451A138FFAull) return findNative("N_0x996762451a138ffa");
+    if (id == 0x9FB305D8317CB29Full) return findNative("N_0x9fb305d8317cb29f");
+    if (id == 0xFE7761FB8EF77B8Cull) return findNative("N_0xfe7761fb8ef77b8c");
+    if (id == 0xABA16E88DDC31078ull) return findNative("N_0xaba16e88ddc31078");
+    if (id == 0x34E64E76400AF82Eull) return findNative("N_0x34e64e76400af82e");
+    if (id == 0x1DDE51CFFBE2E856ull) return findNative("N_0x1dde51cffbe2e856");
+    if (id == 0x100615D94FDC6AEDull) return findNative("N_0x100615d94fdc6aed");
+    if (id == 0x7615D0A185F4B2ACull) return findNative("N_0x7615d0a185f4b2ac");
+    if (id == 0xAE525813EE9C9927ull) return findNative("N_0xae525813ee9c9927");
+    if (id == 0x6BE8C71E50E68923ull) return findNative("N_0x6be8c71e50e68923");
+    if (id == 0xEDAA64445FAD9F75ull) return findNative("N_0xedaa64445fad9f75");
+    if (id == 0x36EB3900A8A0EB2Full) return findNative("N_0x36eb3900a8a0eb2f");
+    if (id == 0x654F5B4D56EE660Cull) return findNative("N_0x654f5b4d56ee660c");
+    if (id == 0x80376182069907CDull) return findNative("N_0x80376182069907cd");
+    if (id == 0xD0C86B82471DEC2Full) return findNative("N_0xd0c86b82471dec2f");
+    if (id == 0x2EBDAACF261592AAull) return findNative("N_0x2ebdaacf261592aa");
+    if (id == 0xA811ABDA63DACBFCull) return findNative("N_0xa811abda63dacbfc");
+    if (id == 0x3CF3A8C6822394F8ull) return findNative("N_0x3cf3a8c6822394f8");
+    if (id == 0x36B0DA5231CFE40Bull) return findNative("N_0x36b0da5231cfe40b");
+    if (id == 0x8F32D78F7BC2CA1Dull) return findNative("N_0x8f32d78f7bc2ca1d");
     static std::map<uint64_t, const NativeDef*> byId;
     if (byId.empty())
         for (size_t i = 0; i < kNativeCount; ++i) byId[kNatives[i].id] = &kNatives[i];
@@ -1137,8 +1182,227 @@ void refreshBlips(Vm* vm) {
 
 // A native that gives its ped a task or ends one (its first argument is the ped, and it returns nothing).
 bool givesOrder(const NativeDef* d) {
+    switch (d->id) {
+    case 0x213B0A1D34B279B2ull:
+    case 0xE15FC0E50D632A34ull:
+    case 0xA61F8F084BE6748Aull:
+    case 0x8FF7D24E3A0C8899ull:
+    case 0xBA5FD42BD0178906ull:
+    case 0xEE6A12B8EBB94842ull:
+    case 0x67CE305FCA5A9DD2ull:
+    case 0xEBD9415696ACCF5Cull:
+    case 0xFD9C071918446FC4ull:
+    case 0x150500A642E44E63ull:
+    case 0xBF113FA5B6CEF325ull:
+    case 0xF035151831499B64ull:
+    case 0x44AA727631184CF8ull:
+    case 0x93CA7214A2F6FBF2ull:
+    case 0x6B61356A2F44E035ull:
+    case 0xF83F8C7E731618B1ull:
+    case 0x98BD55FC51470162ull:
+    case 0x48726646BBCF10ACull:
+    case 0xD91AA37E72B91618ull:
+    case 0x4C1B2FDA9FA72AB4ull:
+    case 0xCAFC7CEBDD4BECF4ull:
+    case 0xCFD4D778F92C407Cull:
+    case 0x17E214FB5D7EA2ADull:
+    case 0xDAF07979EB8FCFB3ull:
+    case 0x2DBA2FFFBC28D8D8ull:
+    case 0x6D1F986F8011C5A2ull:
+    case 0x82BB5D1CB8C31D00ull:
+    case 0xB81803F7C1D71069ull:
+    case 0x45B71D2E50847A12ull:
+    case 0xA65DE3A60F3447F0ull:
+    case 0x78C7A7C05A6882F3ull:
+    case 0x65906998C42CE8FFull:
+    case 0x3C237D14184A9CF6ull:
+    case 0x70B54640DE6D2450ull:
+    case 0x0B0B2E48F90A640Dull:
+    case 0x68915BF02FAFDE5Eull:
+    case 0x6D7347397E589D74ull:
+    case 0x12D28EC456982957ull:
+    case 0x2BDC2796D016ECADull:
+    case 0xCB20DACD0159ED93ull:
+    case 0xD34A375954DCB0DAull:
+    case 0x30C33E1C061B4932ull:
+    case 0x11F9F41C1A1C8E20ull:
+    case 0x645D354421E46E97ull:
+    case 0x604D19A4CFF22B27ull:
+    case 0x01FA1D628C520E9Dull:
+    case 0xFACA287A3CDA126Bull:
+    case 0xD4284D0DB6C62766ull:
+    case 0xBB571B3FB0D89FC1ull:
+    case 0x93FD186DEF384C9Dull:
+    case 0x934298353F8068EEull:
+    case 0x5117488EEC420EA9ull:
+    case 0xA57AD1B55EB4E1D8ull:
+    case 0xCF589DFC76C97EBEull:
+    case 0xC3085EDD7CED87A3ull:
+    case 0x382010F8E2E729CBull:
+    case 0x3E81CFC1C0233E07ull:
+    case 0x2C5522121E4C41F8ull:
+    case 0xE25769A7AD5DB275ull:
+    case 0xEB91589DF2AD15B8ull:
+    case 0x14D76F7A8AFEFF04ull:
+    case 0xF14EF1058EFF53D6ull:
+    case 0x76C62781469099DDull:
+    case 0x4D29D2CF663C93A0ull:
+    case 0x8260873322470EBBull:
+    case 0x5A3D1D7221172CF5ull:
+    case 0x4BAA8037E4C3064Bull:
+    case 0x6A46AA81E4012DFBull:
+    case 0x5002B783FE5F3AEDull:
+    case 0x516322E6F37A93FDull:
+    case 0xDB77266A4B13AB46ull:
+    case 0x1634B203627201D2ull:
+    case 0xA87E58867CC7A463ull:
+    case 0x67530AF895703165ull:
+    case 0xBE805B0AA4322FE8ull:
+    case 0x8D7996B61B2A921Bull:
+    case 0x8AC5E6383DD0BCACull:
+    case 0xAEAA97FF9C8439D2ull:
+    case 0x485DD97F8E207DDEull:
+    case 0x79532B92071E7FE2ull:
+    case 0x8667064CC3AD657Dull:
+    case 0xAAB2F810D2AA2CDCull:
+    case 0xD1E1C64DF6DEA04Full:
+    case 0x220270C5B0DFC3A8ull:
+    case 0x13CB5954F167AFCEull:
+    case 0xB666544A553F11C4ull:
+    case 0x58A5FA329C21404Bull:
+    case 0x00B9ADCF9CDA1D8Full:
+    case 0x49BF8B0B044F142Full:
+    case 0x7C3F6121E0BB481Dull:
+    case 0x84A34B66F4F04D1Eull:
+    case 0x9B68CBAF97FBC591ull:
+    case 0xA2EC0942BAD52D3Cull:
+    case 0xB1F8CF64CD9B6CBBull:
+    case 0xC1ADE66288E969C9ull:
+    case 0xEBAC1F71D1A4A2E0ull:
+    case 0x3CA1D725E547A8A6ull:
+    case 0x2FCC5740A93ADE31ull:
+    case 0x1EA21DD31BB8EA95ull:
+    case 0x25AB50A437E9F166ull:
+    case 0x1E9DC3DD4AF70C88ull:
+    case 0x0CB02CC860BE597Full:
+    case 0x82DFA1E171C31EAEull:
+    case 0x582CE5FAC780410Full:
+    case 0x7021A23EF6E8E590ull:
+    case 0x7C2F08A9C0A19B60ull:
+    case 0x75136DAA2702537Eull:
+    case 0x38CE207FD2689242ull:
+    case 0x54D7E080B8E64ED9ull:
+    case 0x55B556B1A49A69CEull:
+    case 0x27BE6103257184C7ull:
+    case 0xF2E666008D26ABD8ull:
+    case 0xF9F92877E2DC2C08ull:
+    case 0x42048AA32DF5BD8Aull:
+    case 0x9BA014F6206A6627ull:
+    case 0x07C52E35B40B2BFBull:
+    case 0xEA8C9C6AE5A5C392ull:
+    case 0x438EF01B6A17C8D7ull:
+    case 0x759F299DA10575C2ull:
+    case 0x439346CDFF90167Aull:
+    case 0x55F58B62FE399A9Bull:
+    case 0x895DCFB4698674C9ull:
+    case 0xCBB3608EE82081CEull:
+    case 0xEA9F883BDDE03F25ull:
+    case 0x08584BD1E6D5028Full:
+    case 0x0C193C41D7E53FD3ull:
+    case 0x16CFD25ABCDDB94Eull:
+    case 0x1C20467F01ED5D89ull:
+    case 0x560614D4B5362510ull:
+    case 0x568CC7DB2DA2B00Bull:
+    case 0xCFFBC2925714DF35ull:
+    case 0xED711D804A7D349Cull:
+    case 0x7D90D2B4E5F7B682ull:
+    case 0x7E61DEB7D20A1709ull:
+    case 0xB5420FA979ACD641ull:
+    case 0x8618285D86AEC909ull:
+    case 0xD26887942AEDDDC6ull:
+    case 0xD7FEAF17C2AFD118ull:
+    case 0x6442E99B24BDFAB4ull:
+    case 0x13066B13F0A0EA11ull:
+    case 0x59791CA11BEAE9E6ull:
+    case 0x5EBF4ADCC6B66A5Aull:
+    case 0xF2BC1ABE7FE3E12Aull:
+    case 0x6652173C0D388D13ull:
+    case 0x6FFAB5DFE61D6A06ull:
+    case 0xAFD758C5B0C02604ull:
+    case 0xCFAD082CABF447A9ull:
+    case 0xD5EB02416EA6AA82ull:
+    case 0x192B8E7233431AB2ull:
+    case 0x99C31C733F25BFC5ull:
+    case 0x047A20AA90AD25A6ull:
+    case 0xD97D0242193AB931ull:
+    case 0x44A9F41AFDE31DEDull:
+    case 0x75691FE93672D757ull:
+    case 0x0C6A7F2CD96BA89Aull:
+    case 0xA65A49DF750B91AEull:
+    case 0xAB23D30A68850FA4ull:
+    case 0x969EC4B3DBF5952Aull:
+    case 0x575318448FBD32EAull:
+    case 0xBFAF3D9680FAF84Aull:
+    case 0x2A14D691EE772826ull:
+    case 0x0309AB028BDB9FDCull:
+    case 0xCC6FFA99B91E0EFCull:
+    case 0x0F03683D848CC760ull:
+    case 0x4B847FD75D0C01AAull:
+    case 0x97A08EC5E58CA267ull:
+    case 0x778EAF02CB3EEEEBull:
+    case 0xEDFA1696DFAA29EFull:
+    case 0xFDF5C2281251A7ECull:
+    case 0xE87223F8BC3B8547ull:
+    case 0x302FF9A2AA99315Bull:
+    case 0xFE37866B9CC07C4Cull:
+    case 0x879D40B162C2AFA6ull:
+    case 0x88C196C67D49FB05ull:
+    case 0xEFD6DB54B79843AAull:
+    case 0x134DBE063DED7CF7ull:
+    case 0xB296653CEE857CE8ull:
+    case 0xBF02DDDA499ADDB5ull:
+    case 0x70D4F90A3421A63Bull:
+    case 0x762C1D88D60CAC6Eull:
+    case 0x5B0D5C1759968CECull:
+    case 0xB60F8316E79B116Dull:
+    case 0xD23A06ED14825609ull:
+    case 0xA222228308F4B874ull:
+    case 0x1DE2344762D1AE35ull:
+    case 0xCE9DC6B2D62696E0ull:
+    case 0x3F2BDF2ECE34FAD6ull:
+    case 0x4B82B05DFBDE3A99ull:
+    case 0x8D4C9CA7B13B15D0ull:
+    case 0x5885467E66E0494Dull:
+    case 0x08ADEC6B6C8DF312ull:
+    case 0xEFD72B9234D304F3ull:
+    case 0xCA84E292EA0B8CD3ull:
+    case 0xBCFB5D1318C82A0Eull:
+    case 0x1484A0E459DAA87Eull:
+    case 0x115D54F1C14FDA93ull:
+    case 0x5024FE6DF99FBFD5ull:
+    case 0xFFE64C367C8FF442ull:
+    case 0x6A27F4C73C40C1A5ull:
+    case 0x2190BED3ECEB9AE7ull:
+    case 0x1782B2A3176DB5F1ull:
+    case 0xCA1DD9726ADFE8A4ull:
+    case 0x8E9AFE80626AEE27ull:
+    case 0xC9B528B5CB1222A6ull:
+    case 0xD3DC4A2C27EBE4E7ull:
+    case 0xFF89AC1327885E72ull:
+    case 0x06CF752F2E7B4B9Cull:
+    case 0x295DD86469A6A4C9ull:
+    case 0x44BEF7812CAA1D0Eull:
+    case 0x8CC3E571D2F493D1ull:
+        return true;
+    default: break;
+    }
     return d->ret == '-' && d->args[0] == 'e' &&
-           (!strncmp(d->name, "Task", 4) || !strncmp(d->name, "ClearPedTasks", 13) || !strcmp(d->name, "StopAnimTask"));
+           (d->id == 0x519147A7E5AB0182ull || d->id == 0x1CE39AED1B36A1F5ull ||
+            d->id == 0x805795B80008F164ull || !strncmp(d->name, "Task", 4) || !strcmp(d->name, "DriveVehicleToPointFast") ||
+            !strcmp(d->name, "PutPedDirectlyIntoCoverFromTarget") || !strcmp(d->name, "ClearPedTaskTarget") ||
+            !strcmp(d->name, "ClearPedTaskAimTarget") ||
+            !strncmp(d->name, "FleePed", 7) || !strncmp(d->name, "FleeCoord", 9) ||
+             !strncmp(d->name, "ClearPedTasks", 13) || !strcmp(d->name, "StopAnimTask"));
 }
 
 constexpr uint64_t kAttachEntity = 0x54F86920946442C7ull;  // ATTACH_ENTITY_TO_ENTITY
@@ -1147,8 +1411,2478 @@ constexpr uint64_t kIntoVehicle = 0x61E3F9C208A4F29Dull;   // SET_PED_INTO_VEHIC
 constexpr uint64_t kWarpIntoVehicle = 0xEE3A097B6582F6EBull;  // TASK_WARP_PED_INTO_VEHICLE
 
 int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) {
+    int32_t sequenceId = 0;
+    if (d->id == 0x63B77273C7BEBDD1ull) {
+        auto* marker = static_cast<PointerArg*>(luaL_testudata(L, first, kPointerMeta));
+        if (marker && marker->type == 'i') sequenceId = marker->i;
+        else if (lua_isinteger(L, first) && lua_tointeger(L, first) >= INT32_MIN &&
+                 lua_tointeger(L, first) <= INT32_MAX)
+            sequenceId = static_cast<int32_t>(lua_tointeger(L, first));
+        else return luaL_argerror(L, first, "expected sequence ID or initialized integer pointer");
+    }
+    // Both key predicates consume a QWORD even through their legacy any aliases.
+    NativeDef keyCall{};
+    if (d->id == 0x68495DFA15517D68ull || d->id == 0xD6AEBF3B054E328Cull) {
+        keyCall = *d;
+        keyCall.args = "ki";
+        d = &keyCall;
+    }
+    // Validate before nativeInit and before constructing objects a Lua error would skip.
+    if (strchr(d->args, 'k')) {
+        int index = first;
+        for (const char* arg = d->args; *arg; ++arg) {
+            if (*arg == 'k' && !lua_isinteger(L, index))
+                return luaL_argerror(L, index, "expected exact 64-bit integer");
+            float vec[4];
+            index += (*arg == 'v' && nativeVec(L, index, vec) < 3 && lua_type(L, index) != LUA_TTABLE) ? 3 : 1;
+        }
+    }
     // Before anything is pushed or allocated, so the Lua error jumps over nothing.
     if (refusedNative(d->id)) return luaL_error(L, "%s is not available: it hangs the game with these arguments", d->name);
+    // Restricted adapters that choose their native conditionally still use the
+    // declared-ID ScriptCells transport and complete each call synchronously.
+    std::optional<vimp::gamehost::detail::ScriptCells> adapterCells;
+    auto beginCells = [&](uint64_t id) { adapterCells.emplace(id); };
+    auto pushCell = [&](uint64_t value) { adapterCells->push(value); };
+    auto pushFloatCell = [&](float value) { adapterCells->push_float(value); };
+    auto finishCells = [&]() {
+        const auto* result = adapterCells->finish();
+        adapterCells.reset();
+        return result;
+    };
+    // Current vehicle item reads component 0x1e without a null check.
+    // A fitted make item proves that the same component exists; no witness means
+    // return zero conservatively, even if the vehicle has no fitted make item.
+    if (d->id == 0xDE8970004F3DF5DEull) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s requires one exact vehicle handle", d->name);
+        const auto h = lua_tointeger(L, first);
+        if (h <= 0 || h > INT32_MAX) { lua_pushinteger(L, 0); return 1; }
+        const Entity v = entityOf(static_cast<int>(h));
+        if (!v.valid()) { lua_pushinteger(L, 0); return 1; }
+        beginCells(0xC5FDA9F7CD48D9FFull);
+        pushCell(v.a); pushCell(v.b);
+        const auto proof = finishCells();
+        if (!proof || !static_cast<uint32_t>(proof[0])) {
+            lua_pushinteger(L, 0); return 1;
+        }
+        beginCells(d->id);
+        pushCell(v.a); pushCell(v.b);
+        const auto result = finishCells();
+        lua_pushinteger(L, result ? static_cast<int32_t>(result[0]) : 0);
+        return 1;
+    }
+    // The instance tag set contains five DWORDs. Each set bit emits at most one hash.
+    if (d->id == 0x6701043B76F92249ull) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s requires one vehicle handle", d->name);
+        const auto h = lua_tointeger(L, first);
+        const Entity vehicle = h > 0 && h <= INT32_MAX ? entityOf(static_cast<int>(h)) : Entity{};
+        if (!vehicle.valid()) { lua_createtable(L, 0, 0); return 1; }
+        // The collector uses the tag component without checking it. A nonzero
+        // component key witnesses its presence. Unset keys conservatively fail.
+        beginCells(0x30781299D6C7DCAAull);
+        pushCell(vehicle.a);
+        pushCell(vehicle.b);
+        pushCell(1);
+        const auto key = finishCells();
+        if (!key || !static_cast<uint32_t>(key[0])) { lua_createtable(L, 0, 0); return 1; }
+        vehicle_shop_types::Descriptor descriptor{};
+        vehicle_shop_types::TagOutput out{};
+        out.descriptor = &descriptor;
+        auto* slot = &out;
+        beginCells(d->id);
+        pushCell(vehicle.a);
+        pushCell(vehicle.b);
+        pushCell(reinterpret_cast<uint64_t>(&slot));
+        finishCells();
+        if (!vehicle_shop_types::validLayout(out, descriptor, slot))
+            return luaL_error(L, "%s: invalid tag output", d->name);
+        lua_createtable(L, static_cast<int>(out.count), 0);
+        for (uint32_t i=0; i<out.count; ++i) {
+            lua_pushinteger(L, static_cast<lua_Integer>(out.values[i]));
+            lua_rawseti(L, -2, i+1);
+        }
+        return 1;
+    }
+    // Both shop-type collectors loop over a fixed 44-bit mask, so no VM allocation is needed.
+    if (d->id == 0xE9DBC6AEE3CA9477ull || d->id == 0xEDF4BCCE7422ED10ull) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s requires one exact integer item key", d->name);
+        const auto key = lua_tointeger(L, first);
+        if (key < INT32_MIN || key > static_cast<lua_Integer>(UINT32_MAX))
+            return luaL_argerror(L, first, "item key exceeds 32 bits");
+        vehicle_shop_types::Descriptor desc{};
+        vehicle_shop_types::Output out{};
+        out.descriptor = &desc;
+        auto* slot = &out;
+        beginCells(d->id);
+        pushCell(static_cast<uint32_t>(key));
+        pushCell(reinterpret_cast<uint64_t>(&slot));
+        finishCells();
+        if (!vehicle_shop_types::valid(out, desc, slot))
+            return luaL_error(L, "%s: unexpected shop type array layout", d->name);
+        lua_createtable(L, static_cast<int>(out.count), 0);
+        for (uint32_t i=0;i<out.count;++i) {
+            lua_pushinteger(L, out.values[i]);
+            lua_rawseti(L, -2, i+1);
+        }
+        return 1;
+    }
+    // Opaque vehicle make asset keys may never disclose process pointers.
+    if (d->id == 0x23ABD12A62A2B452ull || d->id == 0x9226881282A84EA0ull ||
+        d->id == 0x925CCED065F1D275ull || d->id == 0xF5794C05D9290ABCull ||
+        d->id == 0x71BAF6DA5F71A88Full) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s requires one exact integer model key or vehicle handle", d->name);
+        auto safeKey = [](uint64_t value) {
+            if (!value) return true;
+            SYSTEM_INFO si{};
+            GetSystemInfo(&si);
+            if (value < reinterpret_cast<uintptr_t>(si.lpMinimumApplicationAddress) ||
+                value > reinterpret_cast<uintptr_t>(si.lpMaximumApplicationAddress)) return true;
+            MEMORY_BASIC_INFORMATION mbi{};
+            return VirtualQuery(reinterpret_cast<void*>(static_cast<uintptr_t>(value)), &mbi, sizeof mbi) &&
+                   mbi.State == MEM_FREE;
+        };
+        const bool info = d->id == 0x71BAF6DA5F71A88Full;
+        const bool vehicle = d->id == 0xF5794C05D9290ABCull;
+        uint64_t opaque = 0;
+        uint32_t label = 0;
+        const auto input = lua_tointeger(L, first);
+        if (vehicle) {
+            if (input < 1 || input > INT32_MAX) return luaL_argerror(L, first, "invalid vehicle handle");
+            const Entity v = entityOf(static_cast<int>(input));
+            if (!v.valid()) { lua_pushinteger(L, 0); return 1; }
+            beginCells(0xA03313B33C26950Bull);
+            pushCell(v.a); pushCell(v.b);
+            const auto type = finishCells();
+            if (!type || !(type[0] & 0xff)) { lua_pushinteger(L, 0); return 1; }
+            beginCells(d->id);
+            pushCell(v.a); pushCell(v.b);
+        } else {
+            beginCells(d->id);
+            pushCell(static_cast<uint64_t>(input));
+        }
+        if (info) {
+            pushCell(reinterpret_cast<uint64_t>(&opaque));
+            pushCell(reinterpret_cast<uint64_t>(&label));
+            const auto result = finishCells();
+            const bool ok = result && (result[0] & 0xff) && safeKey(opaque);
+            lua_pushboolean(L, ok);
+            lua_pushinteger(L, ok ? static_cast<lua_Integer>(opaque) : 0);
+            lua_pushinteger(L, ok ? label : 0);
+            return 3;
+        }
+        const auto result = finishCells();
+        const uint64_t key = result ? result[0] : 0;
+        lua_pushinteger(L, safeKey(key) ? static_cast<lua_Integer>(key) : 0);
+        return 1;
+    }
+    // Guard handlers which otherwise assume a live model or control component.
+    if (d->id == 0x5410392A22E7E34Dull || d->id == 0x3D56226E656A4724ull ||
+        d->id == 0x112FE25D2FF11EC7ull || d->id == 0x67096786675FFCB9ull) {
+        const bool query = d->id == 0x5410392A22E7E34Dull;
+        const bool mode = d->id == 0x3D56226E656A4724ull;
+        if (!lua_isinteger(L,first) || lua_gettop(L) != first + int(!query))
+            return luaL_error(L, "%s: invalid vehicle or argument count", d->name);
+        if (mode && lua_type(L,first+1) != LUA_TBOOLEAN)
+            return luaL_argerror(L,first+1,"expected a boolean");
+        float bias = 0;
+        if (!query && !mode) {
+            if (lua_type(L,first+1) != LUA_TNUMBER)
+                return luaL_argerror(L,first+1,"expected a numeric bias");
+            const auto value = lua_tonumber(L,first+1);
+            if (!std::isfinite(value) || value < -1 || value > 1)
+                return luaL_argerror(L,first+1,"expected a finite bias from -1 to 1");
+            bias = static_cast<float>(value);
+        }
+        const auto h = lua_tointeger(L,first);
+        const Entity v = h > 0 && h <= INT32_MAX ? entityOf(static_cast<int>(h)) : Entity{};
+        auto begin = [&](uint64_t id) {
+            beginCells(id);
+            pushCell(v.a);
+            pushCell(v.b);
+        };
+        bool valid = v.valid();
+        if (valid) {
+            begin(0xA03313B33C26950Bull);
+            const auto type = finishCells();
+            valid = type && (type[0] & 0xff);
+        }
+        if (valid && (query || mode)) {
+            begin(0x6DEF2C9A2589560Cull);
+            const auto model = finishCells();
+            valid = model && model[0] != 0;
+        } else if (valid) {
+            alignas(16) uint32_t scratch = 0;
+            begin(0x2FB102F52A8CC950ull);
+            pushCell(0x74D5E091u);
+            pushCell(reinterpret_cast<uint64_t>(&scratch));
+            const auto present = finishCells();
+            valid = present && (present[0] & 0xff);
+        }
+        if (!valid) {
+            if (query) lua_pushboolean(L,false);
+            return query ? 1 : 0;
+        }
+        begin(d->id);
+        if (mode) pushCell(lua_toboolean(L,first+1) ? 1 : 0);
+        else if (!query) pushFloatCell(bias);
+        const auto result = finishCells();
+        if (query) lua_pushboolean(L,result && (result[0] & 0xff));
+        return query ? 1 : 0;
+    }
+    // Query or request only a single exact 32-bit registered definition/item key.
+    if (d->id == 0x15E60C8CAACBDB32ull || d->id == 0x813BB26FB97959B2ull) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s requires one integer item key", d->name);
+        const auto value = lua_tointeger(L, first);
+        if (value < INT32_MIN || value > static_cast<lua_Integer>(UINT32_MAX))
+            return luaL_argerror(L, first, "item key exceeds 32 bits");
+        beginCells(d->id);
+        pushCell(static_cast<uint32_t>(value));
+        const auto r = finishCells();
+        if (d->id == 0x813BB26FB97959B2ull) return 0;
+        lua_pushboolean(L, r && (r[0] & 0xff));
+        return 1;
+    }
+    // Build the read-only tag array on the host; both named and hash calls share this path.
+    const bool vehicleTags = d->id == 0x3FAFC54A40461B2Eull || d->id == 0x1A15286F2D390FFAull;
+    if (vehicleTags || d->id == 0x59FFCC19B9968A8Cull || d->id == 0xEE98B7EB81B808CCull) {
+        if (!lua_isinteger(L, first)) return luaL_argerror(L, first, "expected integer vehicle handle or exact model key");
+        vehicle_model_tags::Input tags{};
+        const int top = lua_gettop(L);
+        if (lua_istable(L, first + 1)) {
+            if (top != first + 1 || lua_rawlen(L, first + 1) > vehicle_model_tags::max_tags)
+                return luaL_error(L, "%s: expected one bounded tag array", d->name);
+            const auto n = lua_rawlen(L, first + 1);
+            for (size_t i = 1; i <= n; ++i) {
+                lua_rawgeti(L, first + 1, static_cast<lua_Integer>(i));
+                const bool valid = lua_isinteger(L, -1) && vehicle_model_tags::append(tags, lua_tointeger(L, -1));
+                lua_pop(L, 1);
+                if (!valid) return luaL_error(L, "%s: expected dense 32-bit integer tags", d->name);
+            }
+            // Reject sparse/out-of-range keys and non-array fields rather than ignore them.
+            lua_pushnil(L);
+            while (lua_next(L, first + 1) != 0) {
+                const bool valid = lua_isinteger(L, -2) && lua_tointeger(L, -2) >= 1 &&
+                    static_cast<uint64_t>(lua_tointeger(L, -2)) <= n;
+                lua_pop(L, 1);
+                if (!valid) return luaL_error(L, "%s: tag array must be dense", d->name);
+            }
+        } else {
+            if (top < first || top - first > static_cast<int>(vehicle_model_tags::max_tags))
+                return luaL_error(L, "%s: too many tags", d->name);
+            for (int i = first + 1; i <= top; ++i)
+                if (!lua_isinteger(L, i) || !vehicle_model_tags::append(tags, lua_tointeger(L, i)))
+                    return luaL_argerror(L, i, "expected a 32-bit integer tag");
+        }
+        if (vehicleTags) {
+            const auto h = lua_tointeger(L, first);
+            if (h < 1 || h > INT32_MAX || !tags.count) {
+                lua_pushboolean(L, false);
+                return 1;
+            }
+            const Entity vehicle = entityOf(static_cast<int>(h));
+            if (!vehicle.valid()) {
+                lua_pushboolean(L, false);
+                return 1;
+            }
+            // The tag readers dereference slot 13 unconditionally. This separate
+            // vehicle-class checked probe returns zero if the slot is absent.
+            beginCells(0x30781299D6C7DCAAull);
+            pushCell(vehicle.a);
+            pushCell(vehicle.b);
+            pushCell(1);
+            const auto probe = finishCells();
+            if (!probe || !static_cast<uint32_t>(probe[0])) {
+                lua_pushboolean(L, false);
+                return 1;
+            }
+            beginCells(d->id);
+            pushCell(vehicle.a);
+            pushCell(vehicle.b);
+        } else {
+            beginCells(d->id);
+            pushCell(static_cast<uint64_t>(lua_tointeger(L, first)));
+        }
+        pushCell(reinterpret_cast<uint64_t>(&tags));
+        const uint64_t* r = finishCells();
+        lua_pushboolean(L, r && (r[0] & 0xff));
+        return 1;
+    }
+
+    // Vehicle interaction event 0x15 requires a locally controllable ped.
+    if (d->id == 0x45CA593B91381B6Full) {
+        if (lua_gettop(L) != first + 2 || !lua_isinteger(L, first) ||
+            !lua_isinteger(L, first + 1) || lua_type(L, first + 2) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s requires a vehicle, ped and boolean", d->name);
+        const auto vh = lua_tointeger(L, first);
+        const auto ph = lua_tointeger(L, first + 1);
+        if (vh < 1 || vh > INT32_MAX || ph < 1 || ph > INT32_MAX || vh == ph) return 0;
+        const Entity vehicle = entityOf(static_cast<int>(vh));
+        const Entity ped = entityOf(static_cast<int>(ph));
+        if (!vehicle.valid() || !ped.valid() || !g_env.pedTakesOrders) return 0;
+        auto matches = [&](Entity e, uint64_t hash) {
+            beginCells(hash);
+            pushCell(e.a);
+            pushCell(e.b);
+            const auto r = finishCells();
+            return r && (r[0] & 0xff);
+        };
+        if (!matches(vehicle, 0xA03313B33C26950Bull) ||
+            !matches(ped, 0xD225B15A307E896Eull) || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(d->id);
+        pushCell(vehicle.a);
+        pushCell(vehicle.b);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(lua_toboolean(L, first + 2) ? 1 : 0);
+        finishCells();
+        return 0;
+    }
+    // Vehicle part and population outputs stay on the host.
+    if (d->id == 0x282FA1C2890CEA5Full || d->id == 0x132937CB80C520A3ull) {
+        const bool part = d->id == 0x282FA1C2890CEA5Full;
+        if (lua_gettop(L) != first + int(part) || !lua_isinteger(L,first) || !lua_isinteger(L,first+int(part)))
+            return luaL_error(L,"%s: expected integer keys only",d->name);
+        const auto key = lua_tointeger(L,first+int(part));
+        if (key < -2147483647LL-1 || key > 4294967295LL)
+            return luaL_error(L,"%s: key exceeds 32 bits",d->name);
+        if (part) {
+            const auto handle = lua_tointeger(L,first);
+            if (handle < 1 || handle > 2147483647)
+                return luaL_error(L,"%s: invalid vehicle handle",d->name);
+            const Entity v = entityOf(int(handle));
+            int32_t match = 0;
+            bool found = false;
+            if (v.valid()) {
+                beginCells(0xA03313B33C26950Bull);
+                pushCell(v.a);
+                pushCell(v.b);
+                const auto type = finishCells();
+                if (type && (type[0]&255)) {
+                    beginCells(d->id);
+                    pushCell(v.a);
+                    pushCell(v.b);
+                    pushCell(uint32_t(key));
+                    pushCell(reinterpret_cast<uint64_t>(&match));
+                    const auto r = finishCells();
+                    found = r && (r[0]&255);
+                }
+            }
+            lua_pushboolean(L,found);
+            lua_pushinteger(L,found ? match : 0);
+            return 2;
+        }
+        uint64_t model = ~uint64_t(0);
+        int32_t variation = -1;
+        beginCells(d->id);
+        pushCell(uint32_t(key));
+        pushCell(reinterpret_cast<uint64_t>(&model));
+        pushCell(reinterpret_cast<uint64_t>(&variation));
+        finishCells();
+        lua_pushinteger(L,int32_t(model));
+        lua_pushinteger(L,int32_t(model>>32));
+        lua_pushinteger(L,variation);
+        return 3;
+    }
+    // Vehicle reference queries own their output buffers and return mapped handles.
+    if (d->id == 0x4A445400B6B64704ull) {
+        if (lua_gettop(L) != first || !lua_isinteger(L,first))
+            return luaL_error(L, "%s requires one vehicle handle", d->name);
+        const Entity v = entityOf(lua_tointeger(L,first));
+        alignas(16) Entity parent{};
+        bool found = false;
+        if (v.valid()) {
+            beginCells(0xA03313B33C26950Bull);
+            pushCell(v.a);
+            pushCell(v.b);
+            const uint64_t* type = finishCells();
+            if (type && (type[0]&0xff)) {
+                beginCells(d->id);
+                pushCell(v.a);
+                pushCell(v.b);
+                pushCell(reinterpret_cast<uint64_t>(&parent));
+                const uint64_t* r = finishCells();
+                found = r && (r[0]&0xff) && parent.valid();
+            }
+        }
+        const int mapped = found ? handleOf(parent) : 0;
+        lua_pushboolean(L, mapped != 0);
+        lua_pushinteger(L, mapped);
+        return 2;
+    }
+    if (d->id == 0x0655B748BDA840CCull) {
+        if (lua_gettop(L) != first+3 && !(lua_gettop(L) == first+4 &&
+            lua_isinteger(L,first+4) && lua_tointeger(L,first+4) == 0))
+            return luaL_error(L, "%s requires four bounds without a model filter", d->name);
+        float xy[4];
+        for (int i=0; i<4; ++i) {
+            const auto value = lua_tonumber(L,first+i);
+            if (lua_type(L,first+i) != LUA_TNUMBER || !std::isfinite(value) || std::abs(value)>3.4028234663852886e38)
+                return luaL_error(L, "%s: invalid area bounds", d->name);
+            xy[i] = static_cast<float>(value);
+        }
+        if (xy[0]>xy[2] || xy[1]>xy[3]) return luaL_error(L, "%s: reversed area bounds", d->name);
+        beginCells(d->id);
+        for (float x : xy) pushFloatCell(x);
+        pushCell(0);
+        const uint64_t* r = finishCells();
+        Entity selected{};
+        if (r) memcpy(&selected, r, sizeof selected);
+        lua_pushinteger(L, selected.valid() ? handleOf(selected) : 0);
+        return 1;
+    }
+    // VEHICLE control keys are restricted to index zero. Never accept script addresses.
+    switch (d->id) {
+    case 0xCC9674C536710C5Cull:
+    case 0xD8BAC4EDE0891D4Cull:
+    case 0x67ECBD982B3D09A5ull:
+    case 0xB400FB7162A3A5BEull:
+    case 0xCE8D72FFBB04E340ull:
+    case 0x42BCC36F0815FE67ull:
+    case 0x2FB102F52A8CC950ull: {
+        const bool paint = d->id == 0xCC9674C536710C5Cull;
+        const bool route = d->id == 0xD8BAC4EDE0891D4Cull;
+        const bool enable = d->id == 0xCE8D72FFBB04E340ull;
+        const bool getFloat = d->id == 0x2FB102F52A8CC950ull;
+        const bool getInt = d->id == 0x42BCC36F0815FE67ull;
+        const bool setFloat = d->id == 0x67ECBD982B3D09A5ull;
+        const bool read = paint || route || getFloat || getInt;
+        const int last = first + ((paint || route) ? 0 : read ? 1 : enable ? 2 : 3);
+        auto word = [&](int i) {
+            const auto v = lua_tointeger(L, i);
+            return lua_isinteger(L, i) && v >= -2147483648LL && v <= 4294967295LL;
+        };
+        if (lua_gettop(L) != last || !word(first) || (!paint && !route && !word(first+1)))
+            return luaL_error(L, "%s: invalid handle, key or argument count", d->name);
+        if (enable && lua_type(L, first+2) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s: expected boolean", d->name);
+        if (!read && !enable && (!word(first+3) || (!setFloat && !word(first+2))))
+            return luaL_error(L, "%s: expected integer input and flags", d->name);
+        if (setFloat && (lua_type(L,first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L,first+2)) ||
+                         std::abs(lua_tonumber(L,first+2)) > 3.4028234663852886e38))
+            return luaL_error(L, "%s: invalid control value", d->name);
+        alignas(16) uint32_t out[3] = {};
+        const uint64_t* result = nullptr;
+        if (paint) {
+            beginCells(d->id);
+            pushCell(static_cast<uint32_t>(lua_tointeger(L,first)));
+            for (auto& slot : out) pushCell(reinterpret_cast<uint64_t>(&slot));
+            result = finishCells();
+        } else {
+            const Entity vehicle = entityOf(lua_tointeger(L,first));
+            bool valid = vehicle.valid();
+            if (valid) {
+                beginCells(0xA03313B33C26950Bull);
+                pushCell(vehicle.a);
+                pushCell(vehicle.b);
+                const uint64_t* type = finishCells();
+                valid = type && (type[0] & 0xff);
+            }
+            if (valid) {
+                beginCells(d->id);
+                pushCell(vehicle.a);
+                pushCell(vehicle.b);
+                if (route) {
+                    pushCell(reinterpret_cast<uint64_t>(&out[0]));
+                    pushCell(reinterpret_cast<uint64_t>(&out[1]));
+                } else {
+                    pushCell(static_cast<uint32_t>(lua_tointeger(L,first+1)));
+                    if (read) pushCell(reinterpret_cast<uint64_t>(&out[0]));
+                    else if (enable) pushCell(lua_toboolean(L,first+2) ? 1 : 0);
+                    else {
+                        if (setFloat) pushFloatCell(static_cast<float>(lua_tonumber(L,first+2)));
+                        else pushCell(static_cast<uint32_t>(lua_tointeger(L,first+2)));
+                        pushCell(static_cast<uint32_t>(lua_tointeger(L,first+3)));
+                    }
+                }
+                result = finishCells();
+            }
+        }
+        if (!read) return 0;
+        bool ok = result && (result[0] & 0xff);
+        float value = 0;
+        if (getFloat) {
+            memcpy(&value, &out[0], sizeof value);
+            ok = ok && std::isfinite(value);
+        }
+        lua_pushboolean(L, ok);
+        if (paint) {
+            for (auto channel : out) lua_pushinteger(L, ok ? channel & 255u : 0);
+            return 4;
+        }
+        if (route) {
+            lua_pushboolean(L, (out[0] & 255u) != 0);
+            lua_pushboolean(L, (out[1] & 255u) != 0);
+            return 3;
+        }
+        if (getFloat) lua_pushnumber(L, ok ? value : 0.0f);
+        else lua_pushinteger(L, ok ? static_cast<int32_t>(out[0]) : 0);
+        return 2;
+    }
+    default: break;
+    }
+    // VEHICLE argument bounds by native ID, including legacy aliases.
+    switch (d->id) {
+    case 0xE328B8CEB1FC19FAull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xCC88631CFFBC6758ull: {
+        const auto ms = lua_tointeger(L, first+2);
+        if (!lua_isinteger(L, first+2) || ms < -1 || ms == 0 || ms > 2147483647) return luaL_error(L, "%s: expected positive ms or -1", d->name);
+        if (!std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38) return luaL_error(L, "%s: invalid distance", d->name);
+        break;
+    }
+    case 0x12F6388599A76A09ull: {
+        const auto ms = lua_tointeger(L, first+3);
+        if (!lua_isinteger(L, first+3) || ms < -1 || ms == 0 || ms > 2147483647) return luaL_error(L, "%s: expected positive ms or -1", d->name);
+        if (!lua_isinteger(L, first+6) || lua_tointeger(L, first+6) > ms || lua_tointeger(L, first+6) < -2147483648LL) return luaL_error(L, "%s: invalid final value", d->name);
+        if (!std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38) return luaL_error(L, "%s: invalid distance", d->name);
+        break;
+    }
+    case 0xBF127666B81CD656ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 65535)
+            return luaL_error(L, "%s: argument 2 outside 0 to 65535", d->name);
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 65535)
+            return luaL_error(L, "%s: argument 3 outside 0 to 65535", d->name);
+        if (!lua_isinteger(L, first+3) || lua_tointeger(L, first+3) < 0 || lua_tointeger(L, first+3) > 65535)
+            return luaL_error(L, "%s: argument 4 outside 0 to 65535", d->name);
+        if (!lua_isinteger(L, first+4) || lua_tointeger(L, first+4) < 0 || lua_tointeger(L, first+4) > 65535)
+            return luaL_error(L, "%s: argument 5 outside 0 to 65535", d->name);
+        break;
+    case 0x1AD3930C68CFA872ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 3)
+            return luaL_error(L, "%s: argument 2 outside 0 to 3", d->name);
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 2147483647)
+            return luaL_error(L, "%s: argument 3 outside 0 to 2147483647", d->name);
+        break;
+    case 0x3662484A019EC053ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 3)
+            return luaL_error(L, "%s: argument 2 outside 0 to 3", d->name);
+        break;
+    case 0xB24186B0315E971Bull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < -1 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside -1 to 31", d->name);
+        break;
+    case 0xF79B7B595908D70Bull:
+        if (lua_type(L, first+0) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+0)) || std::abs(lua_tonumber(L, first+0)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x23E82748BCEE97B8ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 5)
+            return luaL_error(L, "%s: argument 2 outside 0 to 5", d->name);
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 2)
+            return luaL_error(L, "%s: argument 3 outside 0 to 2", d->name);
+        break;
+    case 0x322DBCF7D628E999ull:
+        if (!lua_isinteger(L, first+3) || lua_tointeger(L, first+3) < 0 || lua_tointeger(L, first+3) > 2)
+            return luaL_error(L, "%s: argument 4 outside 0 to 2", d->name);
+        break;
+    case 0xE4DD7ADCA161102Bull:
+        if (!lua_isinteger(L, first+3) || lua_tointeger(L, first+3) < 0 || lua_tointeger(L, first+3) > 2)
+            return luaL_error(L, "%s: argument 4 outside 0 to 2", d->name);
+        break;
+    case 0x4F5D183C846CFE99ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 3)
+            return luaL_error(L, "%s: argument 2 outside 0 to 3", d->name);
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 2)
+            return luaL_error(L, "%s: argument 3 outside 0 to 2", d->name);
+        break;
+    case 0x5575CDEB38C8B5A0ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_tonumber(L,first+1) < 0 || lua_tonumber(L,first+1) > 1) return luaL_error(L, "%s: ratio outside 0 to 1", d->name);
+        break;
+    case 0xB9B374CC2F030170ull:
+        if (lua_type(L, first+2+(lua_type(L, first+1) == LUA_TNUMBER ? 2 : 0)) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2+(lua_type(L, first+1) == LUA_TNUMBER ? 2 : 0))) || std::abs(lua_tonumber(L, first+2+(lua_type(L, first+1) == LUA_TNUMBER ? 2 : 0))) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xCD28527820488E8Bull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xF226BDE7A9A50C8Full:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xA44FA5AF6C1D21B8ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_tonumber(L,first+1) < 0 || lua_tonumber(L,first+1) > 1) return luaL_error(L, "%s: ratio outside 0 to 1", d->name);
+        break;
+    case 0xD1C9210493224FBFull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xE385B1084ABE6B63ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 2)
+            return luaL_error(L, "%s: argument 2 outside 0 to 2", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x44910DF88ADCA835ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 2)
+            return luaL_error(L, "%s: argument 2 outside 0 to 2", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+3) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+3)) || std::abs(lua_tonumber(L, first+3)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x2EC822AA99C53D68ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 2)
+            return luaL_error(L, "%s: argument 2 outside 0 to 2", d->name);
+        break;
+    case 0x54C380911DBA2857ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 255)
+            return luaL_error(L, "%s: argument 2 outside 0 to 255", d->name);
+        break;
+    case 0x49332DB0E89E355Eull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 1055)
+            return luaL_error(L, "%s: argument 2 outside 0 to 1055", d->name);
+        break;
+    case 0xF572D40E6E37C972ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 255)
+            return luaL_error(L, "%s: argument 2 outside 0 to 255", d->name);
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 255)
+            return luaL_error(L, "%s: argument 3 outside 0 to 255", d->name);
+        if (!lua_isinteger(L, first+3) || lua_tointeger(L, first+3) < 0 || lua_tointeger(L, first+3) > 255)
+            return luaL_error(L, "%s: argument 4 outside 0 to 255", d->name);
+        break;
+    case 0xBB2C8FCDBC316DF1ull:
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < -1 || lua_tointeger(L, first+2) > 31)
+            return luaL_error(L, "%s: argument 3 outside -1 to 31", d->name);
+        break;
+    case 0x1B9C1D158B720C17ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+3) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+3)) || std::abs(lua_tonumber(L, first+3)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x67ECBD982B3D09A5ull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xF695BB46F6B5FD33ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 32)
+            return luaL_error(L, "%s: argument 2 outside 0 to 32", d->name);
+        break;
+    case 0x26C8AB6462ED073Bull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < -1 || lua_tointeger(L, first+1) > 3)
+            return luaL_error(L, "%s: argument 2 outside -1 to 3", d->name);
+        break;
+    case 0x545A532061BB3115ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xA7EA74E43F9AD851ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < -1 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside -1 to 31", d->name);
+        break;
+    case 0x5EACBDEB0F91A9D4ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 7)
+            return luaL_error(L, "%s: argument 2 outside 0 to 7", d->name);
+        break;
+    case 0x6491AA8BD4A69DB8ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x6B577B79D6CBA4DAull:
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 64)
+            return luaL_error(L, "%s: argument 3 outside 0 to 64", d->name);
+        break;
+    case 0x5500241FDEFFE663ull:
+        if (lua_type(L, first+0) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+0)) || std::abs(lua_tonumber(L, first+0)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xE0650B81A99AC517ull:
+        if (lua_type(L, first+0) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+0)) || std::abs(lua_tonumber(L, first+0)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x0655B748BDA840CCull:
+        if (lua_type(L, first+0) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+0)) || std::abs(lua_tonumber(L, first+0)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+3) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+3)) || std::abs(lua_tonumber(L, first+3)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x066BB7701A1F08A3ull: {
+        const auto wheel = lua_tointeger(L, first+1);
+        if (!lua_isinteger(L, first+1) || (wheel != 0 && wheel != 1 && wheel != 4 && wheel != 5))
+            return luaL_error(L, "%s: unsupported wheel index", d->name);
+        break;
+    }
+    case 0x3D3EFDBC5EF45AE0ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x6B5AE56CDDA2D72Aull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x7D6D6C67FD875D32ull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x900563B76B45FEF7ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x6619251BCEC81237ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 11)
+            return luaL_error(L, "%s: argument 2 outside 0 to 11", d->name);
+        break;
+    case 0x9329D1192BF3BB2Dull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside 0 to 31", d->name);
+        break;
+    case 0xC94FBBCAD4B9A1F2ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside 0 to 31", d->name);
+        break;
+    case 0xAA47986C76046EAAull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside 0 to 31", d->name);
+        break;
+    case 0xBFF4BED033D87F63ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside 0 to 31", d->name);
+        break;
+    case 0xDCDA5E7A5BF07361ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside 0 to 31", d->name);
+        break;
+    case 0x20040CD6E8318D64ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x14E5F2782BB15189ull:
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 255)
+            return luaL_error(L, "%s: argument 3 outside 0 to 255", d->name);
+        break;
+    case 0x7DA10FE89C13A666ull:
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 2)
+            return luaL_error(L, "%s: argument 3 outside 0 to 2", d->name);
+        break;
+    case 0xD1CDEF5332C972ABull:
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < -1 || lua_tointeger(L, first+2) > 1)
+            return luaL_error(L, "%s: argument 3 outside -1 to 1", d->name);
+        break;
+    case 0xF8608BD96BB7A1E7ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_tonumber(L,first+1) < 0 || lua_tonumber(L,first+1) > 1) return luaL_error(L, "%s: ratio outside 0 to 1", d->name);
+        break;
+    case 0xAE3C5DD8D5A27CA5ull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x3DC6DBB87789B026ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x48E24B3273B0167Dull:
+        if (lua_type(L, first+0) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+0)) || std::abs(lua_tonumber(L, first+0)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xBD344EA606A608E5ull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+3) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+3)) || std::abs(lua_tonumber(L, first+3)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+4) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+4)) || std::abs(lua_tonumber(L, first+4)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+5) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+5)) || std::abs(lua_tonumber(L, first+5)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+6) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+6)) || std::abs(lua_tonumber(L, first+6)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+7) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+7)) || std::abs(lua_tonumber(L, first+7)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+8) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+8)) || std::abs(lua_tonumber(L, first+8)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+9) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+9)) || std::abs(lua_tonumber(L, first+9)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        if (lua_type(L, first+10) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+10)) || std::abs(lua_tonumber(L, first+10)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x5A75DDC1186C4668ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x097595D7B800F25Dull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xC8BFEBB65D78B4E6ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 2)
+            return luaL_error(L, "%s: argument 2 outside 0 to 2", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0xF130C437FD58B580ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside 0 to 31", d->name);
+        break;
+    case 0x93B934401587D3FFull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: argument 2 outside 0 to 31", d->name);
+        break;
+    case 0x1A527EDDB4568D2Full:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < -1 || lua_tointeger(L, first+1) > 0)
+            return luaL_error(L, "%s: argument 2 outside -1 to 0", d->name);
+        break;
+    case 0x112FE25D2FF11EC7ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    case 0x67096786675FFCB9ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected finite number", d->name);
+        break;
+    default: break;
+    }
+    // PED per-character scalar writes; refuse absent authority and keep the boolean return ABI.
+    if (d->id == 0x295DD86469A6A4C9ull || d->id == 0x44BEF7812CAA1D0Eull) {
+        const bool senses=d->id==0x44BEF7812CAA1D0Eull;
+        if (lua_gettop(L) != first+1 || !lua_isinteger(L,first))
+            return luaL_error(L,"%s requires a ped handle and one scalar",d->name);
+        double amount=0;
+        bool toggle=false;
+        if (senses) {
+            if (lua_type(L,first+1)!=LUA_TNUMBER) return luaL_error(L,"%s requires a number",d->name);
+            amount=lua_tonumber(L,first+1);
+            if (!std::isfinite(amount)||amount<0.0||amount>3.0) { lua_pushboolean(L,0); return 1; }
+        } else {
+            if (lua_type(L,first+1)!=LUA_TBOOLEAN) return luaL_error(L,"%s requires a boolean",d->name);
+            toggle=lua_toboolean(L,first+1)!=0;
+        }
+        const Entity ped=entityOf(lua_tointeger(L,first));
+        if (!ped.valid() || !g_env.pedTakesOrders || !g_env.pedTakesOrders(ped)) {
+            if (senses) { lua_pushboolean(L,0); return 1; } return 0;
+        }
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a); pushCell(ped.b);
+        const uint64_t* type=finishCells();
+        if (!type || !(type[0]&0xff)) {
+            if (senses) { lua_pushboolean(L,0); return 1; } return 0;
+        }
+        beginCells(d->id);
+        pushCell(ped.a); pushCell(ped.b);
+        if (senses) pushFloatCell(static_cast<float>(amount)); else pushCell(toggle?1u:0u);
+        const uint64_t* result=finishCells();
+        if (senses) { lua_pushboolean(L,result && (result[0]&0xff)); return 1; }
+        return 0;
+    }
+    // PED scalar writes: fail closed without local ped authority, and validate all cells.
+    if (d->id == 0x5024FE6DF99FBFD5ull ||
+        d->id == 0xB296653CEE857CE8ull ||
+        d->id == 0xEFD72B9234D304F3ull) {
+        if (lua_gettop(L) != first+1 || !lua_isinteger(L,first))
+            return luaL_error(L,"%s requires a ped handle and one scalar",d->name);
+        const bool radius=d->id==0x5024FE6DF99FBFD5ull;
+        const bool flag=d->id==0xB296653CEE857CE8ull;
+        double amount=0;
+        int64_t value=0;
+        if (radius) {
+            if (lua_type(L,first+1)!=LUA_TNUMBER) return luaL_error(L,"%s requires a number",d->name);
+            amount=lua_tonumber(L,first+1);
+            if (!std::isfinite(amount) || amount<0.0 || amount>10.0) return 0;
+        } else if (flag) {
+            if (lua_type(L,first+1)!=LUA_TBOOLEAN) return luaL_error(L,"%s requires a boolean",d->name);
+            value=lua_toboolean(L,first+1)?1:0;
+        } else {
+            if (!lua_isinteger(L,first+1)) return luaL_error(L,"%s requires an integer",d->name);
+            value=lua_tointeger(L,first+1);
+            if (value < -2147483648ll || value>2147483647ll) return 0;
+        }
+        const Entity ped=entityOf(lua_tointeger(L,first));
+        if (!ped.valid() || !g_env.pedTakesOrders || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a); pushCell(ped.b);
+        const uint64_t* type=finishCells();
+        if (!type || !(type[0]&0xff)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a); pushCell(ped.b);
+        if (radius) pushFloatCell(static_cast<float>(amount)); else pushCell(static_cast<uint32_t>(value));
+        (void)finishCells();
+        return 0;
+    }
+    // The loot query returns two hashes in one native result cell.
+    if (d->id == 0xF70DA920004908BAull && !strcmp(d->name, "GetPedKnownLootTables")) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s requires a ped handle", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        uint64_t hashes = 0;
+        if (ped.valid()) {
+            beginCells(d->id);
+            pushCell(ped.a);
+            pushCell(ped.b);
+            const uint64_t* result = finishCells();
+            if (result) hashes = result[0];
+        }
+        lua_pushinteger(L, static_cast<lua_Integer>(hashes & 0xffffffffull));
+        lua_pushinteger(L, static_cast<lua_Integer>(hashes >> 32));
+        return 2;
+    }
+    // PED singleton lists. The hand selector is true for left, false for right.
+    if (d->id == 0xC9B528B5CB1222A6ull || d->id == 0xD3DC4A2C27EBE4E7ull ||
+        d->id == 0xFF89AC1327885E72ull) {
+        const bool target = d->id == 0xC9B528B5CB1222A6ull;
+        const bool request = d->id == 0xD3DC4A2C27EBE4E7ull;
+        if (lua_gettop(L) != first + (request ? 2 : 1) || !lua_isinteger(L, first) ||
+            (target ? !lua_isinteger(L,first+1) : lua_type(L,first+1)!=LUA_TBOOLEAN) ||
+            (request && lua_type(L,first+2)!=LUA_TBOOLEAN))
+            return luaL_error(L, "%s: invalid singleton arguments", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        auto isPed = [&](const Entity& e) {
+            if (!e.valid()) return false;
+            beginCells(0xD225B15A307E896Eull);
+            pushCell(e.a);
+            pushCell(e.b);
+            const uint64_t* result = finishCells();
+            return result && (result[0] & 0xff) != 0;
+        };
+        if (!isPed(ped) || !g_env.pedTakesOrders || !g_env.pedTakesOrders(ped)) return 0;
+        alignas(16) uint32_t data[16] = {};
+        data[2] = data[3] = 1;
+        data[4] = target ? 16 : 4;
+        if (target) {
+            const Entity other = entityOf(lua_tointeger(L,first+1));
+            if (!isPed(other) || (other.a == ped.a && other.b == ped.b)) return 0;
+            memcpy(data+10, &other.a, 8);
+            memcpy(data+12, &other.b, 8);
+        } else {
+            data[10] = lua_toboolean(L,first+1) ? 0xC9843C43u : 0xE4B1CF68u;
+        }
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(reinterpret_cast<uint64_t>(data));
+        if (request) pushCell(lua_toboolean(L,first+2) ? 1 : 0);
+        (void)finishCells();
+        return 0;
+    }
+    // PED timed state carries two opaque keys in one cell.
+    if (d->id == 0x06CF752F2E7B4B9Cull) {
+        if (lua_gettop(L) != first+3 || !lua_isinteger(L, first))
+            return luaL_error(L, "%s: expected ped, two keys and duration", d->name);
+        uint64_t keys = 0;
+        for (int i = 0; i < 2; ++i) {
+            const auto key = lua_tointeger(L,first+1+i);
+            if (!lua_isinteger(L,first+1+i) || key < -2147483648LL || key > 4294967295LL)
+                return luaL_error(L, "%s: invalid key", d->name);
+            keys |= static_cast<uint64_t>(static_cast<uint32_t>(key)) << (32*i);
+        }
+        const auto ms = lua_tointeger(L,first+3);
+        if (!lua_isinteger(L,first+3) || (ms != 5000 && ms != 10000))
+            return luaL_error(L, "%s: duration must be 5000 or 10000 milliseconds", d->name);
+        const Entity ped = entityOf(lua_tointeger(L,first));
+        if (!ped.valid() || !g_env.pedTakesOrders || !g_env.pedTakesOrders(ped)) return 0;
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const uint64_t* type = finishCells();
+        if (!type || !(type[0]&0xff)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(keys);
+        pushCell(static_cast<uint32_t>(ms));
+        (void)finishCells();
+        return 0;
+    }
+    // PED structured arguments. All storage is private to a synchronous call.
+    switch (d->id) {
+    case 0x2479A6CCC3FDE36Cull:
+    case 0xE50CC3D9642FC865ull:
+    case 0x44A9F41AFDE31DEDull:
+    case 0x184592ADA7D46AFBull:
+    case 0x886750AC410F0141ull:
+    case 0xD97D0242193AB931ull:
+    case 0x75691FE93672D757ull:
+    case 0x0C6A7F2CD96BA89Aull:
+    case 0x6598E15722018E76ull: {
+        const bool timer = d->id == 0xD97D0242193AB931ull;
+        const bool item = d->id == 0x44A9F41AFDE31DEDull;
+        const bool output = item || d->id == 0x2479A6CCC3FDE36Cull || d->id == 0xE50CC3D9642FC865ull;
+        const bool key = d->id == 0x886750AC410F0141ull;
+        const bool write = timer || d->id == 0x75691FE93672D757ull || d->id == 0x0C6A7F2CD96BA89Aull;
+        if (!lua_isinteger(L, first) || lua_gettop(L) != first + (output ? 0 : timer ? 3 : 2))
+            return luaL_error(L, "%s: invalid typed arguments", d->name);
+        alignas(16) uint32_t storage[74] = {};
+        uint64_t cell = reinterpret_cast<uint64_t>(storage);
+        auto word = [&](int offset) {
+            if (!lua_isinteger(L, first+offset)) return false;
+            const auto value = lua_tointeger(L, first+offset);
+            return value >= -2147483648LL && value <= 4294967295LL;
+        };
+        if (timer) {
+            const double lo = lua_tonumber(L, first+1), hi = lua_tonumber(L, first+2);
+            if (lua_type(L, first+1) != LUA_TNUMBER || lua_type(L, first+2) != LUA_TNUMBER ||
+                !std::isfinite(lo) || !std::isfinite(hi) || lo < 0 || lo > hi || hi > 60000 || !word(3))
+                return luaL_error(L, "%s: expected ordered milliseconds up to 60000 and a hash", d->name);
+            const float pair[2] = {static_cast<float>(lo), static_cast<float>(hi)};
+            memcpy(&cell, pair, sizeof cell);
+        } else if (!output) {
+            if (!word(1) || !word(2))
+                return luaL_error(L, "%s: expected low and high 32-bit words", d->name);
+            const uint64_t bits = static_cast<uint32_t>(lua_tointeger(L, first+1)) |
+                (static_cast<uint64_t>(static_cast<uint32_t>(lua_tointeger(L, first+2))) << 32);
+            if (key) cell = bits;
+            else {
+                if (!bits) return luaL_error(L, "%s: empty mask", d->name);
+                storage[4] = sizeof(uint32_t);
+                for (unsigned bit = 0; bit < 64; ++bit)
+                    if (bits & (1ull << bit)) storage[10 + storage[2]++] = bit;
+            }
+        }
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        bool valid = ped.valid() && (!write || !g_env.pedTakesOrders || g_env.pedTakesOrders(ped));
+        if (valid) {
+            beginCells(0xD225B15A307E896Eull);
+            pushCell(ped.a);
+            pushCell(ped.b);
+            const uint64_t* type = finishCells();
+            valid = type && (type[0] & 0xff);
+        }
+        const uint64_t* result = nullptr;
+        if (valid) {
+            beginCells(d->id);
+            pushCell(ped.a);
+            pushCell(ped.b);
+            pushCell(cell);
+            if (timer) pushCell(static_cast<uint32_t>(lua_tointeger(L, first+3)));
+            result = finishCells();
+        }
+        if (write) return 0;
+        if (item) lua_pushinteger(L, storage[17] <= 4 ? storage[17] : 0);
+        else lua_pushboolean(L, result && (result[0] & 0xff));
+        return 1;
+    }
+    default: break;
+    }
+    // PED query outputs stay on this stack. Raw aliases follow the same arity checks.
+    if (d->id == 0x1A1EA23ED253F291ull || d->id == 0xEC17EE9CC45CD0F3ull) {
+        const bool point = d->id == 0xEC17EE9CC45CD0F3ull;
+        if (lua_gettop(L) != first + (point ? 1 : 0) || !lua_isinteger(L, first) ||
+            (point && lua_type(L, first+1) != LUA_TBOOLEAN))
+            return luaL_error(L, "%s: expected a ped handle and only the documented options", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        bool valid = ped.valid();
+        if (valid) {
+            beginCells(0xD225B15A307E896Eull);
+            pushCell(ped.a);
+            pushCell(ped.b);
+            const uint64_t* type = finishCells();
+            valid = type && (type[0] & 0xff);
+        }
+        alignas(16) float xyz[4] = {};
+        alignas(16) uint32_t weapon = 0;
+        const uint64_t* result = nullptr;
+        if (valid) {
+            beginCells(d->id);
+            pushCell(ped.a);
+            pushCell(ped.b);
+            pushCell(point ? reinterpret_cast<uint64_t>(xyz) : reinterpret_cast<uint64_t>(&weapon));
+            if (point) pushCell(lua_toboolean(L, first+1) ? 1 : 0);
+            result = finishCells();
+        }
+        if (point) {
+            const bool ok = result && (result[0] & 0xff) && std::isfinite(xyz[0]) &&
+                            std::isfinite(xyz[1]) && std::isfinite(xyz[2]);
+            lua_pushboolean(L, ok);
+            for (int i = 0; i < 3; ++i) lua_pushnumber(L, ok ? xyz[i] : 0.0f);
+            return 4;
+        }
+        Entity source{};
+        if (result) memcpy(&source, result, sizeof source);
+        lua_pushinteger(L, result && source.valid() ? handleOf(source) : 0);
+        lua_pushinteger(L, result ? static_cast<lua_Integer>(weapon) : 0);
+        return 2;
+    }
+    // PED relax requests use a host-owned zeroed block. Never forward script addresses.
+    if (d->id == 0x54B629567F80CD9Aull) {
+        if (lua_gettop(L) != first + 2 || !lua_isinteger(L, first) ||
+            !lua_isinteger(L, first+1) || !lua_isinteger(L, first+2))
+            return luaL_error(L, "%s requires ped, minimum ms and maximum ms", d->name);
+        const auto lo = lua_tointeger(L, first+1);
+        const auto hi = lua_tointeger(L, first+2);
+        if (lo < 0 || hi < lo || hi > 60000)
+            return luaL_error(L, "%s requires 0 <= minimum <= maximum <= 60000 ms", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        if (!ped.valid() || (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        beginCells(0xD225B15A307E896Eull);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        const uint64_t* type = finishCells();
+        if (!type || !(type[0] & 0xff)) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        alignas(16) uint32_t request[32] = {0x4349E22Bu, static_cast<uint32_t>(lo), static_cast<uint32_t>(hi)};
+        beginCells(d->id);
+        pushCell(ped.a);
+        pushCell(ped.b);
+        pushCell(reinterpret_cast<uint64_t>(request));
+        const uint64_t* result = finishCells();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+    // PED scalar constraints apply to named and raw calls.
+    switch (d->id) {
+    case 0x438EF01B6A17C8D7ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xFD9C071918446FC4ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x150500A642E44E63ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xF035151831499B64ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x93CA7214A2F6FBF2ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xDAF07979EB8FCFB3ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x3C237D14184A9CF6ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xEF631C3EEEA7FB66ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xFACA287A3CDA126Bull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 6)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xD4284D0DB6C62766ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 6)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xF2068B9D18FB0D3Dull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 18)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xBB571B3FB0D89FC1ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 18)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x93FD186DEF384C9Dull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 18)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x5F561C8939A0B416ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 5)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xF377EDDFD1720842ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 5)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x934298353F8068EEull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 63)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x5117488EEC420EA9ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 63)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x103436A0113B31BAull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 63)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xA57AD1B55EB4E1D8ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 63)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xCF589DFC76C97EBEull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 63)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xA5A0127C4208D043ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 127)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x895DCFB4698674C9ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 299)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x07451A88ADFCFC70ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 291)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x516A49E480F6F6A7ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 291)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xC3085EDD7CED87A3ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 2147483647)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x382010F8E2E729CBull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 18)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xF5F81D30CBD8EC18ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 18)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x3E81CFC1C0233E07ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 18)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x2C5522121E4C41F8ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 18)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xE25769A7AD5DB275ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 18)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xEB91589DF2AD15B8ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 127)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x14D76F7A8AFEFF04ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 127)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xF14EF1058EFF53D6ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x4D29D2CF663C93A0ull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x8260873322470EBBull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x4BAA8037E4C3064Bull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xD1E1C64DF6DEA04Full:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 4)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x13CB5954F167AFCEull:
+        if (lua_type(L, first+3) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+3)) || std::abs(lua_tonumber(L, first+3)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x58A5FA329C21404Bull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x49BF8B0B044F142Full:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x7C3F6121E0BB481Dull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xEBAC1F71D1A4A2E0ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 2000)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x2C947385734B6018ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 1)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x25561F473062A7F5ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x1EA21DD31BB8EA95ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xA037B6BDB9712179ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 23)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x1E9DC3DD4AF70C88ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 23)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x620D66EB6419777Aull:
+        if (lua_type(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0)) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) || std::abs(lua_tonumber(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x4717A06054BEA8CBull:
+        if (lua_type(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0)) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) || std::abs(lua_tonumber(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x82DFA1E171C31EAEull:
+        if (lua_type(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0)) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) || std::abs(lua_tonumber(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        if (lua_type(L, first+3+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0)) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+3+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) || std::abs(lua_tonumber(L, first+3+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x582CE5FAC780410Full:
+        if (lua_type(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0)) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) || std::abs(lua_tonumber(L, first+2+(lua_type(L, first+1)==LUA_TNUMBER ? 2 : 0))) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xF9F92877E2DC2C08ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x8576510E08CD8533ull: {
+        if (!lua_isinteger(L, first+1)) return luaL_error(L, "%s: expected event type", d->name);
+        const auto eventType = lua_tointeger(L, first+1);
+        if (eventType != 0 && eventType != 1 && eventType != 3 && eventType != 45 && eventType != 88 && eventType != 90 && eventType != 92 && eventType != 97)
+            return luaL_error(L, "%s: unsupported memory event type", d->name);
+        break;
+    }
+    case 0x9F5C423BCDBE8347ull: {
+        if (!lua_isinteger(L, first+1)) return luaL_error(L, "%s: expected event type", d->name);
+        const auto eventType = lua_tointeger(L, first+1);
+        if (eventType != 27)
+            return luaL_error(L, "%s: unsupported memory event type", d->name);
+        break;
+    }
+    case 0xD7FEAF17C2AFD118ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0xFDAB495C21F6C315ull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x59791CA11BEAE9E6ull:
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 6)
+            return luaL_error(L, "%s: priority must be 0 through 6", d->name);
+        break;
+    case 0xD97D0242193AB931ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x575318448FBD32EAull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 13)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x69E888B9B88DD7CBull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 0)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x97A08EC5E58CA267ull: {
+        const auto index = lua_tointeger(L, first+1);
+        if (!lua_isinteger(L, first+1) || (index != 7))
+            return luaL_error(L, "%s: unsupported index", d->name);
+        break;
+    }
+    case 0x778EAF02CB3EEEEBull: {
+        const auto index = lua_tointeger(L, first+1);
+        if (!lua_isinteger(L, first+1) || (index != 1 && index != 5 && index != 8 && index != 17))
+            return luaL_error(L, "%s: unsupported index", d->name);
+        break;
+    }
+    case 0xEDFA1696DFAA29EFull: {
+        const auto index = lua_tointeger(L, first+1);
+        if (!lua_isinteger(L, first+1) || (index != 1 && index != 5 && index != 8 && index != 17))
+            return luaL_error(L, "%s: unsupported index", d->name);
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || std::abs(lua_tonumber(L, first+2)) > 3.4028234663852886e38) return luaL_error(L, "%s: invalid fade", d->name);
+        break;
+    }
+    case 0xFDF5C2281251A7ECull: {
+        const auto index = lua_tointeger(L, first+1);
+        if (!lua_isinteger(L, first+1) || (index != 1 && index != 5 && index != 8 && index != 17))
+            return luaL_error(L, "%s: unsupported index", d->name);
+        break;
+    }
+    case 0xE87223F8BC3B8547ull: {
+        const auto index = lua_tointeger(L, first+1);
+        if (!lua_isinteger(L, first+1) || (index != 0 && index != 1 && index != 2 && index != 3 && index != 4 && index != 5 && index != 6 && index != 7))
+            return luaL_error(L, "%s: unsupported index", d->name);
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 11) return luaL_error(L, "%s: invalid level", d->name);
+        break;
+    }
+    case 0x302FF9A2AA99315Bull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 70)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x5CA5CEF4405ADB37ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 3)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xFE37866B9CC07C4Cull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 291)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0xBF02DDDA499ADDB5ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x70D4F90A3421A63Bull:
+        if (lua_type(L, first+2) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+2)) || lua_tonumber(L, first+2) < 0 || lua_tonumber(L, first+2) > 2000) return luaL_error(L, "%s: range must be 0 through 2000", d->name);
+        break;
+    case 0x7BC29BDDF6231CC4ull:
+        if (!lua_isinteger(L, first+2) || lua_tointeger(L, first+2) < 0 || lua_tointeger(L, first+2) > 3) return luaL_error(L, "%s: invalid group slot", d->name);
+        break;
+    case 0x4B82B05DFBDE3A99ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 31)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x8D4C9CA7B13B15D0ull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 7)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x5885467E66E0494Dull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 255)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x5024FE6DF99FBFD5ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x58F42912BE725C5Aull:
+        if (!lua_isinteger(L, first+1) || lua_tointeger(L, first+1) < 0 || lua_tointeger(L, first+1) > 3)
+            return luaL_error(L, "%s: invalid selector or duration", d->name);
+        break;
+    case 0x2190BED3ECEB9AE7ull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    case 0x44BEF7812CAA1D0Eull:
+        if (lua_type(L, first+1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, first+1)) || std::abs(lua_tonumber(L, first+1)) > 3.4028234663852886e38)
+            return luaL_error(L, "%s: expected a finite float", d->name);
+        break;
+    default: break;
+    }
+    // PED appearance: restrict to a mapped, controllable ped and finite normalized amount.
+    if (d->id == 0x10128FD6A87EE4A5ull) {
+        if (lua_gettop(L) != first+1 || !lua_isinteger(L,first) || lua_type(L,first+1)!=LUA_TNUMBER)
+            return luaL_error(L,"%s requires a ped handle and wetness from 0 to 1",d->name);
+        const double value=lua_tonumber(L,first+1);
+        if (!std::isfinite(value) || value<0.0 || value>1.0) return 0;
+        const Entity ped=entityOf(lua_tointeger(L,first));
+        if (!ped.valid() || (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        beginCells(0xD225B15A307E896Eull); // IsEntityAPed
+        pushCell(ped.a); pushCell(ped.b);
+        const uint64_t* type=finishCells();
+        if (!type || !(type[0]&0xff)) return 0;
+        beginCells(d->id);
+        pushCell(ped.a); pushCell(ped.b); pushFloatCell(static_cast<float>(value));
+        (void)finishCells();
+        return 0;
+    }
+
+    // The named predicate owns the required output. Leave the raw pointer alias alone.
+    // Both aliases use a loaded recording, five explicit float settings and one option byte.
+    if (d->id == 0xC16F576B054990ACull) {
+        if (lua_gettop(L) != first + 8 || !lua_isinteger(L, first) ||
+            !lua_isinteger(L, first + 1) || !lua_isinteger(L, first + 2) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            lua_tointeger(L, first + 1) < INT32_MIN || lua_tointeger(L, first + 1) > INT32_MAX ||
+            lua_type(L, first + 8) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s requires ped, target ped, recording hash, five numbers and bool", d->name);
+        std::array<double,5> fields{};
+        for (int i = 0; i < 5; ++i) {
+            if (lua_type(L, first + 3 + i) != LUA_TNUMBER)
+                return luaL_error(L, "%s requires five numeric settings", d->name);
+            fields[i] = lua_tonumber(L, first + 3 + i);
+        }
+        task_lead_settings::Settings settings{};
+        if (!settings.prepare(fields, lua_toboolean(L, first + 8) != 0))
+            return luaL_error(L, "%s requires finite float settings", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const Entity other = entityOf(lua_tointeger(L, first + 1));
+        const auto hash = lua_tointeger(L, first + 2);
+        if (!ped.valid() || !other.valid() || (ped.a == other.a && ped.b == other.b) ||
+            hash <= 0 || static_cast<uint64_t>(hash) > 0xffffffffull ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        for (const auto& target : {ped, other}) {
+            vimp::gamehost::detail::ScriptCells taskCall1(0xD225B15A307E896Eull);
+            taskCall1.push(target.a); taskCall1.push(target.b);
+            const uint64_t* isPed = taskCall1.finish();
+            if (!isPed || !(isPed[0] & 0xff)) return 0;
+        }
+        vimp::gamehost::detail::ScriptCells taskCall2(0x5FF9C3A234B17417ull);
+        taskCall2.push(static_cast<uint32_t>(hash));
+        const uint64_t* loaded = taskCall2.finish();
+        if (!loaded || !(loaded[0] & 0xff)) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall3(d->id);
+        taskCall3.push(ped.a); taskCall3.push(ped.b);
+        taskCall3.push(other.a); taskCall3.push(other.b);
+        for (const auto cell : task_lead_update::route(static_cast<uint32_t>(hash))) taskCall3.push(cell);
+        for (const auto cell : settings.cells) taskCall3.push(cell);
+        (void)taskCall3.finish();
+        return 0;
+    }
+    // Both spellings use the checked waypoint route and an owned script-speed record.
+    if (d->id == 0x593B20376E51EA4Aull) {
+        if (lua_gettop(L) != first + 9 || !lua_isinteger(L, first) ||
+            !lua_isinteger(L, first + 1) || !lua_isinteger(L, first + 2) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            lua_tointeger(L, first + 1) < INT32_MIN || lua_tointeger(L, first + 1) > INT32_MAX ||
+            lua_type(L, first + 8) != LUA_TBOOLEAN || lua_type(L, first + 9) != LUA_TNUMBER)
+            return luaL_error(L, "%s requires two peds, recording, five settings, bool and magnitude", d->name);
+        std::array<double,5> fields{};
+        for (int i = 0; i < 5; ++i) {
+            if (lua_type(L, first + 3 + i) != LUA_TNUMBER)
+                return luaL_error(L, "%s requires numeric settings", d->name);
+            fields[i] = lua_tonumber(L, first + 3 + i);
+        }
+        task_lead_settings::Settings settings{};
+        task_speed_input::Record speed{};
+        uint32_t ignored{};
+        if (!settings.prepare(fields, lua_toboolean(L, first + 8) != 0) ||
+            !task_speed_input::prepare(speed, lua_tonumber(L, first + 9), 0, 0, ignored))
+            return luaL_error(L, "%s requires finite float settings and magnitude in [0,1]", d->name);
+        const auto hash = lua_tointeger(L, first + 2);
+        const Entity ped = entityOf(static_cast<int>(lua_tointeger(L, first)));
+        const Entity other = entityOf(static_cast<int>(lua_tointeger(L, first + 1)));
+        if (hash <= 0 || static_cast<uint64_t>(hash) > 0xffffffffull ||
+            !ped.valid() || !other.valid() || (ped.a == other.a && ped.b == other.b) ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        for (const auto& target : {ped, other}) {
+            vimp::gamehost::detail::ScriptCells taskCall4(0xD225B15A307E896Eull);
+            taskCall4.push(target.a); taskCall4.push(target.b);
+            const uint64_t* isPed = taskCall4.finish();
+            if (!isPed || !(isPed[0] & 0xff)) return 0;
+        }
+        vimp::gamehost::detail::ScriptCells taskCall5(0x5FF9C3A234B17417ull);
+        taskCall5.push(static_cast<uint32_t>(hash));
+        const uint64_t* loaded = taskCall5.finish();
+        if (!loaded || !(loaded[0] & 0xff)) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall6(d->id);
+        taskCall6.push(ped.a); taskCall6.push(ped.b);
+        taskCall6.push(other.a); taskCall6.push(other.b);
+        for (auto cell : task_lead_update::route(static_cast<uint32_t>(hash))) taskCall6.push(cell);
+        for (auto cell : settings.cells) taskCall6.push(cell);
+        taskCall6.push(reinterpret_cast<uint64_t>(&speed));
+        (void)taskCall6.finish();
+        return 0;
+    }
+    // Restrict to key lookup with +0x0C and every optional setting zero.
+    if (d->id == 0x09D93418D2E643B2ull) {
+        if (lua_gettop(L) != first + 1 || !lua_isinteger(L, first) ||
+            !lua_isinteger(L, first+1) || lua_tointeger(L, first) < INT32_MIN ||
+            lua_tointeger(L, first) > INT32_MAX)
+            return luaL_error(L, "%s requires a ped handle and an interaction key", d->name);
+        const auto key = lua_tointeger(L, first+1);
+        const Entity ped = entityOf(static_cast<int>(lua_tointeger(L, first)));
+        if (key <= 0 || key > 0xffffffffll || !ped.valid()) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        vimp::gamehost::detail::ScriptCells taskCall7(0xD225B15A307E896Eull);
+        taskCall7.push(ped.a); taskCall7.push(ped.b);
+        const uint64_t* isPed = taskCall7.finish();
+        if (!isPed || !(isPed[0] & 0xff)) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        // 44F7E60 reads through +0x42 and writes the resolution at +4.
+        // 80 bytes cover the accessed span rounded up to 16-byte alignment.
+        alignas(16) uint32_t lookup[20]{};
+        lookup[0] = static_cast<uint32_t>(key);
+        vimp::gamehost::detail::ScriptCells taskCall8(d->id);
+        taskCall8.push(ped.a); taskCall8.push(ped.b);
+        taskCall8.push(reinterpret_cast<uint64_t>(lookup));
+        const uint64_t* result = taskCall8.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff));
+        return 1;
+    }
+    // Restricted ped animation, no caller pointer, flags or optional transforms.
+    if (d->id == 0xB818030E885E113Aull) {
+        if (lua_gettop(L) != first + 2 || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            !lua_isinteger(L, first + 1) || !lua_isinteger(L, first + 2))
+            return luaL_error(L, "%s requires a ped and dictionary and clip hashes", d->name);
+        const auto dictionary = lua_tointeger(L, first + 1);
+        const auto clip = lua_tointeger(L, first + 2);
+        if (dictionary <= 0 || dictionary > 0xffffffffll || clip <= 0 || clip > 0xffffffffll)
+            return luaL_error(L, "%s requires nonzero 32-bit hashes", d->name);
+        const Entity ped = entityOf(static_cast<int>(lua_tointeger(L, first)));
+        if (!ped.valid() || (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall9(0xD225B15A307E896Eull);
+        taskCall9.push(ped.a); taskCall9.push(ped.b);
+        const uint64_t* isPed = taskCall9.finish();
+        if (!isPed || !(isPed[0] & 0xff)) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall10(0xFF64BF35D8009017ull);
+        taskCall10.push(static_cast<uint32_t>(dictionary));
+        const uint64_t* loaded = taskCall10.finish();
+        if (!loaded || !(loaded[0] & 0xff)) return 0;
+        task_animation::Record data(static_cast<uint32_t>(dictionary), static_cast<uint32_t>(clip));
+        vimp::gamehost::detail::ScriptCells taskCall11(d->id);
+        taskCall11.push(ped.a); taskCall11.push(ped.b);
+        taskCall11.push(reinterpret_cast<uint64_t>(&data));
+        (void)taskCall11.finish();
+        return 0;
+    }
+    // The optional vehicle is absent so the engine searches near the ped.
+    if (d->id == 0x9FB305D8317CB29Full) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX)
+            return luaL_error(L, "%s requires one ped handle", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        if (!ped.valid() || (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        vimp::gamehost::detail::ScriptCells taskCall12(0xD225B15A307E896Eull);
+        taskCall12.push(ped.a);
+        taskCall12.push(ped.b);
+        const auto* isPed = taskCall12.finish();
+        if (!isPed || !(isPed[0] & 0xff)) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        alignas(16) uint64_t refs[4]{ped.a, ped.b, 0, 0};
+        vimp::gamehost::detail::ScriptCells taskCall13(d->id);
+        taskCall13.push(reinterpret_cast<uint64_t>(refs));
+        const auto* result = taskCall13.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+    // Build 1.0.2.1: synchronous read of four packed floats and a flag word.
+    if (d->id == 0xFE7761FB8EF77B8Cull && !strcmp(d->name, "CheckPedItemInteractionState")) {
+        const int count = lua_gettop(L) - first + 1;
+        if ((count != 1 && count != 6) || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX)
+            return luaL_error(L, "%s requires ped or ped, phaseMin, phaseMax, clipMin, clipMax, flags", d->name);
+        struct Criteria { float bounds[4]; uint32_t flags; };
+        static_assert(sizeof(Criteria) == 20);
+        alignas(16) Criteria criteria{{}, 4};
+        if (count == 6) {
+            for (int j = 0; j < 4; ++j) {
+                const int idx = first + 1 + j;
+                const double value = lua_tonumber(L, idx);
+                if (lua_type(L, idx) != LUA_TNUMBER || !std::isfinite(value) ||
+                    value < 0 || value > 3.4028234663852886e38)
+                    return luaL_error(L, "%s requires finite nonnegative float bounds", d->name);
+                criteria.bounds[j] = static_cast<float>(value);
+                if (value > 0 && criteria.bounds[j] == 0)
+                    return luaL_error(L, "%s bound underflows float", d->name);
+            }
+            const auto flags = lua_tointeger(L, first + 5);
+            if (!lua_isinteger(L, first + 5) || (static_cast<uint64_t>(flags) & ~0x3Eull))
+                return luaL_error(L, "%s accepts only flag bits 2, 4, 8, 16, 32", d->name);
+            criteria.flags = static_cast<uint32_t>(flags);
+        }
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        bool matched = false;
+        if (ped.valid()) {
+            vimp::gamehost::detail::ScriptCells taskCall14(d->id);
+            taskCall14.push(ped.a);
+            taskCall14.push(ped.b);
+            taskCall14.push(reinterpret_cast<uint64_t>(&criteria));
+            const uint64_t* result = taskCall14.finish();
+            matched = result && (result[0] & 0xff) != 0;
+        }
+        lua_pushboolean(L, matched);
+        return 1;
+    }
+    // Build 1.0.2.1, hash-only item interaction. Keep the normal item validator enabled.
+    if (d->id == 0xABA16E88DDC31078ull && !strcmp(d->name, "StartPedItemInteractionByHash")) {
+        if (lua_gettop(L) != first + 1 || !lua_isinteger(L, first) || !lua_isinteger(L, first + 1) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            lua_tointeger(L, first + 1) <= 0 || lua_tointeger(L, first + 1) > 0xffffffffll)
+            return luaL_error(L, "%s requires ped and nonzero 32-bit item hash", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        bool accepted = false;
+        if (ped.valid() && (!g_env.pedTakesOrders || g_env.pedTakesOrders(ped))) {
+            vimp::gamehost::detail::ScriptCells taskCall15(0xD225B15A307E896Eull);
+            taskCall15.push(ped.a);
+            taskCall15.push(ped.b);
+            const uint64_t* isPed = taskCall15.finish();
+            if (isPed && (isPed[0] & 0xff)) {
+                alignas(16) uint32_t record[24]{};
+                record[1] = static_cast<uint32_t>(lua_tointeger(L, first + 1));
+                vimp::gamehost::detail::ScriptCells taskCall16(d->id);
+                taskCall16.push(ped.a);
+                taskCall16.push(ped.b);
+                taskCall16.push(reinterpret_cast<uint64_t>(record));
+                const uint64_t* result = taskCall16.finish();
+                accepted = result && (result[0] & 0xff) != 0;
+            }
+        }
+        lua_pushboolean(L, accepted);
+        return 1;
+    }
+    // Vehicle waypoint calls with the inline auxiliary block and flags clear.
+    if (d->id == 0x34E64E76400AF82Eull || d->id == 0x1DDE51CFFBE2E856ull) {
+        const bool driver = d->id == 0x34E64E76400AF82Eull;
+        const int vehicleSlot = first + (driver ? 1 : 0);
+        const int count = driver ? 16 : 18;
+        if (lua_gettop(L) != vehicleSlot + count)
+            return luaL_error(L, "%s requires %d arguments", d->name, vehicleSlot-first+1+count);
+        for (int i=first; i<=vehicleSlot; ++i)
+            if (!lua_isinteger(L,i) || lua_tointeger(L,i)<INT32_MIN || lua_tointeger(L,i)>INT32_MAX)
+                return luaL_error(L, "%s requires entity handles", d->name);
+        const Entity vehicle = entityOf(lua_tointeger(L,vehicleSlot));
+        const Entity ped = driver ? entityOf(lua_tointeger(L,first)) : Entity{};
+        if (!vehicle.valid() || (driver && (!ped.valid() ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))))) return 0;
+        vehicle_waypoint::Fields v{};
+        constexpr char types[] = "uiiiiibbffififfifb";
+        for (int i=0; i<count; ++i) {
+            const int slot = vehicleSlot+1+i;
+            if (types[i]=='b') {
+                if (lua_type(L,slot)!=LUA_TBOOLEAN) return luaL_error(L,"%s expected bool",d->name);
+                v[i] = lua_toboolean(L,slot) ? 1 : 0;
+            } else if (types[i]=='f') {
+                if (lua_type(L,slot)!=LUA_TNUMBER || !vehicle_waypoint::packFloat(lua_tonumber(L,slot),v[i]))
+                    return luaL_error(L,"%s expected finite float",d->name);
+            } else {
+                if (!lua_isinteger(L,slot)) return luaL_error(L,"%s expected integer",d->name);
+                const auto n = lua_tointeger(L,slot);
+                if (i==0 ? (n<=0 || n>0xffffffffLL) : (n<INT32_MIN || n>INT32_MAX))
+                    return luaL_error(L,"%s invalid integer range",d->name);
+                v[i] = static_cast<uint32_t>(n);
+            }
+        }
+        if (v[1]>INT32_MAX || v[2]>INT32_MAX || v[2]<v[1]) return 0;
+        const auto check = [](uint64_t id, Entity e) {
+            vimp::gamehost::detail::ScriptCells taskCall17(id);
+            taskCall17.push(e.a); taskCall17.push(e.b);
+            const auto* result = taskCall17.finish();
+            return result && (result[0]&0xff);
+        };
+        if ((driver && !check(0xD225B15A307E896Eull,ped)) || !check(0xA03313B33C26950Bull,vehicle)) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall18(0x8F49AC9944BF22DDull); // GET_PED_IN_VEHICLE_SEAT, driver
+        taskCall18.push(vehicle.a); taskCall18.push(vehicle.b); taskCall18.push(UINT32_MAX);
+        const auto* seat = taskCall18.finish();
+        if (!seat || seat[0] != ped.a || seat[1] != ped.b) return 0;
+        if (!driver) {
+            vimp::gamehost::detail::ScriptCells taskCall19(0x355B131B1FAD3E4Eull); // IS_VEHICLE_SEAT_FREE
+            taskCall19.push(vehicle.a); taskCall19.push(vehicle.b); taskCall19.push(UINT32_MAX);
+            const auto* available = taskCall19.finish();
+            if (!available || !(available[0]&0xff)) return 0;
+        }
+        vimp::gamehost::detail::ScriptCells taskCall20(0x5FF9C3A234B17417ull);
+        taskCall20.push(v[0]);
+        const auto* loaded = taskCall20.finish();
+        if (!loaded || !(loaded[0]&0xff)) return 0;
+        alignas(16) int32_t points[4]{};
+        vimp::gamehost::detail::ScriptCells taskCall21(0xFE5F8DCBACBCACD3ull); // WAYPOINT_RECORDING_GET_NUM_POINTS
+        taskCall21.push(v[0]);
+        taskCall21.push(reinterpret_cast<uint64_t>(points));
+        const auto* counted = taskCall21.finish();
+        if (!counted || !(counted[0]&0xff) || points[0]<=0 || v[2]>=static_cast<uint32_t>(points[0])) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall22(d->id);
+        if (driver) { taskCall22.push(ped.a); taskCall22.push(ped.b); }
+        taskCall22.push(vehicle.a); taskCall22.push(vehicle.b);
+        if (driver) {
+            for (auto cell : vehicle_waypoint::advanced(v)) taskCall22.push(cell);
+        } else {
+            for (auto cell : vehicle_waypoint::noDriver(v)) taskCall22.push(cell);
+        }
+        (void)taskCall22.finish();
+        return 0;
+    }
+    // Entity query only. The raw alias keeps its existing dispatch.
+    if (d->id == 0x100615D94FDC6AEDull && !strcmp(d->name, "GetEntityScenarioPointCountUpTo128")) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX)
+            return luaL_error(L, "%s requires one entity handle", d->name);
+        const Entity entity = entityOf(lua_tointeger(L, first));
+        int count = -1;
+        if (entity.valid()) {
+            scenario_count::Scratch scratch;
+            auto* slot = &scratch;
+            vimp::gamehost::detail::ScriptCells taskCall23(d->id);
+            taskCall23.push(entity.a);
+            taskCall23.push(entity.b);
+            taskCall23.push(reinterpret_cast<uint64_t>(&slot));
+            const uint64_t* result = taskCall23.finish();
+            count = scratch.checked(slot, result);
+        }
+        lua_pushinteger(L, count);
+        return 1;
+    }
+    // These four TASK handlers append one DWORD per array element to distinct task 221 lists.
+    // Neither the numeric alias nor the named form accepts an address or caller-supplied count.
+    if (d->id == 0x7615D0A185F4B2ACull || d->id == 0xAE525813EE9C9927ull ||
+        d->id == 0x6BE8C71E50E68923ull || d->id == 0xEDAA64445FAD9F75ull) {
+        if (lua_gettop(L) != first + 1 || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            !lua_isinteger(L, first + 1))
+            return luaL_error(L, "%s requires a ped and one integer tag ID", d->name);
+        const auto tag = lua_tointeger(L, first + 1);
+        if (tag <= 0 || static_cast<uint64_t>(tag) > 0xffffffffull)
+            return luaL_error(L, "%s requires a nonzero 32-bit tag ID", d->name);
+        const Entity ped = entityOf(static_cast<int>(lua_tointeger(L, first)));
+        if (!ped.valid() || (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall24(0xD225B15A307E896Eull);
+        taskCall24.push(ped.a); taskCall24.push(ped.b);
+        const uint64_t* isPed = taskCall24.finish();
+        if (!isPed || !(isPed[0] & 0xff)) return 0;
+        alignas(16) uint32_t record[12]{};
+        record[2] = 1; // +0x08 count
+        record[4] = sizeof(uint32_t); // +0x10 stride
+        record[10] = static_cast<uint32_t>(tag); // +0x28 first element
+        vimp::gamehost::detail::ScriptCells taskCall25(d->id);
+        taskCall25.push(ped.a); taskCall25.push(ped.b);
+        taskCall25.push(reinterpret_cast<uint64_t>(record));
+        (void)taskCall25.finish();
+        return 0;
+    }
+    // Register an association between a mapped scenario point and an object.
+    // The key is a 32-bit opaque comparison key; no raw addresses accepted.
+    if (d->id == 0x36EB3900A8A0EB2Full) {
+        if (lua_gettop(L) != first + 3 || !lua_isinteger(L, first) ||
+            !lua_isinteger(L, first + 1) || !lua_isinteger(L, first + 2) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            lua_tointeger(L, first + 1) < INT32_MIN || lua_tointeger(L, first + 1) > INT32_MAX ||
+            lua_type(L, first + 3) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s requires scenario point, object, 32-bit key and bool", d->name);
+        const Entity point = entityOf(lua_tointeger(L, first));
+        const Entity object = entityOf(lua_tointeger(L, first + 1));
+        const auto key = lua_tointeger(L, first + 2);
+        bool ok = false;
+        if (point.valid() && object.valid() && key >= -2147483648LL && key <= 4294967295LL) {
+            vimp::gamehost::detail::ScriptCells taskCall26(0x69186B2E7BEB8A53ull);
+            taskCall26.push(point.a); taskCall26.push(point.b);
+            const uint64_t* exists = taskCall26.finish();
+            if (exists && (exists[0] & 0xff)) {
+                vimp::gamehost::detail::ScriptCells taskCall27(0x5C8A0210F5D85AB9ull);
+                taskCall27.push(object.a); taskCall27.push(object.b);
+                const uint64_t* type = taskCall27.finish();
+                if (type && (type[0] & 0xff)) {
+                    vimp::gamehost::detail::ScriptCells taskCall28(d->id);
+                    taskCall28.push(point.a); taskCall28.push(point.b);
+                    taskCall28.push(object.a); taskCall28.push(object.b);
+                    taskCall28.push(static_cast<uint32_t>(key));
+                    taskCall28.push(lua_toboolean(L, first + 3) ? 1 : 0);
+                    const uint64_t* result = taskCall28.finish();
+                    ok = result && (result[0] & 0xff);
+                }
+            }
+        }
+        lua_pushboolean(L, ok);
+        return 1;
+    }
+    // Script area registry key, default type selector and all options disabled.
+    if (d->id == 0x654F5B4D56EE660Cull && !strcmp(d->name, "GetScriptAreaScenarioPointCount")) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            lua_tointeger(L, first) == 0)
+            return luaL_error(L, "%s requires a nonzero script area ID", d->name);
+        const auto key = static_cast<uint32_t>(lua_tointeger(L, first));
+        const int count = scenario_search::count([&](scenario_search::Scratch** slot) {
+            vimp::gamehost::detail::ScriptCells taskCall29(d->id);
+            taskCall29.push(key);
+            taskCall29.push(reinterpret_cast<uint64_t>(slot));
+            for (int j = 0; j < 5; ++j) taskCall29.push(0);
+            return taskCall29.finish() != nullptr;
+        });
+        lua_pushinteger(L, count);
+        return 1;
+    }
+    // Animation-item motion clip lookup: two DWORD output hashes, not external pointers.
+    if (d->id == 0x80376182069907CDull) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s requires one animation item hash", d->name);
+        const auto key = lua_tointeger(L, first);
+        alignas(8) uint32_t dictionary = 0;
+        alignas(8) uint32_t clip = 0;
+        bool ok = false;
+        if (key != 0 && key >= -2147483648LL && key <= 4294967295LL) {
+            vimp::gamehost::detail::ScriptCells taskCall30(d->id);
+            taskCall30.push(static_cast<uint32_t>(key));
+            taskCall30.push(reinterpret_cast<uint64_t>(&dictionary));
+            taskCall30.push(reinterpret_cast<uint64_t>(&clip));
+            const uint64_t* result = taskCall30.finish();
+            ok = result && (result[0] & 0xff);
+        }
+        lua_pushboolean(L, ok);
+        lua_pushinteger(L, ok ? dictionary : 0);
+        lua_pushinteger(L, ok ? clip : 0);
+        return 3;
+    }
+    // Count scenario points inside a temporary, axis-aligned box. Never trust a caller volume ID.
+    if (d->id == 0xD0C86B82471DEC2Full) {
+        if (lua_gettop(L) != first + 5)
+            return luaL_error(L, "%s requires center x,y,z and positive scale x,y,z", d->name);
+        float v[6]{};
+        bool valid = true;
+        for (int i=0; i<6; ++i) {
+            if (lua_type(L, first+i) != LUA_TNUMBER)
+                return luaL_error(L, "%s requires six numeric coordinates and scales", d->name);
+            const double x = lua_tonumber(L, first+i);
+            if (!std::isfinite(x) || (i<3 ? std::abs(x)>100000.0 : x<0.01 || x>1000.0)) valid = false;
+            v[i] = valid ? static_cast<float>(x) : 0.0f;
+        }
+        int count = -1;
+        if (valid) {
+            using Scratch = scenario_search::Scratch;
+            std::unique_ptr<Scratch> scratch(new (std::nothrow) Scratch);
+            if (scratch) {
+                vimp::gamehost::detail::ScriptCells taskCall31(0xE5062379AFDFDD05ull); // CreateVolumeByHash: exact volbox shape.
+                taskCall31.push(0x9FDE1AC6u);
+                taskCall31.push_vec3(v[0],v[1],v[2]);
+                taskCall31.push_vec3(0,0,0);
+                taskCall31.push_vec3(v[3],v[4],v[5]);
+                const uint64_t* result = taskCall31.finish();
+                const uint32_t volume = result ? static_cast<uint32_t>(result[0]) : 0xffffffffu;
+                if (volume != 0 && volume != 0xffffffffu) {
+                    Scratch* slot = scratch.get();
+                    vimp::gamehost::detail::ScriptCells taskCall32(d->id);
+                    taskCall32.push(volume); taskCall32.push(reinterpret_cast<uint64_t>(&slot));
+                    for (int i=0;i<5;++i) taskCall32.push(0); // no type filter, extra checks or sorting
+                    const bool invoked = taskCall32.finish() != nullptr;
+                    if (invoked) count = scratch->checked(slot);
+                    vimp::gamehost::detail::ScriptCells taskCall33(0xA3B9C5ACBC079810ull); // Delete only the just-created volume.
+                    taskCall33.push(volume);
+                    (void)taskCall33.finish();
+                }
+            }
+        }
+        lua_pushinteger(L,count);
+        return 1;
+    }
+    // All six cells following the item key are separate output addresses.
+    if (d->id == 0xA811ABDA63DACBFCull) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first))
+            return luaL_error(L, "%s requires one animation item hash", d->name);
+        const auto key = lua_tointeger(L, first);
+        alignas(8) uint32_t dictionary = 0;
+        alignas(8) uint32_t clip = 0;
+        alignas(8) float phase = 0;
+        alignas(8) float value36 = 0;
+        alignas(8) float rate = 0;
+        alignas(8) uint32_t flags = 0;
+        bool ok = false;
+        if (key != 0 && key >= -2147483648LL && key <= 4294967295LL) {
+            vimp::gamehost::detail::ScriptCells taskCall34(d->id);
+            taskCall34.push(static_cast<uint32_t>(key));
+            taskCall34.push(reinterpret_cast<uint64_t>(&dictionary));
+            taskCall34.push(reinterpret_cast<uint64_t>(&clip));
+            taskCall34.push(reinterpret_cast<uint64_t>(&phase));
+            taskCall34.push(reinterpret_cast<uint64_t>(&value36));
+            taskCall34.push(reinterpret_cast<uint64_t>(&rate));
+            taskCall34.push(reinterpret_cast<uint64_t>(&flags));
+            const uint64_t* result = taskCall34.finish();
+            ok = result && (result[0] & 0xff);
+        }
+        lua_pushboolean(L, ok);
+        lua_pushinteger(L, ok ? dictionary : 0);
+        lua_pushinteger(L, ok ? clip : 0);
+        lua_pushnumber(L, ok ? phase : 0);
+        lua_pushnumber(L, ok ? value36 : 0);
+        lua_pushnumber(L, ok ? rate : 0);
+        lua_pushinteger(L, ok ? flags : 0);
+        return 7;
+    }
+    // Catalogue animation helper. The original vector alias remains unchanged.
+    // The engine returns 1 even when the item is absent or ineligible.
+    if (d->id == 0x2EBDAACF261592AAull && !strcmp(d->name, "MarkAnimItemUsed")) {
+        if (lua_gettop(L) != first + 4 || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX)
+            return luaL_error(L, "%s requires an item ID and four unsigned owner words", d->name);
+        uint32_t owner[4]{};
+        for (int i = 0; i < 4; ++i) {
+            const int slot = first + 1 + i;
+            if (!lua_isinteger(L, slot) || lua_tointeger(L, slot) < 0 || lua_tointeger(L, slot) > 0xffffffffLL)
+                return luaL_error(L, "%s requires four unsigned 32-bit owner words", d->name);
+            owner[i] = static_cast<uint32_t>(lua_tointeger(L, slot));
+        }
+        vimp::gamehost::detail::ScriptCells taskCall35(d->id);
+        taskCall35.push(static_cast<uint32_t>(lua_tointeger(L, first)));
+        taskCall35.push(owner[0] | (uint64_t{owner[1]} << 32));
+        taskCall35.push(owner[2] | (uint64_t{owner[3]} << 32));
+        const auto* result = taskCall35.finish();
+        lua_pushinteger(L, result ? static_cast<int32_t>(result[0]) : 0);
+        return 1;
+    }
+    // Basic animation-item selection: no external list, material, or opaque filters.
+    if (d->id == 0x3CF3A8C6822394F8ull) {
+        if (lua_gettop(L) != first + 3 || !lua_isinteger(L,first))
+            return luaL_error(L,"%s requires set hash and three finite context components",d->name);
+        const auto hash=lua_tointeger(L,first);
+        bool valid=hash!=0 && hash>=-2147483648LL && hash<=4294967295LL;
+        float context[3]{};
+        for (int i=0;i<3;++i) {
+            if (lua_type(L,first+1+i)!=LUA_TNUMBER)
+                return luaL_error(L,"%s requires numeric context components",d->name);
+            const double x=lua_tonumber(L,first+1+i);
+            if (!std::isfinite(x)||std::abs(x)>100000.0) valid=false;
+            context[i]=valid?static_cast<float>(x):0.0f;
+        }
+        uint32_t item=0;
+        if (valid) {
+            // 5B552D0 reads capacity +C and 5B552F9 reads count +8.
+            // Empty list skips all references; 17DC264 skips material on UINT64_MAX.
+            alignas(16) uint8_t emptyList[48]{};
+            vimp::gamehost::detail::ScriptCells taskCall36(d->id);
+            taskCall36.push(static_cast<uint32_t>(hash));
+            taskCall36.push_vec3(context[0],context[1],context[2]); // exact 16B context, fourth word zero
+            for (int i=3;i<=7;++i) taskCall36.push(0);
+            taskCall36.push(~uint64_t{0}); // no material override
+            for (int i=9;i<=16;++i) taskCall36.push(0);
+            taskCall36.push(reinterpret_cast<uint64_t>(emptyList));
+            for (int i=18;i<=20;++i) taskCall36.push(0);
+            const uint64_t* result=taskCall36.finish();
+            if (result) item=static_cast<uint32_t>(result[0]);
+        }
+        lua_pushinteger(L,item);
+        return 1;
+    }
+    // Recorded route sampling writes two aligned 16-byte vectors. The fourth
+    // native argument is an auxiliary output vector, not a scalar/foreign address.
+    if (d->id == 0x996762451A138FFAull) {
+        if (lua_gettop(L) != first + 1 || !lua_isinteger(L, first) ||
+            lua_type(L, first + 1) != LUA_TNUMBER)
+            return luaL_error(L, "%s requires recording hash and distance", d->name);
+        const auto hash = lua_tointeger(L, first);
+        const double requested = lua_tonumber(L, first + 1);
+        alignas(16) float position[4]{};
+        alignas(16) float auxiliary[4]{};
+        bool ok = false;
+        if (hash > 0 && static_cast<uint64_t>(hash) <= 0xffffffffull &&
+            requested >= 0.0 && requested <= 3.4028234663852886e38) {
+            const auto distance = static_cast<float>(requested);
+            vimp::gamehost::detail::ScriptCells taskCall37(d->id);
+            taskCall37.push(static_cast<uint32_t>(hash)); taskCall37.push_float(distance);
+            taskCall37.push(reinterpret_cast<uint64_t>(position));
+            taskCall37.push(reinterpret_cast<uint64_t>(auxiliary));
+            const uint64_t* result = taskCall37.finish();
+            ok = result && (result[0] & 0xff);
+        }
+        lua_pushboolean(L, ok);
+        for (int i=0;i<3;++i) lua_pushnumber(L, ok ? position[i] : 0.0f);
+        for (int i=0;i<3;++i) lua_pushnumber(L, ok ? auxiliary[i] : 0.0f);
+        return 7;
+    }
+    // Scenario deletion consumes a pointer to a 16-byte scenario reference.
+    // Route named, managed and InvokeNative calls through the same owned copy.
+    if (d->id == 0xB0A5FD7C7E6B7201ull) {
+        if (lua_gettop(L) != first || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX)
+            return luaL_error(L, "%s requires a scenario point handle", d->name);
+        alignas(16) Entity ref = entityOf(lua_tointeger(L, first));
+        static_assert(sizeof(Entity) == 16);
+        if (!ref.valid()) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall38(0x69186B2E7BEB8A53ull); // DoesScenarioPointExist: same engine validity check.
+        taskCall38.push(ref.a); taskCall38.push(ref.b);
+        const uint64_t* exists = taskCall38.finish();
+        if (!exists || !(exists[0] & 0xff)) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall39(d->id);
+        taskCall39.push(reinterpret_cast<uint64_t>(&ref));
+        (void)taskCall39.finish();
+        return 0;
+    }
+    // Named lead-and-converse creation: exact 26 cells, recorded waypoint
+    // route only, both ped handles, five engine-default distance settings.
+    if (d->id == 0xCC398F7355E68EE2ull) {
+        if (lua_gettop(L) != first + 3 || !lua_isinteger(L, first) ||
+            !lua_isinteger(L, first + 1) || !lua_isinteger(L, first + 2) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            lua_tointeger(L, first + 1) < INT32_MIN || lua_tointeger(L, first + 1) > INT32_MAX ||
+            lua_type(L, first + 3) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s requires ped, other ped, recording hash, bool", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const Entity other = entityOf(lua_tointeger(L, first + 1));
+        const auto hash = lua_tointeger(L, first + 2);
+        if (!ped.valid() || !other.valid() || (ped.a==other.a && ped.b==other.b) ||
+            hash <= 0 || static_cast<uint64_t>(hash) > 0xffffffffull ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        for (const auto& target : {ped, other}) {
+            vimp::gamehost::detail::ScriptCells taskCall40(0xD225B15A307E896Eull);
+            taskCall40.push(target.a); taskCall40.push(target.b);
+            const uint64_t* isPed = taskCall40.finish();
+            if (!isPed || !(isPed[0] & 0xff)) return 0;
+        }
+        vimp::gamehost::detail::ScriptCells taskCall41(0x5FF9C3A234B17417ull);
+        taskCall41.push(static_cast<uint32_t>(hash));
+        const uint64_t* loaded = taskCall41.finish();
+        if (!loaded || !(loaded[0] & 0xff)) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall42(d->id);
+        for (const auto cell : task_lead_update::startFrame(ped.a,ped.b,other.a,other.b,
+                static_cast<uint32_t>(hash),lua_toboolean(L, first + 3))) taskCall42.push(cell);
+        (void)taskCall42.finish();
+        return 0;
+    }
+    // Existing lead-and-converse task, loaded waypoint mode 2 only.
+    // Both spellings use the safe 19-cell frame rather than arbitrary raw words.
+    if (d->id == 0xC554E190C71CC675ull) {
+        if (lua_gettop(L) != first + 2 || !lua_isinteger(L, first) ||
+            lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX ||
+            !lua_isinteger(L, first + 1) || lua_type(L, first + 2) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s requires ped, recording hash, bool", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const auto hash = lua_tointeger(L, first + 1);
+        if (!ped.valid() || hash <= 0 || static_cast<uint64_t>(hash) > 0xffffffffull ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall43(0xD225B15A307E896Eull);
+        taskCall43.push(ped.a); taskCall43.push(ped.b);
+        const uint64_t* isPed = taskCall43.finish();
+        if (!isPed || !(isPed[0] & 0xff)) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall44(0x5FF9C3A234B17417ull);
+        taskCall44.push(static_cast<uint32_t>(hash));
+        const uint64_t* loaded = taskCall44.finish();
+        if (!loaded || !(loaded[0] & 0xff)) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall45(d->id);
+        for (const auto cell : task_lead_update::frame(ped.a,ped.b,static_cast<uint32_t>(hash),
+                lua_toboolean(L, first + 2))) taskCall45.push(cell);
+        (void)taskCall45.finish();
+        return 0;
+    }
+    // GET_NAVMESH_ROUTE_DISTANCE_REMAINING: exact handler writes a float and
+    // 32-bit 0/1 flag, returning status 0, 2 or 3. Preserve the legacy
+    // three-argument pointer-marker form; offer a safe one-handle overload.
+    if (d->id == 0x238B29D2390A3F43ull && lua_gettop(L) == first) {
+        if (!lua_isinteger(L, first) || lua_tointeger(L, first) < INT32_MIN || lua_tointeger(L, first) > INT32_MAX)
+            return luaL_error(L, "%s requires a ped handle", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        float distance = 0.0f;
+        uint32_t ready = 0;
+        uint32_t status = 0;
+        if (ped.valid()) {
+            vimp::gamehost::detail::ScriptCells taskCall46(d->id);
+            taskCall46.push(ped.a);
+            taskCall46.push(ped.b);
+            taskCall46.push(reinterpret_cast<uint64_t>(&distance));
+            taskCall46.push(reinterpret_cast<uint64_t>(&ready));
+            const uint64_t* result = taskCall46.finish();
+            if (result) status = static_cast<uint32_t>(result[0]);
+        }
+        lua_pushinteger(L, status);
+        lua_pushnumber(L, distance);
+        lua_pushboolean(L, ready != 0);
+        return 3;
+    }
+    if (d->id == 0x19D25903B1E4B747ull && !strcmp(d->name, "HasScenarioPointExtension11Data")) {
+        const Entity point = entityOf(lua_tointeger(L, first));
+        if (!point.valid()) { lua_pushboolean(L, false); return 1; }
+        alignas(16) uint8_t ignored[16]{};
+        vimp::gamehost::detail::ScriptCells taskCall47(d->id);
+        taskCall47.push(point.a);
+        taskCall47.push(point.b);
+        taskCall47.push(reinterpret_cast<uint64_t>(ignored));
+        const uint64_t* result = taskCall47.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+    if (d->id == 0xBD8101C828AA9FE6ull && !strcmp(d->name, "HasLocalPlayerItemInteractionTarget")) {
+        if (!lua_isinteger(L, first) || lua_tointeger(L, first) < INT32_MIN ||
+            lua_tointeger(L, first) > INT32_MAX)
+            return luaL_argerror(L, first, "expected player index");
+        // Only return success. Do not expose the target record to the caller.
+        alignas(16) uint8_t ignored[4096]{};
+        vimp::gamehost::detail::ScriptCells taskCall48(d->id);
+        taskCall48.push(static_cast<uint32_t>(lua_tointeger(L, first)));
+        taskCall48.push(reinterpret_cast<uint64_t>(ignored));
+        const uint64_t* result = taskCall48.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+    // This native writes 64 aligned bytes, more than the generic 32-byte pointer slot.
+    // Preserve its raw id/signature, but always own the output buffer. Do not accept a
+    // caller address or expose raw references or unused bytes to script resources.
+    if (d->id == 0x5680856F01EE7C7Full) {
+        item_target_output::Output out;
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        vimp::gamehost::detail::ScriptCells taskCall49(d->id);
+        taskCall49.push(ped.a);
+        taskCall49.push(ped.b);
+        taskCall49.push(reinterpret_cast<uint64_t>(out.data()));
+        const uint64_t* result = taskCall49.finish();
+        item_target_output::Fields data;
+        const bool success = out.decode(result && (result[0] & 0xFF) != 0, data);
+        Entity target{};
+        target.a = data.entityA;
+        target.b = data.entityB;
+        lua_pushboolean(L, success);
+        lua_pushinteger(L, success ? handleOf(target) : 0);
+        lua_pushinteger(L, data.word16);
+        lua_pushinteger(L, data.word20);
+        for (float c : data.vector32) lua_pushnumber(L, c);
+        for (float c : data.vector48) lua_pushnumber(L, c);
+        return 10;
+    }
+
+    // TASK_DROP_ENTITY consumes a structured pointer, not a scalar or a generic 32-byte slot.
+    // Expose only the verified single-carried-entity form; do not accept external addresses.
+    if (d->id == 0x3DDECB7038C26DBEull) {
+        if (!lua_isinteger(L, first) || !lua_isinteger(L, first + 1) || lua_gettop(L) != first + 1)
+            return luaL_error(L, "%s requires ped and carried entity handles", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const Entity target = entityOf(lua_tointeger(L, first + 1));
+        if (!ped.valid() || !target.valid()) return 0;
+        if (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped)) return 0;
+        // Verify it really is the ped's first carried object before constructing the record.
+        vimp::gamehost::detail::ScriptCells taskCall50(0xB0D3D66927F932D5ull);
+        taskCall50.push(ped.a);
+        taskCall50.push(ped.b);
+        const uint64_t* carried = taskCall50.finish();
+        if (!carried || !drop_carried_input::matches(target.a, target.b, carried[0], carried[1])) return 0;
+        drop_carried_input::Record record(target.a, target.b);
+        vimp::gamehost::detail::ScriptCells taskCall51(d->id);
+        taskCall51.push(ped.a);
+        taskCall51.push(ped.b);
+        taskCall51.push(reinterpret_cast<uint64_t>(record.data()));
+        (void)taskCall51.finish();
+        return 0;
+    }
+
+    // Both coordinate adapters own the full record. Never forward script pointers.
+    if (d->id == 0x7446FD70077FF260ull || d->id == 0xCEEFB77101293046ull) {
+        const bool explicitSelector = d->id == 0xCEEFB77101293046ull;
+        const int xyz = first + (explicitSelector ? 2 : 1);
+        if (!lua_isinteger(L, first) || lua_gettop(L) != xyz + 2 ||
+            (explicitSelector && !lua_isinteger(L, first + 1)) ||
+            lua_type(L, xyz) != LUA_TNUMBER || lua_type(L, xyz + 1) != LUA_TNUMBER ||
+            lua_type(L, xyz + 2) != LUA_TNUMBER)
+            return luaL_error(L, "%s requires %s", d->name,
+                              explicitSelector ? "ped, selector, x, y, z" : "ped, x, y, z");
+        const auto selector = explicitSelector ? lua_tointeger(L, first + 1) : 0;
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const double x = lua_tonumber(L, xyz);
+        const double y = lua_tonumber(L, xyz + 1);
+        const double z = lua_tonumber(L, xyz + 2);
+        if ((explicitSelector && !task_interaction_coord_input::validSelector(selector)) ||
+            !ped.valid() || !task_interaction_coord_input::finite(x, y, z) ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        using task_interaction_coord_input::Record;
+        const auto fx = static_cast<float>(x), fy = static_cast<float>(y), fz = static_cast<float>(z);
+        Record record = explicitSelector ? Record(static_cast<uint32_t>(selector), fx, fy, fz)
+                                         : Record(fx, fy, fz);
+        vimp::gamehost::detail::ScriptCells taskCall52(d->id);
+        taskCall52.push(ped.a);
+        taskCall52.push(ped.b);
+        taskCall52.push(reinterpret_cast<uint64_t>(record.data()));
+        const uint64_t* result = taskCall52.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+
+    // The advanced investigate call needs an 80-byte record; expose its coordinate-only branch.
+    if (d->id == 0x1787362C8E3DD9D5ull) {
+        if (!lua_isinteger(L, first) || lua_gettop(L) != first + 3 ||
+                lua_type(L, first + 1) != LUA_TNUMBER ||
+                lua_type(L, first + 2) != LUA_TNUMBER ||
+                lua_type(L, first + 3) != LUA_TNUMBER)
+            return luaL_error(L, "%s requires ped, x, y, z", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const double x = lua_tonumber(L, first + 1);
+        const double y = lua_tonumber(L, first + 2);
+        const double z = lua_tonumber(L, first + 3);
+        if (!ped.valid() || !task_investigate_coord_input::valid(x, y, z) ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        task_investigate_coord_input::Record record(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+        vimp::gamehost::detail::ScriptCells taskCall53(d->id);
+        taskCall53.push(ped.a);
+        taskCall53.push(ped.b);
+        taskCall53.push(reinterpret_cast<uint64_t>(record.data()));
+        (void)taskCall53.finish();
+        return 0;
+    }
+
+    // Named two-handle convenience form. Leave the original raw nine-cell ABI untouched.
+    if (d->id == 0x8F32D78F7BC2CA1Dull &&
+        !strcmp(d->name, "TaskRappelDownWallWithRope")) {
+        if (lua_gettop(L) != first + 1 || !lua_isinteger(L, first) || !lua_isinteger(L, first + 1))
+            return luaL_error(L, "%s requires ped and rope handles", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const Entity rope = entityOf(lua_tointeger(L, first + 1));
+        if (!ped.valid() || !rope.valid() ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        // The engine itself checks that the supplied reference resolves to type 14.
+        vimp::gamehost::detail::ScriptCells taskCall54(d->id);
+        for (const auto cell : rappel_rope_cells::make(ped.a,ped.b,rope.a,rope.b)) taskCall54.push(cell);
+        (void)taskCall54.finish();
+        return 0;
+    }
+
+    // Same verified 96-byte mode-2 target descriptor; vehicle-entry selects interaction 9 or 11.
+    if (d->id == 0xF0472BBAAAD07D6Dull) {
+        if (!lua_isinteger(L, first) || !lua_isinteger(L, first + 1) ||
+            !lua_isinteger(L, first + 2) || lua_gettop(L) != first + 3 ||
+            lua_type(L, first + 3) != LUA_TBOOLEAN)
+            return luaL_error(L, "%s requires ped, vehicle, mode 1 or 2, bool", d->name);
+        const auto mode = lua_tointeger(L, first + 2);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const Entity vehicle = entityOf(lua_tointeger(L, first + 1));
+        if (!task_vehicle_boot_input::entryModeValid(mode) || !ped.valid() || !vehicle.valid() ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        task_vehicle_boot_input::Record record(vehicle.a, vehicle.b);
+        vimp::gamehost::detail::ScriptCells taskCall55(d->id);
+        taskCall55.push(ped.a);
+        taskCall55.push(ped.b);
+        taskCall55.push(reinterpret_cast<uint64_t>(record.data()));
+        taskCall55.push(static_cast<uint32_t>(mode));
+        taskCall55.push(lua_toboolean(L, first + 3) ? 1 : 0);
+        const uint64_t* result = taskCall55.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+
+    // Storage, kind 3, explicit selector. No item, auxiliary flags or caller pointer.
+    if (d->id == 0x485347F7F7732E64ull) {
+        if (lua_gettop(L) != first + 2 || !lua_isinteger(L, first) ||
+            !lua_isinteger(L, first + 1) || !lua_isinteger(L, first + 2))
+            return luaL_error(L, "%s requires ped and vehicle handles and a selector", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const Entity vehicle = entityOf(lua_tointeger(L, first + 1));
+        const auto selector = lua_tointeger(L, first + 2);
+        if (!ped.valid() || !vehicle.valid() || !task_interaction_coord_input::validSelector(selector) ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        task_vehicle_boot_input::Record record(vehicle.a, vehicle.b);
+        const uint32_t kind = 3, selected = static_cast<uint32_t>(selector);
+        std::memcpy(record.bytes.data() + 4, &kind, sizeof(kind));
+        std::memcpy(record.bytes.data() + 12, &selected, sizeof(selected));
+        vimp::gamehost::detail::ScriptCells taskCall56(d->id);
+        taskCall56.push(ped.a);
+        taskCall56.push(ped.b);
+        taskCall56.push(reinterpret_cast<uint64_t>(record.data()));
+        const uint64_t* result = taskCall56.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+
+    // Own the script speed pointer for both hash and named dispatch. Only mode 1/gait 1.
+    if (d->id == 0x4ADD532BD741B248ull || d->id == 0x8852786E0E699005ull) {
+        const bool wander = d->id == 0x4ADD532BD741B248ull;
+        if (lua_gettop(L) != first + (wander ? 3 : 1) || !lua_isinteger(L,first) ||
+            lua_tointeger(L,first) < INT32_MIN || lua_tointeger(L,first) > INT32_MAX ||
+            lua_type(L,first+1) != LUA_TNUMBER ||
+            (wander && (lua_type(L,first+2) != LUA_TNUMBER || !lua_isinteger(L,first+3))))
+            return luaL_error(L,"%s expects a ped, speed magnitude and (for wander) scalar and flags",d->name);
+        task_speed_input::Record speed{};
+        uint32_t optionBits{};
+        const auto flags = wander ? lua_tointeger(L,first+3) : 0;
+        if (!task_speed_input::prepare(speed,lua_tonumber(L,first+1),
+                wander ? lua_tonumber(L,first+2) : 0,flags,optionBits))
+            return luaL_error(L,"%s requires speed in [0,1], finite float scalar and flags 0..15",d->name);
+        const Entity ped = entityOf(static_cast<int>(lua_tointeger(L,first)));
+        if (!ped.valid() || (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) return 0;
+        vimp::gamehost::detail::ScriptCells taskCall57(d->id);
+        taskCall57.push(ped.a);
+        taskCall57.push(ped.b);
+        taskCall57.push(reinterpret_cast<uint64_t>(&speed));
+        if (wander) { taskCall57.push(optionBits); taskCall57.push(static_cast<uint32_t>(flags)); }
+        (void)taskCall57.finish();
+        return 0;
+    }
+    // The game removes an item BEFORE task dispatch. False does not imply rollback.
+    if (d->id == 0x26DCE7A7FFB4EFE4ull) {
+        if (lua_gettop(L) != first + 7)
+            return luaL_error(L, "%s requires ped, vehicle, selector, inventory ID and four item GUID words", d->name);
+        for (int i = 0; i != 8; ++i)
+            if (!lua_isinteger(L, first + i))
+                return luaL_error(L, "%s requires integer arguments", d->name);
+        for (int i=0; i<2; ++i) {
+            const auto handle=lua_tointeger(L, first+i);
+            if (handle < INT32_MIN || handle > INT32_MAX) return luaL_error(L, "%s handle outside int32", d->name);
+        }
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const Entity vehicle = entityOf(lua_tointeger(L, first + 1));
+        const auto selector = lua_tointeger(L, first + 2);
+        const auto inventory = lua_tointeger(L, first + 3);
+        alignas(16) uint32_t item[4]{};
+        alignas(16) uint32_t absent[4]{};
+        for (int i = 0; i != 4; ++i) {
+            const auto word = lua_tointeger(L, first + 4 + i);
+            if (word < 0 || word > UINT32_MAX)
+                return luaL_error(L, "%s requires unsigned 32-bit GUID words", d->name);
+            item[i] = static_cast<uint32_t>(word);
+        }
+        const auto query = [](uint64_t id, Entity entity) -> uint32_t {
+            vimp::gamehost::detail::ScriptCells taskCall58(id);
+            taskCall58.push(entity.a);
+            taskCall58.push(entity.b);
+            const uint64_t* result = taskCall58.finish();
+            return result ? static_cast<uint32_t>(*result) : 0;
+        };
+        if (!ped.valid() || !vehicle.valid() || !task_interaction_coord_input::validSelector(selector) ||
+            inventory <= 0 || inventory > INT32_MAX || !(item[0] | item[1]) || !(item[2] | item[3]) ||
+            (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped)) ||
+            !(query(0xD225B15A307E896Eull, ped) & 0xff) ||
+            !(query(0xA03313B33C26950Bull, vehicle) & 0xff) ||
+            query(0x5C09919CEC2DCB5Dull, ped) != static_cast<uint32_t>(inventory)) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        task_vehicle_boot_input::Record record(vehicle.a, vehicle.b);
+        const uint32_t kind = 2, selected = static_cast<uint32_t>(selector);
+        std::memcpy(record.bytes.data() + 4, &kind, sizeof(kind));
+        std::memcpy(record.bytes.data() + 12, &selected, sizeof(selected));
+        vimp::gamehost::detail::ScriptCells taskCall59(d->id);
+        taskCall59.push(ped.a);
+        taskCall59.push(ped.b);
+        taskCall59.push(reinterpret_cast<uint64_t>(record.data()));
+        taskCall59.push(static_cast<uint32_t>(inventory));
+        taskCall59.push(reinterpret_cast<uint64_t>(item));
+        taskCall59.push(reinterpret_cast<uint64_t>(absent));
+        const uint64_t* result = taskCall59.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+    // Door interaction: verified boot-index subset with a mode-2 vehicle target descriptor.
+    if (d->id == 0x36B0DA5231CFE40Bull) {
+        const bool namedBoot = !strcmp(d->name, "TaskVehicleBootInteraction") &&
+                               lua_gettop(L) == first + 2;
+        const int option = first + (namedBoot ? 2 : 3);
+        if (!lua_isinteger(L, first) || !lua_isinteger(L, first + 1) ||
+            lua_gettop(L) != option || lua_type(L, option) != LUA_TBOOLEAN ||
+            (!namedBoot && (!lua_isinteger(L, first + 2) || lua_tointeger(L, first + 2) != 5)))
+            return luaL_error(L, "%s requires ped and vehicle handles, boot index 5 (legacy form), and bool", d->name);
+        const Entity ped = entityOf(lua_tointeger(L, first));
+        const Entity vehicle = entityOf(lua_tointeger(L, first + 1));
+        if (!ped.valid() || !vehicle.valid() || (g_env.pedTakesOrders && !g_env.pedTakesOrders(ped))) {
+            lua_pushboolean(L, false);
+            return 1;
+        }
+        task_vehicle_boot_input::Record record(vehicle.a, vehicle.b);
+        vimp::gamehost::detail::ScriptCells taskCall60(d->id);
+        taskCall60.push(ped.a);
+        taskCall60.push(ped.b);
+        taskCall60.push(reinterpret_cast<uint64_t>(record.data()));
+        taskCall60.push(5);
+        taskCall60.push(lua_toboolean(L, option) ? 1 : 0);
+        const uint64_t* result = taskCall60.finish();
+        lua_pushboolean(L, result && (result[0] & 0xff) != 0);
+        return 1;
+    }
+
     if (g_env.pedTakesOrders && givesOrder(d) && !g_env.pedTakesOrders(entityOf(lua_tointeger(L, first)))) return 0;
     if (d->id == kSetEntityHealth && g_env.takesHealth && !g_env.takesHealth(entityOf(lua_tointeger(L, first)))) return 0;
     if (setsWorld(d->name)) g_worldTouchedAt.store(GetTickCount64(), std::memory_order_relaxed);
@@ -1210,6 +3944,11 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             break;
         }
         case 'h': call.push(argHash(L, i++)); break;
+        case 'k': {
+            static_assert(sizeof(lua_Integer) == sizeof(uint64_t), "64-bit Lua required");
+            call.push(static_cast<uint64_t>(lua_tointeger(L, i++)));
+            break;
+        }
         case 'f': call.push_float(static_cast<float>(lua_tonumber(L, i++))); break;
         case 'b': {
             const bool on = lua_toboolean(L, i++) != 0;
@@ -1248,6 +3987,20 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             break;
         }
         default: {  // 'a': see above
+            // Fixed single-output TASK queries. Never forward script addresses.
+            if (d->id == 0xC0DFB7B3685F237Bull || d->id == 0x790A5E6474E3089Full ||
+                d->id == 0x8D79ED3867FA90ADull || d->id == 0xFE5F8DCBACBCACD3ull ||
+                d->id == 0xA36F4C9ED04768BFull || d->id == 0xF7E0789049D65D67ull ||
+                d->id == 0xD9461ED4177AB5BCull || d->id == 0x63B77273C7BEBDD1ull) {
+                Slot& sl = slots[nslots++];
+                memset(sl.bytes, 0, sizeof sl.bytes);
+                sl.type = d->id == 0x790A5E6474E3089Full ? 'f' :
+                          d->id == 0xA36F4C9ED04768BFull ? 'v' : 'i';
+                if (d->id == 0x63B77273C7BEBDD1ull) memcpy(sl.bytes, &sequenceId, sizeof sequenceId);
+                call.push(reinterpret_cast<uint64_t>(sl.bytes));
+                ++i;
+                break;
+            }
             uint64_t c = 0;
             if ((writesHeight(d->id) || d->id == kCurrentWeapon) && !luaL_testudata(L, i, kPointerMeta)) {
                 Slot& sl = slots[nslots++];  // the only pointer these take
@@ -2372,12 +5125,8 @@ int l_prompt_set_text(lua_State* L) {
 
 // DeleteScenarioPoint(scenarioPoint): _DELETE_SCENARIO_POINT takes a pointer to a 16-byte Entity handle.
 int l_delete_scenario_point(lua_State* L) {
-    Entity ref = entityOf(luaL_optinteger(L, 1, 0));
-    if (!ref.valid()) return 0;
-    vimp::gamehost::detail::ScriptCells remove(0xB0A5FD7C7E6B7201ull);  // _DELETE_SCENARIO_POINT
-    remove.push(reinterpret_cast<uintptr_t>(&ref));
-    remove.finish();
-    return 0;
+    if (lua_gettop(L)==0 || lua_isnil(L,1)) return 0; // preserve named no-op
+    return callTyped(L, upNative(L), 1);
 }
 
 void deletePrompts(const std::string& owner) {

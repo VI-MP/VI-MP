@@ -1070,6 +1070,49 @@ function VimpIsLoadingScreenShown() end
 --- (CC BY 4.0, https://github.com/modpapi/scripthook-vi).
 --- Adapted here to VI:MP Lua ABI and editor annotations.
 
+--- Checks whether a vehicle model has all requested tags.
+---@overload fun(model: integer, ...: integer): boolean
+---@param model integer
+---@param tags integer[]
+---@return boolean
+function DoesVehicleModelHaveAllTags(model, tags) end
+
+--- Checks whether a vehicle model has any requested tags.
+---@overload fun(model: integer, ...: integer): boolean
+---@param model integer
+---@param tags integer[]
+---@return boolean
+function DoesVehicleModelHaveAnyTag(model, tags) end
+
+--- Returns up to 160 unsigned vehicle tag hashes in tag index order.
+---@param vehicle VimpEntityHandle
+---@return integer[]
+function GetAllVehicleTags(vehicle) end
+
+--- Returns the set shop-type indices (0–43) configured for this item.
+---@param item integer
+---@return integer[]
+function GetShopTypesForVehicleItem(item) end
+
+--- Returns the set shop-type indices (0–43) configured for this item.
+---@param item integer
+---@return integer[]
+function GetShopTypesForModItem(item) end
+
+--- Checks all requested tags on a vehicle instance.
+---@overload fun(vehicle: VimpEntityHandle, ...: integer): boolean
+---@param vehicle VimpEntityHandle
+---@param tags integer[]
+---@return boolean
+function DoesVehicleHaveAllTags(vehicle, tags) end
+
+--- Checks any requested tags on a vehicle instance.
+---@overload fun(vehicle: VimpEntityHandle, ...: integer): boolean
+---@param vehicle VimpEntityHandle
+---@param tags integer[]
+---@return boolean
+function DoesVehicleHaveAnyTag(vehicle, tags) end
+
 --- Client native from the runtime catalogue (corroborated).
 ---@param arg1 VimpEntityHandle
 ---@return boolean

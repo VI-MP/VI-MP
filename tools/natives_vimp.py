@@ -68,6 +68,16 @@ def apply(natives, src_name, ours=None):
         if old is None:
             raise SystemExit(f"natives_vimp_names.json: {nid} is not an unnamed native in {src_name}")
         entry = dict(natives.pop(old))
+        if "legacy_ret" in v:
+            if (not v.get("by") or entry.get("ret") != v["legacy_ret"]
+                    or (v["legacy_ret"], v.get("ret")) not in (("entity", "vector3"), ("any", "uint64"), ("bool", "int"))):
+                raise SystemExit(f"{nid}: stale or unsupported result correction")
+            entry["legacy_ret"] = entry["ret"]
+            entry["ret"] = v["ret"]
+        if "legacy_params" in v:
+            if not v.get("by") or entry["params"] != v["legacy_params"]:
+                raise SystemExit(f"{nid}: stale or missing legacy alias")
+            entry["legacy_params"] = entry["params"]
         entry["params"] = v.get("params", entry.get("params", []))
         if "namespace" in v:
             entry["namespace"] = v["namespace"]
@@ -106,4 +116,14 @@ def apply(natives, src_name, ours=None):
                 entry[k] = v[k]
         entry["unnamed_alias"] = old
         natives[v["name"]] = entry
+    # Correct the primary callable while retaining the previous argument shape.
+    for nid, v in ours.get("typed_replacements", {}).items():
+        old = v["was"]
+        entry = natives.get(old)
+        if (not entry or entry["id"] != nid or entry["params"] != v["legacy_params"]
+                or entry.get("aliases") or v["name"] in natives):
+            raise SystemExit(f"{nid}: stale typed replacement")
+        natives.pop(old)
+        natives[v["name"]] = dict(entry, aliases=[old], legacy_params=entry["params"],
+                                   params=v["params"], vimp_how=v["how"], confidence="vimp")
     return natives

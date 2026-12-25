@@ -25,6 +25,10 @@ TYPE = {
 # This small seed is checked against both published confidence and the client's actual Lua ABI.
 # Slot args without an annotation in first-party metadata get neutral names, never guessed meanings.
 NATIVE_SEED = (
+    "DoesVehicleModelHaveAllTags", "DoesVehicleModelHaveAnyTag",
+    "GetAllVehicleTags",
+    "GetShopTypesForVehicleItem", "GetShopTypesForModItem",
+    "DoesVehicleHaveAllTags", "DoesVehicleHaveAnyTag",
     "DoesEntityExist", "GetClockHours", "GetEntityCoords", "GetEntityHeading", "GetEntitySpeed",
     "HasModelLoaded", "IsModelValid", "PlayerPedId", "RequestModel", "SetEntityHeading", "SetModelAsNoLongerNeeded",
 )
@@ -154,6 +158,34 @@ def render_natives(claimed: set[str]) -> list[str]:
         if name.startswith(("HasModel", "IsModel", "RequestModel", "SetModel")) and not slots.startswith("h"):
             raise ValueError(f"{name}: expected a full-width model slot")
         override = rec.get("ov") or {}
+        if name == "GetAllVehicleTags":
+            if slots != "ea" or result != "-":
+                raise ValueError(f"{name}: invalid tag output ABI")
+            describe(lines, override["summary"])
+            lines += ["---@param vehicle VimpEntityHandle", "---@return integer[]", "function GetAllVehicleTags(vehicle) end", ""]
+            continue
+        if name in ("GetShopTypesForVehicleItem", "GetShopTypesForModItem"):
+            if slots != "ia" or result != "-":
+                raise ValueError(f"{name}: invalid bounded shop-type array ABI")
+            describe(lines, override.get("summary", "Returns configured shop-type indices."))
+            lines += ["---@param item integer", "---@return integer[]", f"function {name}(item) end", ""]
+            continue
+        if name in ("DoesVehicleHaveAllTags", "DoesVehicleHaveAnyTag"):
+            if slots != "ea" or result != "b":
+                raise ValueError(f"{name}: invalid checked tag-array ABI")
+            describe(lines, override.get("summary", "Checks vehicle tags."))
+            lines += ["---@overload fun(vehicle: VimpEntityHandle, ...: integer): boolean",
+                      "---@param vehicle VimpEntityHandle", "---@param tags integer[]",
+                      "---@return boolean", f"function {name}(vehicle, tags) end", ""]
+            continue
+        if name in ("DoesVehicleModelHaveAllTags", "DoesVehicleModelHaveAnyTag"):
+            if slots != "ka" or result != "b":
+                raise ValueError(f"{name}: invalid checked tag-array ABI")
+            describe(lines, override.get("summary", "Checks model tags."))
+            lines += ["---@overload fun(model: integer, ...: integer): boolean",
+                      "---@param model integer", "---@param tags integer[]",
+                      "---@return boolean", f"function {name}(model, tags) end", ""]
+            continue
         params = override.get("params", [])[:len(slots)]
         names = []
         describe(lines, override.get("summary", "") or f"Client native from the runtime catalogue ({rec['c']}).")
