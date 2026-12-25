@@ -11,3 +11,6 @@ static_assert(matches(1,2,1,2));
 static_assert(!matches(0,0,0,0));
 static_assert(!matches(1,2,1,3));
 static_assert(!matches(1,2,3,2));
+
+// The assertions above run at compile time; link as a portable test executable.
+int main() { return 0; }

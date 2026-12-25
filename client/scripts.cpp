@@ -3348,7 +3348,9 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             if (scratch) {
                 vimp::gamehost::detail::ScriptCells taskCall31(0xE5062379AFDFDD05ull); // CreateVolumeByHash: exact volbox shape.
                 taskCall31.push(0x9FDE1AC6u);
-                pushVec(v[0],v[1],v[2]); pushVec(0,0,0); pushVec(v[3],v[4],v[5]);
+                taskCall31.push_vec3(v[0],v[1],v[2]);
+                taskCall31.push_vec3(0,0,0);
+                taskCall31.push_vec3(v[3],v[4],v[5]);
                 const uint64_t* result = taskCall31.finish();
                 const uint32_t volume = result ? static_cast<uint32_t>(result[0]) : 0xffffffffu;
                 if (volume != 0 && volume != 0xffffffffu) {
@@ -3442,7 +3444,7 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             alignas(16) uint8_t emptyList[48]{};
             vimp::gamehost::detail::ScriptCells taskCall36(d->id);
             taskCall36.push(static_cast<uint32_t>(hash));
-            pushVec(context[0],context[1],context[2]); // exact 16B context, fourth word zero
+            taskCall36.push_vec3(context[0],context[1],context[2]); // exact 16B context, fourth word zero
             for (int i=3;i<=7;++i) taskCall36.push(0);
             taskCall36.push(~uint64_t{0}); // no material override
             for (int i=9;i<=16;++i) taskCall36.push(0);

@@ -27,3 +27,6 @@ static_assert(verifySelector(1) && verifySelector(0xAAF21138u) && verifySelector
 static_assert(input::validSelector(1) && input::validSelector(0xffffffffLL));
 static_assert(!input::validSelector(0) && !input::validSelector(-1));
 static_assert(!input::validSelector(0x100000000LL));
+
+// The assertions above run at compile time; link as a portable test executable.
+int main() { return 0; }

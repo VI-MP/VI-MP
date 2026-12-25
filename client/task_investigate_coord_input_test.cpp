@@ -14,3 +14,6 @@ static_assert(!investigation::valid(1e-100, 0, 0));
 static_assert(!investigation::valid(1, 1e100, 0));
 static_assert(!investigation::valid(1, 0, std::numeric_limits<double>::infinity()));
 static_assert(!investigation::valid(std::numeric_limits<double>::quiet_NaN(), 2, 3));
+
+// The assertions above run at compile time; link as a portable test executable.
+int main() { return 0; }
