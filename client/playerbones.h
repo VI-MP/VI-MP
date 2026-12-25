@@ -1,6 +1,7 @@
-// Local pose preview. VI Emotes / VISE skeleton research, see docs/ENGINE-ADDRESSES.md.
+// Local pose preview and pointing. VI Emotes / VISE skeleton research, see docs/ENGINE-ADDRESSES.md.
 // Only the script thread resolves handles and talks to Lua.
 #pragma once
+#include "pointpose.h"
 namespace playerbones {
 using namespace bonepreview;
 uintptr_t base = 0;
@@ -14,24 +15,27 @@ void* owner = nullptr;
 std::string resource;
 unsigned generation = 0, frames = 0;
 ULONGLONG lease = 0, expiry = 0;
-Scan rig{};
-Batch batch{};
+struct Pose {
+    Scan rig{};
+    Batch batch{};
+    pointpose::Arm arm{};
+};
+Pose local{};
 bool failed = false;
 
 int parent(void* state, int id) {
     return reinterpret_cast<int (*)(void*, int)>(base + 0x04DA5A50)(state, id);
 }
-bool resolve(void*& ped, void*& state) {
-    Entity e = pedread::local_ped();
-    if (!e.valid() || !PED::IS_PED_HUMAN(e)) return false;
+bool resolve(Entity e, void*& ped, void*& state) {
     __try {
+        if (!e.valid() || !PED::IS_PED_HUMAN(e)) return false;
         ped = reinterpret_cast<void* (*)(const void*)>(base + 0x0526E340)(&e);
         if (!ped) return false;
         state = reinterpret_cast<void* (*)(void*)>(base + 0x04E258A0)(ped);
         return state != nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-bool sample(void* state, void* ped, Scan* out) {
+bool sample(void* state, void* ped, Scan* out, const Pose& pose) {
     __try {
         auto raw = static_cast<uint8_t*>(state);
         auto data = *reinterpret_cast<float**>(raw);
@@ -58,32 +62,127 @@ bool sample(void* state, void* ped, Scan* out) {
             }
             return true;
         }
+        const auto& rig = pose.rig;
+        const auto& batch = pose.batch;
         if (count != rig.count || n != rig.slots) return false;
+        // The elbow's bend plane changes as the game solves arm IK. Use the
+        // current object transforms here, before staging any local edits.
+        Edit extra[3]{};
+        int total = batch.count;
+        const auto& a = pose.arm;
+        if ((a.strength > 0 || a.clearance > 0 || a.base) && total + 3 <= maxEdits && a.bound(rig) &&
+            map[a.shoulder] == rig.bones[a.shoulder].slot && map[a.wrist] == rig.bones[a.wrist].slot &&
+            map[a.elbow] == rig.bones[a.elbow].slot && map[a.other] == rig.bones[a.other].slot) {
+            const float* object = data + 12 * (n + 1);
+            auto position = [&](int id) -> const float* {
+                if (id <= 0 || id >= count || map[id] <= 0 || map[id] >= n || map[id] != rig.bones[id].slot)
+                    return nullptr;
+                return object + 12*map[id];
+            };
+            if (a.solve(object + 12*map[a.shoulder], object + 12*map[a.elbow],
+                        object + 12*map[a.wrist], object + 12*map[a.other], extra,
+                        position(a.base), position(a.tip), position(a.knuckle), position(a.indexJoint)))
+                total += extra[2].bone ? 3 : 2;
+        }
         Change changes[maxEdits];
-        for (int i = 0; i < batch.count; ++i) {
-            const auto& e = batch.rows[i];
+        for (int i = 0; i < total; ++i) {
+            const auto& e = i < batch.count ? batch.rows[i] : extra[i - batch.count];
             const auto& b = rig.bones[e.bone];
+            if (i >= batch.count) {
+                for (int j = 0; j < i; ++j) if (changes[j].dest == data + 12*b.slot) return false;
+            }
             if (map[e.bone] != b.slot || parent(state, e.bone) != b.parent ||
                 map[b.parent] != rig.bones[b.parent].slot || !stage(changes[i], data+12*b.slot, e)) return false;
         }
         __try {
-            write(changes, batch.count, false);
+            write(changes, total, false);
             reinterpret_cast<void (*)(void*)>(base + 0x04DA4DB0)(state);
         } __finally {
-            write(changes, batch.count, true);
+            write(changes, total, true);
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// A copy never borrows the player's Lua preview. Only pointing copies have a
+// scan. Readers hold the index lock until the pose has been applied, so a
+// stream-out cannot free the scan underneath an animation worker.
+struct CopyPose;
+std::shared_mutex indexLock;
+std::map<void*, CopyPose*> copies;
+std::atomic<bool> haveCopies{false};
+struct CopyPose {
+    Pose pose;
+    void *ped = nullptr, *state = nullptr;
+    SRWLOCK lock = SRWLOCK_INIT;
+    unsigned passes = 0;
+    ULONGLONG until = 0;
+    bool fault = false;
+
+    bool bind(Ped p, Scan& out) {
+        void* s;
+        if (p == PLAYER::PLAYER_PED_ID() || !resolve(p, ped, s) || s == skeleton ||
+            !sample(s, ped, &out, pose)) return false;
+        pose.rig = out;
+        std::unique_lock guard(indexLock);
+        if (!copies.emplace(s, this).second) return false;
+        state = s;
+        haveCopies.store(true);
+        return true;
+    }
+
+    // Return a diagnostic to the script thread. Workers never write to the log.
+    const char* update(Ped p, const Batch& next, const pointpose::Arm& arm, unsigned& applied) {
+        void *ptr, *s;
+        if (!resolve(p, ptr, s)) return "ped unavailable";
+        if (ptr != ped || s != state) return "skeleton replaced";
+        if (!valid(pose.rig, next)) return "invalid joint batch";
+        AcquireSRWLockExclusive(&lock);
+        pose.batch = next;
+        pose.arm = arm;
+        applied = passes;
+        until = GetTickCount64() + 350;
+        const bool ok = !fault;
+        ReleaseSRWLockExclusive(&lock);
+        return ok ? nullptr : "pose evaluation failed";
+    }
+
+    void apply() {
+        if (!TryAcquireSRWLockExclusive(&lock)) return;
+        if (!fault && GetTickCount64() < until) {
+            if (sample(state, nullptr, nullptr, pose)) ++passes;
+            else fault = true;
+        }
+        ReleaseSRWLockExclusive(&lock);
+    }
+};
+
+// Drain readers before the object's lifetime ends, including on map erase.
+struct Unbind {
+    void operator()(CopyPose* copy) const {
+        if (copy->state) {
+            std::unique_lock guard(indexLock);
+            copies.erase(copy->state);
+            haveCopies.store(!copies.empty());
+        }
+        delete copy;
+    }
+};
+
 uintptr_t evaluate(void* state, float* frame, uint8_t* records, uintptr_t defaults) {
     auto result = original(state, frame, records, defaults);
     if (state && active.load() == state && TryAcquireSRWLockExclusive(&gate)) {
         if (active.load() == state) {
             if (GetTickCount64() >= expiry) active.store(nullptr);
-            else if (sample(state, nullptr, nullptr)) ++frames;
+            else if (sample(state, nullptr, nullptr, local)) ++frames;
             else { failed = true; active.store(nullptr); }
         }
         ReleaseSRWLockExclusive(&gate);
+    } else if (state && haveCopies.load()) {
+        std::shared_lock guard(indexLock, std::try_to_lock);
+        if (guard) {
+            const auto it = copies.find(state);
+            if (it != copies.end()) it->second->apply();
+        }
     }
     return result;
 }
@@ -124,16 +223,16 @@ void clear(const std::string& name) {
 void tick() {
     if (!skeleton) return;
     void *p, *s;
-    if (GetTickCount64() >= lease || !resolve(p,s) || p != owner || s != skeleton) clear(resource);
+    if (GetTickCount64() >= lease || !resolve(PLAYER::PLAYER_PED_ID(),p,s) || p != owner || s != skeleton) clear(resource);
 }
 unsigned scan(const std::string& name, Scan& out) {
     tick();
     if ((skeleton && name != resource) || !install()) return 0;
     clear(name);
     void *p, *s;
-    if (!resolve(p,s) || !sample(s,p,&out)) return 0;
+    if (!resolve(PLAYER::PLAYER_PED_ID(),p,s) || !sample(s,p,&out,local)) return 0;
     resource = name;
-    rig = out;
+    local.rig = out;
     skeleton = s;
     owner = p;
     frames = 0;
@@ -142,11 +241,13 @@ unsigned scan(const std::string& name, Scan& out) {
     if (++generation == 0) ++generation;
     return generation;
 }
-bool preview(const std::string& name, unsigned token, const Batch& next, unsigned& passes) {
+bool previewPose(const std::string& name, unsigned token, const Batch& next, unsigned& passes,
+                 const pointpose::Arm& arm) {
     tick();
-    if (!skeleton || name != resource || token != generation || (next.count && !valid(rig,next))) return false;
+    if (!skeleton || name != resource || token != generation || (next.count && !valid(local.rig,next))) return false;
     AcquireSRWLockExclusive(&gate);
-    batch = next;
+    local.batch = next;
+    local.arm = arm;
     passes = frames;
     lease = GetTickCount64()+60000;
     expiry = GetTickCount64()+3500;
@@ -154,6 +255,9 @@ bool preview(const std::string& name, unsigned token, const Batch& next, unsigne
     active.store(ok && next.count ? skeleton : nullptr);
     ReleaseSRWLockExclusive(&gate);
     return ok;
+}
+bool preview(const std::string& name, unsigned token, const Batch& next, unsigned& passes) {
+    return previewPose(name, token, next, passes, {});
 }
 void shutdown() {
     active.store(nullptr);

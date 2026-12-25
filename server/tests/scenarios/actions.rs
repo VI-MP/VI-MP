@@ -8,7 +8,7 @@ use vimp_proto::{
     blob, controls, explosion, health, melee, motion, projectile, read_health, read_shot, shot, vehicle, weapon, Pose,
     ENTITY_VEHICLE, EVENT_ENTER_VEHICLE, EVENT_EXPLOSION, EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_PROJECTILE,
     EVENT_SHOOT, F_DUCK, F_JUMP, F_VEHICLE, MB_DUCK, MOTION_DEAD, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_VEHICLE,
-    MOTION_WALK, NODE_CONTROLS, NODE_HEALTH, NODE_MOTION, NODE_VEHICLE, NODE_WEAPON,
+    MOTION_WALK, NODE_CONTROLS, NODE_HEALTH, NODE_MOTION, NODE_POINT, NODE_VEHICLE, NODE_WEAPON,
 };
 use vimp_server::ScriptIn;
 
@@ -62,6 +62,49 @@ fn deaths(w: &mut World) -> Vec<(u16, Option<u16>, u64)> {
         _ => None,
     };
     w.core.take_script_in().into_iter().filter_map(life).collect()
+}
+
+/// L8: a late joiner sees the last spot even if the player holds still. Releasing the key while
+/// an observer is away must not bring the gesture back when that observer comes into range again.
+#[test]
+fn pointing_replays_the_latest_target_and_stop_on_scope_entry() {
+    let point = |at: [f32; 3]| {
+        let mut data = vec![1];
+        data.extend(at.into_iter().flat_map(f32::to_le_bytes));
+        data
+    };
+    for seed in 1..=4 {
+        let mut w = World::new(Conditions::bad(0.30), seed);
+        let (a, b) = (w.add("A"), w.add("B"));
+        stand(&mut w, &[0.0, 5.0], 3_000);
+        let id = w.id(a);
+        let first = point([15.0, -8.0, 1.5]);
+        set(&mut w, a, NODE_POINT, first.clone());
+        stand(&mut w, &[0.0, 5.0], 3_000);
+        assert_eq!(node(&w.cl[b], id, NODE_POINT), Some(first), "seed {seed}: start");
+
+        let last = point([-6.0, 20.0, 4.5]);
+        set(&mut w, a, NODE_POINT, last.clone());
+        stand(&mut w, &[0.0, 5.0], 3_000);
+        assert_eq!(node(&w.cl[b], id, NODE_POINT), Some(last.clone()), "seed {seed}: moved");
+        let late = w.add("Late");
+        let near = [0.0, 5.0, 8.0];
+        stand(&mut w, &near, 3_000);
+        assert_eq!(node(&w.cl[late], id, NODE_POINT), Some(last.clone()), "seed {seed}: late join");
+
+        let away = [0.0, 2_000.0, 8.0];
+        stand(&mut w, &away, 3_000);
+        assert!(!w.cl[b].remotes.contains_key(&id), "seed {seed}: out of range");
+        stand(&mut w, &near, 3_000);
+        assert_eq!(node(&w.cl[b], id, NODE_POINT), Some(last), "seed {seed}: still pointing");
+        stand(&mut w, &away, 3_000);
+        assert!(!w.cl[b].remotes.contains_key(&id), "seed {seed}: out of range again");
+        set(&mut w, a, NODE_POINT, vec![0]);
+        stand(&mut w, &away, 3_000);
+        assert_eq!(node(&w.cl[late], id, NODE_POINT), Some(vec![0]), "seed {seed}: stop");
+        stand(&mut w, &near, 3_000);
+        assert_eq!(node(&w.cl[b], id, NODE_POINT), Some(vec![0]), "seed {seed}: back in range");
+    }
 }
 
 /// Two shots in the body and one in the head: each reaches the victim once and in order, the kill is the shooter's, and

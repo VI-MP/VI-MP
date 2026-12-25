@@ -199,7 +199,8 @@ with `body_weapons`, the body attach points are shown so carried weapons sit on 
 the player does with the fishing rod, binoculars or flashlight in hand: the copy's flashlight is lit, and its rod's
 item interaction stage set while it runs one. Binoculars at the eyes are not in GADGET: they go as aiming in WEAPON,
 so a copy raises them as it raises a gun. POINT is the player pointing (point_key held on foot): the copy plays the
-game's own pointing gesture, upper body only, its arm turned to the spot. All three are nodes on the player: the
+game's upper-body gesture and fits the spine, shoulder and arm to the spot on its own skeleton. The owner's
+heading comes from normal movement updates. Joint rotations stay off the wire. All three are nodes on the player: the
 server keeps and passes them as any node (nothing changed there), and an older client ignores them.
 
 Explosions (0.3.0, `explosion_sync`): EVENT 7 EXPLOSION on the player's own entity, data f32 x, y, z, i32 the game's

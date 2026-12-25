@@ -14,6 +14,8 @@
 // Included by vimp.cpp inside its namespace, after carry.h. Log lines start "gear:".
 #pragma once
 
+#include "pointpose.h"
+
 namespace gearsync {
 
 // ---- guarded calls (no C++ objects in these frames: __try needs none) ----------------------------------------------
@@ -194,11 +196,114 @@ bool stopAnim(Ped p, Hash dict, Hash clip) {
     }
 }
 
-// SET_IK_TARGET(ped, the right arm, no entity (the spot is the world's), bone -1, the spot, 0, blend in -1, blend
-// out -1): the pointing arm reaches toward the spot, for this frame.
-bool armAt(Ped p, float x, float y, float z) {
+struct PointStats {
+    uint64_t since = 0;
+    unsigned sent = 0, received = 0, applied = 0, errors = 0;
+    void report(uint64_t now) {
+        if (!since) since = now;
+        if (now - since < 60000) return;
+        if (sent || received || applied || errors)
+            logf("gear: pointing (60 s): sent %u, received %u, copy pose frames applied %u, errors %u",
+                 sent, received, applied, errors);
+        since = now;
+        sent = received = applied = errors = 0;
+    }
+} g_pointStats;
+
+// Only our own gesture uses the exclusive Lua preview. Bind each copy's
+// actual skeleton and fall back to arm IK on unsupported rigs.
+struct PointSpine {
+    inline static const std::string name = ":vimp/pointing";
+    std::unique_ptr<playerbones::CopyPose, playerbones::Unbind> copy;
+    pointpose::Chain chain;
+    pointpose::Arm arm;
+    unsigned token = 0, observed = 0, gestureFrames = 0;
+    uint64_t retryAt = 0;
+
+    bool bound() const { return token || copy; }
+
+    void clear() {
+        if (token) playerbones::clear(name);
+        copy.reset();
+        token = observed = 0;
+    }
+
+    void begin(Ped ped, bool local, uint64_t now) {
+        clear();
+        retryAt = now + 2000;
+        static bonepreview::Scan rig{};
+        rig.tagCount = pointpose::capacity;
+        for (int i = 0; i < rig.tagCount; ++i) rig.tags[i] = gear::joaat(pointpose::names[i]);
+        if (local) token = playerbones::scan(name, rig);
+        else if (playerbones::install()) {
+            copy.reset(new playerbones::CopyPose{});
+            if (!copy->bind(ped, rig)) copy.reset();
+        }
+        if (!bound() || !chain.bind(rig)) { clear(); return; }
+        bindArm(ped, rig);
+    }
+
+    void bindArm(Ped ped, const bonepreview::Scan& rig) {
+        // Right upper arm, forearm, hand and opposite upper arm, resolved
+        // on this ped. The preview checks the chain before using the ids.
+        __try {
+            arm = {PED::GET_PED_BONE_INDEX(ped, 46065), PED::GET_PED_BONE_INDEX(ped, 54187),
+                   PED::GET_PED_BONE_INDEX(ped, 22798), PED::GET_PED_BONE_INDEX(ped, 37873)};
+            if (!arm.bound(rig)) arm = {};
+            else arm.bindExtras(rig, PED::GET_PED_BONE_INDEX(ped, 54802), PED::GET_PED_BONE_INDEX(ped, 16747),
+                                PED::GET_PED_BONE_INDEX(ped, 16748), PED::GET_PED_BONE_INDEX(ped, 16749),
+                                PED::GET_PED_BONE_INDEX(ped, 16731), PED::GET_PED_BONE_INDEX(ped, 16732));
+        } __except (EXCEPTION_EXECUTE_HANDLER) { arm = {}; }
+    }
+
+    void apply(Ped ped, const gear::Reach& reach) {
+        if (!bound()) return;
+        bonepreview::Batch edits{};
+        chain.pose(reach.twist, edits);
+        arm.pose(reach, edits);
+        unsigned passes = 0;
+        const char* error = nullptr;
+        if (copy) error = copy->update(ped, edits, arm, passes);
+        else if (!edits.count || !playerbones::previewPose(name, token, edits, passes, arm))
+            error = "local preview unavailable";
+        if (copy && passes > observed) {
+            g_pointStats.applied += passes - observed;
+            gestureFrames += passes - observed;
+            observed = passes;
+        }
+        if (error) {
+            logf("gear: pointing on %s fell back to arm IK (%s)", copy ? "a copy" : "our ped", error);
+            ++g_pointStats.errors;
+            clear();
+        }
+    }
+};
+PointSpine g_pointSpine;
+
+// Only the arm target is local to this pose. The network still carries the camera's world target.
+bool armAt(Ped p, gear::Pointing& point, PointSpine& spine, uint64_t now, bool local) {
     __try {
-        gta::invoke<void>(gear::kIkTarget, p, gear::kIkArmRight, Entity{}, -1, vec(x, y, z), 0, -1, -1);
+        Vector3 pos = ENTITY::GET_ENTITY_COORDS(p, FALSE);
+        const float h = ENTITY::GET_ENTITY_HEADING(p);
+        auto& reach = point.reach;
+        reach.face(point.at[0] - pos.x, point.at[1] - pos.y, h, now, spine.bound());
+        // Copies already follow the owner's pose. Never steer a walking player.
+        if (local && reach.active) {
+            const float turn = reach.turn(spine.bound());
+            if (turn != 0 && ENTITY::GET_ENTITY_SPEED(p) < 0.1f && !ENTITY::IS_ENTITY_IN_AIR(p) &&
+                !pedread::read(p, pedread::State::falling) && !pedread::read(p, pedread::State::climbing) &&
+                !pedread::read(p, pedread::State::swimming) && !pedread::read(p, pedread::State::jumping))
+                PED::SET_PED_DESIRED_HEADING(p, h + turn);
+        }
+        auto hand = reach.aim(point.at, pos.x, pos.y, pos.z, h, now, spine.bound(), spine.arm.clavicle != 0);
+        spine.apply(p, reach);
+        if (spine.bound()) {
+            const float gaze = h + std::clamp(reach.facing - reach.twist, -1.28f, 1.28f);
+            PED::SET_IK_TARGET(p, 1, Entity{}, -1, vec(pos.x - std::sin(gaze) * 5.f, pos.y + std::cos(gaze) * 5.f,
+                               pos.z + .65f + std::sin(reach.pitch) * 4.f), 0, -1, -1);
+        }
+        // Target mode 2 aligned the extended index finger in the local pointing test.
+        vh::invoke<void>(gear::kIkTarget, p, gear::kIkArmRight, Entity{}, -1, vec(hand.x, hand.y, hand.z), 2, 0, 120);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -212,10 +317,26 @@ struct Theirs {
     gear::Copy gadget;
     bool haveGadget = false;
     gear::Pointing point;
+    PointSpine spine;
+    Ped pointPed{};
     bool pointWanted = false, pointGaveUp = false;
     float pointAt[3] = {};
+
+    void release() {
+        spine.clear();
+        point = {};
+        pointPed = Ped{};
+        pointGaveUp = false;
+    }
 };
 std::map<uint16_t, Theirs> g_theirs;
+
+void forget(uint16_t id) { g_theirs.erase(id); }
+
+void releasePed(Ped ped) {
+    for (auto& [id, t] : g_theirs)
+        if (t.pointPed == ped) t.release();  // keep POINT for a replacement ped
+}
 
 gear::Sender g_loadout;
 gear::Use g_useSent;
@@ -429,11 +550,13 @@ void gadgetTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
 // ---- pointing -----------------------------------------------------------------------------------------------------
 // One frame of a ped's gesture: asked for, played, kept playing, the arm turned to the spot; stopped when it ends.
 // false: given up (its dictionary never loaded).
-bool pointStep(Ped ped, gear::Pointing& p, uint64_t model, uint64_t now, const char* who) {
+bool pointStep(Ped ped, gear::Pointing& p, PointSpine& spine, uint64_t model, uint64_t now, const char* who) {
+    const bool local = &p == &g_myPoint;
     uint32_t pid = ped.valid() ? pedId(ped) : 0;
     bool loaded = p.dict && dictLoaded(p.dict);
     switch (p.step(now, pid ? pid : 1, loaded)) {
     case gear::Pointing::REQUEST: {
+        spine.clear();
         gear::Clip c = gear::pointClip(model, callBoolPed(gear::kIsMale, ped) != 0);
         p.dict = gear::joaat(c.dict);
         p.clip = gear::joaat(c.clip);
@@ -441,13 +564,17 @@ bool pointStep(Ped ped, gear::Pointing& p, uint64_t model, uint64_t now, const c
         break;
     }
     case gear::Pointing::PLAY: {
+        spine.gestureFrames = 0;
+        spine.begin(ped, local, now);
         alignas(16) static uint8_t block[gear::kPointBlock];
         gear::pointParams(block, p.dict, p.clip);
         playScripted(ped, block);
-        logf("gear: %s points (gesture 0x%08X/0x%08X)", who, p.dict, p.clip);
+        logf("gear: %s points (gesture 0x%08X/0x%08X, %s)", who, p.dict, p.clip,
+             spine.bound() ? "joint pose" : "arm IK only");
         break;
     }
     case gear::Pointing::REPLAY_CHECK:
+        if (!local && !spine.bound() && now >= spine.retryAt) spine.begin(ped, false, now);
         if (playingAnim(ped, p.dict, p.clip) == 0) {
             alignas(16) static uint8_t block[gear::kPointBlock];
             gear::pointParams(block, p.dict, p.clip);
@@ -457,23 +584,28 @@ bool pointStep(Ped ped, gear::Pointing& p, uint64_t model, uint64_t now, const c
         break;
     case gear::Pointing::STOP:
         stopAnim(ped, p.dict, p.clip);
-        logf("gear: %s stops pointing", who);
+        if (local) logf("gear: we stop pointing");
+        else logf("gear: %s stops pointing (%u copy pose frames)", who, spine.gestureFrames);
         break;
     case gear::Pointing::GIVE_UP:
+        ++g_pointStats.errors;
         logf("gear: the pointing gesture 0x%08X did not load in 8 s for %s: not played", p.dict, who);
         return false;
     default:
         break;
     }
-    if (p.started && p.on && !armAt(ped, p.at[0], p.at[1], p.at[2]) && !g_armFaultSaid) {
+    if (!p.on) spine.clear();
+    if (p.started && p.on && !armAt(ped, p, spine, now, local)) {
+        ++g_pointStats.errors;
+        spine.clear();
+        if (!g_armFaultSaid) logf("gear: pointing pose update faulted (guarded)");
         g_armFaultSaid = true;
-        logf("gear: SET_IK_TARGET faulted (guarded): the pointing arm is not turned to the spot");
     }
     return true;
 }
 
 void pointOurs(Ped me, uint64_t now, bool connected) {
-    if (!pointOn() && !g_myPoint.started && !g_pointSent.sentOn) return;
+    if (!pointOn() && !g_myPoint.on && !g_myPoint.started && !g_pointSent.sentOn) return;
     bool key = pointOn() && gameInFront() && !ui::g_typing && !ui::g_menuOpen && (GetAsyncKeyState(g_cfg.pointKey) & 0x8000) != 0;
     // Pressed while nothing else had the keyboard, held since.
     g_keyHeld = key && (g_keyHeld || (!ui::g_typing && !ui::g_menuOpen));
@@ -481,28 +613,37 @@ void pointOurs(Ped me, uint64_t now, bool connected) {
     bool may = g_keyHeld && me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !pedread::read(me, pedread::State::in_any_vehicle) &&
                !pedread::read(me, pedread::State::ragdoll) && !gta::invoke<BOOL>(0xB41E31626C906982ull, player);  // IS_PLAYER_FREE_AIMING
     float at[3] = {};
-    if (may) aimPoint(at);
+    if (may) {
+        aimPoint(at);
+        may = std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]);
+    }
     if (!g_myPoint.on && !may && !g_myPoint.started && !g_pointSent.sentOn) return;
     g_myPoint.on = may;
     std::memcpy(g_myPoint.at, at, 12);
-    if (!pointStep(me, g_myPoint, modelOf(me), now, "we")) g_myPoint.on = false;
+    if (!pointStep(me, g_myPoint, g_pointSpine, modelOf(me), now, "our ped")) g_myPoint.on = false;
     if (connected && g_pointSent.due(g_myPoint.on, at, now)) {
         pushNode(static_cast<uint16_t>(g_myId), gear::NODE_POINT, gear::writePoint(g_myPoint.on, at));
         g_pointSent.sent(g_myPoint.on, at, now);
+        ++g_pointStats.sent;
     }
 }
 
 void pointTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
     bool on = t.pointWanted && !t.pointGaveUp && !rm.vehNet && !rm.dead;
-    if (!on && !t.point.started) {
-        t.point.on = false;
+    if (!on && !t.point.asked) return;
+    if (!pedOrdersOk(rm.ped) || !pedId(rm.ped)) {
+        // A simplified ped may regain its components. Retain its clip and
+        // id so step() can still stop the loop if the key was released.
+        t.spine.clear();
+        t.point.reach = {};
         return;
     }
+    t.pointPed = rm.ped;
     t.point.on = on;
     std::memcpy(t.point.at, t.pointAt, 12);
     char who[48];
     std::snprintf(who, sizeof who, "player %u's copy", id);
-    if (!pointStep(rm.ped, t.point, rm.model, now, who)) t.pointGaveUp = true;
+    if (!pointStep(rm.ped, t.point, t.spine, rm.spawnedModel, now, who)) t.pointGaveUp = true;
 }
 
 // ---- nodes, steps -------------------------------------------------------------------------------------------------
@@ -526,10 +667,11 @@ bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d) {
         bool on = false;
         float at[3] = {};
         if (gear::readPoint(d, on, at)) {
+            ++g_pointStats.received;
             if (on != t.pointWanted) t.pointGaveUp = false;
             t.pointWanted = on;
             if (on) std::memcpy(t.pointAt, at, 12);
-        }
+        } else ++g_pointStats.errors;
     }
     return true;
 }
@@ -540,6 +682,7 @@ void step(Ped me, uint64_t weapon, uint64_t now) {
     if (loadoutOn()) loadoutOurs(me, now, connected);
     if (gadgetOn()) gadgetOurs(me, weapon, now, connected);
     pointOurs(me, now, connected);
+    g_pointStats.report(now);
     if (loadoutOn()) attachReport(me, now);
     for (auto it = g_theirs.begin(); it != g_theirs.end();) {
         auto r = g_remotes.find(it->first);
@@ -548,13 +691,13 @@ void step(Ped me, uint64_t weapon, uint64_t now) {
             continue;
         }
         Remote& rm = r->second;
-        bool here = rm.kind == ENTITY_PLAYER && rm.spawned && !rm.stale && ENTITY::DOES_ENTITY_EXIST(rm.ped);
+        bool here = rm.kind == ENTITY_PLAYER && rm.spawned && !rm.stale && !rm.left && ENTITY::DOES_ENTITY_EXIST(rm.ped);
         if (here) {
             if (loadoutOn() && !rm.dead) loadoutTheirs(it->first, rm, it->second, now);
             if (loadoutOn() && !rm.dead && !rm.vehNet) bodyTheirs(it->first, rm, it->second, now);
             if (gadgetOn() && !rm.dead && !rm.vehNet) gadgetTheirs(it->first, rm, it->second, now);
-            pointTheirs(it->first, rm, it->second, now);  // also stops a gesture once point_sync is turned off
-        }
+            pointTheirs(it->first, rm, it->second, now);
+        } else it->second.release();
         ++it;
     }
 }

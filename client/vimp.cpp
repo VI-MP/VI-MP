@@ -10,6 +10,8 @@
 // Protocol: docs/PROTOCOL.md (the Rust side is proto/src/lib.rs).
 #include <climits>
 #include <mutex>
+#include <memory>
+#include <shared_mutex>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -509,6 +511,8 @@ void hello();
 constexpr uint8_t kNode = 12;  // NODE_CARRY (carry.h)
 }  // namespace carry
 namespace gearsync {  // gearsync.h, after carry.h
+void forget(uint16_t id);
+void releasePed(Ped ped);
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 bool binocularsUp(Ped me, uint64_t weapon);
 void step(Ped me, uint64_t weapon, uint64_t now);
@@ -3048,6 +3052,7 @@ void onItem(const Item& it, uint64_t now) {
         platesync::forget(it.net);
         pedactivity::forget(it.net);
         emotesync::forget(it.net);
+        gearsync::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
         g_controlsVersion.erase(it.net);  // its nodes follow
@@ -3118,6 +3123,7 @@ void onItem(const Item& it, uint64_t now) {
         carry::forgetCarrier(it.net);  // even when GONE and a new ENTITY arrive in the same frame
         pedactivity::forget(it.net);
         emotesync::forget(it.net);
+        gearsync::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
         auto f = g_remotes.find(it.net);
@@ -4570,6 +4576,7 @@ void forgetBodyPlayback(Remote& rm) {
 void deletePed(Remote& rm) {
     dropBlip(rm);
     if (!rm.spawned) return;
+    if (rm.kind == ENTITY_PLAYER) gearsync::releasePed(rm.ped);
     if (entity_view::exists(rm.ped)) {
         pedactivity::releasePhone(rm);
         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(rm.ped, TRUE, TRUE);
@@ -6402,6 +6409,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     motionStep(rm, now);  // motion_timeline: every frame, whatever returns early below
     if (!entity_view::exists(rm.ped)) {
         logf("player %u (%s): the game removed our ped; creating it again", id, rm.name.c_str());
+        gearsync::releasePed(rm.ped);
         rm.phoneCopy = {};
         rm.spawned = false;
         rm.ped = Ped{};
@@ -11010,8 +11018,8 @@ void tickBody() {
     frontend::step();
     npcsync::step(me, now);
     carry::step(me, now);
-    gearsync::step(me, g_heldItem, now);
     lookat::step(me, now);
+    gearsync::step(me, g_heldItem, now);  // pointing has the last word on head IK
     grimesync::step(me, now);
     typingsync::step(now);
     ridesync::step(me, now);

@@ -9,15 +9,15 @@
 //   flag and aim point), so the copy raises them as it raises a gun; a lit flashlight and the fishing rod's item
 //   interaction stage go in a GADGET node, and the copy's flashlight is lit, its rod's stage set while it runs one.
 //   The gadget itself is already given to the copy by weaponsync.h (with no ammo, as the game's scripts give them).
-// - point_sync: point_key (B) held on foot and the character points where the camera looks, with the game's own
-//   pointing gesture, upper body only (the legs keep walking), the arm turned at the spot; the others see it through
-//   a POINT node.
+// - point_key (B) held on foot and the character points where the camera looks, with the game's own
+//   upper-body gesture. The POINT node carries the camera's world target. Each client fits the arm
+//   and spine to its own copy of the character. Only the owner turns the feet.
 //
 // The nodes (docs/PROTOCOL.md), on a player, from its owner; the server keeps and passes them as any node, and an
 // older client ignores them, so nothing needs a handshake:
-//   14 LOADOUT: u8 format (1), u8 n (0..48), u16 0, then n x u32 item hash (sorted, no repeats)
-//   15 GADGET:  u32 the item in hand, u8 flags (bit 0 flashlight lit), u32 item interaction state (0: none)
-//   16 POINT:   u8 1 pointing / 0 not, then while pointing f32 x, y, z (where)
+//   21 LOADOUT: u8 format (1), u8 n (0..48), u16 0, then n x u32 item hash (sorted, no repeats)
+//   22 GADGET:  u32 the item in hand, u8 flags (bit 0 flashlight lit), u32 item interaction state (0: none)
+//   23 POINT:   u8 1 pointing / 0 not, then while pointing f32 x, y, z (where)
 //
 // Ported from vimp (gecko-vimp), https://github.com/Geckomacabre/vimp, commit c4a47fe, GPL-3.0-or-later, Copyright (c)
 // the vimp contributors: the loadout as a sorted set sent on change and given once per loadout and copy
@@ -411,7 +411,10 @@ inline bool readPoint(const std::vector<uint8_t>& d, bool& on, float at[3]) {
     if (d.empty()) return false;
     on = (d[0] & 1) != 0;
     if (on && d.size() < 13) return false;
-    if (on) std::memcpy(at, d.data() + 1, 12);
+    if (on) {
+        std::memcpy(at, d.data() + 1, 12);
+        if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return false;
+    }
     return true;
 }
 
@@ -435,8 +438,120 @@ struct PointSender {
     void reset() { *this = PointSender{}; }
 };
 
+// POINT carries the distant spot, not a wrist position. Build a reachable target in each
+// ped's frame. Headings are radians, counterclockwise from +Y. A right arm has less
+// room across the chest than out to the side. Never chase a target behind the back.
+struct Reach {
+    float yaw = 0, pitch = 0, facing = 0, twist = 0, previousArmAngle = 0;
+    float swivel = 0, drop = 0, clearance = 0, collar = 0;
+    uint64_t last = 0;
+    bool active = false;
+
+    static constexpr float rad = 0.01745329252f;
+    // Shoulder travel relative to the chest, and spine travel relative to the feet.
+    static float shoulderLimit(bool left) { return (left ? 32.f : 54.f) * rad; }
+    static float spineLimit(bool left) { return (left ? 54.f : 46.f) * rad; }
+
+    // The shoulder leads. Only pass the excess to the spine after the arm
+    // has caught up, even on a single-frame pan to the opposite side.
+    void face(float dx, float dy, float heading, uint64_t now, bool spine) {
+        float target = std::hypot(dx, dy) < 0.01f ? 0.f : std::remainder(std::atan2(-dx, dy) - heading, 360.f * rad);
+        const bool fresh = !active || now - last > 350;
+        if (!fresh && std::fabs(target) > 2.45f && std::fabs(facing) > 2.45f)
+            target = std::copysign(std::fabs(target), facing);
+        facing = target;
+        const float dt = fresh ? 0.f : std::min(.05f, (now - last) * .001f);
+        const bool left = facing > 0;
+        const float limit = shoulderLimit(left);
+        const bool atLimit = (left ? yaw : -yaw) >= limit - rad;
+        const float allowed = atLimit ? spineLimit(left) : std::max(0.f, left ? twist : -twist);
+        const float want = std::copysign(std::clamp(std::fabs(facing) - limit, 0.f, allowed), facing);
+        if (!spine || fresh) twist = 0;
+        else twist += (want - twist) * (1.f - std::exp(-11.f * dt));
+    }
+
+    // Leave a six-degree margin so small camera corrections do not shuffle the feet.
+    float turn(bool spine) const {
+        const bool left = facing > 0;
+        if (spine && (left ? twist : -twist) < spineLimit(left) - 1.5f * rad) return 0.f;
+        const float limit = spine ? shoulderLimit(left) + spineLimit(left) : 36.f * rad;
+        return std::fabs(facing) > limit ? facing - std::copysign(limit - 6.f * rad, facing) : 0;
+    }
+
+    static float smooth(float u) {
+        u = std::clamp(u, 0.f, 1.f);
+        return u * u * (3.f - 2.f * u);
+    }
+
+    struct Hand { float x, y, z; };
+    Hand aim(const float at[3], float x, float y, float z, float heading, uint64_t now, bool spine = false,
+             bool hasCollar = true) {
+        const float sideX = std::cos(heading + twist), sideY = std::sin(heading + twist);
+        const float sx = x + 0.18f * sideX, sy = y + 0.18f * sideY, sz = z + .43f;
+        const float dx = at[0] - sx, dy = at[1] - sy, dz = at[2] - sz;
+        const float forward = dy * sideX - dx * sideY, left = -(dx * sideX + dy * sideY);
+        const float horizontal = std::hypot(dx, dy);
+        const bool fresh = !active || now - last > 350;
+        float azimuth = horizontal > 0.01f ? std::atan2(left, forward) : 0.0f;
+        // Keep the same side when the camera crosses the wrap at +/- pi.
+        if (!fresh && std::fabs(azimuth) > 2.45f && std::fabs(previousArmAngle) > 2.45f)
+            azimuth = std::copysign(std::fabs(azimuth), previousArmAngle);
+        previousArmAngle = azimuth;
+        const float targetPitch = std::clamp(std::atan2(dz, horizontal), spine ? -1.27f : -.95f, .87f);
+        const float alpha = fresh ? 1.0f : 1.0f - std::exp(-0.022f * static_cast<float>(now - last));
+        pitch = fresh ? targetPitch : pitch + alpha * (targetPitch - pitch);
+        // A low target needs a longer reach and less crossover. Blend out of
+        // the level gesture gradually so the elbow never folds toward the ribs.
+        const float down = smooth((-pitch - .25f) / .70f);
+        const float level = spine ? 22.f : 44.f;
+        const float across = (level + down * (21.f - level)) * rad;
+        const float outside = (76.f - down * 11.f) * rad;
+        const float minYaw = spine ? -shoulderLimit(false) : -outside;
+        const float maxYaw = spine ? shoulderLimit(true) : across;
+        const float targetYaw = std::clamp(azimuth, minYaw, maxYaw);
+        yaw = fresh ? targetYaw : std::clamp(yaw + alpha * (targetYaw - yaw), minYaw, maxYaw);
+        // After the first centimetre of hand travel, move the shoulder socket
+        // forward. Subtract that rotation from IK since the collar carries the arm.
+        const float slack = .01f / .48f;
+        const float fraction = smooth((std::fabs(yaw) - slack) / (shoulderLimit(yaw > 0) - slack));
+        collar = spine && hasCollar ? (yaw > 0 ? 12.f : -6.f) * rad * fraction : 0.f;
+        const float armYaw = std::clamp(yaw - collar, -outside, across);
+        active = true;
+        last = now;
+        // Use the combined angle so the bend remains as the spine catches up.
+        // Keep the elbow ahead of the ribs when the target moves down.
+        const float cross = spine ? smooth((twist + yaw) / (40.f * rad)) : 0.f;
+        const float farLeft = smooth((twist + yaw - 40.f * rad) / (32.f * rad));
+        const float outward = spine ? smooth(-(twist + yaw) / (60.f * rad)) : 0.f;
+        const float high = cross * (1.f - down), low = cross * down;
+        swivel = high * .36f + low * .55f;
+        drop = -.54f + down * .64f;
+        clearance = spine ? .185f * down : 0.f;
+        const float shorten = spine ? .055f * cross + .04f * outward + .04f * farLeft
+                                     : -.045f * std::max(0.f, yaw / across);
+        const float length = .48f + .22f * down - shorten * (1.f - down);
+        // Let the finger point more steeply than the shoulder-to-hand axis.
+        // Pulling the whole arm vertically down would put it against the ribs.
+        const float flat = length * std::cos(std::max(-1.02f, pitch));
+        float right = .18f - flat * std::sin(armYaw), forwardReach = flat * std::cos(armYaw);
+        float height = sz - .12f * down + length * std::sin(pitch);
+        if (spine) {
+            right += .035f * high + .12f * low;
+            forwardReach += .16f * low + .055f * down;
+            height -= .08f * high;
+        } else if (yaw > 0) {
+            forwardReach = std::max(forwardReach, yaw / across * (.46f - .08f * down));
+            right = std::max(right, -.13f);
+        }
+        return {x + right * std::cos(heading) - forwardReach * std::sin(heading),
+                y + right * std::sin(heading) + forwardReach * std::cos(heading),
+                height};
+    }
+};
+
 // A ped pointing (ours or a copy): the gesture to play, whether it was started, when it was asked and looked at.
 struct Pointing {
+    Reach reach;
     bool on = false;
     float at[3] = {};
     uint64_t ped = 0;        // the caller's id for the ped it plays on (another one starts over)
@@ -449,6 +564,7 @@ struct Pointing {
     // What to do this frame for ped `pedId` (its gesture `d`/`c`, chosen by the caller when asked). The caller turns the
     // arm (SET_IK_TARGET) every frame while started && on.
     Act step(uint64_t now, uint64_t pedId, bool loaded) {
+        if (!on || pedId != ped) reach = {};
         if (!on) {
             if (started && ped == pedId) {
                 started = asked = false;

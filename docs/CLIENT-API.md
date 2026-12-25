@@ -1151,6 +1151,9 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 Use this for a temporary fitting or character editor. It affects only the local human player, with no network
 messages or persistence. Check that GetPlayerBoneRig exists on older clients. On an unsupported game build,
 a conflicting pose hook or a busy rig the scan returns no values. Only one resource holds a scan at a time.
+The local pointing gesture also uses this preview while held. If a script already owns the rig, pointing
+uses the arm alone and leaves that preview intact. If pointing owns the rig, retry after releasing the key.
+Other players' pointing gestures use separate rigs and do not hold the local preview.
 
     local token, bones, ids = GetPlayerBoneRig({0x34c53e77}) -- skel_head
     if token and bones[ids[1]] then

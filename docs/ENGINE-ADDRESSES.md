@@ -838,6 +838,11 @@ each (quaternion at 0, translation at 4, scale at 8). Object rows begin at N+1 a
 16-bit index map follows 2*N+1 rows. The worker validates mapping and parent before staging
 writes and restores the local values after refresh. No pose buffer pointers are retained.
 
+Pointing uses this evaluation path for the player and for each pointing copy. The script thread
+binds a separate scan to each copy's skeleton and refreshes its pose while the gesture is active.
+The worker uses only the matching scan. It skips expired edits, and a failed validation disables
+that binding. Copies never take ownership of the local script preview.
+
 ## Vehicle plate text (`client/localplate.h`)
 
 The layout and refresh sequence come from letilav0's [VISE vehicle cosmetics research, section 3.2](https://github.com/letilav0/VISE/blob/1aba18c143e96b9eda6b8170456d1e0fcbd5ec4c/docs/re-deep/vehicle-paints-cosmetics-1.0.2.1.md)
