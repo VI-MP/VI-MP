@@ -590,6 +590,8 @@
   "mac.password_optional": "Server password, if it has one",
   "mac.play_no_wine": "{runtime} could not find its Wine runtime. Check your {runtime} setup.",
   "mac.play_crashed": "{runtime} stopped unexpectedly. Try lower graphics settings, then inspect the local logs if it happens again.",
+  "mac.play_permission": "macOS is asking whether VI:MP may open the folder your game is in. Press Allow in that window and the game starts.",
+  "mac.play_denied": "macOS does not let VI:MP open the folder your game is in. Allow it in System Settings > Privacy & Security > Files & Folders, then press Play again.",
   "mac.play_loading": "The game opened, but the VI:MP client has not loaded yet. Check the game window.",
   "mac.play_no_response": "VI:MP has not received a server welcome. The game is still open; check the server and connection.",
   "mac.play_exited_early": "{runtime} closed before VI:MP joined a server.",

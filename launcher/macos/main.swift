@@ -166,6 +166,8 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
 
     func applicationWillTerminate(_ notification: Notification) {
         playTimer?.invalidate()
+        // The client never loaded: without this the start stays behind with no window, and holds up the next one.
+        if let playProcess, clientSeenAt == nil, !welcomed { MacPlay.stop(playProcess) }
         playNUI?.stop()
     }
 
@@ -489,6 +491,20 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                 host?.stop()
             }
             do {
+                // Before anything is started: a game layer that has to wait for macOS's question waits without a word.
+                let question = Task { [weak self] in
+                    try await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard let self, playPreparation == token else { return }
+                    updatePlayIssue(PlayIssue(id: id, key: "mac.play_permission"))
+                }
+                let needed = [runtime.script, MacPlay.game(game), sourceData].compactMap { $0 }
+                let allowed = await Task.detached { MacPlay.allowed(needed) }.value
+                question.cancel()
+                guard playPreparation == token else { return }
+                if playIssue != nil { playIssue = nil; state() }
+                errorKey = "mac.play_denied"
+                guard allowed else { throw CocoaError(.fileReadNoPermission) }
+                errorKey = "mac.play_prepare_failed"
                 let folder = try await Task.detached { () throws -> URL in
                     let fm = FileManager.default
                     let parent = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)

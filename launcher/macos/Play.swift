@@ -116,6 +116,43 @@ enum MacPlay {
         }
     }
 
+    /// Whether macOS lets this app open one of these. An open waits for as long as macOS shows its question about the
+    /// folder (Downloads, Documents, an external disk), so never call this on the main thread. Only the player's "no"
+    /// counts: a file that is not there or cannot be read for another reason is reported where it is used.
+    static func allowed(_ urls: [URL]) -> Bool {
+        urls.allSatisfy { url in
+            let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+            if fd >= 0 { close(fd); return true }
+            return errno != EPERM
+        }
+    }
+
+    /// The processes started by `root`, by the ones it started and so on, the last ones first.
+    static func descendants(of root: pid_t) -> [pid_t] {
+        var found: [pid_t] = [], next = [root]
+        while let parent = next.popLast(), found.count < 512 {
+            var pids = [pid_t](repeating: 0, count: 256)
+            let size = Int32(pids.count * MemoryLayout<pid_t>.stride)
+            let count = Int(proc_listchildpids(parent, &pids, size))
+            guard count > 0 else { continue }
+            let children = pids.prefix(count).filter { $0 > 1 && !found.contains($0) }
+            found += children
+            next += children
+        }
+        return found.reversed()
+    }
+
+    /// Ends a start that did not get to the game: the script and what it started. Wine's own server and services end
+    /// by themselves once none of its programs is left.
+    static func stop(_ process: Process, wait: TimeInterval = 2) {
+        guard process.isRunning else { return }
+        let pids = descendants(of: process.processIdentifier) + [process.processIdentifier]
+        for pid in pids { kill(pid, SIGTERM) }
+        let end = Date().addingTimeInterval(wait)
+        while Date() < end, pids.contains(where: { kill($0, 0) == 0 }) { usleep(50_000) }
+        for pid in pids where kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+    }
+
     static func clientPresent(_ root: URL?) -> Bool {
         guard let root else { return false }
         return parts.allSatisfy { file(root.appendingPathComponent($0)) }

@@ -33,6 +33,9 @@ enum PlayTests {
         try fm.copyItem(at: exe, to: wine.appendingPathComponent("wine64"))
         precondition(MacPlay.runtimeKind(wine) == .wineOnly && MacPlay.runtimeRoot(wine) == nil)
         precondition(MacPlay.runtimeKind(game) == .unsupported)
+        // A file that is not there is not a "no" from macOS.
+        precondition(MacPlay.allowed([exe, game, tmp.appendingPathComponent("missing")]))
+        try stopping(tmp)
         let original = data.appendingPathComponent("settings.ini")
         try Data([1, 2, 3]).write(to: original)
         let bad = data.appendingPathComponent("bad-link")
@@ -208,5 +211,26 @@ enum PlayTests {
         let log = session.appendingPathComponent("runtime.log")
         try Data("no Wine at /x/wine: run tools/macos/build-crossover-wine.sh".utf8).write(to: log)
         precondition(MacPlay.observe(session: session) == .missingWine)
+    }
+
+    // The start of a game that never came up ends with everything it started, also what does not listen to SIGTERM.
+    static func stopping(_ tmp: URL) throws {
+        let script = tmp.appendingPathComponent("start.sh")
+        try "#!/bin/sh\nsh -c 'trap \"\" TERM; sleep 60 & echo $! >\"$1.tmp\"; mv \"$1.tmp\" \"$1\"; wait; sleep 60' x \"$1\"\nexit 0\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        let note = tmp.appendingPathComponent("pid")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = [script.path, note.path]
+        try p.run()
+        let end = Date().addingTimeInterval(10)
+        while !FileManager.default.fileExists(atPath: note.path), Date() < end { usleep(20_000) }
+        let text = try String(contentsOf: note, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let started = MacPlay.descendants(of: p.processIdentifier)
+        precondition(started.count == 2 && started.contains(pid_t(text) ?? 0), "\(started) \(text)")
+        MacPlay.stop(p, wait: 0.3)
+        p.waitUntilExit()
+        usleep(200_000)
+        precondition(started.allSatisfy { kill($0, 0) != 0 })
     }
 }

@@ -41,6 +41,11 @@ The session's `mods` folder holds the game's client files only. `vimp.exe`, whic
 `client`: a server that checks its players' game files takes nothing else in `mods`, and an owner's own list
 (`client-hashes`) need not name it.
 
+macOS asks whether VI:MP may open the folder when the game or its layer is in Downloads, Documents, the Desktop or an
+external disk. Play waits for that answer before it starts anything, and says so after 3 seconds. The apps are signed
+ad hoc, so macOS asks again for every new version. Quitting the launcher while the game is still starting, before
+VI:MP's client has loaded, ends that start.
+
 ### Play with WinMac
 
 [WinMac](https://github.com/sahib453/WinMac) runs the same Windows program of the game under CrossOver Wine, with

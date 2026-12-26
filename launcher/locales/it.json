@@ -577,6 +577,8 @@
   "mac.play_refused": "Il server ha rifiutato la connessione. Controlla i requisiti prima di riprovare.",
   "mac.play_no_wine": "{runtime} non trova il runtime di Wine. Controlla la configurazione di {runtime}.",
   "mac.play_crashed": "{runtime} si è chiuso all’improvviso. Prova con una grafica più bassa. Se succede di nuovo, controlla i log locali.",
+  "mac.play_permission": "macOS chiede se VI:MP può aprire la cartella del gioco. Premi Consenti in quella finestra e il gioco si avvia.",
+  "mac.play_denied": "macOS non permette a VI:MP di aprire la cartella del gioco. Consentilo in Impostazioni di Sistema > Privacy e sicurezza > File e cartelle, poi premi di nuovo Gioca.",
   "mac.play_loading": "Il gioco si è aperto, ma il client di VI:MP non si è ancora caricato. Controlla la finestra del gioco.",
   "mac.play_no_response": "VI:MP non ha ricevuto conferma dal server. Il gioco è ancora aperto. Controlla il server e la connessione.",
   "mac.play_exited_early": "{runtime} si è chiuso prima che VI:MP si connettesse a un server.",
