@@ -943,10 +943,12 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                          rm.downTook ? "is down (ragdoll)" : "is not in a ragdoll 400 ms after TASK_KNOCKED_OUT", ++lines == 30 ? " (last such line)" : "");
             }
             Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-            float off = std::hypot(c.x - p.pos[0], c.y - p.pos[1]);
+            // Up and down too: down on a ledge, or on the ground while its player still falls, it was left there.
+            float off = std::hypot(c.x - p.pos[0], c.y - p.pos[1], c.z - p.pos[2]);
             if (off > 2.5f && now - rm.upAt >= 1000) {
                 rm.upAt = now;
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                if (p.vel[2] < -3.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));  // it falls on with them
                 // Being put there can end its ragdoll: it then stood there while its player lay (2 of 4 on 2026-12-22).
                 rm.downAgain = now + 100;
             }
