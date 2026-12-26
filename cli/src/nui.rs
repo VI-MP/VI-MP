@@ -49,20 +49,28 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex};
 use std::time::Duration;
 
 use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::WindowBuilder;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 use wry::{WebContext, WebViewBuilder};
 
+#[path = "nui_cef_bridge.rs"]
+pub(crate) mod cef;
+#[path = "nui_cef_input.rs"]
+mod cef_input;
+use cef_input::CefInput;
+#[path = "nui_cef_trace.rs"]
+mod native_trace;
 #[path = "game_view.rs"]
 mod game_view;
 #[path = "dui.rs"]
@@ -93,6 +101,8 @@ const FROM_SURFACE: u8 = 15;
 // In-game mode only: vimp.asi cannot show the pictures or take the game's input (it says why in its log): back to
 // the window over the game. No fields.
 const TO_SURFACE_OFF: u8 = 16;
+const TO_PROFILE: u8 = 17;
+const FROM_REQUEST_SURFACE_OFF: u8 = 19;
 const FROM_GAME_VIEW: u8 = 18;
 const TO_ZINDEX: u8 = 19;
 const TO_RAW_ROUTE: u8 = 20;
@@ -185,6 +195,7 @@ extern "system" {
 extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
     fn WaitForSingleObject(h: *mut core::ffi::c_void, ms: u32) -> u32;
+    fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
 }
 
 const GW_HWNDNEXT: u32 = 2;
@@ -549,6 +560,13 @@ enum Ev {
     Frame(u8, Vec<Vec<u8>>),
     /// In-game mode: the game's keys and mouse (nui_surface.rs).
     Input(Vec<crate::nui_surface::InputEvent>),
+    CefSurface(crate::nui_surface::Announce),
+    CefFailed,
+    CefMessage(String),
+    /// A page's `fetch` to a raw NUI callback, from CEF's request thread.
+    CefRawCall(CefRawCall),
+    /// A resource's iframe in CEF asks for devices: its name, its origin, 1 microphone | 2 webcam.
+    CefMedia(String, String, u32, cef::MediaAnswer),
     RootReady,
     /// A DUI's page has loaded: its number, and whether it is the root page (dui.rs).
     DuiReady(u32, bool),
@@ -564,26 +582,67 @@ enum Ev {
 type ResourceStore = Arc<Mutex<HashMap<String, HashMap<String, Arc<[u8]>>>>>;
 type PersonalStore = Arc<Mutex<HashMap<String, HashMap<String, Arc<[u8]>>>>>;
 
+struct CefRawCall {
+    res: String,
+    name: String,
+    text: String,
+    metadata: String,
+    later: cef::Later,
+}
+
+/// A page's `fetch` to a raw NUI callback (`RegisterRawNuiCallback`), held until the game answers.
 struct NativeCall {
-    args: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequestedEventArgs,
-    deferral: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Deferral,
-    env: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment,
+    done: Done,
     started: std::time::Instant,
     resource: String,
 }
 
+/// Where the answer to a raw NUI callback goes.
+enum Done {
+    WebView2 {
+        args: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebResourceRequestedEventArgs,
+        deferral: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Deferral,
+        env: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment,
+    },
+    Cef(cef::Later),
+}
+
+/// A raw NUI callback request as the game gets it: the body as text, and its metadata (method, query, headers, the
+/// body in base64 and the resource of the page that asked).
+fn raw_call(method: &str, uri: &str, origin: Option<&str>, headers: &[(String, String)], body: &[u8]) -> (String, String) {
+    let mut raw_headers = Vec::new();
+    let mut all_headers: Vec<(String, String)> = Vec::new();
+    let mut referer = None;
+    for (k, v) in headers {
+        let k = k.to_ascii_lowercase();
+        if k == "referer" { referer = Some(v.as_str()); }
+        match all_headers.iter_mut().find(|(n, _)| *n == k) {
+            Some((_, s)) => { s.push_str(", "); s.push_str(v); }
+            None => all_headers.push((k.clone(), v.clone())),
+        }
+        raw_headers.push(format!(r#"{{"key":{},"value":{}}}"#, js_str(&k), js_str(v)));
+    }
+    let header_json = all_headers.iter().map(|(k, v)| format!("{}:{}", js_str(k), js_str(v))).collect::<Vec<_>>().join(",");
+    let query = uri.split_once('?').map(|(_, q)| format!("?{}", q.split('#').next().unwrap_or(""))).unwrap_or_default();
+    let source = origin.and_then(parse_cfx_url).or_else(|| referer.and_then(parse_cfx_url)).map(|(r, _)| r);
+    let source_field = source.map(|r| format!(r#","resource":{}"#, js_str(&r))).unwrap_or_default();
+    let metadata = format!(r#"{{"method":{},"query":{},"headers":{{{}}},"rawHeaders":[{}],"body64":{}{} }}"#,
+        js_str(method), js_str(&query), header_json, raw_headers.join(","), js_str(&base64(body)), source_field);
+    let text = if body.is_empty() { "{}".to_string() } else { String::from_utf8_lossy(body).to_string() };
+    (text, metadata)
+}
+
 #[derive(Default)]
 struct NativeCalls {
-    routes: HashMap<String, HashSet<String>>,
+    /// Shared with CEF's request thread, which asks `matches` too.
+    routes: RawRoutes,
     pending: HashMap<u32, NativeCall>,
     next: u32,
 }
 
 impl NativeCalls {
     fn matches(&self, res: &str, path: &str) -> bool {
-        self.routes.get(res).is_some_and(|routes| {
-            routes.contains(path) || routes.contains(path.split('/').next().unwrap_or(""))
-        })
+        raw_route_matches(&self.routes, res, path)
     }
 
     fn allocate(&mut self) -> Option<u32> {
@@ -596,6 +655,14 @@ impl NativeCalls {
         None
     }
 
+}
+
+type RawRoutes = Arc<Mutex<HashMap<String, HashSet<String>>>>;
+
+fn raw_route_matches(routes: &RawRoutes, res: &str, path: &str) -> bool {
+    routes.lock().unwrap().get(res).is_some_and(|routes| {
+        routes.contains(path) || routes.contains(path.split('/').next().unwrap_or(""))
+    })
 }
 
 fn finish_native(native: &Rc<RefCell<NativeCalls>>, id: u32, body: &[u8], metadata: Option<&str>, legacy: bool) {
@@ -613,12 +680,22 @@ fn finish_native(native: &Rc<RefCell<NativeCalls>>, id: u32, body: &[u8], metada
 fn complete_native_call(call: NativeCall, status: u16, headers: &str, body: &[u8]) -> windows_core::Result<()> {
     use windows::Win32::UI::Shell::SHCreateMemStream;
     use windows_core::HSTRING;
+    let (args, deferral, env) = match call.done {
+        Done::WebView2 { args, deferral, env } => (args, deferral, env),
+        Done::Cef(later) => {
+            let headers = headers.split("\r\n").filter_map(|l| l.split_once(':'))
+                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+            later.send(cef::Response { status, reason: "NUI".into(), headers, body: cef::Body::Owned(body.to_vec()) });
+            return Ok(());
+        }
+    };
+    let call = (args, deferral, env);
     let result = unsafe {
         let stream = if body.is_empty() { None } else { SHCreateMemStream(Some(body)) };
-        call.env.CreateWebResourceResponse(stream.as_ref(), status as i32, &HSTRING::from("NUI"), &HSTRING::from(headers))
-            .and_then(|response| call.args.SetResponse(&response))
+        call.2.CreateWebResourceResponse(stream.as_ref(), status as i32, &HSTRING::from("NUI"), &HSTRING::from(headers))
+            .and_then(|response| call.0.SetResponse(&response))
     };
-    let completed = unsafe { call.deferral.Complete() };
+    let completed = unsafe { call.1.Complete() };
     result.and(completed)
 }
 
@@ -690,12 +767,17 @@ fn insert_personal_file(store: &PersonalStore, name: &str, path: &str, bytes: Ve
 }
 
 /// A message queued for `ROOT` via WebView2's `PostWebMessageAsJson`.
+#[derive(Clone)]
 struct RootMsg {
     primary: String,
     fallback: Option<String>,
 }
 
 impl RootMsg {
+    fn size(&self) -> usize {
+        self.primary.len() + self.fallback.as_ref().map_or(0, String::len)
+    }
+
     fn plain(json: String) -> Self {
         Self { primary: json, fallback: None }
     }
@@ -716,7 +798,44 @@ impl RootMsg {
 
 /// Sends a pre-serialized JSON object directly to `ROOT`'s `window.chrome.webview` message listener
 /// without compiling or executing JavaScript through V8.
-fn post_root_msg(webview: &wry::WebView, msg: &RootMsg) {
+enum Browser {
+    WebView2(wry::WebView),
+    Cef(cef::Host),
+}
+
+impl Browser {
+    fn set_visible(&self, visible: bool) {
+        match self {
+            Self::WebView2(view) => { let _ = view.set_visible(visible); }
+            Self::Cef(host) => { host.hidden(!visible); }
+        }
+    }
+    fn focus(&self) {
+        match self {
+            Self::WebView2(view) => { let _ = view.focus(); }
+            Self::Cef(host) => { host.focus(true); }
+        }
+    }
+}
+
+fn post_root_msg(browser: &Browser, msg: &RootMsg) {
+    match browser {
+        Browser::WebView2(view) => post_webview_msg(view, msg),
+        Browser::Cef(host) => {
+            if let Some(fallback) = &msg.fallback {
+                host.post_json(&format!(
+                    r#"{{"__vimpNativeRaw":1,"primary":{},"fallback":{}}}"#,
+                    js_str(&msg.primary), js_str(fallback)
+                ));
+            } else {
+                host.post_json(&msg.primary);
+            }
+        }
+    }
+}
+
+/// The same to a WebView2 page (the root, or a DUI's).
+fn post_webview_msg(webview: &wry::WebView, msg: &RootMsg) {
     use windows_core::HSTRING;
     use wry::WebViewExtWindows;
     let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
@@ -731,7 +850,29 @@ fn post_root_msg(webview: &wry::WebView, msg: &RootMsg) {
     }
 }
 
+// The CEF bootstrap shuts down after this DLL entry point returns. All Rust worker
+// threads must have stopped by then, including on startup failure.
+struct WorkerGroup {
+    stop: Arc<AtomicBool>,
+    socket: TcpStream,
+    joins: Vec<std::thread::JoinHandle<()>>,
+}
+impl Drop for WorkerGroup {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = self.socket.shutdown(Shutdown::Both);
+        for worker in self.joins.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[allow(dead_code)] // The companion DLL calls run_with_backend directly.
 pub fn run(args: &[String]) -> Result<(), String> {
+    run_with_backend(args, None)
+}
+
+pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Result<(), String> {
     let arg = |name: &str| -> Option<String> {
         args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
     };
@@ -745,8 +886,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("nui: cannot reach the game: {e}"))?;
     let _ = stream.set_nodelay(true);
     let writer = Arc::new(Mutex::new(stream.try_clone().map_err(|e| e.to_string())?));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let mut workers = WorkerGroup { stop: Arc::new(AtomicBool::new(false)),
+        socket: stream.try_clone().map_err(|e| e.to_string())?, joins: Vec::new() };
 
-    let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
+    let mut event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let builder = WindowBuilder::new()
         .with_title("VI:MP pages")
         .with_decorations(false)
@@ -774,7 +918,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         let proxy = event_loop.create_proxy();
         let mut s = stream;
-        std::thread::spawn(move || loop {
+        workers.joins.push(std::thread::spawn(move || loop {
             let mut len = [0u8; 4];
             if s.read_exact(&mut len).is_err() {
                 let _ = proxy.send_event(Ev::Quit("the game closed the socket".into()));
@@ -804,43 +948,54 @@ pub fn run(args: &[String]) -> Result<(), String> {
             if proxy.send_event(Ev::Frame(kind, fields)).is_err() {
                 return;
             }
-        });
+        }));
     }
     // ~30 Hz: follow the game's window smoothly (only acts when rect/order changes); end with the game.
     {
         let proxy = event_loop.create_proxy();
-        std::thread::spawn(move || {
-            let proc = if pid != 0 { (unsafe { OpenProcess(0x0010_0000, 0, pid) }) as usize } else { 0 };
-            loop {
+        let stop = workers.stop.clone();
+        workers.joins.push(std::thread::spawn(move || {
+            let proc = if pid != 0 { unsafe { OpenProcess(0x0010_0000, 0, pid) } } else { std::ptr::null_mut() };
+            while !stop.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(33));
-                if proc != 0 && unsafe { WaitForSingleObject(proc as *mut core::ffi::c_void, 0) } == 0 {
+                if !proc.is_null() && unsafe { WaitForSingleObject(proc, 0) } == 0 {
                     let _ = proxy.send_event(Ev::Quit("the game ended".into()));
-                    return;
+                    break;
                 }
-                if proxy.send_event(Ev::Tick).is_err() {
-                    return;
-                }
+                if proxy.send_event(Ev::Tick).is_err() { break; }
             }
-        });
+            if !proc.is_null() { unsafe { CloseHandle(proc); } }
+        }));
     }
 
     let files: ResourceStore = Arc::new(Mutex::new(HashMap::new()));
     let personal: PersonalStore = Arc::new(Mutex::new(HashMap::new()));
     let served_personal = personal.clone();
     let data = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("ViMP").join("nui"));
-    let mut web = WebContext::new(data);
     let served = files.clone();
     let cfx_files = files.clone();
     let native = Rc::new(RefCell::new(NativeCalls::default()));
     let calls = writer.clone();
+    let call_ids = Arc::new(Mutex::new(CallIds::default()));
+    let ids_for_webview = call_ids.clone();
     let ready_proxy = event_loop.create_proxy();
-    let builder = WebViewBuilder::new_with_web_context(&mut web)
+    // For cli/tests/nui_media.rs and nui_dui.rs. WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in an
+    // elevated process, which GitHub's runners are.
+    let browser_args = surface_mode.then(|| {
+        let fake = if args.iter().any(|a| a == "--fake-media") { " --use-fake-device-for-media-stream" } else { "" };
+        format!("{SURFACE_BROWSER_ARGS}{fake}")
+    });
+    let make_webview = |web: &mut WebContext, off_screen: bool| -> Result<Browser,String> {
+    let (served, served_personal, cfx_files, calls, ready_proxy) =
+        (served.clone(), served_personal.clone(), cfx_files.clone(), calls.clone(), ready_proxy.clone());
+    let web_ids = ids_for_webview.clone();
+    let builder = WebViewBuilder::new_with_web_context(web)
         .with_transparent(true)
         .with_visible(false)
         .with_custom_protocol("nui".into(), move |_id, req| serve(&served, req))
         .with_custom_protocol("personal".into(), move |_id, req| serve_personal(&served_personal, req))
         .with_ipc_handler(move |req: Request<String>| {
-            handle_ipc(&calls, &ready_proxy, req.body());
+            handle_ipc(&calls, &ready_proxy, Some(&web_ids), req.body());
         })
         .with_new_window_req_handler(|url, _features| {
             // Never WebView2's own popup window: the address, if allowed, goes to Windows.
@@ -859,13 +1014,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .with_url("http://nui.localhost/");
     // In-game mode: the window is off-screen, so Chromium must not count it as hidden (it would stop drawing and
     // slow the pages' timers).
-    let browser_args = surface_mode.then(|| {
-        // For cli/tests/nui_media.rs and nui_dui.rs. WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in an
-        // elevated process, which GitHub's runners are.
-        let fake = if args.iter().any(|a| a == "--fake-media") { " --use-fake-device-for-media-stream" } else { "" };
-        format!("{SURFACE_BROWSER_ARGS}{fake}")
-    });
-    let builder = if let Some(args) = &browser_args {
+    let builder = if let Some(args) = browser_args.clone().filter(|_| off_screen) {
         use wry::WebViewBuilderExtWindows;
         builder.with_additional_browser_args(args)
     } else {
@@ -875,14 +1024,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .build(&window)
         .map_err(|e| format!("nui: cannot start WebView2 (is the WebView2 runtime installed?): {e}"))?;
     install_cfx_nui_protocol(&webview, cfx_files, native.clone(), writer.clone());
-    let views = game_view::install(&webview, writer.clone(), surface_mode);
-    let mut duis = dui::Duis::new(files.clone(), native.clone(), writer.clone(), event_loop.create_proxy(), browser_args);
-    duis.pictures = !args.iter().any(|a| a == "--no-dui-pictures");
-    let mut media = media::install(&webview, writer.clone());
-    let media_proxy = event_loop.create_proxy();
     if std::env::var_os("VIMP_NUI_DEVTOOLS").is_none() {
         game_like(&webview);
     }
+
+    Ok(Browser::WebView2(webview))
+    };
+    let mut web = WebContext::new(data);
 
     // In-game mode: the input ring and the frame event (the picture's sections come with the capture).
     let me_pid = std::process::id();
@@ -894,18 +1042,49 @@ pub fn run(args: &[String]) -> Result<(), String> {
         frame_event = Some(Arc::new(crate::nui_surface::Event::create(&frame_event_name).map_err(|e| format!("nui: {e}"))?));
         let ring = crate::nui_surface::InputRing::create(&input_name, &input_event_name).map_err(|e| format!("nui: {e}"))?;
         let proxy = event_loop.create_proxy();
-        std::thread::spawn(move || {
+        let stop = workers.stop.clone();
+        workers.joins.push(std::thread::spawn(move || {
             let mut batch = Vec::new();
-            loop {
+            while !stop.load(Ordering::Acquire) {
                 ring.read(100, &mut batch);
                 if !batch.is_empty() && proxy.send_event(Ev::Input(std::mem::take(&mut batch))).is_err() {
-                    return;
+                    break;
                 }
             }
-        });
-        // The page acts as if its window had the focus (caret, :focus, keydown) though it never gets it.
-        cdp(&webview, "Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#);
+        }));
     }
+    let paint_count = Arc::new(AtomicU64::new(0));
+    let cef_mode = cef_api.is_some() && surface_mode;
+    let views = game_view::shared(surface_mode);
+    let mut webview = if let Some(api) = cef_api.filter(|_| cef_mode) {
+        match start_cef(api, &window, &event_loop, files.clone(), personal.clone(), native.borrow().routes.clone(),
+                        (views.clone(), writer.clone()), frame_event.clone().expect("surface event"), paint_count.clone(), me_pid) {
+            Ok(host) => Browser::Cef(host),
+            Err(error) => {
+                send(&writer, FROM_LOG, &[b"backend", format!("CEF unavailable: {error}; using WebView2").as_bytes()]);
+                make_webview(&mut web, surface_mode)?
+            }
+        }
+    } else { make_webview(&mut web, surface_mode)? };
+    if surface_mode {
+        match &webview {
+            Browser::WebView2(view) => cdp(view, "Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#),
+            Browser::Cef(host) => { host.hidden(true); }
+        }
+    }
+    let mut duis = dui::Duis::new(files.clone(), native.clone(), writer.clone(), event_loop.create_proxy(), browser_args.clone());
+    duis.pictures = !args.iter().any(|a| a == "--no-dui-pictures");
+    // The microphone and the webcam: the browser's permission request goes to the player (nui_media.rs).
+    let mut media = match &webview {
+        Browser::WebView2(view) => media::install(view, writer.clone()),
+        Browser::Cef(_) => media::cef(writer.clone()),
+    };
+    let media_proxy = event_loop.create_proxy();
+    if let Browser::WebView2(view) = &webview {
+        game_view::install(view, writer.clone(), views.clone());
+    }
+    let activated_cef = matches!(webview, Browser::Cef(_));
+    send(&writer, FROM_LOG, &[b"backend", if activated_cef { b"CEF off-screen" } else { b"WebView2" }]);
     send(&writer, FROM_HELLO, &[]);
 
     let mut last = (0, 0, 0, 0);
@@ -938,11 +1117,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
     // it in vimp.log (not when vimp.asi asked for it: it said so itself).
     let mut fall_back: Option<(String, bool)> = None;
     let mut scale = 0.0f64; // the page's device pixel ratio: the game's monitor's (0: not set yet)
-    let mut translator = crate::nui_surface::Translator::new(unsafe { GetDoubleClickTime() } as u64);
+    let double_click_ms = unsafe { GetDoubleClickTime() } as u64;
+    let mut translator = crate::nui_surface::Translator::new(double_click_ms);
+    let mut cef_input = CefInput::default();
+    let mut cef_replay = CefReplay::default();
+    let cef_events = event_loop.create_proxy();
+    let mut profile: Option<native_trace::TraceRecorder> = None;
+    let mut seen_frames = 0;
+    let mut game_refused_surface = false;
     let started = std::time::Instant::now();
     let mut raised_at = std::time::Instant::now();
+    let mut last_devtools_snapshot: Option<std::time::Instant> = None;
     let mut root_ready = false;
     let mut pending_msgs: Vec<RootMsg> = Vec::new();
+    let mut pending_bytes = 0;
+    let mut queue_full_logged = false;
     let mut focus = FocusState::default();
     let mut focus_dirty = false;
     let mut pages: HashSet<String> = HashSet::new();
@@ -955,7 +1144,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         set_no_activate(window.hwnd() as isize, !wants_act);
     }
 
-    fn apply_focus(window: &tao::window::Window, webview: &wry::WebView, eff: &FocusEffect, game: isize, shown: bool, focus_dirty: &mut bool) {
+    fn apply_focus(window: &tao::window::Window, webview: &Browser, eff: &FocusEffect, game: isize, shown: bool, focus_dirty: &mut bool) {
         if !eff.changed {
             return;
         }
@@ -983,7 +1172,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     fn hide_overlay(
         window: &tao::window::Window,
-        webview: &wry::WebView,
+        webview: &Browser,
         writer: &Arc<Mutex<TcpStream>>,
         shown: &mut bool,
         shown_why: &mut &'static str,
@@ -1007,7 +1196,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     fn show_overlay(
         window: &tao::window::Window,
-        webview: &wry::WebView,
+        webview: &Browser,
         writer: &Arc<Mutex<TcpStream>>,
         focus: &FocusState,
         focus_dirty: &mut bool,
@@ -1044,7 +1233,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
 
-    event_loop.run(move |event, target, flow| {
+    let code = event_loop.run_return(|event, target, flow| {
         *flow = ControlFlow::Wait;
         let ev = match event {
             Event::UserEvent(ev) => ev,
@@ -1067,19 +1256,85 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 *flow = ControlFlow::Exit;
             }
             Ev::Input(events) => {
+                if let Some(trace) = &mut profile {
+                    trace.record(native_trace::Event::InputBatch { events: events.len() as u32 });
+                }
                 let now = started.elapsed().as_millis() as u64;
-                for c in translator.translate(&events, scale, now) {
-                    cdp(&webview, c.method, &c.params);
+                match &webview {
+                    Browser::WebView2(view) => {
+                        for c in translator.translate(&events, scale, now) {
+                            cdp(view, c.method, &c.params);
+                        }
+                    }
+                    Browser::Cef(host) => {
+                        let mut events = events.into_iter().peekable();
+                        while let Some(event) = events.next() {
+                            if event.kind == crate::nui_surface::EV_MOVE &&
+                                events.peek().is_some_and(|next| next.kind == crate::nui_surface::EV_MOVE)
+                            {
+                                continue;
+                            }
+                            if let Some(input) = cef_input.translate(event, scale, now, double_click_ms) {
+                                host.input(&input);
+                            }
+                        }
+                    }
+                }
+            }
+            Ev::CefSurface(a) => {
+                if matches!(webview, Browser::Cef(_)) && surface_on.get() {
+                    surf_state.store(SURF_ANNOUNCED, Ordering::Release);
+                    if let Some(trace) = &mut profile { trace.record(native_trace::Event::SurfaceReady); }
+                    announce_surface(&writer, &a, &frame_event_name, &input_name, &input_event_name);
+                }
+            }
+            Ev::CefMessage(msg) => {
+                if matches!(webview, Browser::Cef(_)) {
+                    match parse_ipc(&msg) {
+                        Some(IpcMsg::RootReady) => {
+                            if !root_ready {
+                                root_ready = true;
+                                flush_pending_root(&webview, &writer, &mut pending_msgs, &mut profile);
+                                pending_bytes = 0;
+                                queue_full_logged = false;
+                            }
+                        }
+                        _ => handle_ipc(&writer, &cef_events, Some(&call_ids), &msg),
+                    }
+                }
+            }
+            Ev::CefRawCall(call) => {
+                let CefRawCall { res, name, text, metadata, later } = call;
+                let mut calls = native.borrow_mut();
+                let Some(id) = calls.allocate() else {
+                    later.send(cef::Response { status: 503, reason: "NUI".into(), headers: Vec::new(), body: cef::Body::Empty });
+                    return;
+                };
+                let id_text = id.to_string();
+                let fields = [res.as_bytes(), name.as_bytes(), text.as_bytes(), id_text.as_bytes(), metadata.as_bytes()];
+                calls.pending.insert(id, NativeCall { done: Done::Cef(later), started: std::time::Instant::now(), resource: res.clone() });
+                drop(calls);
+                if let Err(e) = send_checked(&writer, FROM_CALL, &fields) {
+                    eprintln!("vimp nui: could not send raw callback: {e}");
+                    let call = native.borrow_mut().pending.remove(&id);
+                    if let Some(call) = call {
+                        let _ = complete_native_call(call, 503, "Content-Type: text/plain\r\n", b"NUI callback unavailable");
+                    }
+                }
+            }
+            Ev::CefMedia(name, origin, wanted, answer) => media.ask_cef(&name, &origin, wanted, answer),
+            Ev::CefFailed => {
+                if matches!(webview, Browser::Cef(_)) {
+                    fall_back = Some(("CEF renderer unavailable".into(), true));
                 }
             }
             Ev::RootReady => {
-                root_ready = true;
-                let n = pending_msgs.len();
-                for m in pending_msgs.drain(..) {
-                    post_root_msg(&webview, &m);
+                if matches!(webview, Browser::WebView2(_)) && !root_ready {
+                    root_ready = true;
+                    flush_pending_root(&webview, &writer, &mut pending_msgs, &mut profile);
+                    pending_bytes = 0;
+                    queue_full_logged = false;
                 }
-                let msg = format!("ready (flushed {n} queued)");
-                send(&writer, FROM_LOG, &[b"root", msg.as_bytes()]);
             }
             Ev::DuiReady(id, root) => duis.ready(id, root),
             Ev::Media(res, mic, cam) => media.report(&res, mic, cam),
@@ -1089,6 +1344,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 }
             }
             Ev::Tick => {
+                if profile.as_ref().is_some_and(native_trace::TraceRecorder::expired) {
+                    finish_profile(&writer, profile.take());
+                }
+                let frames = paint_count.load(Ordering::Relaxed);
+                if frames != seen_frames {
+                    if let Some(trace) = &mut profile {
+                        trace.record(native_trace::Event::Paint);
+                        trace.record(native_trace::Event::PublishedFrames {
+                            count: frames.saturating_sub(seen_frames).min(u32::MAX as u64) as u32 });
+                    }
+                    seen_frames = frames;
+                }
                 duis.tick();
                 let expired: Vec<u32> = native.borrow().pending.iter()
                     .filter(|(_, c)| c.started.elapsed() >= Duration::from_secs(30))
@@ -1138,22 +1405,81 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         fall_back = Some((format!("no picture from the capture in {} s", FIRST_PICTURE_WAIT.as_secs()), true));
                     }
                     if let Some((why, tell_game)) = fall_back.take() {
-                        // Back to the window over the game, applying the focus held anew the window mode's way.
-                        surf_state.store(SURF_OFF, std::sync::atomic::Ordering::Release);
-                        capture = None; // stops the capture (Capture's Drop)
+                        if let Some(trace) = &mut profile { trace.record(native_trace::Event::SurfaceFallback); }
+                        finish_profile(&writer, profile.take());
+                        capture = None;
                         capture_since = None;
-                        capture_failed = true;
-                        surface_on.set(false);
-                        views.borrow_mut().disable();
-                        set_page_scale(&webview, 0.0);
                         shown = false;
                         last = (0, 0, 0, 0);
-                        focus_dirty = true; // the focus held now: show_overlay applies it
-                        let msg = format!("in-game pages off: {why}; pages are shown in the window over the game");
-                        eprintln!("vimp nui: {msg}");
-                        // One line in vimp.log: when vimp.asi asked for it (TO_SURFACE_OFF), it wrote its own.
-                        if tell_game {
-                            send(&writer, FROM_LOG, &[b"surface", msg.as_bytes()]);
+                        scale = 0.0;
+                        focus_dirty = true;
+                        let was_cef = matches!(webview, Browser::Cef(_));
+                        // Keep the negotiated VNUI/VNIN route where possible. A CEF failure has
+                        // not taken away the game's ability to composite a new WebView2 surface.
+                        let try_wgc = was_cef && !game_refused_surface;
+                        surf_state.store(if try_wgc { SURF_WAITING } else { SURF_OFF }, Ordering::Release);
+                        capture_failed = !try_wgc;
+                        surface_on.set(try_wgc);
+                        if was_cef {
+                            call_ids.lock().unwrap().pending.clear();
+                            match make_webview(&mut web, try_wgc) {
+                                Ok(fallback) => webview = fallback,
+                                Err(err) => {
+                                    send(&writer, FROM_LOG, &[b"backend", err.as_bytes()]);
+                                    *flow = ControlFlow::Exit;
+                                    return;
+                                }
+                            }
+                            root_ready = false;
+                            pending_msgs = cef_replay.rebuild();
+                            pending_bytes = pending_msgs.iter().map(RootMsg::size).sum();
+                            queue_full_logged = false;
+                        }
+                        if let Browser::WebView2(view) = &webview {
+                            if was_cef {
+                                game_view::install(view, writer.clone(), views.clone());
+                                media = media::install(view, writer.clone());
+                            }
+                            if !try_wgc { views.lock().unwrap().disable(); }
+                            if try_wgc { cdp(view, "Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#); }
+                            else { set_page_scale(view, 0.0); }
+                        }
+                        let mode = if try_wgc { "WebView2 in-game capture" } else { "WebView2 overlay window" };
+                        if tell_game || was_cef {
+                            let msg = format!("NUI switched to {mode}: {why}");
+                            send(&writer, FROM_LOG, &[b"backend", msg.as_bytes()]);
+                        }
+                        // If WGC also fails after an announced CEF surface, the game must
+                        // release the old input route before the window can take it again.
+                        if !try_wgc && !game_refused_surface && surface_mode {
+                            send(&writer, FROM_REQUEST_SURFACE_OFF, &[]);
+                        }
+                        return;
+                    }
+                    if let Browser::Cef(host) = &webview {
+                        let any_page = !pages.is_empty() || !personal_pages.is_empty();
+                        if any_page != shown {
+                            shown = any_page;
+                            host.hidden(!any_page);
+                            if any_page {
+                                capture_since = Some(std::time::Instant::now());
+                            } else {
+                                capture_since = None;
+                            }
+                        }
+                        let mut rect = Rect::default();
+                        unsafe { GetClientRect(game, &mut rect) };
+                        let viewport = (rect.right - rect.left, rect.bottom - rect.top);
+                        let wanted_scale = game_monitor_scale(game).clamp(0.5, 4.0);
+                        if viewport.0 > 0 && viewport.1 > 0
+                            && (viewport != (last.2, last.3) || (wanted_scale - scale).abs() > 0.001)
+                        {
+                            last = (0, 0, viewport.0, viewport.1);
+                            scale = wanted_scale;
+                            let dip = |pixels: i32| ((pixels as f64 / scale).round() as i32).max(1);
+                            if !host.resize(dip(viewport.0), dip(viewport.1), scale as f32) {
+                                fall_back = Some(("CEF could not resize".into(), true));
+                            }
                         }
                         return;
                     }
@@ -1181,7 +1507,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     let want = game_monitor_scale(game);
                     if (want - scale).abs() > 0.001 {
                         scale = want;
-                        set_page_scale(&webview, scale);
+                        if let Browser::WebView2(view) = &webview { set_page_scale(view, scale); }
                     }
                     if any_page && capture.is_none() && !capture_failed {
                         let w = writer.clone();
@@ -1265,10 +1591,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Ev::Frame(kind, f) => {
                 let s = |i: usize| f.get(i).map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
                 let mut emit = |msg: RootMsg| {
+                    if matches!(webview, Browser::Cef(_)) {
+                        cef_replay.observe(&msg);
+                    }
                     if root_ready {
                         post_root_msg(&webview, &msg);
                     } else {
-                        pending_msgs.push(msg);
+                        let bytes = msg.size();
+                        if pending_msgs.len() < 1024 && pending_bytes + bytes <= 16 * 1024 * 1024 {
+                            pending_bytes += bytes;
+                            pending_msgs.push(msg);
+                        } else if !queue_full_logged {
+                            queue_full_logged = true;
+                            send(&writer, FROM_LOG, &[b"root", b"NUI startup queue full; excess messages discarded"]);
+                        }
                     }
                 };
                 match kind {
@@ -1288,7 +1624,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             return;
                         }
                         pages.insert(res.clone());
-                        views.borrow_mut().page(&res, &path);
+                        views.lock().unwrap().page(&res, &path);
                         let origin = cfx_origin(&res);
                         let url = format!("{origin}/{path}");
                         emit(RootMsg::plain(format!(
@@ -1306,7 +1642,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         for id in expired { finish_native(&native, id, b"", None, false); }
                         pages.remove(&res);
                         media.drop_page(&res);
-                        views.borrow_mut().drop_page(&res);
+                        views.lock().unwrap().drop_page(&res);
                         files.lock().unwrap().remove(&res.to_ascii_lowercase());
                         if let Some(eff) = focus.drop_resource(&res) {
                             if !surface_on.get() {
@@ -1342,6 +1678,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             cursor
                         )));
                         let eff = focus.apply(&res, kb, cursor, keep_input);
+                        if let Browser::Cef(host) = &webview { host.focus(kb || cursor); }
                         // In-game mode the window never takes the foreground: vimp.asi routes the game's input to the page.
                         if !surface_on.get() {
                             apply_focus(&window, &webview, &eff, game, shown, &mut focus_dirty);
@@ -1382,24 +1719,58 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         emit(RootMsg::with_raw_data("pmsg", "name", &s(0), &s(1)));
                     }
                     TO_REPLY => {
-                        let id = s(0).parse::<u32>().unwrap_or(0);
-                        if id & 0x8000_0000 != 0 {
+                        let wire_id = s(0).parse::<u32>().unwrap_or(0);
+                        if wire_id & 0x8000_0000 != 0 {
                             let meta = f.get(2).and_then(|b| std::str::from_utf8(b).ok());
-                            finish_native(&native, id, f.get(1).map_or(&[], Vec::as_slice), meta, f.get(2).is_none());
+                            finish_native(&native, wire_id, f.get(1).map_or(&[], Vec::as_slice), meta, f.get(2).is_none());
                             return;
                         }
                         let raw = f.get(2).is_some();
                         let text = if raw { base64(f.get(1).map_or(&[], Vec::as_slice)) } else { s(1) };
                         let metadata = f.get(2).map(|_| format!(r#","metadata":{},"binary":true"#, js_str(&s(2)))).unwrap_or_default();
                         let reply = |id: &str| format!(r#"{{"t":"reply","id":{id},"text":{}{metadata}}}"#, js_str(&text));
-                        if !duis.reply(id, reply) {
-                            emit(RootMsg::plain(reply(&id.to_string())));
+                        if !duis.reply(wire_id, reply) {
+                            // The page's own number: a late reply after a browser replacement completes nothing.
+                            if let Some((id, start)) = call_ids.lock().unwrap().pending.remove(&wire_id) {
+                                if let Some(trace) = &mut profile {
+                                    let duration = start.elapsed();
+                                    if duration <= trace.elapsed() {
+                                        trace.record(native_trace::Event::CallbackRoundTrip { duration });
+                                    }
+                                }
+                                emit(RootMsg::plain(reply(&id.to_string())));
+                            }
                         }
                     }
                     TO_DEVTOOLS => {
-                        open_devtools(&webview, &writer);
+                        // One snapshot per explicit request, bounded even if the command is repeated.
+                        let snapshot = last_devtools_snapshot.map_or(true, |t| t.elapsed() >= Duration::from_secs(2));
+                        let opened = match &webview {
+                            Browser::WebView2(view) => open_devtools(view, &writer, snapshot, surface_on.get(), pages.len(), personal_pages.len()),
+                            Browser::Cef(host) => host.game(game_pid) && host.devtools(),
+                        };
+                        if opened && snapshot {
+                            last_devtools_snapshot = Some(std::time::Instant::now());
+                        }
+                    }
+                    TO_PROFILE => {
+                        if profile.is_some() {
+                            finish_profile(&writer, profile.take());
+                                } else {
+                            let backend = if matches!(webview, Browser::Cef(_)) { native_trace::Backend::Cef }
+                                else { native_trace::Backend::WebView2 };
+                            let mut trace = native_trace::TraceRecorder::start(backend, Duration::from_secs(15));
+                            if root_ready { trace.record(native_trace::Event::RootReady); }
+                            if surf_state.load(Ordering::Acquire) == SURF_ANNOUNCED {
+                                trace.record(native_trace::Event::SurfaceReady);
+                            }
+                            seen_frames = paint_count.load(Ordering::Relaxed);
+                            profile = Some(trace);
+                            send(&writer, FROM_LOG, &[b"profile", b"Recording native NUI timings for 15 seconds; nui_profile stops early"]);
+                        }
                     }
                     TO_SURFACE_OFF => {
+                        game_refused_surface = true;
                         if surface_on.get() {
                             fall_back = Some(("vimp.asi cannot show the pictures (vimp.log says why)".into(), false));
                         }
@@ -1407,14 +1778,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     TO_RAW_ROUTE => {
                         let (res, name) = (s(0).to_ascii_lowercase(), s(1));
                         if !valid_resource_name(&res) || name.is_empty() { return; }
-                        let mut native = native.borrow_mut();
+                        let routes = native.borrow().routes.clone();
+                        let mut routes = routes.lock().unwrap();
                         if s(2) == "1" {
-                            native.routes.entry(res.clone()).or_default().insert(name.clone());
-                        } else if let Some(routes) = native.routes.get_mut(&res) {
-                            routes.remove(&name);
-                            if routes.is_empty() { native.routes.remove(&res); }
+                            routes.entry(res.clone()).or_default().insert(name.clone());
+                        } else if let Some(names) = routes.get_mut(&res) {
+                            names.remove(&name);
+                            if names.is_empty() { routes.remove(&res); }
                         }
-                        drop(native);
+                        drop(routes);
                         let json = raw_route_json(&res, &name, s(2) == "1");
                         duis.raw_route(&json);
                         emit(RootMsg::plain(json));
@@ -1432,6 +1804,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
         }
     });
+    finish_profile(&writer, profile.take());
+    if code == 0 { Ok(()) } else { Err(format!("NUI event loop returned {code}")) }
 }
 
 fn raw_route_json(res: &str, name: &str, enabled: bool) -> String {
@@ -1440,6 +1814,258 @@ fn raw_route_json(res: &str, name: &str, enabled: bool) -> String {
 
 /// Intercepts `https://cfx-nui-<resource>/<path>` inside WebView2 so every resource runs in its own isolated
 /// origin, matching FiveM's NUI origin layout. Supports CORS preflight and HTTP Range requests (`206`).
+// Browser resource requests stay in-process. Routes use the exact same asset logic as WebView2.
+fn cef_resource(files: &ResourceStore, personal: &PersonalStore, request: cef::Request<'_>) -> Option<cef::Response> {
+    let uri: wry::http::Uri = request.url.parse().ok()?;
+    let host = uri.host()?;
+    let scheme = uri.scheme_str()?;
+    if scheme == "https" && host.starts_with(CFX_HOST_PREFIX) && uri.port().is_none() {
+        let parts = serve_cfx_parts(files, request.method, request.url, request.origin, request.range);
+        return Some(cef::Response {
+            status: parts.status,
+            reason: parts.reason.into(),
+            headers: parts.headers.into_iter().map(|(k,v)| (k.into(), v)).collect(),
+            body: match parts.body {
+                Some((arc, start, end)) => cef::Body::Shared(arc, start..end),
+                None => cef::Body::Owned(parts.inline_body),
+            },
+        });
+    }
+    if scheme != "http" || uri.port().is_some() || !matches!(host, "nui.localhost" | "personal.localhost") {
+        return None;
+    }
+    if !request.body.is_empty() || !matches!(request.method, "GET" | "HEAD") {
+        return Some(cef::Response {
+            status: 405, reason: "Method Not Allowed".into(), headers: Vec::new(), body: cef::Body::Empty,
+        });
+    }
+    let personal_request = host == "personal.localhost";
+    let root_document = !personal_request && uri.path() == "/";
+    let mut builder = Request::builder().method(request.method).uri(uri);
+    if let Some(value) = request.origin { builder = builder.header("Origin", value); }
+    if let Some(value) = request.range { builder = builder.header("Range", value); }
+    let req = builder.body(Vec::new()).ok()?;
+    let resp = if personal_request { serve_personal(personal, req) } else { serve(files, req) };
+    let (parts, body) = resp.into_parts();
+    let mut headers: Vec<(String, String)> = parts.headers.iter()
+        .filter_map(|(k, v)| Some((k.as_str().into(), v.to_str().ok()?.into()))).collect();
+    if root_document {
+        // Only the fixed bridge runs in the privileged root, never resource scripts.
+        headers.push(("Content-Security-Policy".into(), concat!(
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; ",
+            "frame-src https: http://personal.localhost; img-src data:; base-uri 'none'; ",
+            "object-src 'none'; form-action 'none'; frame-ancestors 'none'"
+        ).into()));
+    }
+    Some(cef::Response {
+        status: parts.status.as_u16(),
+        reason: parts.status.canonical_reason().unwrap_or("Unknown").into(),
+        headers,
+        body: if request.method == "HEAD" { cef::Body::Empty } else { cef::Body::Owned(body.into_owned()) },
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_cef(
+    api: cef::Api, window: &tao::window::Window, event_loop: &tao::event_loop::EventLoop<Ev>,
+    files: ResourceStore, personal: PersonalStore, routes: RawRoutes,
+    (views, writer): (game_view::Shared, Arc<Mutex<TcpStream>>),
+    frame_event: Arc<crate::nui_surface::Event>, paint_count: Arc<AtomicU64>, pid: u32,
+) -> Result<cef::Host, &'static str> {
+    use crate::nui_surface::{BgraPublisher, GpuFrames};
+    let surface = Arc::new(Mutex::new(BgraPublisher::new(format!("Local\\vimp-nui-cef-surface-{pid}"), frame_event)));
+    let paint_proxy = event_loop.create_proxy();
+    let gpu_proxy = event_loop.create_proxy();
+    let state_proxy = event_loop.create_proxy();
+    let messages = event_loop.create_proxy();
+    let (raw_proxy, media_proxy) = (event_loop.create_proxy(), event_loop.create_proxy());
+    let failed = Arc::new(AtomicBool::new(false));
+    // Chromium's pictures as textures, copied on the GPU (nui_surface.rs). Without a device for them, pixels.
+    let gpu = match GpuFrames::new() {
+        Ok(g) => {
+            send(&writer, FROM_LOG, &[b"backend", format!("CEF pictures go to the game as shared textures ({})", g.adapter).as_bytes()]);
+            Some(Mutex::new(g))
+        }
+        Err(e) => {
+            send(&writer, FROM_LOG, &[b"backend", format!("CEF pictures go as pixels: {e}").as_bytes()]);
+            None
+        }
+    };
+    let shared_texture = gpu.is_some();
+    let accelerated: Option<cef::Accelerated> = gpu.map(|gpu| {
+        let (surface, failed, paint_count, writer) = (surface.clone(), failed.clone(), paint_count.clone(), writer.clone());
+        Box::new(move |lent: &crate::nui_surface::Lent| {
+            if failed.load(Ordering::Relaxed) { return; }
+            let (Ok(mut surface), Ok(mut gpu)) = (surface.lock(), gpu.lock()) else { return };
+            let result = surface.publish_texture(&mut gpu, lent, |a| {
+                let _ = gpu_proxy.send_event(Ev::CefSurface(a));
+            });
+            if let Some(why) = gpu.logged.take() {
+                send(&writer, FROM_LOG, &[b"backend", format!("CEF textures cannot be shared ({why}): pixels").as_bytes()]);
+            }
+            match result {
+                Ok(true) => { paint_count.fetch_add(1, Ordering::Relaxed); gpu.failures = 0; }
+                Ok(false) => {}
+                Err(e) => {
+                    // Chromium's texture cannot be read here at all: give the pages to WebView2.
+                    gpu.failures += 1;
+                    if gpu.failures == 1 {
+                        send(&writer, FROM_LOG, &[b"backend", format!("CEF texture: {e}").as_bytes()]);
+                    }
+                    if gpu.failures >= 30 {
+                        failed.store(true, Ordering::Relaxed);
+                        let _ = gpu_proxy.send_event(Ev::CefFailed);
+                    }
+                }
+            }
+        }) as cef::Accelerated
+    });
+    cef::Host::create(api, cef::Options {
+        parent_hwnd: window.hwnd() as isize, width_dip: 1280, height_dip: 720,
+        // 120: a picture is ready closer to the game's next frame (a page that moves reaches the game a frame sooner).
+        scale: 1.0, frame_rate: 120,
+        // The only call site for devtools is the existing F8/ACL game command. No TCP listener.
+        allow_devtools: true,
+        shared_texture,
+    }, cef::Callbacks {
+        accelerated,
+        paint: Box::new(move |pixels, width, height| {
+            if failed.load(Ordering::Relaxed) { return; }
+            if let Ok(mut surface) = surface.lock() {
+                let result = surface.publish(pixels, width, height, width as usize * 4, |a| {
+                    let _ = paint_proxy.send_event(Ev::CefSurface(a));
+                });
+                match result {
+                    Ok(true) => { paint_count.fetch_add(1, Ordering::Relaxed); }
+                    Ok(false) => {}
+                    Err(_) => {
+                        failed.store(true, Ordering::Relaxed);
+                        let _ = paint_proxy.send_event(Ev::CefFailed);
+                    }
+                }
+            }
+        }),
+        request: Box::new(move |request, later| {
+            // A raw NUI callback: the game answers, later (as WebView2's deferral does).
+            if let Some((res, name)) = parse_cfx_url(request.url) {
+                if !origin_is_personal(request.origin) && raw_route_matches(&routes, &res, &name) {
+                    let headers: Vec<(String, String)> = request.headers.split("\r\n").filter_map(|l| l.split_once(':'))
+                        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+                    let (text, metadata) = raw_call(request.method, request.url, request.origin, &headers, request.body);
+                    if text.len() + metadata.len() + res.len() + name.len() + 64 > MAX_FRAME_BYTES {
+                        return Some(cef::Response {
+                            status: 413, reason: "Payload Too Large".into(), headers: Vec::new(), body: cef::Body::Empty,
+                        });
+                    }
+                    if let Some(later) = later.take() {
+                        let _ = raw_proxy.send_event(Ev::CefRawCall(CefRawCall { res, name, text, metadata, later }));
+                    }
+                    return None;
+                }
+            }
+            game_view::serve(&views, &writer, &request).or_else(|| cef_resource(&files, &personal, request))
+        }),
+        media: Some(Box::new(move |name, origin, wanted, answer| {
+            let _ = media_proxy.send_event(Ev::CefMedia(name.to_owned(), origin.to_owned(), wanted, answer));
+        })),
+        message: Box::new(move |message| { let _ = messages.send_event(Ev::CefMessage(message.to_owned())); }),
+        state: Box::new(move |state| {
+            if state < 0 { let _ = state_proxy.send_event(Ev::CefFailed); }
+        }),
+        log: Box::new(move |_severity, _message| {
+            // Console content is available in DevTools; never flood the host IPC or log resource data.
+        }),
+    })
+}
+
+fn flush_pending_root(
+    browser: &Browser, writer: &Arc<Mutex<TcpStream>>, pending: &mut Vec<RootMsg>,
+    profile: &mut Option<native_trace::TraceRecorder>,
+) {
+    let count = pending.len();
+    if let Some(trace) = profile {
+        trace.record(native_trace::Event::RootReady);
+        trace.record(native_trace::Event::OutboundQueue { messages: count.min(u32::MAX as usize) as u32 });
+    }
+    for msg in pending.drain(..) { post_root_msg(browser, &msg); }
+    send(writer, FROM_LOG, &[b"root", format!("ready (flushed {count} queued)").as_bytes()]);
+}
+
+fn finish_profile(writer: &Arc<Mutex<TcpStream>>, profile: Option<native_trace::TraceRecorder>) {
+    let Some(profile) = profile else { return; };
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        send(writer, FROM_LOG, &[b"profile", b"Trace not written: LOCALAPPDATA is unavailable"]);
+        return;
+    };
+    let dir = PathBuf::from(local).join("ViMP").join("nui-traces");
+    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let file = format!("nui-{time}-{}.json", std::process::id());
+    let status = std::fs::create_dir_all(&dir).and_then(|_| profile.finish_to_new_file(&dir.join(&file)));
+    let message = match status {
+        Ok(()) => format!("Native NUI trace saved in %LOCALAPPDATA%\\ViMP\\nui-traces: {file}"),
+        Err(e) => format!("Native NUI trace not written: {}", e.kind()),
+    };
+    send(writer, FROM_LOG, &[b"profile", message.as_bytes()]);
+}
+
+fn announce_surface(
+    writer: &Arc<Mutex<TcpStream>>, a: &crate::nui_surface::Announce, frame_event: &str,
+    input: &str, input_event: &str,
+) {
+    let (width, height) = (a.width.to_string(), a.height.to_string());
+    send(writer, FROM_SURFACE, &[a.section.as_bytes(), width.as_bytes(), height.as_bytes(),
+        frame_event.as_bytes(), input.as_bytes(), input_event.as_bytes()]);
+}
+
+// Resource declarations survive switching to WebView2. Event payloads are intentionally
+// not replayed: they can describe side effects or trigger a second Lua callback. The new
+// page receives subsequent messages normally. No persistent copy of user data is made.
+#[derive(Default)]
+struct CefReplay {
+    pages: Vec<(String, RootMsg)>,
+    personal: Vec<(String, RootMsg)>,
+    focus: Option<RootMsg>,
+}
+
+impl CefReplay {
+    fn observe(&mut self, msg: &RootMsg) {
+        let Some(kind) = json_string_field(&msg.primary, "t") else { return };
+        let update = |pages: &mut Vec<(String, RootMsg)>, key, add| {
+            if let Some(name) = json_string_field(&msg.primary, key) {
+                pages.retain(|(n, _)| n != &name);
+                if add { pages.push((name, msg.clone())); }
+            }
+        };
+        match kind.as_str() {
+            "page" => update(&mut self.pages, "res", true),
+            "drop" => {
+                if self.focus.as_ref().and_then(|f| json_string_field(&f.primary, "res"))
+                    == json_string_field(&msg.primary, "res") { self.focus = None; }
+                update(&mut self.pages, "res", false);
+            }
+            "ppage" => update(&mut self.personal, "name", true),
+            "pdrop" => update(&mut self.personal, "name", false),
+            "focus" => self.focus = Some(msg.clone()),
+            _ => {}
+        }
+    }
+
+    fn rebuild(&self) -> Vec<RootMsg> {
+        self.pages.iter().chain(self.personal.iter()).map(|(_, msg)| msg.clone())
+            .chain(self.focus.iter().cloned()).collect()
+    }
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn ShellExecuteW(hwnd: *mut core::ffi::c_void, op: *const u16, file: *const u16, params: *const u16,
+                     dir: *const u16, show: i32) -> *mut core::ffi::c_void;
+}
+fn shell_open_url(url: &str) -> bool {
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    unsafe { ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), std::ptr::null(), std::ptr::null(), 1) as isize > 32 }
+}
+
 fn install_cfx_nui_protocol(webview: &wry::WebView, files: ResourceStore, native: Rc<RefCell<NativeCalls>>, writer: Arc<Mutex<TcpStream>>) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_2, ICoreWebView2_22, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
@@ -1493,25 +2119,16 @@ fn install_cfx_nui_protocol(webview: &wry::WebView, files: ResourceStore, native
                 let range = get_header("Range");
                 let (res, name) = parse_cfx_url(&uri).unwrap();
                 if !origin_is_personal(origin.as_deref()) && native.borrow().matches(&res, &name) {
-                    let mut raw_headers = Vec::new();
-                    let mut all_headers: HashMap<String, String> = HashMap::new();
+                    let mut all = Vec::new();
                     let iter = headers.GetIterator()?;
                     let mut has = windows_core::BOOL::default();
                     iter.HasCurrentHeader(&mut has)?;
                     while has.as_bool() {
                         let (mut k, mut v) = (PWSTR::null(), PWSTR::null());
                         iter.GetCurrentHeader(&mut k, &mut v)?;
-                        let (k, v) = (take_pwstr(k).to_ascii_lowercase(), take_pwstr(v));
-                        all_headers.entry(k.clone()).and_modify(|s| { s.push_str(", "); s.push_str(&v); }).or_insert_with(|| v.clone());
-                        raw_headers.push(format!(r#"{{"key":{},"value":{}}}"#, js_str(&k), js_str(&v)));
+                        all.push((take_pwstr(k), take_pwstr(v)));
                         iter.MoveNext(&mut has)?;
                     }
-                    let header_json = all_headers.iter().map(|(k, v)| format!("{}:{}", js_str(k), js_str(v))).collect::<Vec<_>>().join(",");
-                    let query = uri.split_once('?').map(|(_, q)| format!("?{}", q.split('#').next().unwrap_or(""))).unwrap_or_default();
-                    let source = origin.as_deref().and_then(parse_cfx_url)
-                        .or_else(|| get_header("Referer").and_then(|r| parse_cfx_url(&r)))
-                        .map(|(r, _)| r);
-                    let source_field = source.map(|r| format!(r#","resource":{}"#, js_str(&r))).unwrap_or_default();
                     let mut body = Vec::new();
                     if let Ok(stream) = req.Content() {
                         loop {
@@ -1526,9 +2143,7 @@ fn install_cfx_nui_protocol(webview: &wry::WebView, files: ResourceStore, native
                             }
                         }
                     }
-                    let metadata = format!(r#"{{"method":{},"query":{},"headers":{{{}}},"rawHeaders":[{}],"body64":{}{} }}"#,
-                        js_str(&method), js_str(&query), header_json, raw_headers.join(","), js_str(&base64(&body)), source_field);
-                    let text = if body.is_empty() { "{}".to_string() } else { String::from_utf8_lossy(&body).to_string() };
+                    let (text, metadata) = raw_call(&method, &uri, origin.as_deref(), &all, &body);
                     let mut calls = native.borrow_mut();
                     let Some(id) = calls.allocate() else { return Ok(()) };
                     let id_text = id.to_string();
@@ -1538,7 +2153,8 @@ fn install_cfx_nui_protocol(webview: &wry::WebView, files: ResourceStore, native
                         return Err(windows_core::Error::from_hresult(windows_core::HRESULT(0x8007000eu32 as i32)));
                     }
                     let deferral = args.GetDeferral()?;
-                    calls.pending.insert(id, NativeCall { args: args.clone(), deferral, env: env.clone(), started: std::time::Instant::now(), resource: res.clone() });
+                    let done = Done::WebView2 { args: args.clone(), deferral, env: env.clone() };
+                    calls.pending.insert(id, NativeCall { done, started: std::time::Instant::now(), resource: res.clone() });
                     drop(calls);
                     if let Err(e) = send_checked(&writer, FROM_CALL, &fields) {
                         eprintln!("vimp nui: could not send raw callback: {e}");
@@ -1615,22 +2231,97 @@ fn set_page_scale(webview: &wry::WebView, scale: f64) {
     }
 }
 
-/// Opens the WebView2 DevTools window on demand (triggered by `nui_devtools` in the F8 console).
-fn open_devtools(webview: &wry::WebView, writer: &Arc<Mutex<TcpStream>>) {
+/// Opens the local DevTools frontend from the F8 command. Sampling doesn't need a remote-debugging port.
+fn open_devtools(
+    webview: &wry::WebView,
+    writer: &Arc<Mutex<TcpStream>>,
+    snapshot: bool,
+    surface: bool,
+    pages: usize,
+    personal_pages: usize,
+) -> bool {
     use wry::WebViewExtWindows;
     let result: windows_core::Result<()> = (|| unsafe {
         let core = webview.controller().CoreWebView2()?;
-        if let Ok(settings) = core.Settings() {
-            let _ = settings.SetAreDevToolsEnabled(true);
-        }
+        core.Settings()?.SetAreDevToolsEnabled(true)?;
         core.OpenDevToolsWindow()?;
+        if snapshot {
+            let mode = if surface { "in-game surface" } else { "overlay window" };
+            devtools_log(writer, &format!(
+                "Chromium (WebView2), {mode}, {pages} resource pages, {personal_pages} personal pages. Use Performance to record/export a trace; Network or Memory for deeper inspection."
+            ));
+            devtools_sample(&core, writer, "Runtime.getHeapUsage", "JS heap", &[
+                ("usedSize", "used bytes"),
+                ("totalSize", "allocated bytes"),
+            ]);
+            devtools_sample(&core, writer, "Memory.getDOMCounters", "DOM", &[
+                ("documents", "documents"),
+                ("nodes", "nodes"),
+                ("jsEventListeners", "JS event listeners"),
+            ]);
+        }
         Ok(())
     })();
     if let Err(e) = result {
-        let msg = format!("could not open DevTools: {e}");
-        eprintln!("vimp nui: {msg}");
-        send(writer, FROM_LOG, &[b"devtools", msg.as_bytes()]);
+        devtools_log(writer, &format!("could not open DevTools: {e}"));
+        return false;
     }
+    true
+}
+
+fn devtools_log(writer: &Arc<Mutex<TcpStream>>, msg: &str) {
+    eprintln!("vimp nui: {msg}");
+    send(writer, FROM_LOG, &[b"devtools", msg.as_bytes()]);
+}
+
+/// Read-only, single-target inspection. No enabling domains or sharing generic CDP access with resources.
+fn devtools_sample(
+    core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    writer: &Arc<Mutex<TcpStream>>,
+    method: &'static str,
+    group: &'static str,
+    fields: &'static [(&'static str, &'static str)],
+) {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows_core::HSTRING;
+
+    let callback_writer = Arc::clone(writer);
+    let callback = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, json| {
+        let mut values = Vec::new();
+        if status.is_ok() && json.len() <= 4096 {
+            for &(field, unit) in fields {
+                if let Some(value) = devtools_counter(&json, field) {
+                    values.push(format!("{value} {unit}"));
+                }
+            }
+        }
+        let detail = if values.is_empty() { "unavailable".to_string() } else { values.join(", ") };
+        devtools_log(&callback_writer, &format!("Chromium root target {group} (not whole game, child targets may differ): {detail}"));
+        Ok(())
+    }));
+    let result = unsafe { core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from("{}"), &callback) };
+    if result.is_err() {
+        devtools_log(writer, &format!("Chromium root target {group}: unavailable"));
+    }
+}
+
+/// Only accept a numeric value from the named top-level response field, never raw response content.
+fn devtools_counter(json: &str, field: &str) -> Option<u64> {
+    let value = find_json_field(json, field)?;
+    let end = value.find(|c: char| c == ',' || c == '}')?;
+    let number = value[..end].trim_end();
+    if !number.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        || !number.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'))
+    {
+        return None;
+    }
+    if let Ok(integer) = number.parse() {
+        return Some(integer);
+    }
+    // CDP calls these values "number" and may encode an integral value with a decimal or exponent.
+    let exact: f64 = number.parse().ok()?;
+    (exact.is_finite() && (0.0..=9_007_199_254_740_991.0).contains(&exact) && exact.fract() == 0.0)
+        .then_some(exact as u64)
 }
 
 /// Makes the pages behave like a game's UI and not like a browser, as FiveM's NUI does: no context menu on a
@@ -1655,7 +2346,29 @@ fn game_like(webview: &wry::WebView) {
 }
 
 /// Handles a JSON IPC message posted by `ROOT` (`root_ready`, `call`, `open_url`, or `log`).
-fn handle_ipc(calls: &Arc<Mutex<TcpStream>>, proxy: &tao::event_loop::EventLoopProxy<Ev>, raw: &str) {
+#[derive(Default)]
+struct CallIds {
+    next: u32,
+    pending: HashMap<u32, (u32, std::time::Instant)>,
+}
+
+impl CallIds {
+    fn register(&mut self, browser_id: u32) -> Option<u32> {
+        if self.pending.len() >= 2048 {
+            self.pending.retain(|_, (_, start)| start.elapsed() < Duration::from_secs(31));
+            if self.pending.len() >= 2048 { return None; }
+        }
+        self.next = self.next.checked_add(1)?;
+        self.pending.insert(self.next, (browser_id, std::time::Instant::now()));
+        Some(self.next)
+    }
+}
+
+/// `ids`: the root's own numbering of its callbacks (None for a DUI, which numbers its own).
+fn handle_ipc(
+    calls: &Arc<Mutex<TcpStream>>, proxy: &tao::event_loop::EventLoopProxy<Ev>,
+    ids: Option<&Arc<Mutex<CallIds>>>, raw: &str,
+) {
     match parse_ipc(raw) {
         Some(IpcMsg::RootReady) => {
             let _ = proxy.send_event(Ev::RootReady);
@@ -1664,9 +2377,16 @@ fn handle_ipc(calls: &Arc<Mutex<TcpStream>>, proxy: &tao::event_loop::EventLoopP
             if !valid_resource_name(&res) {
                 return;
             }
-            let mut fields = vec![res.as_bytes(), name.as_bytes(), body.as_bytes(), id.as_bytes()];
-            if let Some(ref metadata) = metadata { fields.push(metadata.as_bytes()); }
-            send(calls, FROM_CALL, &fields);
+            let Ok(browser_id) = id.parse::<u32>() else { return };
+            // Do not reuse browser-local IDs after a renderer replacement. A late reply
+            // from the game must never complete a new backend's callback.
+            let wire_id = match ids { Some(ids) => ids.lock().unwrap().register(browser_id), None => Some(browser_id) };
+            if let Some(wire_id) = wire_id {
+                let wire = wire_id.to_string();
+                let mut fields = vec![res.as_bytes(), name.as_bytes(), body.as_bytes(), wire.as_bytes()];
+                if let Some(ref metadata) = metadata { fields.push(metadata.as_bytes()); }
+                send(calls, FROM_CALL, &fields);
+            }
         }
         Some(IpcMsg::Say { res, level, msg }) => {
             if !valid_resource_name(&res) {
@@ -1941,7 +2661,7 @@ fn open_external(url: &str) {
         }
         *last = Some(std::time::Instant::now());
     }
-    if !crate::window::open_url(url) {
+    if !shell_open_url(url) {
         eprintln!("vimp nui: Windows could not open {url}");
     }
 }
@@ -2003,7 +2723,7 @@ fn base64_raw_nui_bytes() {
 #[test]
 fn raw_nui_route_and_response_validation() {
     let mut native = NativeCalls::default();
-    native.routes.entry("shop".into()).or_default().insert("api".into());
+    native.routes.lock().unwrap().entry("shop".into()).or_default().insert("api".into());
     assert!(native.matches("shop", "api/item"));
     assert!(native.matches("shop", "api"));
     assert!(!native.matches("shop", "apix/item"));
@@ -2184,9 +2904,9 @@ fn prepare_resource_bytes(res: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
         let rewritten = rewrite_nui_urls(&raw);
         let shim = format!(
             "<script>{}\n{}\n{}\n{}</script>",
+            include_str!("game_view.js"), // first: it keeps the browser's own fetch
             SHIM.replace("__RES__", &js_str(res)),
             include_str!("nui_widgets.js"),
-            include_str!("game_view.js"),
             include_str!("nui_media.js")
         );
         let at = find_html_inject_offset(&rewritten);
@@ -2507,9 +3227,11 @@ const ROOT: &str = r#"<!doctype html><html><head><meta charset="utf-8"><link rel
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
 iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none;z-index:1}
 iframe.focus{pointer-events:auto;z-index:1000000}
+iframe.inspect{pointer-events:auto}
 iframe.personal{z-index:0;pointer-events:none}iframe.personal.hide{visibility:hidden}
 </style></head><body><script>
 const frames={},calls=new Map(),rawRoutes=new Map(),CALL_TIMEOUT=30000;let next=1,order=0,focusState={res:'',kb:false,cursor:false};
+const callLimitPerFrame=128,totalCallLimit=2048;
 const deliver=(fr,d)=>{try{fr.el.contentWindow.postMessage(d,fr.origin)}catch(e){}};
 const forgetCall=id=>{const c=calls.get(id);if(!c)return;
  calls.delete(id);c.frame.pending.delete(c.key);clearTimeout(c.timer);return c};
@@ -2542,6 +3264,15 @@ window.__vimpMsg=(res,data)=>{const fr=frames[res];if(!fr)return;
  if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}};
 window.__vimpFocus=(res,kb,cursor)=>{focusState={res:kb||cursor?res:'',kb:!!kb,cursor:!!cursor};
  for(const k in frames){if(frames[k])applyFrameFocus(frames[k])}layerFrames()};
+// DevTools' element picker over the game (CEF, inspect_pointer.h): the page under the mouse takes it although it has no
+// focus. Pages lie over each other, all as big as the window, so each says how small its smallest visible element at
+// that point is, and the smallest wins. x and y: 0 to 1; negative when it ends.
+let pick=null,pickRound=0,pickTime=0,pickBest=null;
+const setPick=fr=>{if(pick===fr)return;if(pick)pick.el.classList.remove('inspect');pick=fr;if(fr)fr.el.classList.add('inspect')};
+window.__vimpInspect=(x,y)=>{if(x<0||focusState.cursor){pickRound++;pickBest=null;setPick(null);return}
+ const now=performance.now();if(now-pickTime<50)return;pickTime=now;
+ if(pickRound)setPick(pickBest&&frames[pickBest.fr.res]===pickBest.fr?pickBest.fr:null);
+ pickBest=null;pickRound++;for(const k in frames){if(frames[k].ready)deliver(frames[k],{__vimpAt:pickRound,x,y})}};
 window.__vimpZindex=(res,index)=>{const fr=frames[res];if(!fr||!Number.isInteger(index)||index< -2147483648||index>2147483647)return;
  fr.z=index;fr.explicit=true;layerFrames()};
 window.__vimpReply=(id,text,metadata,binary)=>replyCall(id,text,undefined,metadata,binary);
@@ -2552,6 +3283,9 @@ window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')
  let owner=null;for(const k in frames){const f=frames[k];if(f&&f.el.contentWindow===e.source&&e.origin===f.origin){owner=f;break}}
  if(!owner)return;
  if(d.__vimpFrameReady===1){markReady(owner);
+ }else if(typeof d.__vimpArea==='number'){
+  if(d.n===pickRound&&(!pickBest||d.__vimpArea<pickBest.area||(d.__vimpArea===pickBest.area&&owner.z>pickBest.fr.z)))
+   pickBest={fr:owner,area:d.__vimpArea};
  }else if(d.__vimpRouteQuery===1){
   if(!Number.isSafeInteger(d.id)||d.id<1||typeof d.gen!=='string'||!/^[0-9a-f]{32}$/.test(d.gen)||typeof d.res!=='string'||typeof d.name!=='string')return;
   const routes=rawRoutes.get(d.res.toLowerCase()),first=d.name.split('/')[0];
@@ -2563,6 +3297,7 @@ window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')
   const key=gen+':'+localId,previous=owner.pending.get(key);
   if(d.__vimpCancel===1){if(previous!==undefined)forgetCall(previous);return}
   if(previous!==undefined)return;
+  if(owner.pending.size>=callLimitPerFrame||calls.size>=totalCallLimit){deliver(owner,{__vimpReply:1,id:localId,gen,text:'{}'});return}
   while(calls.has(next)){next=next===0x7fffffff?1:next+1}
   const ipcId=next;next=next===0x7fffffff?1:next+1;
   const timer=setTimeout(()=>replyCall(ipcId,'','timeout'),CALL_TIMEOUT);
@@ -2620,6 +3355,7 @@ window.ipc.postMessage(JSON.stringify({t:'root_ready'}));
 /// to `ROOT` (`http://nui.localhost`).
 const SHIM: &str = r#"(function(){var R=__RES__,RL=R.toLowerCase(),P=window.parent,RO='http://nui.localhost',pend=new Map(),seq=1,DEADLINE=30000;
 var generation=Array.from(window.crypto.getRandomValues(new Uint32Array(4)),function(n){return n.toString(16).padStart(8,'0')}).join('');
+var localCallLimit=128;
 window.GetParentResourceName=function(){return R};
 window.invokeNative=function(t,a){if(t==='openUrl'&&typeof a==='string')P.postMessage({__vimpOpenUrl:1,url:a},RO)};
 window.addEventListener('message',function(e){
@@ -2627,7 +3363,15 @@ window.addEventListener('message',function(e){
  if(e.source===P&&e.origin===RO&&e.data&&e.data.__vimpRouteReply===1){
   var d=e.data,p=d.gen===generation&&pend.get(d.id);if(p)p.route(!!d.raw);e.stopImmediatePropagation();return}
  if(e.source===P&&e.origin===RO&&e.data&&e.data.__vimpReply===1){
-  var d=e.data,p=d.gen===generation&&pend.get(d.id);if(p)p.reply(d);e.stopImmediatePropagation();return}},true);
+  var d=e.data,p=d.gen===generation&&pend.get(d.id);if(p)p.reply(d);e.stopImmediatePropagation();return}
+ if(e.source===P&&e.origin===RO&&e.data&&e.data.__vimpAt){e.stopImmediatePropagation();
+  var a=areaAt(e.data.x*innerWidth,e.data.y*innerHeight);if(a)P.postMessage({__vimpArea:a,n:e.data.__vimpAt},RO)}},true);
+// The area of the smallest visible element at a point, 0 for none (DevTools' element picker, ROOT's __vimpInspect).
+function areaAt(x,y){var best=0,all=document.body?document.body.getElementsByTagName('*'):[];
+ for(var i=0;i<all.length&&i<5000;i++){var r=all[i].getBoundingClientRect(),a=r.width*r.height;
+  if(a>0&&x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom&&(!best||a<best)&&
+   all[i].checkVisibility({opacityProperty:true,visibilityProperty:true}))best=a}
+ return best}
 function sigReady(){setTimeout(function(){try{P.postMessage({__vimpFrameReady:1},RO)}catch(e){}},0)}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sigReady,{once:true});else sigReady();
 function aborted(){return new DOMException('The operation was aborted.','AbortError')}
@@ -2654,6 +3398,7 @@ function request(route,body,signal,ms,metadata,rawBody){
   if(signal.aborted){onAbort();return pending}
   try{signal.addEventListener('abort',onAbort);listen=true}catch(e){cancel(e);return pending}
  }
+ if(pend.size>=localCallLimit){finish(true,'{}',false);return pending}
  pend.set(id,pending);timer=setTimeout(function(){cancel(timedOut())},ms);
  try{P.postMessage({__vimpRouteQuery:1,id:id,gen:generation,res:route[0],name:route[1]},RO)}catch(e){cancel(e)}
  routePromise.then(function(raw){if(!done)return Promise.all([body(),raw?rawBody():null]).then(function(v){return [v,raw]})}).then(function(result){
@@ -2850,6 +3595,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn late_callback_reply_does_not_cross_backend_generation() {
+        let mut ids = CallIds::default();
+        let old_wire_id = ids.register(1).unwrap();
+        ids.pending.clear();
+        let new_wire_id = ids.register(1).unwrap();
+        assert_ne!(old_wire_id, new_wire_id);
+        assert!(ids.pending.remove(&old_wire_id).is_none());
+        assert_eq!(ids.pending.remove(&new_wire_id).unwrap().0, 1);
+    }
+
+    #[test]
+    fn devtools_only_reports_selected_numeric_top_level_counters() {
+        assert_eq!(devtools_counter(r#"{"usedSize": 4102,"totalSize":9000}"#, "usedSize"), Some(4102));
+        assert_eq!(devtools_counter(r#"{"usedSize": 4102,"totalSize":9000}"#, "totalSize"), Some(9000));
+        assert_eq!(devtools_counter(r#"{"body":{"usedSize":9000},"other":0}"#, "usedSize"), None);
+        assert_eq!(devtools_counter(r#"{"usedSize":"4000"}"#, "usedSize"), None);
+        assert_eq!(devtools_counter(r#"{"usedSize":true}"#, "usedSize"), None);
+        assert_eq!(devtools_counter(r#"{"usedSize":4000.9}"#, "usedSize"), None);
+        assert_eq!(devtools_counter(r#"{"usedSize":4000.0}"#, "usedSize"), Some(4000));
+        assert_eq!(devtools_counter(r#"{"usedSize":4e3}"#, "usedSize"), Some(4000));
+        assert_eq!(devtools_counter(r#"{"usedSize":1e200}"#, "usedSize"), None);
+    }
+
+    #[test]
     fn in_game_pages_keep_what_wry_would_have_passed() {
         // wry 0.58 webview2/mod.rs: its defaults, which with_additional_browser_args replaces.
         for arg in ["msWebOOUI", "msPdfOOUI", "msSmartScreenProtection", "--autoplay-policy=no-user-gesture-required"] {
@@ -2921,7 +3690,7 @@ mod tests {
         let page = serve_cfx_parts(&files, "GET", "https://cfx-nui-mymenu/html/index.html", Some("http://nui.localhost"), None);
         assert_eq!(page.status, 200);
         let body = String::from_utf8(page.body_slice().to_vec()).unwrap();
-        assert!(body.starts_with("<!DOCTYPE html><html><head class=\"a\"><script>(function(){var R=\"MyMenu\""), "{body}");
+        assert!(body.starts_with("<!DOCTYPE html><html><head class=\"a\"><script>") && body.contains("(function(){var R=\"MyMenu\""), "{body}");
         assert!(body.contains("src=\"https://cfx-nui-mymenu/a.png\""), "{body}");
         assert_eq!(page.header("Access-Control-Allow-Origin"), Some("*"));
 
@@ -2953,7 +3722,7 @@ mod tests {
         let get = |p: &str| serve(&files, Request::builder().uri(format!("http://nui.localhost{p}")).body(Vec::new()).unwrap());
         let page = get("/menu/html/index.html");
         let body = String::from_utf8(page.body().to_vec()).unwrap();
-        assert!(body.starts_with("<html><head><script>(function(){var R=\"menu\""), "{body}");
+        assert!(body.starts_with("<html><head><script>") && body.contains("(function(){var R=\"menu\""), "{body}");
         assert!(body.contains("<title>x</title>"));
         assert_eq!(get("/menu/html/app.js").headers()[CONTENT_TYPE], "text/javascript; charset=utf-8");
         assert_eq!(get("/favicon.ico").status(), 204);

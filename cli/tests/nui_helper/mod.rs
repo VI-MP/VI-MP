@@ -1,4 +1,5 @@
-//! The game's side of a real `vimp nui` (WebView2): the socket vimp.asi has with it (client/nui.cpp).
+//! The game's side of a real `vimp nui` (WebView2, or CEF with VIMP_TEST_NUI_EXE): the socket vimp.asi has with it
+//! (client/nui.cpp).
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -26,7 +27,9 @@ impl Helper {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let data = std::env::temp_dir().join(format!("vimp-nui-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&data).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_vimp"))
+        // VIMP_TEST_NUI_EXE: another helper with the same arguments, such as the CEF one (nui-cef\vimp_nui_game.exe).
+        let exe = std::env::var_os("VIMP_TEST_NUI_EXE").filter(|v| !v.is_empty()).unwrap_or_else(|| env!("CARGO_BIN_EXE_vimp").into());
+        let mut child = Command::new(exe)
             .args(["nui", "--port", &listener.local_addr().unwrap().port().to_string()])
             .args(["--pid", &std::process::id().to_string(), "--surface"])
             .args(args)

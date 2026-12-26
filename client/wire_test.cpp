@@ -712,6 +712,20 @@ void phase0AndPolishChecks() {
     check(vehstate::gearOrder(false, 3, true, false) == 0 && vehstate::gearOrder(false, 3, false, false) == -1 &&
               vehstate::gearOrder(false, 2, true, false) == -1,
           "K5: let down again only where we raised it");
+    // K4: the searchlight.
+    {
+        vehstate::SearchlightWatch s;
+        check(!s.set(false, true, 1000) && !s.set(false, false, 2000), "K4: one we did not light is left on");
+        check(s.set(true, false, 3000) && s.lit && !s.set(true, true, 3100), "K4: lit as its pilot's, once");
+        check(s.set(false, true, 4000) && !s.set(false, false, 4100) && !s.lit, "K4: and put out with it");
+        check(!s.set(false, true, 9000), "K4: put out once, no longer ours");
+        check(s.set(true, false, 10000) && s.set(true, false, 11500) && s.set(true, false, 13000) && !s.set(true, false, 20000),
+              "K4: a copy with no such light is asked three times, no more");
+    }
+    vehstate::State lamp = body, lampBack;
+    lamp.flags3 = vehstate::kSearchlight;
+    check(vehstate::differs(body, lamp) && vehstate::read(vehstate::data(lamp), lampBack) && lampBack == lamp,
+          "K4: a searchlight is sent, both ways");
     vehstate::State dirtier = body;
     dirtier.dirt = 10;
     check(vehstate::differs(body, dirtier), "D17: a step of dirt is sent");

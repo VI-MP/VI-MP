@@ -10,6 +10,9 @@ what it logs.
 
 ## 1. Count while doing the action
 
+The native console works in a server on your own PC (join `127.0.0.1`), or in one that sets `vimp_dev_tools on`. It is
+shut everywhere else, also before you join: a `vimp-natives.run` left beside `vimp.asi` waits until then.
+
 In game, open the native console with the key left of 1 (\`). VI:MP's F8 console is a different one.
 
 1. Stand still somewhere quiet and type `trace count 10`. This is the **base**: what the scripts call anyway.

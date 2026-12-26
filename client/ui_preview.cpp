@@ -9,7 +9,8 @@
 // 11 voice as the corner loudspeaker (we talk, two others talk), 12 the loudspeaker quiet, 15 the connection-lost box
 // (counting down), 16 the same once disconnected, 17 the F8 console, 18 the same with a filter, 19 with a line picked,
 // 20 with an object open, 21 downloading, 22 refused, 23 refused with a long reason and session history,
-// 24 a page asks for the microphone and the webcam while another uses the microphone, 25 the menu's row for it.
+// 24 a page asks for the microphone and the webcam while another uses the microphone, 25 the menu's row for it,
+// 26 and 27 the performance overlay (connected and offline), 28 the F8 console with its Overlays menu open.
 //
 // VIMP_PREVIEW_THEME=<theme.json> draws it in a player's theme (personal.h), as the game would.
 #include <windows.h>
@@ -24,6 +25,7 @@
 #include "gamehost/renderer.h"
 
 #include "ui_kit.h"
+#include "perfdraw.h"
 #include "consoleview.h"
 #include "personal.h"
 
@@ -38,9 +40,10 @@ void vimp::gamehost::GameRenderer::rect(float x, float y, float w, float h, uint
     Gdiplus::SolidBrush b(colour(rgba));
     g_out->FillRectangle(&b, x * g_w, y * g_h, w * g_w, h * g_h);
 }
-void vimp::gamehost::GameRenderer::text(const char* utf8, float x, float y, float size, uint32_t rgba, int) {
+void vimp::gamehost::GameRenderer::text(const char* utf8, float x, float y, float size, uint32_t rgba, int align) {
     // the host's face is Segoe UI SemiBold (kit::plainMeasure measures with it), drawn as typographic text.
-    Gdiplus::FontFamily fam(L"Segoe UI Semibold");
+    // The F8 console asks for the fixed-width one.
+    Gdiplus::FontFamily fam(align & kMono ? L"Consolas" : L"Segoe UI Semibold");
     Gdiplus::Font f(fam.IsAvailable() ? &fam : Gdiplus::FontFamily::GenericSansSerif(), size * g_h, Gdiplus::FontStyleRegular,
                     Gdiplus::UnitPixel);
     Gdiplus::SolidBrush b(colour(rgba));
@@ -287,7 +290,27 @@ int wmain(int argc, wchar_t** argv) {
             lv.frac = 0.12f;
             lv.dropped = scene == 16;
             kit::lostBox(lv);
-        } else if (scene >= 17 && scene <= 20) {
+        } else if (scene == 26 || scene == 27) {
+            const bool on = scene == 26;  // no server: nothing of the network but what goes out
+            static perfstats::Series s[10];
+            if (s[0].v.empty())
+                for (int i = 0; i < 90; ++i) {
+                    const float t = static_cast<float>(i), wave = std::sin(t / 7), bump = i > 60 && i < 70 ? 1.0f : 0.0f;
+                    const float v[10] = {58 + 4 * wave - 22 * bump, 41 + 9 * wave, 93 + 4 * wave, 66 + t / 20, 13.1f + t / 100,
+                                         38 + 6 * wave + 90 * bump, 3 + 2 * wave + 20 * bump, 4 * bump, 24 + 6 * wave, 19 + 2 * wave};
+                    for (int k = 0; k < 10; ++k) s[k].push(on || k < 5 || k > 7 ? v[k] : -1);
+                }
+            const float y = perfStrip({{"FPS", "58"}, {"PING", on ? "41 ms" : "-"}, {"LOSS", on ? "2%" : "-", on ? kWarn : kMist2}, {"CPU", "46%"},
+                                       {"GPU", "96%"}, {"GPU TEMP", "70°C"}, {"VRAM", "13.9 / 24 GB"}}) + u(12);
+            graphPanel(u(16), y, "PERFORMANCE", {{"FPS", "58", &s[0], 100, kSun}, {"CPU", "46%", &s[1], 100, kAqua}, {"GPU", "96%", &s[2], 100, kAqua},
+                       {"GPU TEMPERATURE", "70°C", &s[3], 100, kSunset}, {"VRAM", "13.9 / 24 GB", &s[4], 24, kAqua}});
+            graphPanel(u(28) + graphPanelWidth(), y, "NETWORK",
+                       {{"PING", on ? "41 ms" : "-", &s[5], perfstats::ceiling(s[5].peak(), 50), kSun},
+                        {"JITTER", on ? "3.2 ms" : "-", &s[6], perfstats::ceiling(s[6].peak(), 10), kAqua},
+                        {"PACKET LOSS", on ? "2.0%" : "-", &s[7], perfstats::ceiling(s[7].peak(), 10), kDanger},
+                        {"IN", "24.1 KB/s · 131 packets/s", &s[8], perfstats::ceiling(s[8].peak(), 5), kAqua},
+                        {"OUT", "19.4 KB/s · 394 packets/s", &s[9], perfstats::ceiling(s[9].peak(), 5), kAqua}});
+        } else if ((scene >= 17 && scene <= 20) || scene == 28) {
             static concore::Log log;
             static concore::View view;
             if (pass == 0) {
@@ -305,6 +328,9 @@ int wmain(int argc, wchar_t** argv) {
                     log.push("nui: [hud] Uncaught TypeError: a is not a function @ https://cfx-nui-hud/html/app.js:14");
                     log.push("> resmon", concore::TYPED, true);
                     log.push("resmon: on (resmon again: off)", concore::REPLY, true);
+                    said("bank", "^2Deposit^7 of ^3$250^7 for ^5Alex^7, card ^6platinum^7, fee ^1$3^7");
+                    log.push("> bind keyboard \"F3\" \"me waves\"", concore::TYPED, true);
+                    log.push("bind KEYBOARD \"F3\" \"me waves\"", concore::REPLY, true);
                     said("shop", "closed");
                 }
             }
@@ -334,6 +360,12 @@ int wmain(int argc, wchar_t** argv) {
                 v.fit = {"resmon"};
             }
             consoleview::draw(v, g_now);
+            contoolbar::State menus;
+            if (scene == 28) {
+                menus.select(0);
+                menus.row = 1;
+            }
+            consoleview::drawMenus(menus, consoleview::menus(at), -1, [](const std::string& c) { return c == "cl_drawperf" || c == "netgraph"; });
         } else if (scene == 24 || scene == 25) {
             badge({1, "Leonida Roleplay", "Alex", "", 38});
             mediaLive({{"MICROPHONE", "radio"}});

@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <utility>
 #include <vector>
@@ -40,6 +42,8 @@ enum : uint8_t {
     FROM_CONSOLE = 17,
     TO_DEVTOOLS = 14,
     FROM_SURFACE = 15,  // in-game mode: picture section, width, height, frame event, input section, input event
+    TO_PROFILE = 17,
+    FROM_REQUEST_SURFACE_OFF = 19,
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
     FROM_GAME_VIEW = 18,  // first local game view request, shared section named after the helper PID
     TO_ZINDEX = 19,
@@ -68,6 +72,9 @@ void (*g_log)(const char*) = nullptr;
 SOCKET g_listen = INVALID_SOCKET, g_sock = INVALID_SOCKET;
 HANDLE g_proc = nullptr;
 DWORD g_procId = 0;
+bool g_cefAttempt = false;
+bool g_triedCef = false;
+uint64_t g_helperStartedAt = 0;
 bool g_failed = false;     // the helper could not start: no pages this session (said once)
 std::string g_out, g_in;   // bytes waiting to go, bytes read and not yet a whole frame
 size_t g_outOff = 0, g_inOff = 0;  // read cursors: O(N) drain instead of O(N^2) erase(0, ...) shifts
@@ -166,34 +173,89 @@ void sendFocus(const std::string& res, bool keyboard, bool cursor, bool keep) {
     frame(TO_FOCUS, {&res, &kb, &cu, &ki});
 }
 
-// Listens on a free local port and starts `vimp.exe nui` pointed at it and at the game's window.
-void start() {
-    if (g_proc || g_failed) return;
-    const bool off = g_devtoolsOff && g_devtoolsOff();
-    if (g_exe.empty() || GetFileAttributesA(g_exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        g_failed = true;
-        log("no vimp.exe to show resource pages (nui_host in vimp.ini, or VIMP_NUI_HOST); pages stay off");
-        return;
-    }
-    HWND game = findGameHwnd();
+// The launcher writes UTF-8 paths; the fallback supports older ANSI ini files.
+std::wstring windowsPath(const std::string& path) {
+    if (path.empty() || path.size() >= 32768 || path.find('\0') != std::string::npos) return {};
+    auto decode = [&](UINT codepage, DWORD flags) -> std::wstring {
+        const int size = static_cast<int>(path.size());
+        const int count = MultiByteToWideChar(codepage, flags, path.data(), size, nullptr, 0);
+        if (count <= 0) return {};
+        std::wstring wide(static_cast<size_t>(count), L'\0');
+        if (MultiByteToWideChar(codepage, flags, path.data(), size, wide.data(), count) != count) return {};
+        return wide;
+    };
+    auto utf8 = decode(CP_UTF8, MB_ERR_INVALID_CHARS);
+    return !utf8.empty() ? utf8 : decode(CP_ACP, 0);
+}
+
+DWORD helperAttributes(const std::string& path) {
+    const std::wstring wide = windowsPath(path);
+    return wide.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(wide.c_str());
+}
+
+bool gameListener(uint16_t& port) {
+    if (g_listen != INVALID_SOCKET) closesocket(g_listen);
     g_listen = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int len = sizeof a;
-    if (g_listen == INVALID_SOCKET || bind(g_listen, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(g_listen, 1) != 0 ||
-        getsockname(g_listen, reinterpret_cast<sockaddr*>(&a), &len) != 0) {
-        g_failed = true;
-        log("cannot open a local port for the pages");
-        return;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int len = sizeof address;
+    u_long nonBlocking = 1;
+    if (g_listen != INVALID_SOCKET &&
+        bind(g_listen, reinterpret_cast<sockaddr*>(&address), sizeof address) == 0 &&
+        listen(g_listen, 1) == 0 &&
+        getsockname(g_listen, reinterpret_cast<sockaddr*>(&address), &len) == 0 &&
+        ioctlsocket(g_listen, FIONBIO, &nonBlocking) == 0) {
+        port = ntohs(address.sin_port);
+        return true;
     }
-    u_long nb = 1;
-    ioctlsocket(g_listen, FIONBIO, &nb);
-    char cmd[1024];
-    snprintf(cmd, sizeof cmd, "\"%s\" nui --port %u --hwnd %llu --pid %lu%s", g_exe.c_str(), ntohs(a.sin_port),
-             static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(game)), GetCurrentProcessId(),
-             g_ingameWanted ? " --surface" : "");
-    STARTUPINFOA si{};
+    if (g_listen != INVALID_SOCKET) closesocket(g_listen);
+    g_listen = INVALID_SOCKET;
+    return false;
+}
+
+// What a small text file says, up to the end of its first line that starts with `key`.
+std::string stampOf(const std::string& path, const std::string& key) {
+    std::ifstream in(std::filesystem::path(windowsPath(path)));
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.compare(0, key.size(), key) == 0) return line.substr(key.size());
+    }
+    return {};
+}
+
+// CEF, when it is whole beside the launcher. The launcher downloads Chromium apart (cli/src/chromium.rs): while it is
+// missing, or is another one than these DLLs were built for, the pages use WebView2. A build by hand has no
+// chromium.txt and is taken as it is.
+std::string preferredHelper() {
+    if (!g_ingameWanted || g_triedCef) return g_exe;
+    const size_t slash = g_exe.find_last_of("\\/");
+    if (slash == std::string::npos) return g_exe;
+    const std::string root = g_exe.substr(0, slash + 1) + "nui-cef\\";
+    for (const char* name : {"vimp_nui_game.exe", "vimp_nui_game.dll", "vimp_nui_backend.dll", "libcef.dll"}) {
+        const DWORD attrs = helperAttributes(root + name);
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return g_exe;
+    }
+    if (helperAttributes(root + "chromium.txt") != INVALID_FILE_ATTRIBUTES) {
+        const std::string wanted = stampOf(root + "chromium.txt", "version=");
+        if (wanted.empty() || stampOf(root + "chromium-installed.txt", "") != wanted) {
+            log("Chromium for pages is not here yet (the launcher downloads it): using WebView2");
+            return g_exe;
+        }
+    }
+    return root + "vimp_nui_game.exe";
+}
+
+bool spawnHelper(const std::string& executable, HWND game, uint16_t port, bool off) {
+    const std::string cmd = "\"" + executable + "\" nui --port " + std::to_string(port)
+        + " --hwnd " + std::to_string(reinterpret_cast<uintptr_t>(game))
+        + " --pid " + std::to_string(GetCurrentProcessId()) + (g_ingameWanted ? " --surface" : "");
+    const auto path = windowsPath(executable);
+    const auto text = windowsPath(cmd);
+    if (path.empty() || text.empty()) return false;
+    std::vector<wchar_t> command(text.begin(), text.end());
+    command.push_back(0);
+    STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
     std::vector<std::pair<std::string, std::string>> hidden;
@@ -205,23 +267,62 @@ void start() {
         hidden.emplace_back(name, value);
         SetEnvironmentVariableA(name, nullptr);
     }
-    const BOOL made = CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    const BOOL made = CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
     const DWORD error = GetLastError();
     for (auto& [name, value] : hidden) SetEnvironmentVariableA(name.c_str(), value.c_str());
     SetLastError(error);
     if (!hidden.empty()) log("this server turns DevTools off (vimp_nui_devtools off): the page window starts without VIMP_NUI_DEVTOOLS and WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
     if (!made) {
-        g_failed = true;
-        log("cannot start " + g_exe + " (error " + std::to_string(GetLastError()) + "); pages stay off");
-        return;
+        log("cannot start " + executable + " (error " + std::to_string(error) + ")");
+        return false;
     }
     CloseHandle(pi.hThread);
     g_proc = pi.hProcess;
     g_procId = pi.dwProcessId;
+    g_helperStartedAt = GetTickCount64();
     const std::string enabled = "1";
     for (const auto& [res, routes] : g_rawRoutes)
         for (const auto& route : routes) frame(TO_RAW_ROUTE, {&res, &route, &enabled});
     log(std::string("started the page window: ") + cmd);
+    return true;
+}
+
+bool fallbackBeforeConnection() {
+    if (!g_cefAttempt || g_listen == INVALID_SOCKET) return false;
+    g_cefAttempt = false;
+    if (g_proc) CloseHandle(g_proc);
+    g_proc = nullptr;
+    g_procId = 0;
+    uint16_t port = 0;
+    // Use a fresh listener in case a failed process already queued a connection.
+    if (!gameListener(port)) return false;
+    log("CEF did not connect; starting WebView2 without losing queued resource files");
+    return spawnHelper(g_exe, findGameHwnd(), port, g_devtoolsOff && g_devtoolsOff());
+}
+
+// Open one game-owned listener. If CEF cannot start, keep the unsent queue for WebView2.
+void start() {
+    if (g_proc || g_failed) return;
+    if (g_exe.empty() || helperAttributes(g_exe) == INVALID_FILE_ATTRIBUTES) {
+        g_failed = true;
+        log("no vimp.exe to show resource pages (nui_host in vimp.ini, or VIMP_NUI_HOST); pages stay off");
+        return;
+    }
+    uint16_t port = 0;
+    if (!gameListener(port)) {
+        g_failed = true;
+        log("cannot open a local port for the pages");
+        return;
+    }
+    const std::string exe = preferredHelper();
+    g_cefAttempt = exe != g_exe;
+    g_triedCef = g_triedCef || g_cefAttempt;
+    if (spawnHelper(exe, findGameHwnd(), port, g_devtoolsOff && g_devtoolsOff()) ||
+        fallbackBeforeConnection()) return;
+    g_failed = true;
+    closesocket(g_listen);
+    g_listen = INVALID_SOCKET;
+    log("no NUI helper started; pages stay off");
 }
 
 int duiIndex(uint32_t id) {
@@ -377,6 +478,8 @@ std::string pendingFramesForTest() { return g_out; }
 void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, int cursorMode, bool inFrame,
           bool (*devtoolsOff)()) {
     g_exe = hostExe;
+    g_triedCef = false;
+    g_cefAttempt = false;
     g_log = logFn;
     g_devtoolsOff = devtoolsOff;
     g_ingameWanted = ingame;
@@ -540,15 +643,24 @@ void reply(uint32_t id, const std::string& text, const std::string& metadata) {
 }
 
 void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t, const std::string&)>& call) {
+    if (!g_proc) nuisurf::takeLog(g_log);  // its thread runs before any page does
     if (!g_proc || g_failed) return;
     if (g_sock == INVALID_SOCKET) {
         DWORD code = 0;
         if (GetExitCodeProcess(g_proc, &code) && code != STILL_ACTIVE) {
+            if (fallbackBeforeConnection()) return;
             closeAll(("the page window ended (code " + std::to_string(code) + ") before it connected").c_str());
             return;
         }
         SOCKET s = accept(g_listen, nullptr, nullptr);
-        if (s == INVALID_SOCKET) return;
+        if (s == INVALID_SOCKET) {
+            constexpr uint64_t startupDeadlineMs = 20000;
+            if (g_cefAttempt && GetTickCount64() - g_helperStartedAt > startupDeadlineMs) {
+                TerminateProcess(g_proc, 1);
+                if (!fallbackBeforeConnection()) closeAll("CEF startup timed out; WebView2 did not start");
+            }
+            return;
+        }
         u_long nb = 1;
         ioctlsocket(s, FIONBIO, &nb);
         BOOL nd = TRUE;
@@ -619,6 +731,8 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     g_duis[i].drawn = true;
                 }
             }
+        } else if (kind == FROM_REQUEST_SURFACE_OFF) {
+            if (g_ingameWanted) surfaceOff("page helper requested the overlay");
         } else if (kind == FROM_DUI_FAILED) {
             std::string id, said;
             if (takeField(p, n, id) && takeField(p, n, said)) {
@@ -844,6 +958,12 @@ bool openDevTools() {
     return true;
 }
 
+bool toggleProfile() {
+    if (!g_proc || g_failed || (g_devtoolsOff && g_devtoolsOff())) return false;
+    frame(TO_PROFILE, {});
+    return true;
+}
+
 void reset(const std::string& keep) {
     std::set<std::string> pages = g_pages;
     for (const auto& [res, routes] : g_rawRoutes) pages.insert(res);
@@ -860,11 +980,17 @@ void shutdown() {
     gameview::close();
     duisurf::stop();
     nuisurf::stop();  // the hook and the in-game window first: they belong to this module
-    if (g_sock != INVALID_SOCKET) closesocket(g_sock);
+    const bool connected = g_sock != INVALID_SOCKET;
+    if (connected) {
+        ::shutdown(g_sock, SD_BOTH);
+        closesocket(g_sock);
+    }
     if (g_listen != INVALID_SOCKET) closesocket(g_listen);
     g_sock = g_listen = INVALID_SOCKET;
     if (g_proc) {
-        TerminateProcess(g_proc, 0);
+        // DLL unload can hold the loader lock. A connected helper observes EOF,
+        // closes its browsers and finishes traces on its own main thread.
+        if (!connected) TerminateProcess(g_proc, 0);
         CloseHandle(g_proc);
     }
     g_proc = nullptr;

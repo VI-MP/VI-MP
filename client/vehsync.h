@@ -105,6 +105,7 @@ struct Copy {
     uint64_t fireAt = 0;      // when we last set the copy on fire (at most every 3 s)
     uint64_t gearAt = 0;      // when its landing gear was last told to move (at most every 3 s)
     bool gearRaised = false;  // K5: up because we raised it
+    vehstate::SearchlightWatch searchlight;  // K4
     bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;     // what its driver's were when last set here
@@ -613,6 +614,7 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
         if (gta::invoke<BOOL>(kEngineRuns, v)) st.flags2 |= vehstate::kEngineOn;
         st.flags3 |= vehstate::kEngineKnown;
         if (vehstate::gearUp(gta::invoke<int>(kGearState, v))) st.flags3 |= vehstate::kGearUp;
+        if (vimp::gamehost::vehicle_searchlight({v.a, v.b})) st.flags3 |= vehstate::kSearchlight;
         int lockSt = v == g_doorLockHere ? g_doorLockWas : gta::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
         if (pedread::in_vehicle(me, v)) {
@@ -707,6 +709,16 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
             }
         }
         c.gearRaised = gearUp;
+    }
+    const bool light = (st.flags3 & vehstate::kSearchlight) != 0;
+    if ((light || c.searchlight.lit) && c.searchlight.set(light, vimp::gamehost::vehicle_searchlight({c.v.a, c.v.b}), now)) {
+        vimp::gamehost::set_vehicle_searchlight({c.v.a, c.v.b}, light);
+        ++g_polishApplied;
+        static int lines = 0;
+        if (lines < 20) {
+            ++lines;
+            logf("veh polish: copy of vehicle %u: searchlight %s as its pilot's (try %d)", net, light ? "on" : "off", c.searchlight.watch.tries);
+        }
     }
     bool down = (st.flags3 & vehstate::kRoofDown) != 0;
     int roof = gta::invoke<int>(kRoofState, c.v);

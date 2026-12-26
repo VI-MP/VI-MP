@@ -15,6 +15,7 @@ pub mod combat;
 pub mod crime;
 pub mod db;
 pub mod deferral;
+pub mod devtools;
 mod deformation;
 pub mod entities;
 pub mod features;
@@ -256,6 +257,7 @@ pub struct Config {
     pub min_client: Option<String>,
     /// vimp_allowed_files / vimp_blocked_files: the game files this server takes besides VI:MP's own, and the ones it
     /// never takes (integrity.rs). Both empty by default: only VI:MP's files in mods, nothing unsigned from elsewhere.
+    /// vimp_allow_mods: a player whose game is not taken stays, named in the log; off (the default), it is put out.
     pub integrity: integrity::Lists,
     /// vimp_server_keys (on by default): a HELLO that ends with a per-server key is known by it, and a license
     /// linked to one comes in only with it (keys.rs, docs/SERVER-KEYS.md). Off: the key at the end is not read.
@@ -415,7 +417,7 @@ struct Player {
     addr: SocketAddr,
     /// The version its HELLO said ("0.3.3-beta.2"); None: a client from before it said one.
     client_version: Option<String>,
-    /// When it joined: a client of this server's version or newer owes a file report `integrity::REPORT_MS` later.
+    /// When it joined: it owes a file report `integrity::REPORT_MS` later (`integrity_step`).
     joined_at: u64,
     /// It said HELLO_INTEGRITY.
     integrity_hello: bool,
@@ -424,11 +426,13 @@ struct Player {
     /// Its last file report (KIND_INTEGRITY), and whether it is judged yet (not while its release is looked up).
     integrity_report: Option<Vec<blob::IntegrityFile>>,
     integrity_judged: bool,
-    /// The log said once that this player is not put out for its files (it plays on the server's own machine).
+    /// Its release could not be asked about when it was judged: judged again once that answer is too old.
+    integrity_unsure: bool,
+    /// The log said once that this player is not put out for its files.
     integrity_spared: bool,
     /// The game it plays on, as its HELLO_PLATFORM said (`blob::PLATFORM_*`; 0 the PC's). Such a game owes no file report.
     platform: u8,
-    /// What the log last said this player would be refused for.
+    /// What the log last said of its files: why it would be refused, or that they are ok.
     integrity_said: Vec<String>,
     name: String,
     /// The name a script gave it to be shown by (SetPlayerDisplayName); None: `name`, what HELLO said.
@@ -1451,7 +1455,10 @@ impl Core {
             }
         }
         if let integrity::Official::Unknown(why) = &official {
-            self.log.push(format!("integrity: the files of VI:MP {version} could not be looked up: {why}"));
+            // Asked again every UNKNOWN_MS while a player waits for it: said once.
+            if !matches!(self.official.get(version), Some((integrity::Official::Unknown(_), _))) {
+                self.log.push(format!("integrity: the files of VI:MP {version} could not be looked up: {why}"));
+            }
         }
         self.official.insert(version.to_string(), (official, self.now));
         let waiting: Vec<u16> = self
@@ -1501,24 +1508,27 @@ impl Core {
         let verdict = integrity::judge(files, shown, &official, &self.cfg.integrity, layer);
         if let Some(p) = self.players.get_mut(&id) {
             p.integrity_judged = true;
+            p.integrity_unsure = matches!(official, integrity::Official::Unknown(_));
         }
         if verdict.ok() {
-            self.log.push(format!("integrity: {name} (id {id}) ok: {}", verdict.notes.join("; ")));
+            if let Some(p) = self.players.get_mut(&id).filter(|p| p.integrity_said != verdict.notes) {
+                p.integrity_said = verdict.notes;
+                self.log.push(format!("integrity: {name} (id {id}) ok: {}", p.integrity_said.join("; ")));
+            }
         } else {
             self.integrity_refuse(id, &name, &verdict.problems);
         }
     }
 
-    /// Puts a player out for its game files, unless it plays on the server's own machine (its owner, testing).
+    /// A game this server does not take: the player is put out, unless the server allows mods (vimp_allow_mods) or the
+    /// player is on its own machine (its owner, testing). Then the log says it, once for each different list.
     fn integrity_refuse(&mut self, id: u16, name: &str, problems: &[String]) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        // Nobody is put out for now (`integrity::PUTS_OUT`): 0.3.3 and 0.3.4-beta.1 put out players whose game
-        // was clean. The log says what would be refused, once for each different list.
-        if !integrity::PUTS_OUT || p.addr.ip().is_loopback() {
+        if self.cfg.integrity.allow_mods || p.addr.ip().is_loopback() {
             p.integrity_spared = true;
             if p.integrity_said != problems {
                 p.integrity_said = problems.to_vec();
-                let why = if integrity::PUTS_OUT { "a player on the server's own machine is not put out" } else { "nobody is put out for their game files for now" };
+                let why = if self.cfg.integrity.allow_mods { "vimp_allow_mods: the player stays" } else { "a player on the server's own machine is not put out" };
                 self.log.push(format!("integrity: {name} (id {id}) would be refused: {} ({why})", problems.join("; ")));
             }
             return;
@@ -1528,18 +1538,39 @@ impl Core {
         self.put_out(id, "Game files not allowed", &full, "game files not allowed");
     }
 
-    /// A client of this server's version or newer that sent no file report in time is put out. An older one (let in
-    /// only when vimp_min_client_version was lowered) cannot send one.
+    /// A client that sent no file report in time is not taken. When the server only writes to its log, one older than
+    /// the server (let in only when vimp_min_client_version was lowered) is not named: it may be from before the check.
+    /// A server that puts players out makes no such exception, or saying an old version would be the way in.
+    /// Also judges again who was judged while their release could not be asked about.
     fn integrity_step(&mut self, now: u64) {
+        let again: Vec<u16> = self
+            .players
+            .iter()
+            .filter(|(_, p)| p.integrity_unsure)
+            .filter(|(_, p)| {
+                let known = p.client_version.as_ref().and_then(|v| self.official.get(v));
+                known.is_none_or(|(o, at)| now.saturating_sub(*at) >= Self::official_ms(o))
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for id in again {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.integrity_unsure = false;
+                p.integrity_judged = false;
+            }
+            self.integrity_judge(id);
+        }
+        let refuse = !self.cfg.integrity.allow_mods;
         let late: Vec<(u16, String)> = self
             .players
             .iter()
             .filter(|(_, p)| p.integrity_report.is_none() && !p.integrity_spared && p.platform == 0 && now.saturating_sub(p.joined_at) > integrity::REPORT_MS)
             .filter(|(_, p)| {
-                p.client_version
-                    .as_deref()
-                    .and_then(|v| vimp_proto::version_cmp(v, env!("CARGO_PKG_VERSION")))
-                    .is_some_and(|o| o != std::cmp::Ordering::Less)
+                refuse
+                    || p.client_version
+                        .as_deref()
+                        .and_then(|v| vimp_proto::version_cmp(v, env!("CARGO_PKG_VERSION")))
+                        .is_some_and(|o| o != std::cmp::Ordering::Less)
             })
             .map(|(&id, p)| (id, p.name.clone()))
             .collect();
@@ -2806,6 +2837,7 @@ impl Core {
                 integrity_layer: false,
                 integrity_report: None,
                 integrity_judged: false,
+                integrity_unsure: false,
                 integrity_spared: false,
                 platform: 0,
                 integrity_said: Vec::new(),

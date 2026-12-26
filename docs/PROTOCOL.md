@@ -97,7 +97,7 @@ Nodes:
 | 4 | VEHICLE | u16 vehicle net (0: on foot), i8 seat (-1 driver) | the owner, when it changes |
 | 5 | HEALTH | i16 health, u8 dead; then, after 0.3.8, for a player u8 life (one more at each respawn, see [PvP](#pvp)) | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
 | 6 | MOTION | u8 motion, u8 bits, u16 vehicle net, i8 seat; then (0.2.8) u32 t | the owner, when it changes (at most 10 times a second) |
-| 7 | CONTROLS | i8 steering (-127..127), u8 throttle, u8 brake, u8 handbrake (0..255) | a vehicle's owner while driving it, when they change (at most 10 times a second) and once a second besides; versioned per vehicle; a receiver writes them into the car's copy |
+| 7 | CONTROLS | i8 steering (-127..127), u8 throttle, u8 brake, u8 handbrake (0..255); then, after 0.3.9 and only while backing up, u8 how hard (0..255; the throttle is 0 then) | a vehicle's owner while driving it, when they change (at most 10 times a second) and once a second besides; versioned per vehicle; a receiver writes them into the car's copy |
 | 8 | VEHSTATE | u8 doors open, u8 doors broken, u8 tyres burst, u8 windows gone (bit = index), u8 body health x 250, u8 engine health x 250, u8 flags (see below), u32 preset (0: not known) | a vehicle's owner, when it changes (`veh_state`) |
 | 9, 10, 11 | OUTFIT | u8 format (1 or 2), u8 parts (1 to 3), u8 items in all (at most 64), u8 0 or item byte size (12 for format 2), u32 fold; then items: format 1 — up to 24× (u32 hash, u32 variant); format 2 — up to 15× (hash, variant, u32 MetaPed category) per part | a player, about itself, when what it wears changes (`outfit_sync`); see below |
 | 13 | OUTFIT_REF | u8 format (1), u8 n (1 to 6), u16 0, f32 the capture's float, then n × 12-byte outfit asset references | a shared person's owner, when they change (see "The game's own people") |
@@ -112,7 +112,7 @@ Nodes:
 | 29 | INDOORS | u32 the key of the room it is in (a hash of the map's data, the same in every game), 0 outside | a player, about itself, on foot (client/indoors.h): when it changes, once it has been the same for 0.3 s. A copy that has stayed out of the interior its player is in, or in one its player left, for 1 s is put in the one it stands in (`FORCE_ROOM_FOR_ENTITY`) or out (`CLEAR_ROOM_FOR_ENTITY`), at most 3 times for one room. The server passes it on as any node; an older client ignores it |
 | 30 | TOW | u16 the net id of what it tows, 0 none; u8 how it is held: 0 (or absent, from a client that knows trailers only) a trailer's hitch, 1 a tow truck's hook | a vehicle, from its owner while they drive it (client/tow.h): when what it tows changes. The trailer is shared as one of the driver's vehicles, and drawn by its poses. Who takes the wheel of a truck that tows asks for the trailer (`PUSH`) and hooks it on in their game. While the truck has a driver the server gives that trailer to no one else who pushes it. A car on a tow truck's hook goes the same way; one with a player at its wheel stays theirs, and the truck lets go of it. The server passes it on as any node; an older client ignores it |
 | 31 | FUEL | u16 how full its petrol tank is: 0 empty .. 65535 full | a vehicle, from its owner (client/fuel.h): once when it is shared, then when it moved 1 % of a tank or ran dry, or 0.1 % once 10 s have gone by; at most once a second. A receiver sets its copy's tank to it, so the next driver starts with what was left; a new owner whose game has not done so yet does it before it says anything. A vehicle with no tank sends none. The server passes it on as any node; an older client ignores it |
-| 32 | EMOTE | u32 the animation's dictionary, u32 the clip, u32 when it began (the server's clock, ms), u32 how long (ms; 0: until stopped); empty: none | a player, about itself, on foot (client/emote.h): when a resource plays an animation on it (`TaskPlayAnim`) and when that is over (it ended, was stopped, or the player fell). A receiver loads the dictionary, if its game has one of that name, and plays the clip on the copy, from its beginning and for the time that is left, while its player stands there; one whose time is up is not begun. The server passes it on as any node; an older client ignores it |
+| 32 | EMOTE | u32 the animation's dictionary, u32 the clip, u32 when it began (the server's clock, ms), u32 how long (ms; 0: until stopped), then u8 flags (1 repeated, 2 its last frame kept, 16 only the upper body; none: once), u8 and u8 the blends in and out (hundredths of a second), u32 how long one run of the clip is (ms; 0: not known yet); empty: none | a player, about itself, on foot (client/emote.h): when a resource plays an animation on it (`TaskPlayAnim`) and when that is over (it ended, was stopped, or the player fell). A receiver loads the dictionary, if its game has one of that name, and plays the clip on the copy for the time that is left, from where its player has it (from its beginning while the length is not known), while its player stands there, or over the copy's walk when it is for the upper body only. The length is told again as it is measured (0.4, 6 and 60 s after it began), which starts nothing over. A client older than the flags sends and reads only the first 16 bytes (taken as repeated, blended in 0.25 s); one whose time is up is not begun. The server passes it on as any node; an older client ignores it |
 
 PLATE has its own wrapping u16 revision per vehicle, starting at 1. Only a negotiated owner in the vehicle's
 routing bucket may propose source 0, with exactly the next revision and subject to the existing NODE limits.
@@ -771,7 +771,9 @@ has (`proto/src/card.rs`, `client/joincard.h`, `server/src/deferral.rs`). A CARD
 
 A player kicked or banned (`kick`, `ban`, DropPlayer, TempBanPlayer) is sent REFUSE and dropped; for 30 s its
 PINGs, and a HELLO of the same session, are answered with that REFUSE again, in case the first was lost. A banned
-client's HELLO is answered with REFUSE. A client refused sends no more HELLOs. The short reason fits what an
+client's HELLO is answered with REFUSE. A client refused sends no more HELLOs, and one refused
+while it plays leaves at once and shows the reason (up to 0.3.10-beta.2 it stayed in the world for 8 s of silence
+first). The short reason fits what an
 older client reads (32 bytes); the whole one follows it.
 
 A client that sees `vimpChat.commandFallback: true` in `/info.json` can ask about an unknown slash
@@ -796,8 +798,8 @@ It is always on; an older client or server takes no part.
 
 - After WELCOME the client says HELLO_INTEGRITY. The server answers the same, and the client then sends INTEGRITY:
   every `.asi`, `.dll` and `.exe` in the mods folder (where `vimp.asi` is, and one folder down), loaded or not,
-  and every module loaded into the game from outside Windows' own folder. It reads the list again every 30 s and
-  sends it again only when it changed.
+  and every module loaded into the game from outside Windows' own folder. It reads the list again about a second
+  after a file comes into mods or a DLL is loaded, and every 30 s, and sends it again only when it changed.
 - A file is: its place (1 the mods folder, 2 the game layer's own folders, 3 anywhere else), its flags (bit 0
   Windows finds a valid Authenticode signature in it, bit 1 it could not be read and the hash is zeros, bit 2 it is
   loaded now), its SHA-256 and its name in lower case without the folder. No path, user name or file content is
@@ -808,21 +810,24 @@ It is always on; an older client or server takes no part.
   game images they prepare and load as unsigned DLLs (`larp-image-<hash>.dll`). A client that places files so says
   LAYER in its HELLO_INTEGRITY. The client of 0.3.3 does not: its place 2 is only the folder of the layer's
   program, so the layer's other files come as place 3, and the server of 0.3.3 put every player out for them.
-- The server takes: `vimp.asi`, `xinput1_4.dll` and, from clients up to 0.3.x, `ViceHook.dll` whose SHA-256 is the one of the release the
-  client's HELLO names (that release's `SHA256SUMS.txt` on GitHub, asked once and kept 30 minutes; or
-  `client-hashes/<version>.txt` beside server.cfg; or the `client.sha256` of the release folder the server runs
-  from, for its own version); the modules of the layer's own folders; signed modules from elsewhere; and whatever
-  `vimp_allowed_files` names (a SHA-256 or a file name). It refuses: any other program in mods, an unsigned module
-  from outside the layer's folders (only from a client that said LAYER; from another one it is written to the log
-  and not judged), a client file of a version that is no published release, a report without a
-  loaded `mods\vimp.asi`, a report it cannot read, and whatever `vimp_blocked_files` names. When the release cannot
-  be looked up (no network), the client's own files go unchecked and the rest is still checked.
-- **For now nobody is put out** (`PUTS_OUT` in `server/src/integrity.rs`): the server writes
-  `integrity: <player> would be refused: ...` to its log, once for each different list, and the player stays. What
-  follows is what it does when it puts players out.
-- A refused player is put out with REFUSE (see "Putting players out"); the text names the files. A client that
-  says this server's version or a newer one and has sent no report 120 s after it joined is put out too. An older
-  client, which a server lets in only when `vimp_min_client_version` was lowered, cannot report and is not asked.
+- The server takes: every file whose SHA-256 is one of the program files of the release the client's HELLO names,
+  whatever its name and place (that release's `SHA256SUMS.txt`, asked once of GitHub, or of updates.vimp.app when
+  GitHub does not have it, and kept 30 minutes; or `client-hashes/<version>.txt` beside server.cfg; for the server's
+  own version, the `client.sha256` of the release folder it runs from is added); the modules of the layer's own
+  folders; signed modules from elsewhere; and whatever `vimp_allowed_files` names (a SHA-256 or a file name). It does
+  not take: a file in mods or the layer's folders under the name of a client file (an `.asi` or `.dll` at the root of
+  the release's zip, or the loader) that is not the release's, any other program in mods, an `.asi` loaded from the
+  layer's folders, an unsigned module from outside them (only from a client that said LAYER; from another one it is
+  written to the log and not judged), a client file of a version that is no published release, a report without the
+  client itself loaded (`vimp.asi` or `vimp.dll`), a report it cannot read, and whatever `vimp_blocked_files` names.
+  When the release cannot be looked up (no network), the client's own files go unchecked, the rest is still checked,
+  and the player is judged again once it can.
+- Such a player is put out with REFUSE (see "Putting players out"); the text names the files. A client that has sent
+  no report 120 s after it joined is put out too, whatever version it says.
+- With `vimp_allow_mods true` in server.cfg (default: false) the player stays, and the server writes
+  `integrity: <player> would be refused: ...` to its log, once for each different list. A client that sent no report
+  is then named only when it says this server's version or a newer one: an older one,
+  let in only when `vimp_min_client_version` was lowered, may be from before the check.
 - A player whose address is the server's own machine (loopback) is never put out for its files: the log says what
   would have been refused.
 - The report is the client's word. It finds a trainer dropped in mods, a changed `vimp.asi` and a DLL injected into
@@ -1004,7 +1009,8 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
   going down; bit 1: the vehicle is on fire, IS_ENTITY_ON_FIRE; after 0.3.9, bit 2 `kEngineKnown`: `kEngineOn` is what
   the sender's game says of the engine, GET_IS_VEHICLE_ENGINE_RUNNING, and so its absence means a stopped engine.
   Without bit 2, `kEngineOn` only says that the sender sits in a vehicle whose engine is not wrecked; also
-  after 0.3.9, bit 3: the landing gear is up or going up, GET_LANDING_GEAR_STATE 1 or 3). A copy takes its driver's dirt, lowers or raises its
+  after 0.3.9, bit 3: the landing gear is up or going up, GET_LANDING_GEAR_STATE 1 or 3; bit 4: the searchlight is on,
+  IS_VEHICLE_SEARCHLIGHT_ON). A copy takes its driver's dirt, lowers or raises its
   roof, and is set on fire (START_ENTITY_FIRE) while its driver's burns; a fire lit that way is put out when its
   driver's is. An older reader stops before them; a
   copy whose driver never sets bit 6 keeps its own.

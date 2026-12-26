@@ -287,6 +287,13 @@ bool gameHasFocus() {
     return fg && pid == GetCurrentProcessId();
 }
 
+// The key left of 1, by its place (scan code 0x29): VK_OEM_3 on a US keyboard, VK_OEM_5 on a Spanish one, whose
+// VK_OEM_3 is the Ñ. In the layout of the window the keys go to.
+int consoleVk() {
+    const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+    return static_cast<int>(MapVirtualKeyExW(0x29, MAPVK_VSC_TO_VK, layout));
+}
+
 void pollKeyboard() {
     std::vector<KeyboardHandler> hs;
     {
@@ -297,6 +304,7 @@ void pollKeyboard() {
     bool alt = keyDownRaw(VK_MENU);
     WORD pad = focus ? padButtonsRaw() : 0;
     uint8_t triggers = focus ? padTriggersRaw() : 0;
+    const int consoleKeyVk = focus ? consoleVk() : 0;
     for (int vk = 1; vk < 255; vk++) {
         bool down;
         if (vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT) {
@@ -309,8 +317,8 @@ void pollKeyboard() {
         }
         if (down == (g_keyWas[vk] != 0)) continue;
         g_keyWas[vk] = down;
-        // ` (left of 1) opens the native console.
-        if (down && vk == VK_OEM_3) { consoleToggle(); continue; }
+        // The key left of 1 opens the native console, where the server allows it and nothing else is being typed in.
+        if (down && vk == consoleKeyVk && consoleKeyTaken()) { consoleToggle(); continue; }
         if (consoleOpen()) {
             if (down) consoleKey(vk);
             continue;
@@ -549,7 +557,7 @@ DWORD WINAPI startThread(void*) {
     inputStart();
     overlayStart();
     consoleStart();
-    hostLog("ready: ` opens the native console");
+    hostLog("ready: the key left of 1 opens the native console on a server that allows it (vimp_dev_tools)");
     return 0;
 }
 

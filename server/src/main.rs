@@ -18,7 +18,7 @@ use vimp_proto::blob;
 use vimp_server::manager::Manager;
 use vimp_server::script::{Out, Runtime};
 use vimp_server::bans::Bans;
-use vimp_server::{admin, features, Config, Core, ScriptIn};
+use vimp_server::{admin, devtools, features, Config, Core, ScriptIn};
 
 /// The resources' server side: the Lua runtime, and what starts and stops resources in it.
 struct Scripts {
@@ -303,6 +303,14 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         }
                     }
                 }
+                // vimp_allow_mods: players whose game files are not taken stay (integrity.rs). Off: they are put out.
+                if let Some(v) = cfg.var("vimp_allow_mods").filter(|s| !s.trim().is_empty()) {
+                    match v.trim().to_ascii_lowercase().as_str() {
+                        "on" | "1" | "true" | "yes" => c.integrity.allow_mods = true,
+                        "off" | "0" | "false" | "no" => c.integrity.allow_mods = false,
+                        _ => log(&format!("server.cfg: vimp_allow_mods {v} is not true or false: keeping false (players with mods are put out)")),
+                    }
+                }
                 // vimp_allowed_files / vimp_blocked_files: game files by SHA-256 or name (integrity.rs).
                 for (key, slot) in [("vimp_allowed_files", &mut c.integrity.allowed), ("vimp_blocked_files", &mut c.integrity.blocked)] {
                     if let Some(v) = cfg.var(key) {
@@ -557,6 +565,15 @@ fn sync_features(s: &mut Scripts, core: &mut Core, first: bool) {
     core.send_blob(-1, blob::KIND_CONVAR, &blob::convar(features::CONVAR, &value));
 }
 
+/// Tells a player whether the client's test tools work for them here (devtools.rs). `rt`: none without a --cfg.
+fn send_dev_tools(rt: Option<&Runtime>, core: &mut Core, id: u16) {
+    let said = rt.and_then(|rt| rt.convar(devtools::CONVAR));
+    let may = rt.is_some_and(|rt| rt.player_may(id, devtools::ACE));
+    let loopback = core.player_addr(id).is_some_and(|a| a.ip().to_canonical().is_loopback());
+    let value = devtools::answer(said.as_deref(), may, loopback);
+    core.send_blob(id as i32, blob::KIND_CONVAR, &blob::convar(devtools::CONVAR, value));
+}
+
 /// What scripts asked for: to the console, to clients; resources to start or stop.
 fn handle_out(s: &mut Scripts, core: &mut Core) {
     handle_out_with_dropped(s, core, &HashSet::new());
@@ -584,6 +601,12 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 }
                 Out::LatentClientEvent { target, name, args, rate } => core.trigger_client_latent(target, &name, &args, rate),
                 Out::State { bag, key, value } => core.send_state(&bag, &key, &value),
+                // Each player has their own value of this one.
+                Out::Convar { name, .. } if name == devtools::CONVAR => {
+                    for id in core.player_ids() {
+                        send_dev_tools(Some(&s.rt), core, id);
+                    }
+                }
                 Out::Convar { name, value } => core.send_blob(-1, blob::KIND_CONVAR, &blob::convar(&name, &value)),
                 Out::Connect { id, verdict } => core.connecting(id, verdict),
                 Out::Chat { target, line } => match u16::try_from(target) {
@@ -741,7 +764,10 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
     let Some(s) = scripts else {
         for i in ins {
             match i {
-                ScriptIn::ScriptsReady { id } => core.send_resources(id),
+                ScriptIn::ScriptsReady { id } => {
+                    send_dev_tools(None, core, id);
+                    core.send_resources(id);
+                }
                 // With no scripts there are no access lists: no player may.
                 ScriptIn::Command { from, .. } => core.tell(from, "Access denied: this server has no admins."),
                 ScriptIn::CommandFallback { from, .. } if !dropped.contains(&from) => core.tell(from, "Unknown command."),
@@ -772,8 +798,11 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::ScriptsReady { id } => {
                 let t = id as i32;
                 for (n, v) in rt.replicated_convars() {
-                    core.send_blob(t, blob::KIND_CONVAR, &blob::convar(&n, &v));
+                    if n != devtools::CONVAR {
+                        core.send_blob(t, blob::KIND_CONVAR, &blob::convar(&n, &v));
+                    }
                 }
+                send_dev_tools(Some(rt), core, id);
                 for (bag, key, value) in rt.replicated_state() {
                     // An entity's bag comes when the entity comes into range (EntitySeen).
                     if bag.starts_with("entity:") {
@@ -1212,9 +1241,10 @@ fn main() {
         vimp_server::integrity::Lookups::new(&base)
     };
     log(&format!(
-        "integrity: players' games report their program files; only VI:MP's own in mods, nothing unsigned from outside the game's folder ({} allowed, {} blocked by server.cfg)",
+        "integrity: players' games report their program files; only VI:MP's own in mods, nothing unsigned from outside the game's folder ({} allowed, {} blocked by server.cfg); {}",
         cfg.integrity.allowed.len(),
-        cfg.integrity.blocked.len()
+        cfg.integrity.blocked.len(),
+        if cfg.integrity.allow_mods { "others are only written here (vimp_allow_mods true)" } else { "a player whose game has others is put out (vimp_allow_mods true lets them stay)" }
     ));
     // vimp_client_logs: the players' log files, beside server.cfg unless the path is absolute.
     let mut client_logs = cfg.client_logs.then(|| {
@@ -1665,6 +1695,54 @@ mod resource_lifecycle_tests {
         rt.share_clock(Instant::now() - Duration::from_secs(5));
         rt.start(&probe).unwrap();
         Scripts { rt, mgr: Manager::new(root.to_path_buf(), vec![probe]) }
+    }
+
+    /// Each player hears their own vimp_dev_tools, at the start and when the owner changes it.
+    #[test]
+    fn dev_tools_are_told_to_each_player() {
+        use std::net::SocketAddr;
+        use vimp_proto::{Item, Msg};
+        fn told(core: &mut Core, now: u64) -> Vec<(SocketAddr, String)> {
+            core.step(now);
+            core.take_out().into_iter().filter_map(|(to, bytes)| match Msg::decode(&bytes)? {
+                Msg::Rel { item: Item::Blob { kind: blob::KIND_CONVAR, data, .. }, .. } => {
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    let at = text.find(devtools::CONVAR)?;
+                    Some((to, text[at + devtools::CONVAR.len()..].chars().filter(|c| c.is_ascii_alphabetic()).collect()))
+                }
+                _ => None,
+            }).collect()
+        }
+        let here: SocketAddr = "127.0.0.1:10001".parse().unwrap();
+        let away: SocketAddr = "203.0.113.5:10002".parse().unwrap();
+        let mut core = Core::new(Config::default());
+        for addr in [here, away] {
+            core.on_datagram(addr, &Msg::Hello { version: VERSION, name: "Player".into() }.encode(), 0);
+            core.on_datagram(addr, &Msg::Rel {
+                seq: 1, item: Item::Blob { kind: blob::KIND_HELLO_SCRIPTS, more: false, data: vec![] },
+            }.encode(), 1);
+        }
+        let ids: std::collections::HashMap<SocketAddr, u16> =
+            core.player_ids().into_iter().map(|id| (core.player_addr(id).unwrap(), id)).collect();
+        core.take_script_in();
+        core.take_out();
+        let ready = |addr| ScriptIn::ScriptsReady { id: ids[&addr] };
+        let sorted = |mut v: Vec<(SocketAddr, String)>| { v.sort(); v.dedup(); v };
+        let want = |a: &str, b: &str| vec![(here, a.to_string()), (away, b.to_string())];
+
+        // Without a server.cfg.
+        handle_in_batch(None, &mut core, vec![ready(here), ready(away)]);
+        assert_eq!(sorted(told(&mut core, 10)), want("local", "off"));
+
+        // With one: the convar opens it to all, or to nobody.
+        let mut s = Scripts { rt: Runtime::new(Default::default()), mgr: Manager::new(std::env::temp_dir(), Vec::new()) };
+        for (n, (value, a, b)) in [("on", "on", "on"), ("off", "off", "off")].into_iter().enumerate() {
+            s.rt.set_replicated(devtools::CONVAR, value);
+            handle_in_batch(Some(&mut s), &mut core, vec![ready(here), ready(away)]);
+            let all = told(&mut core, 1_000 * (n as u64 + 1));
+            let last: std::collections::HashMap<_, _> = all.into_iter().collect();
+            assert_eq!((last[&here].as_str(), last[&away].as_str()), (a, b));
+        }
     }
 
     #[test]

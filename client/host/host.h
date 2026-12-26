@@ -64,6 +64,12 @@ struct PadState {
 };
 BOOL readPads(PadState* out);
 
+// ---- Native console -------------------------------------------------------
+// Shut until the client says this server allows it (vimp_dev_tools): its key goes to the client like any other and
+// vimp-natives.run waits. Shutting it closes it, drops what was queued and stops a trace. `typing`: the
+// player writes somewhere else (the chat, F8, a page), so the key does not open it. Every frame, script thread.
+void allowConsole(bool on, bool typing);
+
 // ---- Overlay drawing ------------------------------------------------------
 // GTA VI has no script drawing natives, so a 2D overlay is drawn on top of the
 // game window. Coordinates are 0..1 of the window, origin top left.
@@ -71,6 +77,7 @@ BOOL readPads(PadState* out);
 // rgba = 0xRRGGBBAA (alpha 0 = skip, anything else is drawn).
 void drawRect(float x, float y, float w, float h, uint32_t rgba);
 // size: text height as a fraction of window height. align: 0 left, 1 centre, 2 right.
+constexpr int kMonoText = 4;  // added to `align`: Consolas instead of Segoe UI
 void drawText(const char* utf8, float x, float y, float size, uint32_t rgba, int align);
 // A PNG, JPEG, BMP, GIF or TIFF file; a relative path is relative to vimp.asi's
 // folder. Returns a texture id for drawImage, or -1 when the file isn't there.

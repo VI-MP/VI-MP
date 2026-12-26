@@ -96,7 +96,8 @@ scene 4 (`ui_preview <in> <out> 1920 1080 4`) draws the settings menu, scenes 15
 down, then disconnected), scenes 17 to 20 the F8 console (as it opens, with a filter, with a line picked, with an object open).
 Scene 21 shows the full-width status below the download bar. Scenes 22 and 23 show a refused connection,
 first with just the reason and then with a long message and session history. Refusals omit the progress bar
-and resource count. The reason wraps to five lines before truncation.
+and resource count. The reason wraps to five lines before truncation. Scenes 26 and 27 draw the performance overlays
+(connected and offline).
 With `VIMP_PREVIEW_THEME=<theme.json>` it draws them in a player's theme (a `theme` resource), as the game would: the
 pictures of the official themes on resources.vimp.app are made this way.
 `vimp-bot --names Lucia,Mateo,Sofia --showcase` puts three bots on a server to look at in game: one loses health and

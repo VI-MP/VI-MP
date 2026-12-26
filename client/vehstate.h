@@ -37,8 +37,8 @@ constexpr uint8_t kWrecked = 1, kHorn = 2, kEngineOn = 4, kSirenAudio = 8, kDoor
 // flags3 (with kBodyKnown). bit 0: the convertible roof is down or going down. bit 1: the vehicle is on fire (D14).
 // bit 2: kEngineOn is what the sender's game says of the engine. Without it (0.3.9 and before) kEngineOn only said that
 // the sender sat in a vehicle whose engine was not wrecked, so its absence did not mean a stopped engine.
-// bit 3: the landing gear is up or going up (K5).
-constexpr uint8_t kRoofDown = 1, kOnFire = 2, kEngineKnown = 4, kGearUp = 8;
+// bit 3: the landing gear is up or going up (K5). bit 4: the searchlight is on (K4).
+constexpr uint8_t kRoofDown = 1, kOnFire = 2, kEngineKnown = 4, kGearUp = 8, kSearchlight = 16;
 constexpr uint8_t kDirtSteps = 15;  // dirt is sent in 16 steps: a car gets dirty slowly, so a step is minutes of driving
 
 struct State {
@@ -141,6 +141,18 @@ struct EngineWatch {
         if (leaveIt || tries >= 3 || (tries && now - at < kEngineMs)) return false;
         at = now;
         ++tries;
+        return true;
+    }
+};
+
+// A copy's searchlight as its owner's (K4), tried as the engine is. Only one we lit is put out.
+struct SearchlightWatch {
+    EngineWatch watch;
+    bool lit = false;
+    bool set(bool wantOn, bool on, uint64_t now) {
+        if (!wantOn && !on) lit = false;
+        if (!watch.set(wantOn, on, !wantOn && !lit, now)) return false;
+        if (wantOn) lit = true;
         return true;
     }
 };

@@ -2647,6 +2647,31 @@ impl Host {
         }
     }
 
+    /// The Chromium resource pages are shown with, when this version's is not here yet (chromium.rs). Playing does
+    /// not wait for it; an update that starts meanwhile stops it, and the next start goes on from there.
+    fn fetch_chromium(self: &Arc<Self>) {
+        let dir = exe_dir();
+        let off = update::mode(Ctx::load().get("auto_update")) == "off";
+        if off || update::dev_build(&dir) {
+            return;
+        }
+        let Some(wanted) = crate::chromium::missing(&dir).filter(|_| !self.updating.load(Ordering::SeqCst)) else { return };
+        self.notice(
+            "info",
+            &format!(
+                "Downloading Chromium for servers' pages ({:.0} MB, only this once). You can play meanwhile.",
+                wanted.size as f64 / 1e6
+            ),
+        );
+        match crate::chromium::install(&dir, &wanted, |_, _| !self.updating.load(Ordering::SeqCst)) {
+            Ok(()) => self.notice("ok", "Chromium is ready: servers' pages use it from the next time you play."),
+            Err(_) if self.updating.load(Ordering::SeqCst) => {}
+            Err(e) => {
+                self.notice("bad", &format!("Chromium was not installed, so servers' pages keep using WebView2. VI:MP tries again when it opens. {e}"))
+            }
+        }
+    }
+
     /// Fetches the masterlist in the background, only while the Public tab is open: when `force` (Refresh or
     /// opening the tab, at most every 5 s) or when the last try is a minute old. The list follows when it comes.
     fn fetch_public(self: &Arc<Self>, force: bool) {
@@ -3552,7 +3577,10 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
                     host.notice("ok", &format!("Updated: VI:MP {from} to {}.", update::current()));
                 }
                 let h = host.clone();
-                std::thread::spawn(move || h.check_update(false));
+                std::thread::spawn(move || {
+                    h.check_update(false);
+                    h.fetch_chromium();
+                });
             }
             host.fetch_public(false);
             let ctx = Ctx::load();

@@ -393,7 +393,7 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
 | `server_only`, `lua54`, `game`, `fx_version`, `this_is_a_map` | Accept without complaining. `game 'gta5'` must not prevent loading |
-| `@resource/file.lua` in `shared_script` | This is how ox_lib is loaded. The server runs it (from 0.2.9-beta.2; before, it was not found); it is dropped on the client side today: it has to be sent |
+| `@resource/file.lua` in `shared_script` | This is how ox_lib is loaded. The server runs it (from 0.2.9-beta.2; before, it was not found). The client gets it when the other resource sends that file to players itself ([SERVER-API.md](SERVER-API.md)) |
 | Cached, verified download | Pending |
 
 **Needs research.**
@@ -584,7 +584,7 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 
 ## Proposed order
 
-1. `@resource/file` on the client (manifest as real Lua and hot stop of resources: done).
+1. `@resource/file` on the client: done (manifest as real Lua and hot stop of resources too).
 2. `playerConnecting` with deferrals: done (`docs/RESOURCES.md`).
 3. The server's entity registry, network identifiers and routing buckets.
 4. CfxLua with native vectors: done.

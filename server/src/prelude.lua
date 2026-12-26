@@ -1472,11 +1472,13 @@ if not IS_SERVER then
 	end
 	-- An animation on the player's own ped (the other players see it) or on one CreatePed made, no other, on its whole
 	-- body, once RequestAnimDict has loaded the dictionary.
-	-- duration in ms; -1: until ClearPedTasks or StopAnimTask, a clip that does not loop then holding its last frame.
-	-- Blends, flag, rate and locks are not used. True, or false and why.
+	-- blendIn, blendOut: FiveM's speeds (8.0: an eighth of a second). duration in ms; -1: until ClearPedTasks or
+	-- StopAnimTask. flag: 1 repeats the clip, 2 keeps its last frame, 16 only the upper body (the legs walk on), added
+	-- together; 0: once. None given: 1. Rate and locks are not used. True, or false and why.
 	if host.play_ped_anim then
-		function TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration)
-			return host.play_ped_anim(ped, dict, name, math.floor(tonumber(duration) or -1))
+		function TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, flag)
+			return host.play_ped_anim(ped, dict, name, math.floor(tonumber(duration) or -1), math.floor(tonumber(flag) or 1),
+				tonumber(blendIn) or 0.0, tonumber(blendOut) or 0.0)
 		end
 	end
 	-- FiveM gives the entity as a second result; the game writes it through a pointer, which a script may still pass

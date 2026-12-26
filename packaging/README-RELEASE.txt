@@ -20,6 +20,7 @@ What is in this zip
                     This launcher does not use it
   loader\           VI:MP's loader (xinput1_4.dll), only for game layers that load no mods by themselves,
                     such as VIctory forks (Raptor); vimp.exe puts it beside that layer's program
+  nui-cef\          shows servers' pages with Chromium; VI:MP downloads the rest of it (190 MB) once, when it opens
   vimp.ini.example  client settings; copied to larp\mods\vimp.ini on the first install
   vimp-server.exe   the server (the window's "Host server" runs it for you)
   server.cfg.example  every server setting with its default, commented: copy it to server.cfg

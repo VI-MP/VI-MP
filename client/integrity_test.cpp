@@ -47,6 +47,11 @@ int main() {
         check(place("C:\\Vodka\\vodka-win64\\fsr\\x.dll") == kPlaceGame, "a folder under the layer's is the layer's");
         check(place("C:\\Vodka\\vodka-win64-other\\x.dll") == kPlaceOther, "a folder that only starts like the layer's is not");
         check(place("D:\\cheats\\inject.dll") == kPlaceOther, "elsewhere");
+        check(place("\\\\?\\C:\\Vodka\\vodka-win64\\mods\\vimp.asi") == kPlaceMods, "a canonical path is the same path");
+        check(normPath("\\\\?\\UNC\\nas\\Larp\\x.dll") == "\\\\nas\\larp\\x.dll", "and on a network folder");
+        check(gameImage("larp-image-b99f876b74d4a77f.dll") && gameImage("fork-image-b99f876b74d4a77f.dll"), "a game image by its name");
+        check(!gameImage("inject.dll") && !gameImage("-image-b99f876b74d4a77f.dll") && !gameImage("larp-image-trainer.dll") && !gameImage("larp-image-.dll"),
+              "other names are not one");
         check(placeOf("d:\\x.dll", "", {}, "") == kPlaceOther, "no folders known: elsewhere");
         check(program("trainer.asi") && program("a.dll") && program("x.exe") && !program("vimp.ini") && !program("vimp.log") && !program(".dll"),
               "programs by their ending");
@@ -133,6 +138,15 @@ int main() {
         // A cache variable that names a drive, or nothing, gives nothing away.
         auto drive = [](const char* var) { return std::string(std::strcmp(var, "LARP_CACHE_DIR") == 0 ? "D:\\" : ""); };
         check(layerDirs("C:\\Larp\\bin", drive) == std::vector<std::string>{"c:\\larp\\"}, "a drive is not a cache");
+    }
+    {
+        // When to scan.
+        Due d;
+        check(d.take(5000, true) && !d.take(5250, false), "at once when a server asks, and not again right after");
+        d.changed(6000);
+        d.changed(6900);  // more of the same bunch does not put it off
+        check(!d.take(6999, false) && d.take(7000, false) && !d.take(7250, false), "once, a second after the first change");
+        check(!d.take(7000 + kEveryMs - 1, false) && d.take(7000 + kEveryMs, false), "and every 30 s without one");
     }
     {
         File a;

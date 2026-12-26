@@ -39,6 +39,10 @@ constexpr size_t kOffMagic = 0, kOffVersion = 4, kOffWidth = 8, kOffHeight = 12,
                  kOffPublished = 24, kOffDirty = 32;
 // Unused in older helpers; metadata belongs to each owned slot (published with its pixels).
 constexpr size_t kOffFrameMeta = 80, kFrameMetaBytes = 12;
+// CEF's pictures as shared textures (cli/src/nui_surface.rs has the whole layout): the offer, the helper's adapter,
+// what the game takes (1 textures, 2 pixels; written here), and per slot the ready and release fence values and kind.
+constexpr size_t kOffGpuOffer = 128, kOffGpuLuid = 136, kOffGpuState = 144, kOffGpuReady = 160, kOffGpuRelease = 192,
+                 kOffGpuKind = 224;
 
 inline size_t surfaceBytes(uint32_t w, uint32_t h) { return kHeaderBytes + 3ull * w * 4 * h; }
 inline size_t slotOffset(uint32_t slot, uint32_t w, uint32_t h) { return kHeaderBytes + static_cast<size_t>(slot) * w * 4 * h; }
@@ -171,6 +175,30 @@ inline Route route(UINT msg, WPARAM wp, const Focus& f, bool held) {
     if (isMouseMsg(msg)) return f.cursor ? Route::Take : Route::Pass;
     return Route::Pass;
 }
+
+// The key messages the F8 console keeps from the game's window, with no page involved. VODKA takes its hotkeys from
+// WM_KEYDOWN there (larp-hle, gameinput/mnk.rs: F5, F6, F8, [ and ]), which the filter on GetAsyncKeyState (phone.h)
+// does not reach: F8 opened the console and also changed the vehicle camera. The host reads the keyboard by itself, so
+// the console still gets every key.
+struct ConsoleKeys {
+    bool held[256] = {};  // went down and was kept: its up is kept too
+
+    // `key`: the console's own, never the game's (0: none). `open`: the console is open, and what is typed is its own.
+    bool take(UINT msg, WPARAM wp, LPARAM lp, UINT key, bool open) {
+        if (!isKeyMsg(msg)) return false;
+        const UINT vk = static_cast<UINT>(wp) & 0xFF;
+        if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+            const bool was = held[vk];
+            held[vk] = false;
+            return was;
+        }
+        if (msg == WM_SYSKEYDOWN && vk == VK_F4) return false;  // Alt+F4 still closes the game
+        if (!(key && vk == key) && !(open && msg == WM_KEYDOWN)) return false;
+        // A repeat of a key the game saw go down before the console opened: the game still gets its up.
+        if (!(lp & (1LL << 30))) held[vk] = true;
+        return true;
+    }
+};
 
 // Raw input (WM_INPUT): whether the game must not see it. Its mouse while a page holds the cursor (else the camera
 // turns under the menu), its keyboard while a page holds the keyboard; keepInput leaves both to the game, as the
@@ -381,16 +409,22 @@ void setDrawInFrame(bool frame);
 // On the script thread, when a resource asks for a game frame. The same Present hook can run before
 // the first page opens, without starting a browser, a surface thread or an input hook.
 bool ensureFrame(std::string& why);
+// An input event straight into the page ring (tests: no real mouse or keyboard).
+void injectForTest(const Event& e);
 
 // FROM_SURFACE: the helper made a picture section (a new one for each size). The first call starts the thread
 // that shows it and the hook that takes the game's input.
 void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, const char* inputSection,
           const char* inputEvent);
+// The same thread without a page yet: the interface is drawn in the game's frame by it too (nui_frame.h). Once.
+void start();
 void setFocus(const Focus& f, const std::string& page = {});
 keyheld::MotionFrame sampleMovement(unsigned bindings);
 // The cursor: 0 auto (Windows' cursor while the game shows it, else ours on the raw mouse), 1 always
 // Windows' cursor, 2 always ours.
 void setCursorMode(int mode);
+// The F8 console's key and whether it is open (ConsoleKeys), every frame.
+void setConsoleKeys(int key, bool open);
 // Whether any page is open (nothing is shown otherwise).
 void setShown(bool any);
 // The page's cursor, in pixels of the game's client area (GetNuiCursorPosition); false before open().
@@ -402,6 +436,8 @@ void takeLog(void (*log)(const char*));
 // Something the in-game mode needs failed (a section, the window, the bitmaps, the hook, the thread): the thread
 // has ended (hook removed, windows gone) and `why` says what. nui.cpp then goes back to the window mode.
 bool failed(std::string& why);
+// The game ends or vimp.asi is unloaded (DllMain), cleanly: a trial of the frame drawing going on was no crash.
+void ending();
 // vimp.asi is being unloaded (DllMain): the hook goes and the thread ends. No lock, no allocation.
 void stop();
 

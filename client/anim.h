@@ -747,7 +747,8 @@ inline int firstFreeSeat(const std::vector<bool>& occupied, int except = -2) {
 // reaches that pose and not up to delay_max_ms before (an older client reads the first 5 bytes and sends 5).
 constexpr uint8_t NODE_MOTION = 6;
 // NODE_CONTROLS (7), on a vehicle: i8 steering (-127 left .. 127 right as the game reads it), u8 throttle, u8 brake,
-// u8 handbrake (0..255).
+// u8 handbrake (0..255); then, after 0.3.9 and only while backing up, u8 how hard (0..255): the game says it as a throttle
+// under 0. A receiver that does not know it reads the first 4 bytes: no throttle, as before.
 constexpr uint8_t NODE_CONTROLS = 7;
 // EVENT_MELEE (5): u8 phase (1 starts or changes target, 0 ends), u16 target's net id (0: no one, the air), u64
 // weapon, f32 x y z where we are; then, only when we start a move, u32 its melee action hash (an older reader reads
@@ -831,20 +832,22 @@ inline bool motionDue(Q& queue, uint32_t drawnAt, uint64_t now, MotionNode& show
 }
 
 struct Controls {
-    float steer = 0, throttle = 0, brake = 0, handbrake = 0;  // -1..1, 0..1, 0..1, 0..1
+    float steer = 0, throttle = 0, brake = 0, handbrake = 0;  // -1..1, -1..1 (under 0: backing up), 0..1, 0..1
 };
 // The throttle against the brake with the handbrake off, as the game wants them for a burnout.
 inline bool burnoutPedals(const Controls& c) { return c.throttle > 0.3f && c.brake > 0.3f && c.handbrake <= 0; }
 inline uint8_t unit8(float v) { return static_cast<uint8_t>(std::lround((v < 0 ? 0 : v > 1 ? 1 : v) * 255.f)); }
 inline std::vector<uint8_t> controlsData(const Controls& c) {
     float s = c.steer < -1 ? -1 : c.steer > 1 ? 1 : c.steer;
-    return {static_cast<uint8_t>(static_cast<int8_t>(std::lround(s * 127.f))), unit8(c.throttle), unit8(c.brake),
-            unit8(c.handbrake)};
+    std::vector<uint8_t> d{static_cast<uint8_t>(static_cast<int8_t>(std::lround(s * 127.f))), unit8(c.throttle), unit8(c.brake),
+                           unit8(c.handbrake)};
+    if (const uint8_t back = unit8(-c.throttle)) d.push_back(back);
+    return d;
 }
 inline bool readControls(const std::vector<uint8_t>& d, Controls& c) {
     if (d.size() < 4) return false;
     c.steer = static_cast<int8_t>(d[0]) / 127.f;
-    c.throttle = d[1] / 255.f;
+    c.throttle = d.size() > 4 && d[4] ? d[4] / -255.f : d[1] / 255.f;
     c.brake = d[2] / 255.f;
     c.handbrake = d[3] / 255.f;
     return true;

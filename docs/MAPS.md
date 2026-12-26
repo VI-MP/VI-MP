@@ -31,8 +31,9 @@ Mapping - Export - custom props/
 To put it on a server, make a resource of it:
 
 1. Make a folder in the server's `resources`, for example `resources/my_map`.
-2. Copy `mapping.rmp` into `my_map/maps/` and the whole `stream/` folder into `my_map/` (subfolders such as
-   `addon/` can stay). `manifest.json`, `placements.json` and `placements.txt` are not needed.
+2. Copy `mapping.rmp` into `my_map/maps/` and the whole `stream/` folder into `my_map/`. Keep the new models in
+   `stream/addon/` and the replacement archetype files in `stream/`. `manifest.json`, `placements.json` and
+   `placements.txt` are not needed.
 3. Write `my_map/fxmanifest.lua`:
 
    ```lua
@@ -59,9 +60,11 @@ What to look for in the logs:
 | The client's log (`mods\vimp-<name>.log`) | `maps: my_map/maps/mapping.rmp: 6 props, 0 hides` | the map was read |
 | The client's log | `maps: 1 maps, 6 props, 4 made now; ... N refused` | props made; a refused one is asked for again later |
 
-Tested in game (December 2026): an export of 4 props of the game and 2 of its own models. The 4 props of the game
-appear and all 4 streamed files load (0 failed). The 2 props of its own models (`P` lines named `mapper_...`) are
-still refused by the game: the model loads but the prop is not made yet. That is being worked on.
+If only the game's own props appear, check the order in `vimp_stream.log`. The new drawables should show
+`registered_addon` before the replacement `.ztyp` files show `intercepted_at_mount`. An older launcher can
+flatten the cache and register the drawables too late, even with zero failed downloads. Use a launcher that
+keeps `addon/` and rejoin from a closed game. The client retries refused props, so the refusal count can
+exceed the number of placements.
 
 ## Map files
 
@@ -79,6 +82,8 @@ them; when it stops, its props go. Two formats are read (`client/mapper.h`):
 
 - **GTA6 Mapper's export** (`.rmp`, first line `MAPLOADER_WORLD 1` to `3`): `A` and `P` lines add a prop, `H` hides
   one of the game's own objects, `R` hides one and puts another in its place. Vehicles in the file are left out.
+  In version 3, `P` coordinates specify the exact model pivot. A pier's piles can extend below that point
+  while its deck stays level with the shore. Version 2 keeps the original spawn offset.
 - **IMZ Map Editor's XML** (`<IMZMap>`, saved by its in-game editor): `<Item kind="prop" .../>` and `<Hide .../>`.
   Vehicles and people are left out.
 

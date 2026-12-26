@@ -973,6 +973,37 @@ inline float plain(const std::string& s, float x, float y, float size, uint32_t 
     return plainMeasure(s, px);
 }
 
+// The same in a fixed-width face (Consolas), for the F8 console. Its letters are all 1126/2048 of the size; others are
+// measured, as another face may draw them.
+inline float monoMeasure(const std::string& s, float size) {
+    const float px = std::max(6.0f, std::round(size));
+    bool ascii = true;
+    for (char c : s) ascii = ascii && static_cast<unsigned char>(c) < 0x80;
+    static int there = -1;
+    static Gdiplus::FontFamily* family = nullptr;
+    if (there < 0 && init()) {
+        family = new Gdiplus::FontFamily(L"Consolas");
+        there = family->IsAvailable();
+        if (!there) say("ui: no Consolas here: the console uses the face of the chat");
+    }
+    if (there == 0) return plainMeasure(s, px);
+    if (ascii || there < 0) return 0.5498f * px * static_cast<float>(wide(s).size());
+    Gdiplus::Font font(family, px, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+    Gdiplus::RectF box;
+    const std::wstring w = wide(s);
+    g_measure->MeasureString(w.c_str(), static_cast<INT>(w.size()), &font, Gdiplus::PointF(0, 0), &fmt, &box);
+    return box.Width;
+}
+
+inline float mono(const std::string& s, float x, float y, float size, uint32_t rgb, float a = 1.0f) {
+    if (s.empty()) return 0;
+    const float px = std::max(6.0f, std::round(size)), w = monoMeasure(s, px);
+    ::vimp::gamehost::GameRenderer::text(s.c_str(), x / W, y / H, px / H, rgba(rgb, a), ::vimp::gamehost::GameRenderer::kMono);
+    return w;
+}
+
 // ---- the chat ---------------------------------------------------------------------------------------------------
 // The lines on dark plates with a slanted edge in the sender's colour, long ones in several rows; the entry bar with
 // a SAY / CMD chip, the brand's stripe under it, a cursor that moves, the selection, and the commands that fit what

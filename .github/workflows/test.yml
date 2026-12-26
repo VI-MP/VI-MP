@@ -8,7 +8,7 @@ name: Tests
 
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop, main, feat/cef-nui-backend]
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -110,6 +110,18 @@ jobs:
           timeout 8 ./start.sh < /dev/null > out.txt 2>&1 || true
           cat out.txt
           grep -q 'VI:MP server' out.txt && grep -q 'started admin' out.txt
+
+      - name: F8 console and toolbar
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread client/concore_test.cpp -o "$RUNNER_TEMP/f8-test"
+          "$RUNNER_TEMP/f8-test"
+
+      - name: NUI preview pixels and trace report
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -pedantic -O2 \
+            experiments/nui-cef/bgra.cpp experiments/nui-cef/bgra_test.cpp -o "$RUNNER_TEMP/nui-bgra-test"
+          "$RUNNER_TEMP/nui-bgra-test"
+          python3 -B -m unittest discover -s tools/nui-profile -v
 
       # The other portable gamehost tests run in "The client's tests" above; this one links the linked backend's table.
       - name: GameHost contract and boundary (offline)
@@ -285,14 +297,14 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'alarm_test', 'blast_test', 'burst_test', 'combat_test', 'crashlog_test', 'deformation_test', 'drivetrain_test', 'emote_test', 'freeroam_handoff_test', 'fuel_test', 'gameevents_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'indoors_test', 'interp_test', 'jitter_test', 'joincard_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'moved_test', 'nui_media_test', 'nui_profile_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'propshare_test', 'rawkeys_test', 'ride_test', 'scriptpeds_test', 'signtext_test', 'standin_test', 'stun_test', 'syscursor_test', 'tow_test', 'trains_test', 'tuningsync_test', 'voice_local_test')
+          $tests = @('aim_test', 'alarm_test', 'blast_test', 'burst_test', 'combat_test', 'conbind_test', 'concore_test', 'crashlog_test', 'deformation_test', 'drivetrain_test', 'emote_test', 'freeroam_handoff_test', 'fuel_test', 'gameevents_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'indoors_test', 'interp_test', 'jitter_test', 'joincard_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'importhook_test', 'mouseblock_test', 'moved_test', 'nui_device_diag_test', 'nui_media_test', 'nui_profile_test', 'nui_surface_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'propshare_test', 'rawkeys_test', 'ride_test', 'scriptpeds_test', 'signtext_test', 'standin_test', 'stun_test', 'syscursor_test', 'tow_test', 'trains_test', 'tuningsync_test', 'voice_local_test')
           # Both targets build the same C# client project after linking; keep those builds separate.
           cmake --build build/client --config Release --parallel --target vimp vimp_loader vimp_compat
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
           $tests += @('gamehost_camera_adapter_test', 'gamehost_contract_test', 'gamehost_gamepad_test', 'gamehost_ped_test', 'gamehost_presentation_test', 'gamehost_runtime_test', 'gamehost_adapter_test')
           # The host without a game: giving a lock back after a fault; the console, the name table and the tracer.
           $tests += @('host_nativelock_test', 'host_selftest')
-          cmake --build build/client --config Release --parallel --target scripts_test host_overlay_test map_preview ui_preview @tests
+          cmake --build build/client --config Release --parallel --target scripts_test host_overlay_test map_preview ui_preview sysperf_test @tests
           if ($LASTEXITCODE) { throw 'VI:MP tests build failed' }
           # The client's C# assembly is built by vimp's CMake post-build step, as in release.yml.
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll -PathType Leaf)) {

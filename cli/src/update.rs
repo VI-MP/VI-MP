@@ -398,13 +398,13 @@ fn is_hex64(h: &str) -> bool {
 }
 
 /// VIMP_UPDATE_URL is set: a test (docs/UPDATES.md), where file:// and other hosts are allowed.
-fn test_mode() -> bool {
+pub(crate) fn test_mode() -> bool {
     std::env::var("VIMP_UPDATE_URL").is_ok_and(|u| !u.trim().is_empty())
 }
 
 /// Whether `url` is a file of this repo's releases on github.com, over HTTPS (GitHub then redirects to its own
 /// download host, HTTPS too: curl is told to refuse anything else).
-fn on_github(url: &str) -> bool {
+pub(crate) fn on_github(url: &str) -> bool {
     [REPO, REPO_OLD, REPO_MOVED, REPO_FINAL].iter().any(|repo| under(url, &format!("https://github.com/{repo}/releases/download/")))
 }
 
@@ -544,9 +544,16 @@ pub(crate) fn tool(name: &str) -> Command {
 
 /// curl.exe for one address: HTTPS only (redirects too), unless a test points elsewhere.
 fn curl(url: &str) -> Command {
+    let mut c = curl_once(url);
+    c.args(["--retry", "2"]);
+    c
+}
+
+/// The same without curl's own retries (chromium.rs goes on from where it stopped).
+pub(crate) fn curl_once(url: &str) -> Command {
     let proto = if test_mode() { "=https,file" } else { "=https" };
     let mut c = tool("curl");
-    c.args(["-fsSL", "--proto", proto, "--proto-redir", proto, "--retry", "2", "-A"]).arg(format!("VI-MP-updater/{}", current())).arg(url);
+    c.args(["-fsSL", "--proto", proto, "--proto-redir", proto, "-A"]).arg(format!("VI-MP-updater/{}", current())).arg(url);
     c
 }
 
@@ -982,9 +989,34 @@ pub struct Installed {
 /// Puts the release's files (`from`) into `to`. All or nothing: if one cannot be written, the ones done
 /// already go back as they were.
 pub fn install(from: &Path, to: &Path) -> Result<Installed, String> {
+    let (done, undo) = put_files(from, to)?;
+    if let Err(e) = crate::client_digest::write_digest(to) {
+        put_back(undo);
+        return Err(format!("{e}. Nothing was changed."));
+    }
+    Ok(done)
+}
+
+/// The same for files that are not a release's (chromium.rs): the client's fingerprints stay as they are.
+pub(crate) fn install_files(from: &Path, to: &Path) -> Result<(), String> {
+    put_files(from, to).map(|_| ())
+}
+
+/// Each new file, with the old one moved aside or None if there was none.
+type Undo = Vec<(PathBuf, Option<PathBuf>)>;
+
+fn put_back(undo: Undo) {
+    for (dst, old) in undo.into_iter().rev() {
+        let _ = std::fs::remove_file(&dst);
+        if let Some(o) = old {
+            let _ = std::fs::rename(&o, &dst);
+        }
+    }
+}
+
+fn put_files(from: &Path, to: &Path) -> Result<(Installed, Undo), String> {
     let mut done = Installed::default();
-    // (new file, the old one moved aside or None if there was none)
-    let mut undo: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    let mut undo = Undo::new();
     let mut result = Ok(());
     for rel in files(from) {
         let name = rel.display().to_string();
@@ -1026,24 +1058,10 @@ pub fn install(from: &Path, to: &Path) -> Result<Installed, String> {
         }
     }
     if let Err(e) = result {
-        for (dst, old) in undo.into_iter().rev() {
-            let _ = std::fs::remove_file(&dst);
-            if let Some(o) = old {
-                let _ = std::fs::rename(&o, &dst);
-            }
-        }
+        put_back(undo);
         return Err(format!("{e}. Nothing was changed."));
     }
-    if let Err(e) = crate::client_digest::write_digest(to) {
-        for (dst, old) in undo.into_iter().rev() {
-            let _ = std::fs::remove_file(&dst);
-            if let Some(o) = old {
-                let _ = std::fs::rename(o, &dst);
-            }
-        }
-        return Err(format!("{e}. Nothing was changed."));
-    }
-    Ok(done)
+    Ok((done, undo))
 }
 
 /// The `.old` files a past update left beside vimp.exe and one folder down (the ones still held stay for

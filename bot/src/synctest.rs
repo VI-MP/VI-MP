@@ -67,6 +67,11 @@
 //!   driveby, gunner  laps in one car: driveby drives and shoots out of its window, gunner sits beside and shoots too
 //!            (driveby can be alone; gunner needs it)
 //!   jumpout  gets in, drives off, jumps out at speed and rolls, then walks to its car and brings it back
+//!   emote    stands facing the player and plays animations as a resource does with TaskPlayAnim, each for its length,
+//!            the last one three times over: points, greets, cheers, dances
+//!   pose     the same with animations that last until they are stopped, 7 s each: dances, sits on the ground, leans,
+//!            looks at a phone, puts its hands up, does push-ups. The two lanes at once are two players at once
+//!   wave     greets again and again with its upper body only while it walks down its lane and back
 //!
 //! `synctest:go` [player, x, y, z, heading (degrees), length, gap, alone] places the lanes in front of a player
 //! standing at x, y, z facing that way and starts them over (`alone` 1: a place for this lane only, straight ahead); `synctest:stop` stops every bot where it is. All of it is what a
@@ -77,7 +82,7 @@
 
 use vimp_proto::client::Client;
 use vimp_proto::{
-    explosion, projectile, EVENT_EXPLOSION, EVENT_PROJECTILE, MOTION_DEAD,
+    emote, emote_how, explosion, projectile, EmoteHow, EVENT_EXPLOSION, EVENT_PROJECTILE, MOTION_DEAD, NODE_EMOTE,
     appearance, controls, health, melee, motion, shot, shot_group, vehicle, weapon, Pose, ENTITY_PED, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
     EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_DUCK, F_JUMP, F_VEHICLE,
     MB_DUCK, MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_SPRINT, MOTION_VEHICLE, MOTION_WALK,
@@ -139,6 +144,9 @@ pub enum Kind {
     Drift,
     DriveBy,
     JumpOut,
+    Emote,
+    Wave,
+    Pose,
 }
 
 /// Left to right, as the player sees them.
@@ -166,10 +174,10 @@ const OPTIONAL_LANES: [Kind; 15] = [
 ];
 
 /// The lanes that follow a script (stunts.rs), optional too. Pairs stand side by side.
-pub const STUNTS: [Kind; 20] = [
+pub const STUNTS: [Kind; 23] = [
     Kind::CrouchShoot, Kind::StrafeShoot, Kind::Swap, Kind::Duel, Kind::Victim, Kind::Brawl, Kind::Rival, Kind::Grab,
     Kind::Held, Kind::Throw, Kind::Fall, Kind::Ragdoll, Kind::Climb, Kind::Cover, Kind::Swim, Kind::Chute, Kind::Gunner,
-    Kind::Drift, Kind::DriveBy, Kind::JumpOut,
+    Kind::Drift, Kind::DriveBy, Kind::JumpOut, Kind::Emote, Kind::Pose, Kind::Wave,
 ];
 
 /// Canonical left-to-right order; optional foot lanes go before all vehicle lanes.
@@ -257,6 +265,9 @@ impl Kind {
             Kind::Drift => "drift",
             Kind::DriveBy => "driveby",
             Kind::JumpOut => "jumpout",
+            Kind::Emote => "emote",
+            Kind::Pose => "pose",
+            Kind::Wave => "wave",
         }
     }
     pub fn has_car(self) -> bool {
@@ -1361,6 +1372,7 @@ impl Lane {
         if k.fights() {
             cl.set_node(id, NODE_HEALTH, health(stunts::HEALTHY, false));
         }
+        self.end_emote(cl, id);
         self.step = match k {
             _ if k.is_stunt() => Step::Stand,
             _ if k.stands() => {
@@ -1398,6 +1410,7 @@ impl Lane {
         self.car.speed = 0.0;
         if self.kind.is_stunt() {
             self.script.stopped = true;
+            self.end_emote(cl, id);
             self.say("stopped");
             return;
         }
@@ -1406,6 +1419,13 @@ impl Lane {
         }
         self.step = Step::Idle;
         self.say("stopped");
+    }
+
+    /// emote, pose: whatever it played is over.
+    fn end_emote(&self, cl: &mut Client, id: u16) {
+        if !stunts::emotes(self.kind).is_empty() {
+            cl.set_node(id, NODE_EMOTE, emote(None));
+        }
     }
 
     fn lane_x(&self, f: Field) -> f32 {
@@ -1471,12 +1491,12 @@ impl Lane {
         let stop_in = v * v / (2.0 * CAR_BRAKE);
         let (throttle, brake);
         let nv = if left.abs() <= stop_in + v * dt {
-            // Stopping: the brake going forward, the throttle backing up (the brake there would back it up more).
+            // Stopping: the brake going forward, the throttle backing up.
             (throttle, brake) = if dir > 0.0 { (0.0, 1.0) } else { (1.0, 0.0) };
             (v - CAR_BRAKE * dt).max(0.0)
         } else {
-            // Backing up is the brake held, as in the game.
-            (throttle, brake) = if dir > 0.0 { (1.0, 0.0) } else { (0.0, 1.0) };
+            // Backing up is a throttle under 0 and no brake, as players' games say it (docs/PROTOCOL.md, CONTROLS).
+            (throttle, brake) = (dir, 0.0);
             (v + CAR_ACCEL * dt).min(top)
         };
         c.speed = nv * dir;
@@ -2180,6 +2200,16 @@ impl Lane {
             Cue::Teleport => {
                 cl.event(id, EVENT_TELEPORT, pos.iter().flat_map(|v| v.to_le_bytes()).collect(), now);
             }
+            Cue::Emote { clip, ms, upper } => {
+                let at = cl.server_now(now).unwrap_or(0);
+                let (dict, name) = (stunts::joaat(clip.dict), stunts::joaat(clip.name));
+                // As a game says it once it has measured the clip.
+                let how = EmoteHow { flags: if upper { 17 } else { 1 }, blend_in: 25, blend_out: 25, len: clip.ms };
+                cl.set_node(id, NODE_EMOTE, emote_how((dict, name, at, ms), how));
+                self.say(&format!("stimulus: emote 0x{dict:08X}/0x{name:08X} {ms} ms: {} {}", clip.dict, clip.name));
+                return;
+            }
+            Cue::EmoteEnd => cl.set_node(id, NODE_EMOTE, emote(None)),
         }
         self.say(&format!("stimulus: {cue:?}"));
     }

@@ -4,6 +4,7 @@
 #include "../host/host.h"
 
 namespace vimp::gamehost {
+static_assert(GameRenderer::kMono == host::kMonoText);
 void GameRenderer::rect(float x, float y, float w, float h, std::uint32_t rgba) {
     host::drawRect(x, y, w, h, rgba);
 }

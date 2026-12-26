@@ -90,6 +90,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "standin.h"
 #include "gamewindow.h"
 #include "ui_kit.h"
+#include "perfdraw.h"
 #include "concore.h"
 #include "native_prompts.h"
 #include "pausemenu.h"
@@ -106,6 +107,9 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "scriptpeds.h"
 #include "scriptvehiclejobs.h"
 #include "nui.h"
+#include "nui_surface.h"
+#include "perfstats.h"
+#include "sysperf.h"
 #include "joincard.h"
 #include "joincard_html.h"  // kJoinCardHtml: client/joincard.html
 #include "loadscreen.h"
@@ -475,6 +479,7 @@ namespace console {
 constexpr uint8_t KIND_DEVTOOLS_ASK = 58, KIND_DEVTOOLS = 59;
 void onDevtools(const std::vector<uint8_t>& body);
 }
+bool g_devTools = false;  // this server lets us use the test tools (devToolsStep)
 bool nuiDevtoolsOff() { return serverui::says(scripts::serverConvar("vimp_nui_devtools")) == 0; }
 bool gameInFront();
 namespace drops {  // drops.h
@@ -735,7 +740,7 @@ void logf(const char* fmt, ...) {
     va_start(a, fmt);
     vsnprintf(line, sizeof line, fmt, a);
     va_end(a);
-    g_conLog.push(line);
+    g_conLog.pushClientLog(line);
     logToFile(line);
 }
 // C2 test only: process-local opt-in, never transmits a record, and stops after one overflow marker.
@@ -1475,6 +1480,15 @@ bool openSocket() {
 
 // Per second, for the "net:" line: datagrams and bytes each way.
 struct NetCount { uint32_t sent = 0, got = 0; uint64_t sentBytes = 0, gotBytes = 0; } g_net;
+// Since the start, for the overlays (perf.h): every datagram, the voice's and the ping thread's too.
+struct Traffic {
+    std::atomic<uint64_t> in{0}, inN{0}, out{0}, outN{0};
+    void sent(size_t n) { out.fetch_add(n, std::memory_order_relaxed); outN.fetch_add(1, std::memory_order_relaxed); }
+    void got(size_t n) { in.fetch_add(n, std::memory_order_relaxed); inN.fetch_add(1, std::memory_order_relaxed); }
+} g_traffic;
+std::mutex g_pingMu;                   // the ping thread sends, the game's thread reads the answers
+perfstats::Pings g_pings;              // under g_pingMu
+std::atomic<bool> g_morePings{false};  // an overlay shows the network: pings five times a second
 
 // Phase 0 negotiated transport state (N1/N3/N4/N12).
 uint8_t g_netWant = 0, g_netCaps = 0;
@@ -1489,12 +1503,14 @@ void sendMsg(const Writer& w) {
         std::vector<uint8_t> wrapped = wire::wrapToken(tok, w.b);
         ++g_net.sent;
         g_net.sentBytes += wrapped.size();
+        g_traffic.sent(wrapped.size());
         sendto(g_sock, reinterpret_cast<const char*>(wrapped.data()), static_cast<int>(wrapped.size()), 0,
                reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
         return;
     }
     ++g_net.sent;
     g_net.sentBytes += w.b.size();
+    g_traffic.sent(w.b.size());
     sendto(g_sock, reinterpret_cast<const char*>(w.b.data()), static_cast<int>(w.b.size()), 0,
            reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
 }
@@ -1734,6 +1750,7 @@ struct Remote : anim::CopyFight {
     bool guardBlocked = false;         // ped guard: it cannot take orders now
     int guardBlocks = 0;
     uint8_t stance = 0;                // 0 none, 1 down (knocked out), 2 ducking, 3 climbing, 4 parachute, 5 scenario, 6 ladder, 7 diving, 10 emote
+    uint64_t emoteOutUntil = 0;        // its animation is over, its body still easing out of it (emote.h kOutMs)
     uint32_t diveState = 0;            // stance 7: the diving motion state last given
     uint64_t diveAt = 0, diveCheckAt = 0;
     int8_t ladderTook = -1;            // ladder_sync: -1 not checked yet, 1 the copy is on the ladder itself, 0 it is not (followed)
@@ -2675,6 +2692,8 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 }  // namespace objsync
 namespace emotesync {
 emote::Do copy(uint16_t id, Remote& rm, bool ours, bool mayStart, bool mayGoOn, uint64_t now);
+bool isUpper(uint16_t id);
+void upper(uint16_t id, Remote& rm, bool may, uint64_t now);
 }
 namespace pedactivity {
 void reset();
@@ -3386,10 +3405,12 @@ void voiceStart() {
         uint32_t tok = g_sessionToken.load(std::memory_order_relaxed);
         if (tok != 0) {
             std::vector<uint8_t> wrapped = wire::wrapToken(tok, d);
+            g_traffic.sent(wrapped.size());
             sendto(g_sock, reinterpret_cast<const char*>(wrapped.data()), static_cast<int>(wrapped.size()), 0,
                    reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
             return;
         }
+        g_traffic.sent(d.size());
         sendto(g_sock, reinterpret_cast<const char*>(d.data()), static_cast<int>(d.size()), 0,
                reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
     };
@@ -3624,7 +3645,8 @@ void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t
 
 void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
     if (n < 3 || b[0] != 'V' || b[1] != 'M') return;
-    if (g_leftByChoice) return;  // the server is well and what it sent before our BYE still comes: nothing of it is ours
+    // We left, or were put out: the server is well and what it sent before still comes. Nothing of it is ours.
+    if (g_leftByChoice || g_lost.out) return;
     std::vector<uint8_t> unwrapped;
     if (b[2] == TOKEN_WRAP) {
         uint32_t tok = 0;
@@ -3809,7 +3831,9 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             const size_t len = r.get<uint16_t>();
             if (len && len <= r.n && len <= 512) why.assign(reinterpret_cast<const char*>(r.p), len);
         }
-        if (r.ok && g_refused != why) logf("refused: %s", why.c_str());
+        if (!r.ok) break;
+        if (why.empty()) why = "The server gave no reason.";  // empty would mean not refused, and we would join again
+        if (g_refused != why) logf("refused: %s", why.c_str());
         g_refused = why;
         g_connecting.clear();
         break;
@@ -3831,7 +3855,12 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
         break;
     case PONG: {
         uint64_t t = r.get<uint64_t>(), serverMs = r.get<uint64_t>();
-        if (r.ok) g_clock.onPong(t, serverMs, now);
+        bool forClock = true;
+        if (r.ok) {
+            std::lock_guard<std::mutex> l(g_pingMu);
+            forClock = g_pings.answered(t, now);
+        }
+        if (r.ok && forClock) g_clock.onPong(t, serverMs, now);
         g_lastPong = now;
         break;
     }
@@ -3920,6 +3949,7 @@ void receiveAll(uint64_t now) {
         if (n <= 0) break;
         ++g_net.got;
         g_net.gotBytes += static_cast<uint64_t>(n);
+        g_traffic.got(static_cast<size_t>(n));
         onDatagram(buf, static_cast<size_t>(n), now);
     }
 }
@@ -6467,8 +6497,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (boardRemote(id, rm, now)) return;  // getting in or out with the animation: left alone
     if (seatPed(id, rm, now)) {  // in a vehicle: the vehicle carries it
         // For the log: in a seat it is where its car is. Its last gap on foot stayed in the log for the whole ride (3.5 m).
-        const Vector3 at = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-        rm.lastErr = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) ? 0.0f : std::hypot(p.pos[0] - at.x, p.pos[1] - at.y, p.pos[2] - at.z);
+        const Vector3 at = entity_view::coords(rm.ped, FALSE);
+        rm.lastErr = pedread::read(rm.ped, pedread::State::in_any_vehicle) ? 0.0f : std::hypot(p.pos[0] - at.x, p.pos[1] - at.y, p.pos[2] - at.z);
         playSeatedEvents(id, rm, now);
         return;
     }
@@ -6846,7 +6876,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     }
 
     // Stances (down, ducking, climbing) and punches: while one plays, no walk order and no placing.
-    if (stanceRemote(id, rm, p, now)) return;
+    const bool stanced = stanceRemote(id, rm, p, now);
+    emotesync::upper(id, rm, !stanced && !rm.dead && pedOrdersOk(rm.ped), now);
+    if (stanced) return;
     if (meleeRemote(id, rm, p, now)) return;
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
@@ -7555,7 +7587,7 @@ void line(float& y, const char* text, uint32_t rgba = 0xFFFFFFE6u) {
 void drawDebug(Ped me, uint64_t now) {
     if (GetAsyncKeyState(g_cfg.debugKey) & 1) g_debugShown = !g_debugShown;
     if (!g_cfg.debug || !g_debugShown) return;
-    int rows = 10 + static_cast<int>(g_remotes.size()) * 2;
+    int rows = 10 + (g_devTools ? static_cast<int>(g_remotes.size()) * 2 : 0);
     ::vimp::gamehost::GameRenderer::rect(0.005f, 0.04f, 0.50f, 0.021f * rows + 0.01f, 0x000000A8u);
     float y = 0.045f;
     char b[320];
@@ -7590,6 +7622,7 @@ void drawDebug(Ped me, uint64_t now) {
     }
     line(y, g_mirrorLine.c_str(), 0xA0FFA0FFu);
     for (auto& [id, rm] : g_remotes) {
+        if (!g_devTools) break;               // who is near and where: only where the server allows it
         if (rm.kind == ENTITY_PED) continue;  // shared people: too many for the panel
         Pose p;
         bool have = poseAt(rm, renderTime(rm, now), p);
@@ -7867,6 +7900,7 @@ void scriptPedMake(ScriptCar& c) {
                 logf("script ped %d: made after its resource stopped; deleted", c.ticket);
                 return;
             }
+            ENTITY::SET_ENTITY_VISIBLE(p, TRUE);  // the game makes it unseen
             c.out = p;
             c.state = 1;
             logf("script ped %d: 0x%016llX made in %llu ms", c.ticket, (unsigned long long)c.model, (unsigned long long)(nowMs() - t0));
@@ -8012,6 +8046,9 @@ void settleProp(Object o, const mapper::Item& it) {
     constexpr float kRad = 3.14159265f / 180.0f;
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(o, TRUE, TRUE);
     ENTITY::SET_ENTITY_ROTATION(o, vec(it.rot[0] * kRad, it.rot[1] * kRad, it.rot[2] * kRad), 2, TRUE);
+    // Object creation can lift the model by the depth of its bounds below its pivot.
+    // Restore the exported origin before freezing adjoining pieces in place.
+    if (it.exactPivot) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(o, vec(it.pos[0], it.pos[1], it.pos[2]), FALSE, FALSE, FALSE, -1.0f);
     ENTITY::FREEZE_ENTITY_POSITION(o, it.frozen ? TRUE : FALSE);
     ENTITY::SET_ENTITY_COLLISION(o, it.collision ? TRUE : FALSE, it.collision ? TRUE : FALSE, FALSE);
     if (it.collision) ENTITY::SET_ENTITY_LOAD_COLLISION_FLAG(o, TRUE);
@@ -10238,7 +10275,7 @@ void observeStep(Ped me, uint64_t now) {
         if (id == kMirrorId || rm.kind != ENTITY_PLAYER || !rm.spawned) continue;
         Vector3 them = entity_view::coords(rm.ped, FALSE), mine = entity_view::coords(me, FALSE);
         float dx = them.x - mine.x, dy = them.y - mine.y;
-        if (g_cfg.observeMove && dx * dx + dy * dy > 40.f * 40.f && now - lastMove > 3000) {
+        if (g_cfg.observeMove && g_devTools && dx * dx + dy * dy > 40.f * 40.f && now - lastMove > 3000) {
             ENTITY::SET_ENTITY_COORDS(me, vec(them.x + 6.f, them.y + 6.f, them.z), FALSE, FALSE, FALSE, TRUE, -1.0f);
             logf("observe: moved beside player %u (%s) at %.1f %.1f %.1f", id, rm.name.c_str(), them.x, them.y, them.z);
             lastMove = now;
@@ -10459,16 +10496,16 @@ std::vector<Entity> entityPool(int type) {
 
 // TaskPlayAnim on our own ped (the others see it, emotesync.h) or one CreatePed made (scripts.h playPedAnim), the dictionary loaded by the script first. The game
 // reads the parameters while the clip plays, so each ped's stay in a place of its own.
-const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int durationMs) {
+const char* scriptPedAnim(Entity ped, const scriptpeds::Anim& a) {
     alignas(16) static uint8_t blocks[scriptpeds::kInAll][scriptpeds::kAnimBlock];
-    if (Ped me = pedread::local_ped(); me.valid() && ped == me) return emotesync::play(me, dict, clip, durationMs);
+    if (Ped me = pedread::local_ped(); me.valid() && ped == me) return emotesync::play(me, a);
     const int slot = g_scriptPeds.slotOf(ped);
     if (slot < 0) return "not your own ped, nor one CreatePed made";
     if (!entity_view::exists(ped)) return "the ped is gone";
     if (ENTITY::IS_ENTITY_DEAD(ped)) return "the ped is dead";
     if (!scriptPedTakesOrders(ped)) return "the ped is too far away";
-    if (!gearsync::dictLoaded(dict)) return "the dictionary is not loaded";
-    scriptpeds::animParams(blocks[slot], dict, clip, durationMs);
+    if (!gearsync::dictLoaded(a.dict)) return "the dictionary is not loaded";
+    scriptpeds::animParams(blocks[slot], a);
     return gearsync::playScripted(ped, blocks[slot]) ? nullptr : "the game failed";
 }
 
@@ -10483,18 +10520,22 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
+#include "perf.h"
 #include "console.h"
 
 // conn_lost: the countdown ran out. A BYE (the server would drop us anyway), the other players' copies taken away, our
 // lanes reset; no more HELLOs (g_lost.dropped).
-// Also the pause menu's Disconnect (g_leftByChoice).
+// Also the pause menu's Disconnect (g_leftByChoice), and the server putting us out (g_lost.out: it has dropped us
+// already, so no BYE).
 void netDisconnect(uint64_t now) {
     if (g_leftByChoice)
         logf("net: disconnected: the player left the server");
+    else if (g_lost.out)
+        logf("net: disconnected: the server put us out (%s)", g_refused.c_str());
     else
         logf("net: the server sent nothing for %llu s: disconnected%s", (unsigned long long)((now - g_lastHeard) / 1000),
              " (join again from the launcher)");
-    sendMsg(Writer(BYE));
+    if (!g_lost.out) sendMsg(Writer(BYE));
     for (auto it = g_remotes.begin(); it != g_remotes.end();) {
         if (it->first == kMirrorId) { ++it; continue; }
         deletePed(it->second);
@@ -10958,8 +10999,21 @@ void tick() {
 }
 
 
+// The tools that call the game for whoever sits at it (the native console and vimp-natives.run, the F8 console's test
+// commands, the marks over other players, dev=1's bench) work only where the server says so (vimp_dev_tools).
+void devToolsStep() {
+    const bool open = server_endpoint::devToolsOpen(scripts::serverConvar("vimp_dev_tools"), g_myId >= 0,
+                                                    server_endpoint::loopback(g_server, g_serverLen));
+    vimp::host::allowConsole(open, ui::g_typing || ui::g_consoleOpen || ui::g_menuOpen || nui::keyboardTaken());
+    if (open == g_devTools) return;
+    g_devTools = open;
+    if (!open) g_entsShown = false;
+    logf("dev tools: %s", open ? "on: this server allows them (vimp_dev_tools)" : "off");
+}
+
 void tickBody() {
     uint64_t now = nowMs();
+    devToolsStep();
     if (standin::Stood s = g_standIn.pass(now, g_myId); s.sent)
         logf("still: our game stood for %llu ms: our last poses were said %d times meanwhile, so the others keep seeing us",
              static_cast<unsigned long long>(s.ms), s.sent);
@@ -10982,6 +11036,7 @@ void tickBody() {
     pausekeep::step(me, now);
     g_step = "receive";
     receiveAll(now);
+    devToolsStep();  // the server may just have said it
     if (g_clock.have) g_shownClock.step(g_clock.offset, now);
     g_step = "chat";
     chatQueueStep();  // lines typed since the last tick (natives only work here)
@@ -10992,8 +11047,10 @@ void tickBody() {
     gameHudStep();
     phone::step(me, now);
     g_step = "mouse";
-    mouseblock::step(nui::cursorTaken(), scripts::gameMouseBlockedBy(), now);  // the mouse under a page
-    syscursor::step(now);                                                      // and Windows' cursor for it
+    const bool consoleMouse = console::ownsMouse();
+    const std::string mouseBlockedBy = consoleMouse ? "F8 console" : scripts::gameMouseBlockedBy();
+    mouseblock::step(nui::cursorTaken(), mouseBlockedBy, now);
+    syscursor::step(now);  // Windows cursor for the active input surface
     playerModelKeep(me, now);
     population::step(me, now);
     clearworld::step(me, now);
@@ -11029,6 +11086,8 @@ void tickBody() {
     g_step = "personal";
     personalStep(me, now);
 
+    // The server put us out while we play: leave now. The join screen says why (g_refused), and no HELLO goes out.
+    if (g_lost.putOut(g_myId >= 0, !g_refused.empty())) netDisconnect(now);
     // The server dropped us (a long stall: a ped being made waits up to 300 frames) or restarted: join again.
     if (g_myId >= 0 && g_lastFromServer && now - g_lastFromServer > 8000) {
         logf("the server has sent nothing for %llu s: joining again", (unsigned long long)((now - g_lastFromServer) / 1000));
@@ -11081,7 +11140,8 @@ void tickBody() {
     default:
         break;
     }
-    if (pausemenu_rows::takeLeave() && !g_lost.dropped && g_myId >= 0) {
+    // Also F8's `disconnect`, which works before the server lets us in too.
+    if (pausemenu_rows::takeLeave() && !g_lost.dropped) {
         g_leftByChoice = true;
         g_lost.dropped = true;  // and stay out, as at the end of the countdown
         g_lost.lostSince = 0;
@@ -11459,8 +11519,8 @@ void tickBody() {
     }
 
     mirrorReport(now);
-    if (g_cfg.autotest && me.valid()) autotestStep(me, now);
-    if (g_cfg.topCam > 0 && me.valid()) topCamStep(me, now);
+    if (g_cfg.autotest && g_devTools && me.valid()) autotestStep(me, now);
+    if (g_cfg.topCam > 0 && g_devTools && me.valid()) topCamStep(me, now);
     if (g_cfg.observe && me.valid()) observeStep(me, now);
     if (me.valid()) {
         if (!pedread::read(me, pedread::State::in_any_vehicle)) calibrate(me, now);
@@ -11959,6 +12019,7 @@ void scriptMain() {
         env.serverAddress = g_cfg.server;
         scripts::init(env, g_dir);
         scripts::onOwnPage(joincard::kPage, cardCall);
+        nuisurf::start();  // the interface goes into the game's frame from now on, with or without pages
     }
     // Voice starts when a resource uses it (voiceFollowResources).
     crashwatch::start(g_cfg.crashLog, g_cfg.hangLogMs);
@@ -12017,10 +12078,18 @@ void scriptMain() {
     // Pings from a thread of our own: a frame that stalls the script (spawnPed waits up to 300 frames)
     // must not make the server drop us. A ping from a player it does not know only gets a pong.
     std::thread([] {
-        while (g_keepAlive) {
-            Sleep(1000);
+        for (int n = 0; g_keepAlive; ++n) {
+            Sleep(200);
+            const bool extra = n % 5 != 4;  // the usual one each second; the others only for the overlays (perf.h)
+            if (extra && !(g_morePings && g_myId >= 0)) continue;
+            const uint64_t at = nowMs();
+            {
+                std::lock_guard<std::mutex> l(g_pingMu);
+                if (g_myId < 0) g_pings.reset();
+                else g_pings.sent(at, extra);
+            }
             Writer w(PING);
-            w.put<uint64_t>(nowMs());
+            w.put<uint64_t>(at);
             sendMsg(w);
             // And our last poses when the game itself stands (standin.h). g_seq is the pass's, which cannot run now.
             g_standIn.step(nowMs(), [](uint16_t net, const standin::Kept& k) {
@@ -12078,8 +12147,10 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
                 sendto(g_sock, bye, sizeof bye, 0, reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
             }
         }
+        nuisurf::ending();
         vimp::gamehost::unregister_scripts(vimp::gamehost::script_lifecycle(), module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
+        if (!reserved) integrity::unwatchDlls();  // Windows calls it for every DLL
         if (!reserved) gameHudRestore();
         if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();
@@ -12087,6 +12158,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's
+        if (!reserved) sysperf::stop();
         if (!reserved) pausemenu::stop();  // the pause menu's two functions back
         if (!reserved) nui::shutdown();  // and the page window goes
         if (!reserved) syscursor::restore();  // after the pages: the cursor's functions at user32

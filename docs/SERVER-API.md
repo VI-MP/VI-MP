@@ -69,9 +69,11 @@ server_export 'getPlayerProfile'
 export 'openMenu'
 ```
 
-- Cross-resource `@resource/path.lua` includes are supported when a script loads **on the server**. Client scripts
-  must be packaged in their own resource; a cross-resource entry in `shared_scripts` only works on the server.
-  [Resource Doctor](HOSTING.md#resource-doctor-opt-in) flags these client entries before startup.
+- `@resource/path.lua` loads another resource's file, on the server and on the client (FiveM's `'@ox_lib/init.lua'`).
+  The client only gets a file that the other resource sends to players itself: one of its `shared_scripts`,
+  `client_scripts` or `files`. A server script stays on the server. The other resource must be running, so name it in
+  `dependencies`: it then starts first, and restarting it restarts the resources that use it. One entry names one file,
+  no `*`. [Resource Doctor](HOSTING.md#resource-doctor-opt-in) flags an entry that would not arrive before startup.
 - `server_export 'fn'` and `export 'fn'` automatically register the matching global function as an export.
 
 ---
@@ -642,6 +644,7 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 | `vimp_game_controls` | `setr` | `on` | `on` \| `off` | `off`: GTA's on-screen control prompts are hidden: in-game, mini-game, bottom-right and persistent (same way). |
 | `vimp_personal` | `setr` | `1` | `1` \| `0` | Allow or disallow players' personal HUD pages (`resources.vimp.app`). |
 | `vimp_nui_devtools` | `setr` | `on` | `on` \| `off` | `off`: the F8 console's `nui_devtools` opens DevTools on the server's pages only for a player its access lists allow `vimp.nui_devtools` (`add_ace group.admin vimp.nui_devtools allow`), and the page window starts without `VIMP_NUI_DEVTOOLS` and `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (one already running from an earlier server keeps them until the game restarts). A player's game can always be changed: this stops casual copying of the pages. |
+| `vimp_dev_tools` | `set` | not set | `on` \| `off` | Who may use the client's test tools: the native console (`` ` ``) and its `vimp-natives.run` file, the F8 console's test commands (`ents`, `clearworld`, `scripts`...), the debug panel's rows and marks about other players, and `dev=1`'s bench. Not set: only a game on the server's own PC, joined through a loopback address. `on`: every player. `off`: nobody. A player the access lists allow `vimp.dev_tools` (`add_ace group.admin vimp.dev_tools allow`) always may; the lists are read when they join. Each player is told their own value (`on`, `local` or `off`), which is what `GetConvar` gives in a client script. A modified client can ignore it: money, weapons and permissions stay checked on the server. |
 
 ### Entity synchronization
 

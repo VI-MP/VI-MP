@@ -195,7 +195,7 @@ void endTry(Ped me, uint64_t now, const char* what, const std::string& detail) {
 }
 
 void step(Ped me, uint64_t now) {
-    if (!g_cfg.dev || !me.valid()) return;
+    if (!g_cfg.dev || !g_devTools || !me.valid()) return;
     readFile(now);
     if (g.gotoOn && !g.on) {
         g.gotoOn = false;

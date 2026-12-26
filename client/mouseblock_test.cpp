@@ -51,6 +51,7 @@ int main() {
         check(scrub(ri, h, R_RAW_DATA), "a mouse report is the mouse's");
         check(emptied(ri), "its motion, buttons and wheel are gone");
         check(h.motion == 42, "|dx| + |dy| counted");
+        check(std::abs(h.dx) + std::abs(h.dy) == 42 && (h.dx < 0 || h.dy < 0), "and which way it went");
         check(h.reports[R_RAW_DATA] == 1 && h.reports[R_RAW_BUFFER] == 0, "counted under its route");
         check(h.buttons == 0 && h.wheel == 0, "no button, no wheel");
         check(h.any(), "something was held back");

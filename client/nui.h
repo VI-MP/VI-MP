@@ -128,6 +128,8 @@ nui_media::Permissions& media();
 void suspendKeyboard(bool on);
 // Opens WebView2 DevTools for active resource pages (`nui_devtools` in F8). False if no page window is running.
 bool openDevTools();
+// Toggles a bounded native NUI timing trace. No effect when server diagnostics are disabled.
+bool toggleProfile();
 // vimp.asi is unloaded while the game goes on (`reload` in the host's console): the page window goes with it.
 // Without this the old window stayed over the game beside the new one's (12-13: two speedometers, the old one
 // shown on foot). Takes no lock and allocates nothing: it runs in DllMain.

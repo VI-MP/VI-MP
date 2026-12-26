@@ -3,6 +3,7 @@
 // report rate), so they only read an atomic and add to counters; every log line is written by step(), on the game's
 // thread.
 #include "mouseblock.h"
+#include "importhook.h"
 
 #include "importhook.h"
 
@@ -30,6 +31,7 @@ std::atomic<bool> g_on{false};  // the mouse is the page's: the hooks empty what
 // Held back since the mouse became the page's (the hooks add, step() reads and clears).
 std::atomic<uint64_t> g_reports[R_COUNT];
 std::atomic<uint64_t> g_motion{0}, g_buttons{0}, g_wheel{0};
+std::atomic<int> g_dx{0}, g_dy{0};  // the motion itself, for a cursor of ours (takeMotion)
 // The return address of the first read of the mouse through each route (0: none yet), for one log line each.
 std::atomic<uintptr_t> g_firstCaller[R_COUNT];
 bool g_said[R_COUNT] = {};
@@ -75,6 +77,8 @@ void add(const Held& h) {
     for (int r = 0; r < R_COUNT; ++r)
         if (h.reports[r]) g_reports[r].fetch_add(h.reports[r], std::memory_order_relaxed);
     if (h.motion) g_motion.fetch_add(h.motion, std::memory_order_relaxed);
+    if (h.dx) g_dx.fetch_add(h.dx, std::memory_order_relaxed);
+    if (h.dy) g_dy.fetch_add(h.dy, std::memory_order_relaxed);
     if (h.buttons) g_buttons.fetch_add(h.buttons, std::memory_order_relaxed);
     if (h.wheel) g_wheel.fetch_add(h.wheel, std::memory_order_relaxed);
 }
@@ -258,6 +262,11 @@ void look() {
 
 bool filteringMouse() {
     return g_on.load(std::memory_order_acquire) && g_readerReady.load(std::memory_order_acquire);
+}
+
+void takeMotion(int& dx, int& dy) {
+    dx = g_dx.exchange(0, std::memory_order_relaxed);
+    dy = g_dy.exchange(0, std::memory_order_relaxed);
 }
 
 void init(void (*log)(const char*)) { g_log = log; }

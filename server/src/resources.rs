@@ -420,6 +420,19 @@ pub fn expand(dir: &Path, pats: &[String]) -> Vec<String> {
     out
 }
 
+/// `@resource/file` as a manifest writes it: the other resource's name and the file in its folder. None for anything
+/// else, and for a path that could leave that folder.
+pub(crate) fn external_script(entry: &str) -> Option<(&str, &str)> {
+    let (name, file) = entry.strip_prefix('@')?.split_once('/')?;
+    if name.is_empty() || matches!(name, "." | "..") || name.contains([':', '\\']) {
+        return None;
+    }
+    if file.contains([':', '\\']) || file.split('/').any(|p| matches!(p, "" | "." | "..")) {
+        return None;
+    }
+    Some((name, file))
+}
+
 #[derive(Debug, Clone)]
 pub struct Resource {
     pub name: String,
@@ -475,7 +488,14 @@ impl Resource {
         expand(&self.dir, &p)
     }
 
-    /// What goes to each client: its scripts, then `files` (and the `ui_page` and `map` files), each once.
+    /// Does this resource send `file` to its own clients? Only such a file may another resource's client load: a
+    /// server script never leaves the server because someone else names it.
+    pub fn publishes(&self, file: &str) -> bool {
+        !file.starts_with('@') && self.client_files().iter().any(|f| f == file)
+    }
+
+    /// What goes to each client: its scripts (also the `@resource/file` ones), then `files` (and the `ui_page` and
+    /// `map` files), each once.
     pub fn client_files(&self) -> Vec<String> {
         let mut v = self.client_scripts();
         let mut extra = self.manifest.files();
@@ -483,8 +503,7 @@ impl Resource {
         extra.extend(self.manifest.first("loadscreen"));
         extra.extend(self.manifest.maps());
         let scripts: HashSet<String> = v.iter().cloned().collect();
-        v.extend(expand(&self.dir, &extra).into_iter().filter(|f| !scripts.contains(f)));
-        v.retain(|f| !f.starts_with('@'));
+        v.extend(expand(&self.dir, &extra).into_iter().filter(|f| !scripts.contains(f) && !f.starts_with('@')));
         v
     }
 
@@ -676,6 +695,8 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_ahead_cap",
     // How a remote player's jump is played (0-25, jump_mode's ways): the jumptest resource's A/B
     "vimp_jump_style",
+    // Who may use the client's test tools; each player is told their own value (devtools.rs)
+    crate::devtools::CONVAR,
     // How many people and cars the games make, 0 to 100 (world_density); the older two, 0 to 1, for clients before them
     "vimp_npc_dense",
     "vimp_traffic_dense",

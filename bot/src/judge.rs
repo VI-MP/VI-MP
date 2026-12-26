@@ -8,11 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vimp_proto::client::Client;
 use vimp_proto::{
-    read_controls, read_explosion, read_health, read_melee, read_motion, read_projectile, read_shot, read_vehicle, read_weapon,
+    read_controls, read_emote, read_emote_how, read_explosion, read_health, read_melee, read_motion, read_projectile, read_shot, read_vehicle, read_weapon,
     Pose, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE, EVENT_EXPLOSION, EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_PROJECTILE,
     EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_CLIMB, F_DUCK, F_FALL, F_JUMP, F_SWIM, F_VEHICLE, MB_CHUTE_OPEN, MB_DUCK,
     MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_CLIMB, MOTION_COVER, MOTION_DEAD, MOTION_FALL, MOTION_IDLE, MOTION_JUMP,
     MOTION_PARACHUTE, MOTION_RAGDOLL, MOTION_RUN, MOTION_SPRINT, MOTION_SWIM, MOTION_VEHICLE, MOTION_WALK, NODE_CONTROLS,
+    NODE_EMOTE,
     NODE_HEALTH, NODE_IDENTITY, NODE_LOADOUT, NODE_MOTION, NODE_VEHICLE, NODE_VEHSTATE, NODE_WEAPON,
 };
 
@@ -206,6 +207,8 @@ impl Watch {
             Kind::Car => {
                 c.seated(me, self.car_of(k), -1);
                 c.drives(self.car_of(k), 5.0, 11.0);
+                let backs = self.car_of(k).is_some_and(|(_, s)| s.controls().iter().any(|v| v[1] < -0.5));
+                c.want(backs, || "never says it backs up".into());
             }
             Kind::CarRide | Kind::Park => {
                 c.seated(me, self.car_of(k), -1);
@@ -281,7 +284,9 @@ impl Watch {
                 let shots: Vec<u32> = them.map(|s| s.events.iter().filter(|e| e.1 == EVENT_SHOOT).map(|e| e.0).collect()).unwrap_or_default();
                 for d in h.iter().filter(|h| h.2) {
                     let after = shots.iter().filter(|s| **s <= d.0).max().map(|s| d.0 - s);
-                    c.want(after.is_some_and(|a| a < 2_500), || format!("dies {after:?} ms after the last shot"));
+                    // The hit, its health and the news of it each cross the network: on a bad one that adds up.
+                    let most = if self.clean { 2_500 } else { 4_000 };
+                    c.want(after.is_some_and(|a| a < most), || format!("dies {after:?} ms after the last shot"));
                 }
             }
             Kind::Brawl | Kind::Rival => {
@@ -402,6 +407,23 @@ impl Watch {
                 let v = out.filter_map(|e| car.pose_near(e.0)).map(|p| p.vel[0].hypot(p.vel[1])).fold(0.0, f32::max);
                 c.want(v > 4.0, || format!("jumps out at {v:.1} m/s"));
                 c.want(me.states().contains(&MOTION_RAGDOLL), || "never rolls".into());
+            }
+            Kind::Emote | Kind::Pose | Kind::Wave => {
+                if k == Kind::Wave {
+                    c.want(me.span() > 5.0 && me.states().contains(&MOTION_WALK), || format!("walks {:.1} m while it waves", me.span()));
+                    let upper = me.values(NODE_EMOTE, read_emote_how).iter().any(|e| e.1.flags & 16 != 0);
+                    c.want(upper, || "waves with its whole body".into());
+                } else {
+                    c.want(me.span() < 0.1, || "moves while it plays an animation".into());
+                }
+                let told = me.values(NODE_EMOTE, |d| Some(read_emote(d)));
+                for (_, clip, ms, _) in stunts::emotes(k) {
+                    let is = |e: &(u32, u32, u32, u32)| (e.0, e.1, e.3) == (stunts::joaat(clip.dict), stunts::joaat(clip.name), ms);
+                    c.want(told.iter().any(|e| e.1.as_ref().is_some_and(is)), || format!("never plays {} {}", clip.dict, clip.name));
+                }
+                // Only the newest state matters: an end lost until the next one replaced it is never seen.
+                let ends = told.windows(2).all(|w| w[0].1.is_none() || w[1].1.is_none());
+                c.want(ends || !c.clean, || "one begins before the last one ended".into());
             }
         }
     }

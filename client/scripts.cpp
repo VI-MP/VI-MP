@@ -78,6 +78,7 @@ extern "C" {
 #include "colshape.h"
 #include "gameevents.h"
 #include "mapper.h"
+#include "conbind.h"
 #include "keyheld.h"
 
 // RtlGenRandom (advapi32): the secret half of each session key.
@@ -1599,33 +1600,6 @@ void runCommand(const std::string& line) {
     }
 }
 
-// FiveM's keyboard names (RegisterKeyMapping's last argument) to virtual keys.
-int vkOf(std::string k) {
-    std::transform(k.begin(), k.end(), k.begin(), [](unsigned char c) { return static_cast<char>(toupper(c)); });
-    if (k.size() == 1 && ((k[0] >= 'A' && k[0] <= 'Z') || (k[0] >= '0' && k[0] <= '9'))) return k[0];
-    if (k.size() >= 2 && k[0] == 'F' && isdigit(static_cast<unsigned char>(k[1]))) {
-        int n = atoi(k.c_str() + 1);
-        if (n >= 1 && n <= 24) return VK_F1 + n - 1;
-    }
-    if (k.rfind("NUMPAD", 0) == 0 && k.size() == 7 && isdigit(static_cast<unsigned char>(k[6]))) return VK_NUMPAD0 + (k[6] - '0');
-    static const std::map<std::string, int> names = {
-        {"LMENU", VK_LMENU}, {"RMENU", VK_RMENU}, {"LCONTROL", VK_LCONTROL}, {"RCONTROL", VK_RCONTROL},
-        {"LSHIFT", VK_LSHIFT}, {"RSHIFT", VK_RSHIFT}, {"TAB", VK_TAB}, {"CAPITAL", VK_CAPITAL},
-        {"SPACE", VK_SPACE}, {"RETURN", VK_RETURN}, {"ESCAPE", VK_ESCAPE}, {"BACK", VK_BACK},
-        {"INSERT", VK_INSERT}, {"DELETE", VK_DELETE}, {"HOME", VK_HOME}, {"END", VK_END},
-        {"PAGEUP", VK_PRIOR}, {"PAGEDOWN", VK_NEXT}, {"UP", VK_UP}, {"DOWN", VK_DOWN},
-        {"LEFT", VK_LEFT}, {"RIGHT", VK_RIGHT}, {"MULTIPLY", VK_MULTIPLY}, {"ADD", VK_ADD},
-        {"SUBTRACT", VK_SUBTRACT}, {"DECIMAL", VK_DECIMAL}, {"DIVIDE", VK_DIVIDE}, {"GRAVE", VK_OEM_3},
-        {"MINUS", VK_OEM_MINUS}, {"EQUALS", VK_OEM_PLUS}, {"PLUS", VK_OEM_PLUS}, {"LBRACKET", VK_OEM_4},
-        {"RBRACKET", VK_OEM_6}, {"SEMICOLON", VK_OEM_1}, {"APOSTROPHE", VK_OEM_7}, {"COMMA", VK_OEM_COMMA},
-        {"PERIOD", VK_OEM_PERIOD}, {"SLASH", VK_OEM_2}, {"BACKSLASH", VK_OEM_5}, {"NUMLOCK", VK_NUMLOCK},
-        {"SCROLL", VK_SCROLL}, {"PAUSE", VK_PAUSE}, {"CAPSLOCK", VK_CAPITAL}, {"LALT", VK_LMENU},
-        {"RALT", VK_RMENU}, {"LCTRL", VK_LCONTROL}, {"RCTRL", VK_RCONTROL},
-    };
-    auto f = names.find(k);
-    return f == names.end() ? 0 : f->second;
-}
-
 // Load and save in the same server/resource scope. Never fall back to a legacy resource-only file.
 std::string kvpPath(const Vm* vm) {
     const std::filesystem::path base(g_dataDir.empty() ? std::string(".") : g_dataDir);
@@ -3133,13 +3107,16 @@ int h_spawn_result(lua_State* L) {
     else lua_pushinteger(L, handleOf(e));
     return 1;
 }
-// TaskPlayAnim(ped, dictionary, clip, ms): true once the game was asked to play it; false and why otherwise.
+// TaskPlayAnim(ped, dictionary, clip, ms, flags, blend in, blend out; the blends FiveM's speeds): true once the game was asked to play it; false and why otherwise.
 int h_play_ped_anim(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
-    const uint32_t dict = argInt(L, 2), clip = argInt(L, 3);
-    const lua_Integer ms = std::clamp<lua_Integer>(luaL_optinteger(L, 4, -1), -1, INT32_MAX);
-    const char* why = !g_env.playPedAnim ? "not available" : !dict || !clip ? "no animation named" :
-                      g_env.playPedAnim(e, dict, clip, static_cast<int>(ms));
+    scriptpeds::Anim a;
+    a.dict = argInt(L, 2), a.clip = argInt(L, 3);
+    a.ms = static_cast<int>(std::clamp<lua_Integer>(luaL_optinteger(L, 4, -1), -1, INT32_MAX));
+    a.flags = static_cast<uint32_t>(luaL_optinteger(L, 5, scriptpeds::kAnimLoop));
+    a.in = scriptpeds::blendSeconds(static_cast<float>(luaL_optnumber(L, 6, 0)));
+    a.out = scriptpeds::blendSeconds(static_cast<float>(luaL_optnumber(L, 7, 0)));
+    const char* why = !g_env.playPedAnim ? "not available" : !a.dict || !a.clip ? "no animation named" : g_env.playPedAnim(e, a);
     lua_pushboolean(L, !why);
     if (!why) return 1;
     lua_pushstring(L, why);
@@ -3755,7 +3732,7 @@ int h_key_mapping(lua_State* L) {
     std::string cmd = luaL_checkstring(L, 1), mapper = luaL_checkstring(L, 2), key = luaL_checkstring(L, 3);
     std::transform(mapper.begin(), mapper.end(), mapper.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
     if (mapper != "keyboard") return 0;  // pads and mice: not yet
-    int vk = vkOf(key);
+    int vk = conbind::keyboardKey(key);
     if (!vk) {
         logLine("[" + vmOf(L)->name + "] RegisterKeyMapping: unknown key " + key + " for " + cmd);
         return 0;
@@ -3763,10 +3740,12 @@ int h_key_mapping(lua_State* L) {
     // Keys the game layer or the host take for themselves, whatever a resource binds: the key does both. 13-12: the
     // staff panel on F6 also toggled VODKA's cursor lock, so every other panel left the cursor on screen once closed.
     struct Taken { int vk; const char* what; };
-    static const Taken kTaken[] = {
+    const Taken kTaken[] = {
         {VK_F5, "VODKA's on-foot mode"}, {VK_F6, "VODKA's cursor lock"},
         {VK_F7, "VODKA's first person"}, {VK_F8, "VODKA's vehicle camera"}, {VK_F9, "the layer's performance panel"},
-        {VK_F10, "the layer's settings menu"}, {VK_OEM_3, "VI:MP's native console"},
+        {VK_F10, "the layer's settings menu"}, 
+        // The key left of 1, whatever its code in this keyboard's layout.
+        {static_cast<int>(MapVirtualKeyW(0x29, MAPVK_VSC_TO_VK)), "VI:MP's native console"},
     };
     for (const Taken& t : kTaken)
         if (t.vk == vk)

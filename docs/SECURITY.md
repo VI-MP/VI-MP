@@ -15,11 +15,11 @@ Everything below is checked against the source; file references are to this repo
 |---|---|---|---|
 | `vimp.exe` (the window) | you | yes (WebView2) | server list, settings, hosting, updates (`cli/src/window.rs`) |
 | `vimp.exe play` | the window, or you in a terminal | no (from the window) | puts the client into the game layer's `mods` folder and starts the layer (`cli/src/main.rs`) |
-| `vimp.exe mods-guard` | `vimp play`, only when another mod's file had to be set aside | no | waits until the game closes, then takes the client back out of `mods` and puts back any file it replaced; then exits. `vimp play` prints its pid and log path; it writes `mods-guard.log` beside `config.ini` (`cli/src/modguard.rs`) |
+| `vimp.exe mods-guard` | `vimp play`, only when there was something else in `mods` to set aside | no | waits until the game closes, then puts `mods` back as it was; then exits. `vimp play` prints its pid and log path; it writes `mods-guard.log` beside `config.ini` (`cli/src/modguard.rs`) |
 | the game layer (`larp.exe`, `vodka.exe`, `victory.exe`...) | `vimp play` | its own | the program that runs the game; VI:MP starts it the way its own launcher would (`cli/src/runtime.rs`) |
 | `vimp.exe servers --public --tsv` | `vimp.asi`, inside the game (F2 > Servers) | no | reads the public list and asks each server for players and ping, prints them and exits (`cli/src/main.rs`, `client/lobby.h`) |
 | `vimp.exe play <server> --after-pid <game>` | `vimp.asi`, when you pick a server in F2 | no | waits for that game to close, then starts it again on the server, as Connect does |
-| `vimp.exe nui` | `vimp.asi`, inside the game | a transparent page over the game | shows a server resource's HTML page (WebView2), talking to the game over a local-only socket (`cli/src/nui.rs`, `client/nui.cpp`) |
+| `vimp.exe nui` | `vimp.asi`, inside the game | a transparent page over the game | shows a server resource's HTML page (Chromium from `nui-cef\`, or WebView2), talking to the game over a local-only socket (`cli/src/nui.rs`, `client/nui.cpp`) |
 | `vimp-server.exe` | the window's Host server screen, `vimp host`, or you | no (from the window) | the server you host; it stops when the window closes; output in `server.log` (`cli/src/window.rs`) |
 | `curl.exe`, `tar.exe` (Windows' own, from System32) | the updater | no | download a release over HTTPS and unzip it; they run for seconds (`cli/src/update.rs`) |
 
@@ -30,15 +30,20 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **`%APPDATA%\ViMP\`** (or beside `vimp.exe` if a `config.ini` is there, a portable copy): `config.ini` (your
   settings), `mods-installed.txt` (what `vimp play` put into a game, so it can be taken out), `mods-guard.log`, and
   `server\` (the Host server screen's `server.cfg`, its `resources\` and `server.log`).
-- **`%LOCALAPPDATA%\ViMP\`**: `webview\` and `nui\` (WebView2's own data for the window and the resource pages), and
+- **`nui-cef\` beside `vimp.exe`**: Chromium for resource pages, downloaded once from this version's GitHub release and
+  checked against the SHA-256 that came with the version ([UPDATES.md](UPDATES.md#chromium-for-resource-pages)).
+- **`%LOCALAPPDATA%\ViMP\`**: `webview\`, `nui\` (WebView2's own data for the window and the resource pages) and
+  `nui-cef\` (Chromium's), and
   for VIctory-family layers a `<family>\...\data` folder, made once from the layer's, because VIctory refuses data
   inside its own folder.
 - **The game layer's folder**: `vimp.asi` in its `mods` folder. It stays there after the game
   (install once), so the layer opened from its own launcher loads VI:MP too: offline, it opens no connection and
-  changes nothing in the game until you pick a server in F2 (`client/lobby.h`). `vimp remove` takes it out. When
-  another mod's file is in the way (a `ViceHook.dll`, another multiplayer's client such as
-  AmericasM's `americasm.asi`), it is there only while a game started by VI:MP runs: the file already there is
-  kept as `<name>.vimp-saved` and put back afterwards,
+  changes nothing in the game until you pick a server in F2 (`client/lobby.h`). `vimp remove` takes it out. While a
+  game started by VI:MP runs, everything else in `mods` (other mods, trainers, another multiplayer's client, folders)
+  waits in `mods.vimp-saved` beside it: renamed, never copied, and put back afterwards. With other mods
+  there, `vimp.asi` too is there only while that game runs. In a custom layer's folder that is not called `mods` only
+  known multiplayer clients are set aside, as `<name>.vimp-saved`. This is not an anti-cheat: a game opened from the
+  layer's own launcher loads whatever is in `mods`, and code can get into a game in other ways,
   `vimp.ini` there once (your in-game settings; never replaced; `nui_host` in it says where `vimp.exe` is), and for a layer with no mods loader of its own,
   VI:MP's loader as `xinput1_4.dll` beside the layer's program. A foreign `xinput1_4.dll` is never overwritten:
   VI:MP refuses to start instead. `vimp-play-<name>.log` (the layer's output) goes in the layer's folder;
@@ -246,14 +251,15 @@ What a server's client files look like on the way and in the cache (`proto/src/s
   that player, in VI:MP or in FiveM. What must stay secret belongs in server scripts, which are never sent.
 - A client older than `HELLO_SEAL` is still sent the file key in the clear, as before.
 
-Pages run in WebView2 (`cli/src/nui.rs`), which also checks resource names and page paths. Even so, only join
+Pages run in Chromium (CEF, in its sandbox) or, while that is not installed, in WebView2. `cli/src/nui.rs` also checks resource names and page paths. Even so, only join
 servers you trust, as with any game that runs server-provided scripts. Server-side resources are code the server's
 owner chose to run, with the server's rights.
 
 A server resource's active `ui_page` can request a [live game view](NUI.md#live-game-view-in-a-resource-page)
 without a prompt. It sees the player's current game frame, including the game's HUD, before VI:MP adds resource
 pages. This does not capture the desktop, microphone or webcam. The NUI helper checks the requesting frame's
-WebView2 source against the registered resource page and returns read-only pixels to that frame. Personal pages
+WebView2 source against the registered resource page and returns read-only pixels to that frame. With CEF it answers
+only a request whose `Origin`, which the browser writes and a page cannot change, is that resource's own. Personal pages
 have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
 or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
 
@@ -331,15 +337,18 @@ This is not anti-cheat: someone with full control of the PC can edit or replace 
 
 ### Modified clients (what a server checks)
 
-Servers check the program files of their players' games (`docs/PROTOCOL.md`, "Game files"). For now a server only
-writes to its log what it would refuse and puts nobody out: the check of 0.3.3 refused clean games. When a server asks,
+Servers check the program files of their players' games (`docs/PROTOCOL.md`, "Game files"). A player whose
+game fails is put out, unless the server's owner allows mods (`vimp_allow_mods true`): then it is a line in the
+server's log. When a server asks,
 the game sends the names (without folders) and SHA-256 of the `.asi`, `.dll` and `.exe` files in its mods folder
 and of the modules loaded into the game from outside Windows' own folder, and whether Windows finds a valid
 signature on each. Nothing is sent to a server that does not ask, and nothing else is read: no other folders, no
 list of running programs, no file contents.
 
-The server compares VI:MP's own three files with the hashes of the release the game says it is, and refuses other
-programs in mods (a trainer, another menu) and unsigned DLLs loaded from outside the game layer's folders, unless
+The server compares them with the files of the release the game says it is: a file that is byte for byte one of the
+release's is VI:MP's, whatever its name and wherever it was loaded from. It does not take a changed one, other
+programs in mods (a trainer, another menu), an `.asi` loaded from the game layer's folders, or an unsigned DLL loaded
+from outside them, unless
 its owner allowed them (`vimp_allowed_files`). The layer's folders are its own folder with everything under it and
 its cache: larp and its forks load the game itself from there, as unsigned DLLs they prepare on the player's PC.
 The client of 0.3.3 could not tell those from a DLL from elsewhere, so from that client such DLLs are only written
@@ -347,14 +356,18 @@ to the server's log; `vimp_min_client_version` keeps older clients out of a serv
 
 What this stops, and what it does not:
 
-- **Stops:** a trainer or another `.asi` / `.dll` left in mods, a `vimp.asi` or loader that is not
+- **Stops** (on a server that does not allow mods, the default): a trainer or another `.asi` / `.dll` left in mods, a `vimp.asi` or loader that is not
   the release's, an unsigned DLL injected into the game while the client is the release's own, also when it is
-  loaded in the middle of a session (the list is read again every 30 s).
+  loaded in the middle of a session (the list is read again when a file comes into mods or a
+  DLL is loaded, and every 30 s).
 - **Does not stop:** someone who changes the client so that it reports a clean game. The report is made on the
   player's PC, by a program the player controls, and VI:MP is open source: no check of this kind can be made
   impossible to fake, only more work. It also does not see changes made to the game's memory from another process,
   files the layer's own folders hold (a layer's DLLs differ from one layer and version to the next, so they are
   listed and not judged; `vimp_blocked_files` refuses one by name or hash), or scripts another mod runs.
+- **The client's own test tools are shut on servers.** The native console, `vimp-natives.run`, the F8 console's test
+  commands and `dev=1`'s bench call the game directly, so they work only on a server on the player's own PC or where its
+  owner allows them (`vimp_dev_tools`, or `vimp.dev_tools` in the access lists). A changed client can ignore this.
 - **So a server must not trust the client for what matters.** What a player may do is decided on the server:
   commands and admin rights by ACE, the limits on a client's events and state writes, the flood limits on
   movement and nodes, the distance checks on seats, damage caps and the PvP rule, and the checks a resource makes
@@ -445,9 +458,9 @@ Releases are built by GitHub Actions from this repository (`.github/workflows/re
 ## Build it yourself
 
 Everything shipped is built from this repository plus MinHook 1.3.3, which
-the client's CMake fetches, and libopus 1.5.2 (`tools/fetch-opus.ps1`
-checks its SHA-256). See [BUILDING.md](BUILDING.md): `tools\build.cmd`, then
-`tools\package-release.ps1 -Version <version>` makes the same zip, its
+the client's CMake fetches, libopus 1.5.2 (`tools/fetch-opus.ps1`
+checks its SHA-256) and the pinned CEF (`experiments/nui-cef/cef-pinned.cmake`). See [BUILDING.md](BUILDING.md): `tools\build.cmd`, then
+`tools\package-release.ps1 -Version <version> -NuiCef <Chromium folder>` makes the same zip, its
 `SHA256SUMS.txt`, and `client.sha256`. A `vimp.exe` built from the repository (`target\release`) never updates
 itself and does not require `client.sha256` while you develop.
 

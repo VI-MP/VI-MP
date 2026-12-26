@@ -13,7 +13,7 @@
 # (tools/package-release.ps1) and VI-MP-server-v<version>-linux-{x64,arm64}.tar.gz (tools/package-server.sh, built in
 # the linux-server job). None of their names ends with -windows-x64.zip: the launcher's updater takes that one.
 # Jobs: version; then linux-server (x64, arm64), windows-rust, windows-rust-test and windows-client side by side;
-# windows packs the Windows files once windows-rust and windows-client are done; publish releases everything once
+# windows-nui (Chromium for resource pages) follows windows-rust; windows packs the Windows files once those are done; publish releases everything once
 # windows, windows-rust-test and linux-server are done. The Rust tests run beside the packing instead of before it.
 # On a beta, macos-beta comes after publish and adds its zip to the release: no Mac to build on never holds it back.
 name: Release
@@ -210,7 +210,47 @@ jobs:
             target/release/vimp.exe
             target/release/vimp-server.exe
             target/release/vimp-bot.exe
+            target/release/vimp_nui_backend.dll
           if-no-files-found: error
+
+  # Chromium for resource pages: the pinned CEF with VI:MP's helper, run once without the game before it is packed.
+  windows-nui:
+    needs: [version, windows-rust]
+    if: needs.version.outputs.skip != 'true'
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-rust
+          path: target/release
+
+      - name: Build the page helper with the pinned CEF
+        run: |
+          $dll = (Resolve-Path target/release/vimp_nui_backend.dll).Path
+          cmake -S experiments/nui-cef -B build/nui-cef -G "Visual Studio 17 2022" -A x64 -DVIMP_NUI_CEF_GAME=ON "-DVIMP_NUI_BACKEND_DLL=$dll"
+          if ($LASTEXITCODE) { throw 'the CEF helper configure failed' }
+          cmake --build build/nui-cef --config Release --parallel
+          if ($LASTEXITCODE) { throw 'the CEF helper build failed' }
+          cmake --install build/nui-cef --config Release --prefix "$env:RUNNER_TEMP/nui-cef"
+          if ($LASTEXITCODE) { throw 'the CEF helper install failed' }
+
+      - name: Show a page with it
+        run: |
+          python tools/nui-integration/run.py --host "$env:RUNNER_TEMP/nui-cef/vimp_nui_game.exe" --surface --input --timeout 45
+          if ($LASTEXITCODE) { throw 'the CEF helper failed its check' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-nui
+          path: ${{ runner.temp }}/nui-cef
+          if-no-files-found: error
+          retention-days: 3
 
   # Every Rust test on Windows, with the release's flags. Nothing is published unless it passes (publish needs it),
   # but the packing does not wait for it.
@@ -308,7 +348,7 @@ jobs:
 
   # The zip, the runtimes zip, the Windows server zip and the installer, from the two jobs above.
   windows:
-    needs: [version, windows-rust, windows-client]
+    needs: [version, windows-rust, windows-client, windows-nui]
     if: needs.version.outputs.skip != 'true'
     runs-on: windows-latest
     timeout-minutes: 60
@@ -344,6 +384,11 @@ jobs:
           name: windows-client
           path: ${{ runner.temp }}/client-out
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-nui
+          path: ${{ runner.temp }}/nui-cef
+
       # Each file where tools/package-release.ps1 looks for it.
       - name: Put the built files in place
         run: |
@@ -364,6 +409,7 @@ jobs:
           $files = @(
             'target/release/vimp.exe', 'target/release/vimp-server.exe', 'target/release/vimp-bot.exe',
             'build/client/Release/vimp.asi', 'build/client/Release/vimp_stream.dll',
+            "$env:RUNNER_TEMP/nui-cef/vimp_nui_game.dll", "$env:RUNNER_TEMP/nui-cef/vimp_nui_backend.dll",
             'build/client/Release/cs/vimp-cs.exe',
             'build/client/Release/loader/xinput1_4.dll', 'build/client/Release/compat/ViceHook.dll'
           )
@@ -371,7 +417,7 @@ jobs:
           throw 'WINDOWS_SIGNING is "true" but no signing provider is set up in .github/workflows/release.yml yet'
 
       - name: Package
-        run: ./tools/package-release.ps1 -Version '${{ needs.version.outputs.version }}' -Out dist
+        run: ./tools/package-release.ps1 -Version '${{ needs.version.outputs.version }}' -NuiCef "$env:RUNNER_TEMP/nui-cef" -Out dist
 
       # The installer (packaging/installer.iss) around the same folder: what vimp.app/download hands out. The zip
       # stays: the updater installs from it, and some people want VI:MP in a folder of their own. The Setup's line
@@ -415,6 +461,7 @@ jobs:
             dist/VI-MP-*/*.dll
             dist/VI-MP-*/loader/*.dll
             dist/VI-MP-*/cs/*.dll
+            dist/VI-MP-*/nui-cef/*.dll
             dist/VI-MP-*/cs/*.exe
 
       - uses: actions/upload-artifact@v4
@@ -494,6 +541,9 @@ jobs:
           $setup = "dist/VI-MP-Setup-v$ver-windows-x64.exe"
           # JavaScript and C#'s runtimes (V8, Node.js, .NET): a zip of their own, so updates stay small.
           $runtimes = "dist/VI-MP-runtimes-v$ver-x64.zip"
+          # Chromium for resource pages: the launcher takes it once (cli/src/chromium.rs).
+          $chromium = (Get-ChildItem dist/VI-MP-chromium-*-x64.zip | Select-Object -First 1).FullName
+          if (-not $chromium) { throw 'missing: dist/VI-MP-chromium-*-x64.zip' }
           # The server alone, for hosts without the launcher.
           $servers = @("dist/VI-MP-server-v$ver-win64.zip", "dist/VI-MP-server-v$ver-linux-x64.tar.gz", "dist/VI-MP-server-v$ver-linux-arm64.tar.gz")
           $sumsFile = 'dist/SHA256SUMS.txt'
@@ -515,12 +565,12 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag already exists: replacing its platform assets and SHA256SUMS.txt only."
-            gh release upload $tag $zip $setup $runtimes @servers @sumsFiles --clobber
+            gh release upload $tag $zip $setup $runtimes $chromium @servers @sumsFiles --clobber
           } else {
             $flags = @('--title', "VI:MP v$ver", '--notes-file', $notes)
             if ('${{ github.ref_type }}' -eq 'tag') { $flags += '--verify-tag' } else { $flags += @('--target', '${{ github.sha }}') }
             if ('${{ needs.version.outputs.prerelease }}' -eq 'true') { $flags += @('--prerelease', '--latest=false') } else { $flags += '--latest' }
-            gh release create $tag $zip $setup $runtimes @servers @sumsFiles @flags
+            gh release create $tag $zip $setup $runtimes $chromium @servers @sumsFiles @flags
           }
           if ($LASTEXITCODE) { throw 'publishing the release failed' }
 

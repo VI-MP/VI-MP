@@ -45,6 +45,18 @@ int main() {
         check(w.step(5000, 0, true, after, count) == SHOW, "joined but never heard (cannot happen): the box");
         check(w.step(5000, 6000, true, after, count) == BACK, "news stamped after now (clock): not silent");
     }
+    {
+        Watch w;
+        check(!w.putOut(false, true), "refused before we were let in: nothing to leave");
+        check(!w.putOut(true, false), "playing, not refused: stay");
+        w.step(5000, 1000, true, after, count);
+        check(w.putOut(true, true) && w.lostSince == 0, "refused while playing: leave at once, and no box");
+        check(!w.putOut(true, true), "once");
+        check(w.step(60000, 1000, true, after, count) == NOTHING && !w.dropped, "then no countdown: the reason stays on the screen");
+        Watch d;
+        d.dropped = true;
+        check(!d.putOut(true, true), "we had already left: nothing more");
+    }
     std::printf("%s\n", g_fail ? "SOME CHECKS FAILED" : "all checks passed");
     return g_fail ? 1 : 0;
 }

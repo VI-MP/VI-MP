@@ -762,8 +762,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         return true;
     }
     // An animation a resource plays on its player (emote.h): the same one where it stands, put back at its pose when half
-    // a metre off (the clip itself may carry it about), until its player's ends or moves off.
-    if (rm.stance == 10 || rm.stance == 0) {
+    // a metre off across the ground (the clip itself may carry it about), until its player's ends or moves off.
+    // One for the upper body only is not a stance: emotesync::upper (vimp.cpp).
+    if (rm.stance == 10 || (rm.stance == 0 && !emotesync::isUpper(id))) {
         const bool stands = m <= anim::M_WALK && !rm.dead, orders = pedOrdersOk(rm.ped);
         const emote::Do what = emotesync::copy(id, rm, rm.stance == 10, orders && stands && speed < 0.5f, orders && stands && speed < 2.0f, now);
         if (what == emote::Do::Play && rm.stance == 0) {
@@ -773,16 +774,23 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (what == emote::Do::Stop || what == emote::Do::Over) {
             bb(id, "emote-end");
             clearTo(0, "its animation is over");
-            return false;
+            rm.emoteOutUntil = now + emote::kOutMs;
         }
         if (rm.stance == 10) {
             const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             const float dx = c.x - p.pos[0], dy = c.y - p.pos[1], dz = c.z - p.pos[2];
-            if (orders && dx * dx + dy * dy + dz * dz > 0.25f) {
+            // Its height by itself: a clip may lift or lower the body (push-ups: 0.25 m), and a placing ends the clip.
+            if (orders && (dx * dx + dy * dy > 0.25f || std::fabs(dz) > 1.0f)) {
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
                 ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             }
             return true;
+        }
+        // Its body eases out of the animation first: the order to stand, given at once, would cut that short (its hand
+        // jumped half a metre in one frame).
+        if (now < rm.emoteOutUntil) {
+            if (orders && stands && speed < 0.5f) return true;
+            rm.emoteOutUntil = 0;
         }
     }
     // Ladders (ladder_sync, after 0.3.3-beta.10): its player is on a ladder (MB_LADDER). The copy is put where its
@@ -2248,9 +2256,14 @@ void carControlsOurs(Ped me, uint64_t now) {
     }
 }
 
-// A remote car's copy, every frame: its driver's controls while they are fresh (2 s).
+// A remote car's copy, every frame: its driver's controls while they are fresh (2 s). The store keeps what was written
+// last, so once they are old the throttle is let go of, once: a copy left backing up would keep its white lights on.
 void carControlsRemote(uint16_t id, Remote& rm, uint64_t now) {
-    if (!rm.controlsAt || now - rm.controlsAt > 2000 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    if (!rm.controlsAt || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    if (now - rm.controlsAt > 2000) {
+        if (rm.controls.throttle >= 0) return;
+        rm.controls.throttle = 0;
+    }
     static uint64_t lastLog = 0;
     bool log = now - lastLog >= 1000;
     if (!carFnsReady()) return;

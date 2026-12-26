@@ -47,6 +47,8 @@ std::atomic<bool> g_drawInFrame{true};  // setDrawInFrame
 std::atomic<bool> g_want{false};       // a page is open and the game's window is there (the pages' thread says)
 std::atomic<bool> g_drawCursor{false}; // our cursor is to be drawn (a page holds the cursor, the game hides Windows')
 std::atomic<int> g_cursorMode{0};  // setCursorMode
+std::atomic<int> g_consoleKey{0};  // setConsoleKeys
+std::atomic<bool> g_consoleOpen{false};
 std::atomic<int> g_inHook{0};
 std::atomic<uint8_t*> g_ring{nullptr};  // the input ring, mapped once and kept until stop()
 std::atomic<HANDLE> g_ringEvent{nullptr};
@@ -121,6 +123,7 @@ DWORD g_hookThread = 0;
 bool g_heldKey[256] = {};    // keys that went down to the page (their up follows them)
 bool g_heldButton[5] = {};   // the same for mouse buttons
 std::atomic<bool> g_anyHeld{false};  // one of them, for our thread
+ConsoleKeys g_consoleKeys;
 
 // `state`: GetKeyState on the game window's thread (the keys as of the message), GetAsyncKeyState on ours, whose
 // queue gets no input.
@@ -308,6 +311,16 @@ void onMessage(MSG& m) {
                 m.hwnd == GetForegroundWindow() && keyheld::movementIndex(vk) >= 0) {
                 Locked l;
                 g_movement.event(vk, down, down && (m.lParam & (1LL << 30)), m.time);
+            }
+            const int consoleKey = g_consoleKey.load(std::memory_order_relaxed);
+            if (g_consoleKeys.take(m.message, m.wParam, m.lParam, static_cast<UINT>(consoleKey),
+                                   g_consoleOpen.load(std::memory_order_relaxed))) {
+                static bool said = false;
+                if (!said && static_cast<int>(vk) == consoleKey) {
+                    said = true;
+                    say("the console's key is kept from the game window's messages");
+                }
+                m.message = WM_NULL;
             }
             return;
         }
@@ -713,19 +726,37 @@ std::wstring trialMark() {
     p = p.substr(0, p.find_last_of(L"\\/") + 1);
     return p + L"vimp-nui-frame-trial.txt";
 }
+// This run of the game: its process and when it started (process numbers come back).
+std::string markId() {
+    FILETIME made{}, ended{}, kernel{}, user{};
+    GetProcessTimes(GetCurrentProcess(), &made, &ended, &kernel, &user);
+    return "Session " + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(made.dwHighDateTime) + "-" + std::to_string(made.dwLowDateTime) + ".";
+}
 std::string narrow(const std::wstring& w) {
     std::string s;
     for (wchar_t c : w) s += c < 128 ? static_cast<char>(c) : '?';
     return s;
 }
+// The mark is of this same game: ViceHook loaded vimp.asi again (its reload) while the trial went on.
+bool markIsOurs(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    char b[1024] = {};
+    DWORD got = 0;
+    ReadFile(f, b, sizeof b - 1, &got, nullptr);
+    CloseHandle(f);
+    return std::strstr(b, markId().c_str()) != nullptr;
+}
+wchar_t g_markPath[MAX_PATH] = {};  // the mark this session wrote, for ending(), which must not allocate
 void writeMark(const std::wstring& path) {
+    wcsncpy_s(g_markPath, path.c_str(), _TRUNCATE);
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
-    const char text[] = "VI:MP was trying to draw resource pages in the game's frame. If this file is still here\r\n"
+    const std::string text = "VI:MP was trying to draw resource pages in the game's frame. If this file is still here\r\n"
                         "when the game starts, that session ended during the trial, and pages are shown in a window over the game\r\n"
-                        "instead. Delete it to try the frame drawing again.\r\n";
+                        "instead. Delete it to try the frame drawing again.\r\n" + markId() + "\r\n";
     DWORD wrote = 0;
-    WriteFile(f, text, sizeof text - 1, &wrote, nullptr);
+    WriteFile(f, text.data(), static_cast<DWORD>(text.size()), &wrote, nullptr);
     CloseHandle(f);
 }
 
@@ -754,13 +785,15 @@ DWORD WINAPI surfaceMain(void*) {
     {
         std::string why;
         const bool wantFrame = g_drawInFrame.load(std::memory_order_relaxed);
-        fb.mode = nuiframe::initialMode(wantFrame, GetFileAttributesW(mark.c_str()) != INVALID_FILE_ATTRIBUTES, why);
+        fb.mode = nuiframe::initialMode(wantFrame, GetFileAttributesW(mark.c_str()) != INVALID_FILE_ATTRIBUTES && !markIsOurs(mark), why);
         if (fb.mode == nuiframe::Draw::Overlay && wantFrame)
             say("in-game pages: " + why + " (" + narrow(mark) + " is there: delete it to try again); the pages are shown in a window over the game");
         if (fb.mode == nuiframe::Draw::Frame) {
             writeMark(mark);
             if (nuiframe::install(why)) {
                 say("in-game pages: the game's Present is hooked; pages are drawn into the game's frame");
+                say(nuiframe::takeOverlay() ? "in-game pages: so is the interface (F8, the HUD, the chat)"
+                                            : "in-game pages: this ViceHook.dll keeps the interface in its own window: recordings of the game do not have it");
             } else {
                 DeleteFileW(mark.c_str());
                 say("in-game pages: cannot draw in the game's frame (" + why + "); the pages are shown in a window over the game");
@@ -1043,6 +1076,9 @@ DWORD WINAPI surfaceMain(void*) {
 
 }  // namespace
 
+// Tests and the bench (nui_bench.cpp): an event as if the game window had it, without Windows' mouse.
+void injectForTest(const Event& e) { send(e); }
+
 bool ensureFrame(std::string& why) {
     if (g_stop.load(std::memory_order_acquire)) return why = "the game is closing", false;
     if (failed(why) || nuiframe::failed(why)) return false;
@@ -1107,6 +1143,10 @@ void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, c
         }
     }
     if (!g_ring.load(std::memory_order_acquire)) return;  // failed(): nui.cpp goes back to the window mode
+    start();
+}
+
+void start() {
     if (!g_thread && !g_failed.load(std::memory_order_acquire)) {
         g_thread = CreateThread(nullptr, 0, surfaceMain, nullptr, 0, nullptr);
         if (!g_thread) fail("cannot start the pages' thread (error " + std::to_string(GetLastError()) + ")");
@@ -1143,6 +1183,11 @@ void setFocus(const Focus& f, const std::string& page) {
 }
 
 void setCursorMode(int mode) { g_cursorMode.store(mode, std::memory_order_relaxed); }
+
+void setConsoleKeys(int key, bool open) {
+    g_consoleKey.store(key, std::memory_order_relaxed);
+    g_consoleOpen.store(open, std::memory_order_relaxed);
+}
 
 void setDrawInFrame(bool frame) { g_drawInFrame.store(frame, std::memory_order_relaxed); }
 
@@ -1220,6 +1265,10 @@ bool failed(std::string& why) {
     Locked l;
     why = g_failWhy;
     return true;
+}
+
+void ending() {
+    if (g_markPath[0]) DeleteFileW(g_markPath);
 }
 
 void stop() {

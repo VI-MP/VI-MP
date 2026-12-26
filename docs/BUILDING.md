@@ -161,7 +161,10 @@ Releases are built by `.github/workflows/release.yml` when the version changes o
 git submodule update --init
 powershell -ExecutionPolicy Bypass -File tools\fetch-node.ps1
 powershell -ExecutionPolicy Bypass -File tools\fetch-dotnet.ps1
-powershell -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version <version>
+cmake -S experiments/nui-cef -B build/nui-cef -A x64 -DVIMP_NUI_CEF_GAME=ON -DVIMP_NUI_BACKEND_DLL=<full path>\target\release\vimp_nui_backend.dll
+cmake --build build/nui-cef --config Release
+cmake --install build/nui-cef --config Release --prefix <Chromium folder>
+powershell -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version <version> -NuiCef <Chromium folder>
 ```
 
 The installer is built from that folder with Inno Setup ([INSTALLER.md](INSTALLER.md)).

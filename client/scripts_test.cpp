@@ -1242,9 +1242,9 @@ int pedTest() {
     };
     env.pedTakesOrders = [](Entity e) { return e.b != 7 || !g_pedFar; };
     env.takesHealth = env.pedTakesOrders;
-    env.playPedAnim = [](Entity e, uint32_t dict, uint32_t clip, int ms) -> const char* {
+    env.playPedAnim = [](Entity e, const scriptpeds::Anim& a) -> const char* {
         if (e.b != 7) return "not a ped CreatePed made";
-        if (!dict || !clip || ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
+        if (!a.dict || !a.clip || a.ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
         ++g_pedAnims;
         return nullptr;
     };

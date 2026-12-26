@@ -345,6 +345,15 @@ static void wireTests() {
     Controls rc;
     CHECK(readControls(d, rc) && std::fabs(rc.steer + 1.f) < 0.01f && std::fabs(rc.throttle - 0.5f) < 0.01f);
     CHECK(controlsData(Controls{3.f, 2.f, -1.f, 0.f})[0] == 127);
+    // Backing up: a throttle under 0, in a byte of its own at the end, which an older reader leaves.
+    d = controlsData(Controls{0.f, -1.f, 0.f, 0.f});
+    CHECK((d == std::vector<uint8_t>{0, 0, 0, 0, 255}));
+    CHECK(readControls(d, rc) && rc.throttle == -1.f && rc.brake == 0.f && !burnoutPedals(rc));
+    CHECK(readControls({0, 0, 0, 0}, rc) && rc.throttle == 0.f);
+    CHECK(readControls({0, 255, 0, 0, 0}, rc) && rc.throttle == 1.f);
+    CHECK(controlsChanged(controlsData(Controls{0, -1.f, 0, 0}), controlsData(Controls{})));
+    CHECK(controlsChanged(controlsData(Controls{}), controlsData(Controls{0, -1.f, 0, 0})));
+    CHECK(!controlsChanged(controlsData(Controls{0, -1.f, 0, 0}), controlsData(Controls{0, -0.99f, 0, 0})));
     CHECK(!controlsChanged(controlsData(Controls{0.10f, 0.5f, 0, 0}), controlsData(Controls{0.11f, 0.51f, 0, 0})));
     CHECK(controlsChanged(controlsData(Controls{0.10f, 0.5f, 0, 0}), controlsData(Controls{0.30f, 0.5f, 0, 0})));
     CHECK(controlsChanged(controlsData(Controls{0, 0.5f, 0, 0}), controlsData(Controls{0, 0.5f, 0, 1.f})));

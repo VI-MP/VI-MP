@@ -1,10 +1,11 @@
-//! The microphone and the webcam for resource pages (`getUserMedia`). WebView2 asks here (`PermissionRequested` of the
-//! resource's own iframe), vimp.asi asks the player (client/nui_media.h) and its answer completes the request. Nothing
-//! is kept in WebView2's profile, so every `getUserMedia` comes through here and a permission taken back counts at once.
+//! The microphone and the webcam for resource pages (`getUserMedia`). The browser asks here (WebView2's
+//! `PermissionRequested` of the resource's own iframe, CEF's `OnRequestMediaAccessPermission`), vimp.asi asks the
+//! player (client/nui_media.h) and its answer completes the request. Nothing is kept in the browser's profile, so every
+//! `getUserMedia` comes through here and a permission taken back counts at once.
 //! Pages outside a resource's iframe (the root, the player's own pages) are refused, and so is every screen capture.
 //!
 //! What is in use goes to vimp.asi for the sign on the screen. For the microphone Windows says it (a capture session of
-//! one of WebView2's processes), whatever the page claims. For the webcam it is lit from the permission until the
+//! one of the browser's processes), whatever the page claims. For the webcam it is lit from the permission until the
 //! page's script (nui_media.js) says its tracks ended.
 use super::{js_str, send, valid_resource_name, RootMsg, FROM_MEDIA_ASK, FROM_MEDIA_LIVE};
 use std::cell::RefCell;
@@ -134,23 +135,52 @@ impl Uses {
 }
 
 struct Pending {
-    args: ICoreWebView2PermissionRequestedEventArgs2,
-    deferral: ICoreWebView2Deferral,
+    how: How,
     res: String,
     kind: Kind,
     since: Instant,
+}
+
+/// What completes a request.
+enum How {
+    WebView2 { args: ICoreWebView2PermissionRequestedEventArgs2, deferral: ICoreWebView2Deferral },
+    /// One of CEF's requests (in `State::cef`): it may want both devices, asked one after the other.
+    Cef(u32),
+}
+
+/// A CEF request: the devices still to ask, and those allowed so far (1 microphone, 2 webcam).
+struct CefAsk {
+    answer: super::cef::MediaAnswer,
+    left: Vec<Kind>,
+    allowed: u32,
 }
 
 struct State {
     writer: Arc<Mutex<TcpStream>>,
     next: u32,
     pending: HashMap<u32, Pending>,
+    cef: HashMap<u32, CefAsk>,
     uses: Uses,
+}
+
+impl State {
+    fn new(writer: Arc<Mutex<TcpStream>>) -> Rc<RefCell<State>> {
+        Rc::new(RefCell::new(State { writer, next: 0, pending: HashMap::new(), cef: HashMap::new(), uses: Uses::default() }))
+    }
+
+    fn ask(&mut self, res: &str, kind: Kind, how: How) {
+        self.next = self.next.wrapping_add(1);
+        let id = self.next;
+        self.pending.insert(id, Pending { how, res: res.into(), kind, since: Instant::now() });
+        send(&self.writer, FROM_MEDIA_ASK, &[id.to_string().as_bytes(), res.as_bytes(), kind.word().as_bytes()]);
+    }
 }
 
 pub(super) struct Media {
     state: Rc<RefCell<State>>,
     env: Option<ICoreWebView2Environment8>,
+    /// CEF: the browser's processes are this process's children.
+    cef: bool,
     looked: Instant,
 }
 
@@ -164,17 +194,18 @@ fn request(state: &Rc<RefCell<State>>, res: &str, args: ICoreWebView2PermissionR
         // A WebView2 that would keep the answer by itself could not be told "not any more": it stays refused.
         args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)?;
         let deferral = args.GetDeferral()?;
-        let mut st = state.borrow_mut();
-        st.next = st.next.wrapping_add(1);
-        let id = st.next;
-        st.pending.insert(id, Pending { args, deferral, res: res.into(), kind, since: Instant::now() });
-        send(&st.writer, FROM_MEDIA_ASK, &[id.to_string().as_bytes(), res.as_bytes(), kind.word().as_bytes()]);
+        state.borrow_mut().ask(res, kind, How::WebView2 { args, deferral });
         Ok(())
     }
 }
 
+/// CEF's requests come through `Media::ask_cef`.
+pub(super) fn cef(writer: Arc<Mutex<TcpStream>>) -> Media {
+    Media { state: State::new(writer), env: None, cef: true, looked: Instant::now() }
+}
+
 pub(super) fn install(webview: &wry::WebView, writer: Arc<Mutex<TcpStream>>) -> Media {
-    let state = Rc::new(RefCell::new(State { writer, next: 0, pending: HashMap::new(), uses: Uses::default() }));
+    let state = State::new(writer);
     let frames = state.clone();
     let mut env = None;
     let result: windows_core::Result<()> = (|| unsafe {
@@ -230,20 +261,57 @@ pub(super) fn install(webview: &wry::WebView, writer: Arc<Mutex<TcpStream>>) -> 
     if let Err(e) = result {
         eprintln!("vimp nui: microphone and webcam unavailable to pages: {e}");
     }
-    Media { state, env, looked: Instant::now() }
+    Media { state, env, cef: false, looked: Instant::now() }
 }
 
 impl Media {
+    /// A request of CEF's: `name` and `origin` of the frame (a resource's own iframe only), the devices it wants.
+    /// The screen never comes here (cef_host.cpp refuses it).
+    pub(super) fn ask_cef(&self, name: &str, origin: &str, wanted: u32, answer: super::cef::MediaAnswer) {
+        let res = name.strip_prefix(FRAME_NAME).filter(|r| valid_resource_name(r));
+        let same = res.is_some_and(|r| origin.trim_end_matches('/').eq_ignore_ascii_case(&format!("https://cfx-nui-{r}")));
+        let (Some(res), true, true) = (res, same, wanted != 0 && wanted & !3 == 0) else {
+            return answer.give(0);
+        };
+        let mut left: Vec<Kind> = [(2, Kind::Cam), (1, Kind::Mic)].iter().filter(|(b, _)| wanted & b != 0).map(|(_, k)| *k).collect();
+        let first = left.pop().unwrap();
+        let mut st = self.state.borrow_mut();
+        st.next = st.next.wrapping_add(1);
+        let group = st.next;
+        st.cef.insert(group, CefAsk { answer, left, allowed: 0 });
+        st.ask(res, first, How::Cef(group));
+    }
+
     /// The player's answer (or vimp.asi's, from what the player chose before).
     pub(super) fn answer(&self, id: u32, allow: bool) {
         let Some(p) = self.state.borrow_mut().pending.remove(&id) else { return };
         if allow {
             self.state.borrow_mut().uses.allowed(&p.res, p.kind, Instant::now());
         }
-        let state = if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
-        // Not under the borrow: completing may bring the page's next request at once.
-        if let Err(e) = unsafe { p.args.SetState(state).and(p.deferral.Complete()) } {
-            eprintln!("vimp nui: could not answer a permission request: {e}");
+        match p.how {
+            How::WebView2 { args, deferral } => {
+                let state = if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
+                // Not under the borrow: completing may bring the page's next request at once.
+                if let Err(e) = unsafe { args.SetState(state).and(deferral.Complete()) } {
+                    eprintln!("vimp nui: could not answer a permission request: {e}");
+                }
+            }
+            How::Cef(group) => {
+                let ask = self.state.borrow_mut().cef.remove(&group);
+                if let Some(mut ask) = ask {
+                    let bit = if p.kind == Kind::Mic { 1 } else { 2 };
+                    if !allow {
+                        ask.answer.give(0); // both or nothing: getUserMedia fails either way
+                    } else if let Some(next) = ask.left.pop() {
+                        ask.allowed |= bit;
+                        let mut st = self.state.borrow_mut();
+                        st.cef.insert(group, ask);
+                        st.ask(&p.res, next, How::Cef(group));
+                    } else {
+                        ask.answer.give(ask.allowed | bit);
+                    }
+                }
+            }
         }
         self.tell();
     }
@@ -313,6 +381,9 @@ impl Media {
     }
 
     fn processes(&self) -> windows_core::Result<Vec<u32>> {
+        if self.cef {
+            return Ok(children());
+        }
         let Some(env) = &self.env else { return Ok(Vec::new()) };
         unsafe {
             let list = env.GetProcessInfos()?;
@@ -335,6 +406,33 @@ impl Media {
             send(&st.writer, FROM_MEDIA_LIVE, &[res.as_bytes(), bit(mic), bit(cam)]);
         }
     }
+}
+
+/// This process's descendants (CEF's processes are its children; Chromium's own come from the browser process).
+fn children() -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut all = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            all.push((e.th32ProcessID, e.th32ParentProcessID));
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    let mut ours = vec![std::process::id()];
+    let mut i = 0;
+    while i < ours.len() {
+        let parent = ours[i];
+        ours.extend(all.iter().filter(|(pid, p)| *p == parent && *pid != parent && !ours.contains(pid)).map(|(pid, _)| *pid).collect::<Vec<_>>());
+        i += 1;
+    }
+    ours
 }
 
 /// Whether one of these processes has a microphone open now, as Windows' audio sessions say. None: it cannot be told.

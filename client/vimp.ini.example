@@ -109,7 +109,8 @@ console_key=F8
 
 ; debug=1: debug panel and world marks (pose crosses, a YO tag over you), and the test commands in the F8 console
 ; (ents, mark, controls, clearworld, tasks, scripts; "debug 1" in the console turns it on until the game closes);
-; off for normal play
+; off for normal play. The test commands and what it says about other players need a server on this PC, or one with
+; vimp_dev_tools on
 debug=0
 ; the key that shows and hides them (larp uses F5 to F10)
 debug_key=F11

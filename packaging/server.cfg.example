@@ -167,7 +167,11 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #set vimp_server_keys 1
 # Game files: the server always checks the program files of its players' games (VI:MP's own files against the
 # release the player has; no other .asi/.dll/.exe in the game's mods folder; no unsigned DLL loaded from outside
-# the game's folder) and puts out a player who fails (docs/HOSTING.md, "Modified games"). These two lists tune it.
+# the game's folder), docs/HOSTING.md, "Modified games". A player who fails (a trainer, a changed client) is put out
+# with a text that names the files. true: mods are allowed; the player stays, and the server's log names the files.
+# Default: false.
+#set vimp_allow_mods true
+# These two lists tune the check.
 # Entries are SHA-256 hashes (64 hex digits) or file names, apart by spaces. Default: both empty.
 # Files taken besides VI:MP's own (a menu your server allows; your own build of vimp.asi):
 #set vimp_allowed_files ""
@@ -290,6 +294,12 @@ ensure admin
 # casual copying of the pages. Default: on. Clients before this version ignore it.
 #setr vimp_nui_devtools off
 #add_ace group.admin vimp.nui_devtools allow
+# The game client's test tools: the native console (the key left of 1, which calls any native: make a car, move the
+# player...), its vimp-natives.run file, the F8 console's test commands and the debug marks over other players. Not
+# set: only for a game on this same PC. on: for every player; off: nobody. vimp.dev_tools allows one group whatever
+# this says, from their next join. A tunnel (playit.gg, frp) makes players look local to the server: with one, set off.
+#set vimp_dev_tools off
+#add_ace group.admin vimp.dev_tools allow
 
 # ---------------------------------------------------------------- Server console (not cfg lines)
 # start/stop/restart/ensure <resource>, refresh, say <text>, kick <id|uid:n> [reason],

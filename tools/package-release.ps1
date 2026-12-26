@@ -1,5 +1,5 @@
 # Builds the release folder and zip from built binaries:
-#   tools\package-release.ps1 -Version 0.2.5 [-Out dist]
+#   tools\package-release.ps1 -Version 0.2.5 -NuiCef C:\nui-cef [-Out dist]
 # Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.asi with its
 # loader (loader\xinput1_4.dll) and compat\ViceHook.dll, and libopus in third_party\opus.
 # Writes <Out>\VI-MP-v<Version>-windows-x64\ and its .zip, and prints the
@@ -9,11 +9,16 @@
 # <Out>\VI-MP-runtimes-v<Version>-x64.zip, so every update does not download them: only someone who turns JS or C#
 # on takes it, once, and extracts it into the VI:MP folder (the updater adds and replaces files, it never removes
 # them). Its name must not end with -windows-x64.zip: the updater takes the first asset that does.
+# Chromium (CEF) for resource pages, from <NuiCef> (experiments/nui-cef installed with VIMP_NUI_CEF_GAME=ON), goes the
+# same way: <Out>\VI-MP-chromium-<CEF version>-x64.zip, about 200 MB. VI:MP's own two DLLs stay in the main zip with
+# nui-cef\chromium.txt, which names the Chromium zip with its SHA-256; the launcher downloads it once
+# (cli/src/chromium.rs) and again only when that version changes.
 # The server alone (vimp-server.exe, start.bat, an example server listening on 7788, the C# host, licences) goes into
 # <Out>\VI-MP-server-v<Version>-win64.zip, for people who host without the launcher; tools/package-server.sh makes
 # the Linux ones in the release workflow. It must not end with -windows-x64.zip either.
 param(
   [Parameter(Mandatory)][string]$Version,
+  [Parameter(Mandatory)][string]$NuiCef,
   [string]$Out = 'dist'
 )
 $ErrorActionPreference = 'Stop'
@@ -116,6 +121,27 @@ foreach ($rel in @('vimp.asi', 'ViceHook.dll', 'vimp_stream.dll')) {
 $digestLines += "$((Get-FileHash (Join-Path $dir 'loader\xinput1_4.dll') -Algorithm SHA256).Hash.ToLower())`tloader/xinput1_4.dll"
 [IO.File]::WriteAllLines((Join-Path $dir 'client.sha256'), $digestLines)
 
+# Chromium: its own zip first, so the main one can say its SHA-256
+$pin = [regex]::Match([IO.File]::ReadAllText("$root\experiments\nui-cef\cef-pinned.cmake"), 'cef_binary_(\d+\.\d+\.\d+)\+')
+if (-not $pin.Success) { throw 'no CEF version in experiments\nui-cef\cef-pinned.cmake' }
+$cefVersion = $pin.Groups[1].Value
+$cefName = "VI-MP-chromium-$cefVersion-x64"
+$cef = Join-Path $Out $cefName
+$cefZip = "$cef.zip"
+foreach ($old in $cef, $cefZip) { if (Test-Path $old) { Remove-Item -Recurse -Force $old } }
+$ours = 'vimp_nui_game.dll', 'vimp_nui_backend.dll'
+foreach ($need in $ours + 'vimp_nui_game.exe', 'libcef.dll', 'icudtl.dat', 'licenses\CEF-LICENSE.txt', 'licenses\Chromium-CREDITS.html') {
+  if (-not (Test-Path "$NuiCef\$need")) { throw "missing: $NuiCef\$need" }
+}
+New-Item -ItemType Directory -Force $cef, "$dir\nui-cef" | Out-Null
+Copy-Item $NuiCef "$cef\nui-cef" -Recurse
+foreach ($f in $ours) { Move-Item "$cef\nui-cef\$f" "$dir\nui-cef" }
+Remove-Item "$cef\nui-cef\vimp_nui_cef.*"  # the preview program, not the game's
+Push-Location $cef
+try { tar.exe -a -c -f $cefZip nui-cef; if ($LASTEXITCODE) { throw "tar failed (chromium)" } } finally { Pop-Location }
+$cefSum = (Get-FileHash $cefZip -Algorithm SHA256).Hash.ToLower()
+[IO.File]::WriteAllLines("$dir\nui-cef\chromium.txt", @("version=$cefVersion", "asset=$cefName.zip", "size=$((Get-Item $cefZip).Length)", "sha256=$cefSum"))
+
 # Zip with the folder at its root (tar.exe makes standard zips with forward slashes)
 Push-Location $Out
 try { tar.exe -a -c -f "$name.zip" $name; if ($LASTEXITCODE) { throw "tar failed" } } finally { Pop-Location }
@@ -166,10 +192,13 @@ Get-ChildItem $rt -Recurse -File | Sort-Object { $_.FullName.Substring($rt.Lengt
   $lines += "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $rel"
 }
 $lines += ''
+$lines += "$cefSum  $cefName.zip"
+$lines += ''
 $lines += "$((Get-FileHash $srvZip -Algorithm SHA256).Hash.ToLower())  $srvName.zip"
 $sums = Join-Path $Out 'SHA256SUMS.txt'
 [IO.File]::WriteAllLines($sums, $lines)
 $lines | ForEach-Object { Write-Host $_ }
 Write-Host "Release zip: $zip"
 Write-Host "Runtimes zip: $rtZip"
+Write-Host "Chromium zip: $cefZip"
 Write-Host "Server zip: $srvZip"

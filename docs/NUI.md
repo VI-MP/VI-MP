@@ -122,7 +122,9 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 15 surface | to the game | in-game mode only: picture section, width, height, frame event, input section, input event |
 | 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
 | 17 console | to the game | resource, level (0 plain, 1 warning, 2 error), text: a line of the page's `console` (max 16,384 chars; 20 lines and 20 errors every 2 s per page) |
+| 17 profile | to the window | toggles local native NUI timing capture (none) |
 | 18 game view | to the game | first [live preview](#live-game-view-in-a-resource-page) request, open the shared section for this helper's process ID (none) |
+| 19 request surface off | to the game | the helper requests window fallback; distinct from the game view request (none) |
 | 19 z-index | to the window | resource, signed decimal layer |
 | 20 raw route | to the window | resource, callback type, enabled `1`/`0` |
 | 40 media ask | to the game | request id, resource, `mic` or `cam` |
@@ -405,7 +407,7 @@ window.addEventListener('pagehide', () => preview.destroy());
   uses linear filtering and clamp-to-edge wrapping without mipmaps.
 - Both return a handle immediately. Its `width` and `height` start at zero. Optional `onFrame(view)` runs after
   each upload or draw. The `fps` target defaults to 30 and is limited to 1–30. Actual delivery depends on the
-  game, the GPU and WebView2. Starting a view can throw. Later failures, including five seconds without a frame,
+  game, the GPU and the browser. Starting a view can throw. Later failures, including five seconds without a frame,
   stop the view and call `onError(error)` if supplied. A synchronous exception in `onFrame` does the same.
 - Keep one view or texture active per resource iframe. Call `view.destroy()` to stop requests and delete the
   texture. It is safe to call again. Hiding a canvas with CSS alone leaves the view running.
@@ -418,7 +420,9 @@ to a read-only WebView2 buffer for the requesting iframe to upload to WebGL. A s
 The helper tags each new session so a late capture from a previous view cannot supply its first frame.
 When a second capture is due while the worker is reading, the GPU can use a spare readback buffer of up to
 3.52 MiB. The client releases idle readback buffers and scaling textures after three seconds of inactivity
-while the game keeps presenting. There is still a GPU readback and upload. The game view requires the normal
+while the game keeps presenting. There is still a GPU readback and upload. With CEF, which has no buffers to
+share with one frame, the page posts to `/__vimp/view` of its own origin instead and the reply's body is the picture.
+The game view requires the normal
 `https://cfx-nui-<resource>` page and in-frame rendering. HDR10, overlay and window fallback modes, and personal
 pages do not support it.
 ## Measuring the in-frame compositor
@@ -473,6 +477,10 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    right above the game in the window order (as the overlay keeps itself), straight from the slot (a DIB
    section on the shared section: no copy) and only the changed rectangle, from a thread of its own woken by the
    helper's frame event.
+   VI:MP's own interface (F8, the HUD, the chat, the status bar) goes the same way, over the pages, also when no page
+   is open. ViceHook still draws it, but hands each picture to vimp.asi (`overlaySink`, added by
+   `third_party/vicehook-patches/0002`) instead of showing it in its window. When the frame is not drawn on, or the
+   game presents nothing for a while, ViceHook's window comes back by itself; an older ViceHook keeps its window.
 4. Input: a `WH_GETMESSAGE` hook on the game window's thread takes the messages a page with the focus should get
    out of the game's queue: keys and characters while it has the keyboard (the hook runs `TranslateMessage`, so dead
    keys and the keyboard layout work), mouse messages while it has the cursor. They go into a second shared section
@@ -537,7 +545,7 @@ saying why. The frame drawing gives way to the overlay window when:
 - the device is removed, or anything of ours throws (an access violation included) while drawing: caught on the
   render thread, the hooks then pass everything through;
 - the last session that tried it never confirmed it: before hooking, vimp.asi leaves `vimp-nui-frame-trial.txt`
-  beside itself and deletes it after 600 frames drawn with a page (or when it gives up cleanly). If the game crashed,
+  beside itself and deletes it after 600 frames drawn (or when it gives up or the game closes cleanly). If the game crashed,
   froze or was killed before that, the file is still there at the next start and the pages go to the overlay
   window until it is deleted (vimp.log says so).
 
@@ -563,8 +571,8 @@ Where it shows:
   is, following it when it moves or changes size, at that monitor's scale.
 - **Exclusive fullscreen: yes in the frame drawing**: the pages are part of the game's own picture. Larp and
   VIctory present borderless anyway, so this matters for a layer or a setting that does not.
-- **Recordings, OBS Game Capture, Discord / NVIDIA capture: they see the pages in the frame drawing** (the overlay
-  window is only seen by a display or window capture).
+- **Recordings, OBS Game Capture, Discord / NVIDIA capture: they see the pages and VI:MP's interface in the frame drawing**
+  (the overlay window is only seen by a display capture).
 - In the overlay (the fallback): exclusive fullscreen shows nothing (a layered window over a
   game in exclusive fullscreen is not drawn), while a page with the focus still takes its input; the window mode
   has the same limit. Play borderless then.
@@ -628,3 +636,17 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | Live read limits | Both readers require outfit sync and a stable local ped. Each live reader allows one call per 100 ms per client across resources. Success returns a table, possibly empty. Failure returns nil and a reason such as busy or unavailable. Retry later on busy. Check for both functions on older clients and fall back to the cached reader. |
 
 Natives GTA VI does not have, so resources must do without: `SetPedArmour` (no armour), ammo by weapon, `NetworkOverrideClockTime` (keep the clock on the server and set it in each game).
+
+## Inspect and profile resource pages
+
+With the CEF backend, DevTools' "Select an element to inspect it" works over the game: while DevTools is open and the
+game is not the program in front, the pages follow the mouse over the game's window, and a click there picks the
+element (and reaches the page). Where pages lie over each other, the one with the smallest visible element under the
+mouse is picked from. Once the game is in front, the mouse is the game's again
+(`experiments/nui-cef/inspect_pointer.h`).
+
+See the [NUI profiling guide and CEF evaluation](NUI-CEF.md) for a private test resource and
+the Windows workflow for recording a DevTools Performance trace. The
+standalone CEF preview does not run GTA. A separate sandboxed candidate integrates CEF with the
+existing resource bridge and game compositor; the stable build remains WebView2 until Windows
+acceptance passes.

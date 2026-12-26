@@ -164,7 +164,7 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `GetVehicleSignText(vehicle)` | local vehicle handle | `string` or `nil` | The number on a police car, the game's own cars included. `nil` without one, or on an unsupported build. |
 | `SetVehicleSignText(vehicle, text)` | local vehicle handle, 1–3 letters, digits or `-` | `boolean` | Puts it on the roof, the sides and the plate (the plate starts with it and keeps its own ending). The game draws it once, with the first livery that shows it: call this first, then fit the livery (such as `0x7D06B144` on `lowline`) at least 400 ms later. Another text shows on a new vehicle. Works on any vehicle, another player's too, and only in this game: send the text to each client with an event. Up to 150 texts at once. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
-| `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | `ped`: `PlayerPedId()` or one `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). On `PlayerPedId()`, on foot, the other players see it too. Blends, flag, rate and locks are not used. See [Emotes](#emotes) and [Peds](#peds). |
+| `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, flag, ...)` | `ped`: `PlayerPedId()` or one `CreatePed` made, `dict`, `name: string\|hash`, `blendIn`, `blendOut`: FiveM's speeds (`8.0`: an eighth of a second), `duration` (**ms**, `-1`: until stopped), `flag`: `1` repeat, `2` keep the last frame, `16` upper body only, added together; `0` once; default `1` | `ok: bool, reason?: string` | With the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). On `PlayerPedId()`, on foot, the other players see it too. Other flags, rate and locks are not used. See [Emotes](#emotes) and [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
 | `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. With `isNetwork` `true` the other players see it too, solid and where it is as it moves, until it is deleted or this player leaves; without it, it is in this game only. Attached to a player, a person or a vehicle (`AttachEntityToEntity`), it is attached there in the other games too. At most 64 shared a player. `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
 | `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. When the inventory refuses it with `ammo` rounds, it is asked again with no ammo, for an item that has none (a flashlight, binoculars, a fishing rod). Reasons: `unknown weapon`, `refused`, `not allowed`. |
@@ -427,14 +427,14 @@ end)
 - The game's own natives work on it under their names: `SetEntityCoords`, `FreezeEntityPosition`, `SetEntityInvincible`,
   `TaskHandsUp`, `TaskCower(ped, ms)`, `ClearPedTasks`, `IsPlayerFreeAimingAtEntity(player, ped)`. A task for a ped the
   game keeps simplified (far away) is left out, since it would close the game; give it again when the player is near.
-- `TaskPlayAnim` with `-1` lasts until `ClearPedTasks` or `StopAnimTask(ped, dict, name, blend)`: a clip made to loop
-  goes on, another one holds its last frame. FiveM's flags (loop, upper body, hold) have no known counterpart here.
+- `TaskPlayAnim` with `-1` and flag `1` or `2` lasts until `ClearPedTasks` or `StopAnimTask(ped, dict, name, blend)`;
+  with flag `0` it ends with the clip. Flag `16` leaves the legs to whatever the ped does, so it can walk meanwhile.
 
 ### Emotes
 
 `TaskPlayAnim` on `PlayerPedId()` plays an animation on the player, and the other players see it: their copy plays the
-same clip and stops when the player's does. It begins the clip when it hears of it (about the ping later), and so does
-who comes near in the middle of it: in a long loop two players may see different moments of it.
+same clip, with the same flags and blends, and stops when the player's does. It begins the clip when it hears of it
+(about the ping later); who comes near in the middle of it sees it from where the player has it.
 
 ```lua
 RegisterCommand('emote', function(_, args)  -- /emote <dictionary> <clip> [ms]
@@ -442,14 +442,15 @@ RegisterCommand('emote', function(_, args)  -- /emote <dictionary> <clip> [ms]
     if not DoesAnimDictExist(dict) then return print('no such dictionary') end
     RequestAnimDict(dict)
     while not HasAnimDictLoaded(dict) do Wait(0) end
-    local ok, why = TaskPlayAnim(PlayerPedId(), dict, clip, 8.0, -8.0, tonumber(args[3]) or -1)
+    local ok, why = TaskPlayAnim(PlayerPedId(), dict, clip, 8.0, -8.0, tonumber(args[3]) or -1, 1)
     if not ok then print(why) end
 end, false)
 RegisterCommand('stopemote', function() ClearPedTasks(PlayerPedId()) end, false)
 ```
 
-- With `-1` it lasts until `ClearPedTasks` or `StopAnimTask`, or until the player falls, dies or gets in a vehicle.
-- It is on the whole body, standing: a copy whose player walks off stops playing it. In a vehicle it returns `false`.
+- With `-1` and flag `1` it lasts until `ClearPedTasks` or `StopAnimTask`, or until the player falls, dies or gets in a vehicle.
+- On the whole body it is for a player who stands: a copy whose player walks off stops playing it. With flag `17` (repeat,
+  upper body) the player can walk and the copy walks too. In a vehicle it returns `false`.
 - For two players together (a handshake) have the server tell both clients to start: each one plays its own half.
 
 ### Zones (colshapes)
@@ -951,7 +952,7 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 | Key | Used by |
 |---|---|
 | `F5` – `F10` | Game layer (larp / VODKA modes, cursor lock, camera, performance panel, settings) |
-| `` ` `` (`OEM_3`) | The native console |
+| The key left of 1 (`` ` ``, `OEM_3`, on a US keyboard; `º` or `\|`, `OEM_5`, on a Spanish one) | The native console, where the server allows it ([`vimp_dev_tools`](SERVER-API.md)); elsewhere the key is free |
 | `F2`, `F3`, `F8`, `F11`, `T`, `N` | Default VI:MP keys (configurable in `vimp.ini`; `F8` is hidden from the game layer) |
 
 ---
@@ -1061,6 +1062,7 @@ Press **F8** (configurable via `console_key` in `vimp.ini`) to open the live log
 | `filter [errors \| warnings] [text]` | optional level and words | Shows only the lines with these words; alone, every line. |
 | `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each client resource's scripts run, frame by frame ([profiler](CONSOLE.md#profiler)). |
 | `resmon [0 \| 1]` | optional toggle | Toggles the live resource profiler overlay (**ms/frame**, peak **ms**, memory for client resources; **ms/s** & memory for server resources if you hold ACE `command.resmon`). |
+| `cl_drawperf`, `perfgraph`, `netgraph` | optional `0 \| 1` | Performance strip, performance graphs and network graphs ([CONSOLE.md](CONSOLE.md#performance-and-network-overlays)). |
 | `nui_devtools` | — | Opens WebView2 DevTools for active NUI pages. |
 | `settings` | — | Lists all live-tunable client settings and their current values. |
 | `cmdlist` | — | Lists console, chat, client resource, and server commands. |
@@ -1078,6 +1080,8 @@ Press **F8** (configurable via `console_key` in `vimp.ini`) to open the live log
 | `ui_scale <n>` | scale (`0.5..3.0`) | Scales VI:MP's built-in overlay UI. |
 
 ### Debug test commands (require `debug 1`)
+
+Only on your own PC's server or one that allows them ([`vimp_dev_tools`](SERVER-API.md)).
 
 `ents` (dump remote players/vehicles + draw markers), `mark <text>` (timestamped + world-coords marker in `vimp.log`), `clearworld [peds | cars]` (remove local ambient peds/cars within 150 m), `tasks` (log local ped tasks), `scripts [kill <name>]` (list or terminate running game script threads), `controls` (log active control IDs for 15 s).
 

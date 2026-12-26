@@ -301,6 +301,8 @@ std::map<std::pair<int, int>, IDWriteTextFormat*> g_formats;
 
 IDWriteTextFormat* format(IDWriteFactory* dw, float px, int align) {
     auto key = std::make_pair(static_cast<int>(px * 8.f + 0.5f), align);
+    const bool mono = (align & kMonoText) != 0;
+    align &= ~kMonoText;
     auto it = g_formats.find(key);
     if (it != g_formats.end()) return it->second;
     if (g_formats.size() > 96) {
@@ -308,7 +310,8 @@ IDWriteTextFormat* format(IDWriteFactory* dw, float px, int align) {
         g_formats.clear();
     }
     IDWriteTextFormat* fmt = nullptr;
-    if (FAILED(dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+    if (FAILED(dw->CreateTextFormat(mono ? L"Consolas" : L"Segoe UI", nullptr,
+                                    mono ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
                                     DWRITE_FONT_STRETCH_NORMAL, key.first / 8.f, L"en-us", &fmt)))
         return nullptr;
     fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -341,8 +344,9 @@ RECT boundsOf(const Item& it, int w, int h) {
     } else {
         float px = std::max(6.f, it.h * h);
         float span = px * (static_cast<float>(it.str.size()) + 2.f);
-        if (it.align == 1) { l -= span * 0.5f; r = l + span; }
-        else if (it.align == 2) { l -= span; }
+        const int side = it.align & ~kMonoText;
+        if (side == 1) { l -= span * 0.5f; r = l + span; }
+        else if (side == 2) { l -= span; }
         else { r = l + span; }
         b = t + px * 2.f;
     }
@@ -407,8 +411,9 @@ void paint(ID2D1RenderTarget* rt, IDWriteFactory* dw, IWICImagingFactory* wic, c
         IDWriteTextFormat* fmt = format(dw, px, it.align);
         if (!fmt) continue;
         float x = it.x * w, y = it.y * h, span = static_cast<float>(w);
-        D2D1_RECT_F box = it.align == 1   ? D2D1::RectF(x - span, y, x + span, y + px * 2)
-                          : it.align == 2 ? D2D1::RectF(x - span, y, x, y + px * 2)
+        const int side = it.align & ~kMonoText;
+        D2D1_RECT_F box = side == 1   ? D2D1::RectF(x - span, y, x + span, y + px * 2)
+                          : side == 2 ? D2D1::RectF(x - span, y, x, y + px * 2)
                                           : D2D1::RectF(x, y, x + span, y + px * 2);
         rt->DrawText(it.str.c_str(), static_cast<UINT32>(it.str.size()), fmt, box, brush);
     }
