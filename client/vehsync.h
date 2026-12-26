@@ -677,7 +677,7 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st, bool say = true) {
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
         if (pedread::in_vehicle(me, v)) {
             int idx = gta::invoke<int>(0x3F95236C1750883Bull);  // GET_PLAYER_RADIO_STATION_INDEX
-            if (idx >= 0 && idx < 255) {
+            if (idx >= 0 && idx < 255 && !vimp::gamehost::player_radio_off()) {
                 st.radioStation = static_cast<uint32_t>(idx + 1);
                 st.flags2 |= vehstate::kRadioKnown;
             }
