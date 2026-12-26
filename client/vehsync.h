@@ -622,6 +622,13 @@ bool readDirt(Vehicle v, float& dirt) {
         return dirt >= 0.f && dirt <= 1.f;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// The mud, guarded the same way.
+bool readMud(Vehicle v, float& mud) {
+    __try {
+        mud = vimp::gamehost::vehicle_mud({v.a, v.b});
+        return mud >= 0.f && mud <= 1.f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 int g_roofSeen = -1;  // the last roof state read on our vehicle, logged when it changes
 uint64_t g_hornSaidAt = 0;
 // passenger.h locks a car's driver's door here for a moment while we get in by G; the car's lock
@@ -670,6 +677,11 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st, bool say = true) {
         // Until 0.3.9 this said only that we sat in it and that its engine was not wrecked.
         if (gta::invoke<BOOL>(kEngineRuns, v)) st.flags2 |= vehstate::kEngineOn;
         st.flags3 |= vehstate::kEngineKnown;
+        float mud = 0.f;
+        if (readMud(v, mud)) {
+            st.mud = static_cast<uint8_t>(mud * vehstate::kDirtSteps + 0.5f);
+            st.flags3 |= vehstate::kMudKnown;
+        }
         if (vehstate::gearUp(gta::invoke<int>(kGearState, v))) st.flags3 |= vehstate::kGearUp;
         if (vimp::gamehost::vehicle_searchlight({v.a, v.b})) st.flags3 |= vehstate::kSearchlight;
         st.loose = vimp::gamehost::vehicle_parts_off({v.a, v.b}, vehstate::kLooseBones, vehstate::kLooseCount);
@@ -736,6 +748,16 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     if (readDirt(c.v, have) && !(have >= want - 0.5f / vehstate::kDirtSteps && have <= want + 0.5f / vehstate::kDirtSteps)) {
         gta::invoke<void>(kSetDirt, c.v, want);
         ++g_polishApplied;
+    }
+    const float muddy = static_cast<float>(st.mud) / vehstate::kDirtSteps;
+    if ((st.flags3 & vehstate::kMudKnown) && readMud(c.v, have) && std::fabs(have - muddy) > 0.5f / vehstate::kDirtSteps) {
+        vimp::gamehost::set_vehicle_mud({c.v.a, c.v.b}, muddy);
+        ++g_polishApplied;
+        static int lines = 0;
+        if (lines < 20) {
+            ++lines;
+            logf("veh polish: copy of vehicle %u: mud %.2f, as its driver's (was %.2f)", net, muddy, have);
+        }
     }
     // On fire as its driver's: lit here when it is not burning, put out when its driver's is out and the fire is ours.
     bool burn = (st.flags3 & vehstate::kOnFire) != 0;
@@ -1131,6 +1153,7 @@ void ours(Ped me, uint64_t now) {
             st.flags2 = static_cast<uint8_t>((st.flags2 & ~body) | (k.st.flags2 & body));
             st.dirt = k.st.dirt;
             st.loose = k.st.loose;
+            st.mud = k.st.mud;
             st.flags3 = static_cast<uint8_t>((k.st.flags3 & ~vehstate::kEngineKnown) | (st.flags3 & vehstate::kEngineKnown));
         }
         if (!(k.read == mv.veh)) {

@@ -757,6 +757,9 @@ impl Check {
                 for dirt in [0, 7, 15] {
                     want(states.iter().any(|s| s.get(12) == Some(&dirt)), &format!("dirt {dirt} of 15"));
                 }
+                for mud in [0, 5, 15] {
+                    want(states.iter().any(|s| s.get(13).is_some_and(|f| f & 128 != 0) && s.get(14) == Some(&mud)), &format!("mud {mud} of 15"));
+                }
             }
             _ => {}
         }

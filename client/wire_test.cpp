@@ -756,6 +756,33 @@ void phase0AndPolishChecks() {
         check(vehstate::rolledDown(0x03, 0x01, 0, true) == 0x02, "D12: one missing from before stays missing");
         check(vehstate::rolledDown(0, 0x03, 0x03, true) == 0, "D12: up again");
     }
+    // D17: the mud, after everything else.
+    {
+        vehstate::State a, back;
+        a.flags2 = vehstate::kBodyKnown;
+        a.flags3 = vehstate::kEngineKnown | vehstate::kMudKnown;
+        a.mud = 11;
+        a.dirt = 3;
+        a.parts[vehstate::kWindows] = 0x03;
+        for (uint16_t loose : {0, 0x1003})
+            for (uint8_t rolled : {0, 0x02}) {
+                a.loose = loose;
+                a.rolled = rolled;
+                const auto sent = vehstate::data(a);
+                check(sent.size() == vehstate::kSize + 4u + (loose ? 2 : 0) + (rolled ? 1 : 0) && sent.back() == 11 &&
+                          vehstate::read(sent, back) && back == a,
+                      "D17: mud goes and comes back, with parts off and windows down and without");
+                auto cut = sent;
+                cut.pop_back();
+                check(vehstate::read(cut, back) && !back.mud && !(back.flags3 & vehstate::kMudKnown) && back.loose == loose &&
+                          back.rolled == rolled && back.dirt == 3,
+                      "D17: cut short: mud not said, the rest as it is");
+            }
+        vehstate::State clean = a;
+        clean.mud = 0;
+        check(vehstate::differs(a, clean) && vehstate::read(vehstate::data(clean), back) && (back.flags3 & vehstate::kMudKnown),
+              "D17: washed is told, and said");
+    }
     // K4: the searchlight.
     {
         vehstate::RadioWatch r;
