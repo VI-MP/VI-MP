@@ -138,7 +138,7 @@ with the clutch open from second gear up. The gearbox's step and its states were
 |---|---|---|
 | 0x002A6520 | `void (entity, Entity* out, int mode)`. Mode 0: the reference the entity has, else none. Mode 2: makes one. Each is resolved back with 0x00C51680 before use. | seen |
 | 0x098F84A0 | Global pointer to the table of references, read by the maker at 0x00D3BB32: `+0xC` its size, `+0x10` places used (raised at 0x00D3BB77). Only read. | seen (1850 places) |
-| 0x00D3BBEF | The maker's `int3` when no place is left. Never called: `client/refbudget.h` stops making new references before it. | seen (three crashes, 0.3.6-beta.5) |
+| 0x00D3BBEF | The maker's `int3` when no place is left. Never called: `client/refbudget.h` stops making new references before it. Objects near us stop first (at 5/8 of the table), the people and the traffic at 3/4. | seen (three crashes, 0.3.6-beta.5) |
 
 The position in an entity, read to sort the pools before any reference is made: `+0x70`, `+0x74` x and y (float) from the
 cell's origin, `+0x78` z, `+0x7C`, `+0x7E` the cell (int16, 32 m each; -32768: none, the entity is attached). Compared

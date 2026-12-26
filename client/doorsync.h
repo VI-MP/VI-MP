@@ -148,16 +148,16 @@ void look(Ped me, uint64_t now) {
     show(us, now);
     if (g.broken) return;
     g.moving = false;
-    for (uintptr_t p : poolEntries(4, 2048)) {
-        float at[3];
-        if (!population::entityPos(p, at[0], at[1], at[2])) continue;
+    for (const clearworld::ObjectAt& o : clearworld::objectsByDistance(us)) {
+        const uintptr_t p = o.ptr;
+        const float* at = o.at;
         const float d = moved::apart(at, us);
-        if (d > k.oursM) continue;
+        if (d > k.oursM) break;
         auto f = g.seen.find(p);
         if (f != g.seen.end() && resolveEntity(&f->second.ref) != p) g.seen.erase(f), f = g.seen.end();  // its place was given to another
         if (f == g.seen.end()) {
             Seen s;
-            if (!clearworld::refOf(p, s.ref)) continue;
+            if (!clearworld::refOf(p, s.ref, refbudget::For::Objects)) continue;
             f = g.seen.emplace(p, s).first;
         }
         if (!f->second.door && f->second.asked < kAsks) {
