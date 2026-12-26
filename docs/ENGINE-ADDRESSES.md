@@ -783,6 +783,25 @@ line in `vimp.log`. Reads and calls are inside an SEH guard; a fault turns it of
 on a copy that is not knocked out and whose player is alive and on their feet (`combat::endsWound`), and the copy's health
 is put back to what it was.
 
+## A copy that limps by itself (`client/combatsync.h`, `kHurtFns`)
+
+The game keeps how hurt a ped is apart from its health: 0 not, 1 and 2 hurt (it limps), 4 knocked out, 6 dead. A copy that
+takes a fall or a crash of its own is hurt, and putting its health back does not undo that.
+
+Source: our disassembly of the 1.0.2.1 exe. `0x01FC75C0` gives that number, when it is 2 or less, to the walk's animations
+(their variable `0x020CD766`); `_FAKE_SET_PED_LOCO_INJURED` (`0x04BECAA0`) only sets a flag that makes `0x01FC75C0` say 1
+or 2 by itself, and FALSE takes it off again.
+Status: *read*, not seen in the game.
+
+| Name | RVA | Signature and notes | First bytes |
+|---|---|---|---|
+| how hurt a ped is | `0x04E23950` | `u8 (u32 pedId)`: one byte for each ped, 0 without a ped. Checked by its bytes from `0x04E2395C` on, which hold where the table is | `74 0C 48 8B 05 73 F8 E0 02 0F B6 04 08 C3 31 C0` |
+| setting how hurt a ped is | `0x01FC7AF0` | `void (ped object, int)`: the game's own, also from `RESURRECT_PED`. Sets the u32 at `+0xA8` of what the health part holds at `+0x20`, and has everything that follows from it done (`0x04BB8D00`). Only called with 0, on a copy with a health part, under the natives' lock | `56 57 48 83 EC 28 48 89 CE 8B 89 9C 00 00 00 89` |
+
+**Check:** the first bytes of both, once, before the first call; one that differs keeps both off, with one `combat:` line in
+`vimp.log`. Inside an SEH guard; a fault turns it off for the session. Only for a copy at 1 or 2 for a second, whose player is
+alive, on their feet and not limping, 5 times in a row at most (`combat::LimpEnd`).
+
 ## The end of a car's alarm (`client/crimesync.h`)
 
 Game build 1.0.2.1, seen in the game with a bot (2026-12-26). No native ends an alarm that sounds: `SET_VEHICLE_ALARM`

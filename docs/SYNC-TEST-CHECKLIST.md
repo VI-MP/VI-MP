@@ -62,7 +62,7 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | F1 | `turn` | The copy changes heading in place without translating or changing gait. |
 | F2 | `gait` | The copy walks, runs, sprints and brakes to a stop in order (the bot speeds up and brakes as a player does) without sliding past the endpoints. |
 | F3 | `stopturn` | It brakes to a stop at the same point, turns 180° in place, runs back and stops, then steps to the side and back (the strafe), without snapping. |
-| F14 | `injured` | Limp appears on the injured leg and is cleared on the healthy leg. |
+| F14 | `injured` | Limp appears on the injured leg and is cleared on the healthy leg. With a second player: they jump out of a fast car and heal; their copy walks as they do (`combat: ... its copy limped by itself`). |
 | F15 | `teleport` | The copy alternates between the ends of the lane, with no intermediate path drawn. |
 | C2 | `shoot` | Each scheduled shot in the clip produces one remote firing animation, flash and audible shot. |
 | C8 | `reload` | It aims down its lane and fires a few rounds, lowers the pistol and reloads: the reload is visible (a copy with a full clip plays none, so the bot fires first). |
@@ -260,7 +260,7 @@ communication is not covered.
 | #120 | `vimp_big_map_key`, `vimp_map_reveal` | not set: M, and no fog in a new game | `map:` | In a new game M opens the whole map with no fog, and M again closes it (`map: asked to close`, and no `map: still open` after it). `set vimp_big_map_key K` moves it to K, `none` turns it off. With `--save` the player's own fog stays. Measure the frame rate as the map opens |
 | V6 | `set vimp_car_predict_ms 300` to tune it (`0`..`500`) | `300` | `car N: drawn` | Two players drive side by side at speed, then one pulls ahead, takes a bend and brakes hard. On each screen the other car is where its driver sees it (side by side is side by side, not a car length behind) and moves smoothly, with no lurch when a pose comes: `car N: drawn ... ms past its newest pose, ... ms behind the present` says about 0 ms behind on a normal line, and its steps eased in stay under a metre or two. Over a bad line (or a lost second) the car brakes to a stop, then is eased to where it is, not thrown there |
 | S24–S26 | always on | on | `polish:` | Ride bike, boat, heli/plane with 2 players |
-| F10 | always on | on | `stance:` | Get knocked down (a car, a blow, a fall that ragdolls you): the copy falls too and gets up when you do, where you are (`goes down (ragdoll)`, `is down`, `gets up`, `got up with the game's animation`) |
+| F10 | always on | on | `stance:` | Get knocked down (a car, a blow, a fall that ragdolls you): the copy falls too and gets up when you do, where you are (`goes down (ragdoll)`, `is down`, `gets up`, `got up with the game's animation`). Out of a fast car it slides beside you (`slid for a while: ... pulled along`) |
 | F9 | always on | on | `fall:` / `stance:` | Walk or run off a ledge or a roof (one storey, then higher): the copy falls from where you are and lands on its feet or rolls with you, not lying down (`falls: ...`, `its copy falls itself`, `lands (... s falling)`); if you ragdoll, it goes down with you. Your own log says `motion: ours falls` when your game tells the fall |
 | S27 / D11 | always on | on | `deformation:` / `polish:` | [Test dents across ownership changes and reconnects](#vehicle-deformation-d11). Check detached parts separately. |
 | S28 | always on | on | `polish:` | Held props / hair / overlays synced |

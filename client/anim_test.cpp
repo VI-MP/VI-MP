@@ -6,6 +6,7 @@
 #include <string>
 
 #include "anim.h"
+#include "tumble.h"
 
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c)                                                                  \
@@ -266,6 +267,23 @@ static void boardTests() {
         boardStep(k, t, stuck, 6000);
         CHECK(!t.leaveGaveUp);
     }
+    {  // It sits on while its player walks away: taken out to them, not 4 s later the old way. A normal exit is left alone.
+        BoardState s;
+        BoardIn in;
+        in.inAny = true;
+        CHECK(boardStep(k, s, in, 1000).act == A_LEAVE);
+        in.awayM = 2.2f;
+        CHECK(boardStep(k, s, in, 3300).hold);  // out by now, most of the time
+        in.awayM = 6.f;
+        CHECK(boardStep(k, s, in, 3500).act == A_NONE && s.phase == P_LEAVING);
+        BoardOut o = boardStep(k, s, in, 3601);
+        CHECK(o.act == A_BAIL && !o.hold && s.phase == P_NONE && std::strcmp(o.why, "its player walked off") == 0);
+        BoardState seated;  // its player still sits there (only the key was pressed): never taken out
+        in.leaving = true;
+        in.seatedNet = 9;
+        boardStep(k, seated, in, 1000);
+        CHECK(boardStep(k, seated, in, 4000).act == A_NONE);
+    }
     {  // MB_LEAVING: the copy starts getting out while its player still sits there, and is not seated back meanwhile.
         BoardState s;
         BoardIn in;
@@ -294,6 +312,44 @@ static void boardTests() {
         BoardOut o = boardStep(k, s, in, 1500);
         CHECK(o.act == A_DONE && s.phase == P_NONE && std::strcmp(o.why, "got back in") == 0);
     }
+}
+
+// The slide of 2026-12-26 (tumble.h): 48 m/s, still after 4.3 s. The copy's ground holds it back more than its player's.
+static void tumbleTests() {
+    auto slide = [](bool pulled, bool obeys, uint32_t& places) {
+        tumble::Roll r;
+        r.start(1000);
+        float at = 0, v = 48, pose = 0, worst = 0;
+        for (uint64_t now = 1000; now < 5300; now += 33) {
+            const float dt = 0.033f, player = std::max(0.f, 48.f - 11.2f * static_cast<float>(now - 1000) / 1000.f);
+            pose += player * dt;
+            v = std::max(0.f, v - 25.f * dt);
+            at += v * dt;
+            const float off[3] = {at - pose, 0, 0}, pv[3] = {player, 0, 0};
+            float vel[3];
+            if (pulled && tumble::Roll::fast(pv)) {
+                const auto what = r.step(off, pv, now, vel);
+                if (what == tumble::Do::PLACE) at = pose, v = vel[0];
+                if (what == tumble::Do::STEER && obeys) v = vel[0];
+            }
+            worst = std::max(worst, std::fabs(at - pose));
+        }
+        places = r.places;
+        return worst;
+    };
+    uint32_t places = 0;
+    CHECK(slide(false, true, places) > 20.f);
+    CHECK(slide(true, true, places) < 2.f && places == 0);
+    CHECK(slide(true, false, places) < 30.f && places >= 1 && places <= 4);  // a push that does nothing: put there, now and then
+    tumble::Roll r;
+    r.start(1000);
+    float vel[3];
+    const float slow[3] = {2, 0, 0}, fast[3] = {20, 0, 0}, near0[3] = {0.4f, 0, 0}, far0[3] = {9, 0, 0}, bad[3] = {NAN, 0, 0};
+    CHECK(!tumble::Roll::fast(slow) && tumble::Roll::fast(fast));
+    CHECK(r.step(near0, fast, 3000, vel) == tumble::Do::LEAVE);
+    CHECK(r.step(bad, fast, 3000, vel) == tumble::Do::LEAVE);
+    CHECK(r.step(far0, fast, 3000, vel) == tumble::Do::PLACE && vel[0] == 20.f);
+    CHECK(r.step(far0, fast, 3100, vel) == tumble::Do::STEER && vel[0] == 8.f);  // put there a moment ago: pulled, 12 m/s at most
 }
 
 static void seatTests() {
@@ -562,6 +618,7 @@ int main() {
     persistentTaskTests();
     jumpTests();
     boardTests();
+    tumbleTests();
     seatTests();
     wireTests();
     std::printf("anim_test: %d checks, %d failed\n", g_checks, g_failed);

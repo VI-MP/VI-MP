@@ -193,7 +193,11 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         Vehicle mine = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
         in.fast = mine.valid() && anim::carFast(ENTITY::GET_ENTITY_SPEED(mine));
         Pose drawn;
-        in.drawnSeated = in.fast && !rm.vehNet && poseAt(rm, renderTime(rm, now), drawn) && (drawn.flags & F_VEHICLE);
+        if (!rm.vehNet && (in.fast || rm.board.phase == anim::P_LEAVING) && poseAt(rm, renderTime(rm, now), drawn)) {
+            in.drawnSeated = (drawn.flags & F_VEHICLE) != 0;
+            const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+            in.awayM = std::hypot(drawn.pos[0] - c.x, drawn.pos[1] - c.y);
+        }
     }
     in.inTarget = in.vehExists && pedread::in_vehicle(rm.ped, v);
     if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && (!rm.vehNet || in.leaving))) {  // the usual case
@@ -301,8 +305,8 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         return true;
     }
     case anim::A_BAIL: {
-        // Its player jumped out: it is put where its player is, with its player's speed. Its player's ragdoll then puts
-        // it down (stanceRemote).
+        // Its player jumped out, or walked off while it sat on: it is put where its player is, with its player's speed.
+        // Its player's ragdoll then puts it down (stanceRemote).
         Pose p;
         if (!canOrder || !poseAt(rm, renderTime(rm, now), p)) return false;
         bb(id, "bail");
@@ -319,7 +323,8 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         rm.follow.lastIssued = 0;
         rm.follow.lastTask = 0;
         rm.follow.standing = false;
-        logf("leave anim: player %u (%s) jumped out of a moving car: its copy taken out to its pose (%s)", id, rm.name.c_str(),
+        logf("leave anim: player %u (%s) %s: its copy taken out to its pose (%s)", id, rm.name.c_str(),
+             o.why[0] == 'j' ? "jumped out of a moving car" : "is on foot, away from the car",
              pedread::read(rm.ped, pedread::State::in_any_vehicle) ? "still in it this frame" : "out");
         return false;
     }
@@ -944,7 +949,18 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             }
             Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             float off = std::hypot(c.x - p.pos[0], c.y - p.pos[1]);
-            if (off > 2.5f && now - rm.upAt >= 1000) {
+            const bool sliding = tumble::Roll::fast(p.vel);
+            if (sliding) {
+                const float apart[3] = {c.x - p.pos[0], c.y - p.pos[1], c.z - p.pos[2]};
+                float vel[3];
+                const tumble::Do what = rm.roll.step(apart, p.vel, now, vel);
+                if (what == tumble::Do::PLACE) {
+                    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                    rm.upAt = now;
+                    rm.downAgain = now + 100;
+                }
+                if (what != tumble::Do::LEAVE) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(vel[0], vel[1], vel[2]));
+            } else if (off > 2.5f && now - rm.upAt >= 1000) {
                 rm.upAt = now;
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
                 // Being put there can end its ragdoll: it then stood there while its player lay (2 of 4 on 2026-12-22).
@@ -955,12 +971,19 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 if (!pedread::read(rm.ped, pedread::State::ragdoll) && pedOrdersOk(rm.ped)) {
                     TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
                     TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
+                    if (sliding) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
                     rm.downToldAt = now;
                     rm.downTook = -1;
                     logf("stance: player %u (%s): its copy stands while its player lies: down again", id, rm.name.c_str());
                 }
             }
             return true;
+        }
+        if (rm.roll.steers || rm.roll.places) {
+            static int lines = 0;
+            if (lines < 60)
+                logf("stance: player %u (%s) slid for a while: its copy was pulled along %u times, put there %u times, %.1f m off at most%s", id,
+                     rm.name.c_str(), rm.roll.steers, rm.roll.places, rm.roll.worstM, ++lines == 60 ? " (last such line)" : "");
         }
         rm.downTook = -1;
         rm.downAgain = 0;
@@ -1078,6 +1101,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         PED::SET_PED_CAN_RAGDOLL(rm.ped, TRUE);
         TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
         rm.downToldAt = now;
+        rm.roll.start(now);
         if (ds.thrown) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
         char why[128];
         std::snprintf(why, sizeof why, "%s: TASK_KNOCKED_OUT (%.1f m off%s, %.1f m/s%s)",

@@ -77,6 +77,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "gait.h"
 #include "turns.h"
 #include "taskgate.h"
+#include "tumble.h"
 #include "player_spawn.h"
 #include "netlost.h"
 #include "boomshield.h"
@@ -1369,6 +1370,7 @@ struct Remote : anim::CopyFight {
     taskgate::UpCut upCut;  // a get-up of the copy's that its player does not make
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
+    tumble::Roll roll;       // while down with a player that still slides
     anim::GetUp getUp;       // while upAt, not down any more: its get-up animation
     uint64_t downEndAt = 0;  // told again to lie down: when its time ends (0: not waiting for that)
     uint64_t downAgain = 0;  // while down: when to look whether being put at its pose stood it up

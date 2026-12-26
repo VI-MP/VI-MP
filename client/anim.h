@@ -147,6 +147,7 @@ struct BoardIn {
     bool leaving = false;    // the MOTION node: its player started to get out (MB_LEAVING), still seated there
     bool fast = false;       // the vehicle its ped is in here goes faster than kBailMps
     bool drawnSeated = false;  // the pose it is drawn at is still one in a vehicle (about 0.1 s behind the VEHICLE node)
+    float awayM = 0.f;         // its player, out already, is this far from it
 };
 
 // A copy still at the door while its player sits in the car and it drives off is seated at once: it ran after the car, up
@@ -660,6 +661,10 @@ struct BoardParams {
     float farM = 15.f;       // and give up past this
     uint32_t enterMs = 6000, leaveMs = 4000;
     uint32_t settleMs = 600; // leaving: held this long after it is out, so the walk does not drag it off at once
+    // Still sitting after this long with its player this far off: taken out to them. An exit takes 2.1 to 2.3 s here; one
+    // that did not start left its copy in the seat for 6 s, then 11.6 m behind (2026-12-26).
+    uint32_t stuckMs = 2600;
+    float stuckM = 3.f;
 };
 
 inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in, uint64_t now) {
@@ -772,6 +777,13 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
                 return o;
             }
             o.hold = true;
+            return o;
+        }
+        if (!in.seatedNet && !in.drawnSeated && !s.bailAt && now - s.since >= k.stuckMs && in.awayM > k.stuckM) {
+            s.phase = P_NONE;
+            s.bailAt = now;
+            o.act = A_BAIL;
+            o.why = "its player walked off";
             return o;
         }
         if (now - s.since >= k.leaveMs) {
