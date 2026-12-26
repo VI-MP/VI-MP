@@ -1,5 +1,5 @@
 // MetaPed inventory dress for remote copies (Kerosene metaped.cpp, MIT, ACDevkit/Kerosene — adapted for VI:MP).
-// Used when outfit_mode=metaped or auto after a partial pool dress. Not a network module.
+// Used for our own ped (one piece, one item, a rebuild), not for copies. Not a network module.
 #pragma once
 
 namespace ometa {

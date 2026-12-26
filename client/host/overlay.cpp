@@ -16,12 +16,14 @@
 // When another program is in front (alt-tab, a second monitor) it keeps
 // covering the game's window, no longer topmost but just above the game, so
 // what is drawn stays on the game and under whatever covers it. A file
-// named overlay-focus-only.txt beside vimp.asi brings back hiding it then.
+// named overlay-focus-only.txt in the client's data folder brings back hiding it then.
 //
 // A repaint touches only the part of the picture that changed (the boxes of
 // what was drawn before and of what is drawn now), and hands Windows only that
 // part, so a name tag that follows the camera costs a few small rectangles a
 // frame instead of the whole window; text formats are made once per size.
+// Where Direct2D cannot draw into a DIB (it needs a Direct3D 10 device, which the game layers for Macs do not give),
+// the same list is painted in memory with GDI's text (paintSoft).
 // It works in physical pixels (per-monitor DPI), so it lines up on any monitor,
 // and it logs what it picked, where it was placed and, while hidden, why.
 #include <windows.h>
@@ -34,6 +36,7 @@
 #include <cstdio>
 #include <cwchar>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -69,9 +72,14 @@ bool g_dirty;
 HANDLE g_wake;
 
 // Textures: paths from loadTexture (any thread), decoded on the overlay thread.
+struct Pixels {
+    int w = 0, h = 0;
+    std::vector<uint32_t> bgra;  // premultiplied
+};
 struct Texture {
     std::wstring path;
-    ID2D1Bitmap* bitmap = nullptr;
+    ID2D1Bitmap* bitmap = nullptr;   // with Direct2D
+    std::shared_ptr<Pixels> pixels;  // without
     bool failed = false;
 };
 std::mutex g_texLock;
@@ -217,7 +225,7 @@ const char* whyText(Why w) {
 
 // Physical pixels, so the overlay covers the window exactly on any monitor and at any scaling: coordinates the
 // window reports to a DPI-unaware thread are scaled by the main monitor's setting, and on a second monitor with
-// another scaling they land somewhere else. A file named overlay-legacy-dpi.txt beside vimp.asi turns this off.
+// another scaling they land somewhere else. A file named overlay-legacy-dpi.txt in the client's data folder turns this off.
 bool setPerMonitorDpi() {
     if (GetFileAttributesW((hostDir() + L"\\overlay-legacy-dpi.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
         hostLog("overlay: overlay-legacy-dpi.txt found, the overlay keeps the old DPI handling");
@@ -261,20 +269,31 @@ D2D1_COLOR_F colour(uint32_t rgba) {
                         (rgba & 0xFF) / 255.f);
 }
 
-ID2D1Bitmap* decode(ID2D1RenderTarget* rt, IWICImagingFactory* wic, const std::wstring& path) {
+// The image file at `path` as premultiplied BGRA, or null. The caller releases it.
+IWICFormatConverter* openImage(IWICImagingFactory* wic, const std::wstring& path) {
     IWICBitmapDecoder* dec = nullptr;
     IWICBitmapFrameDecode* frame = nullptr;
     IWICFormatConverter* conv = nullptr;
-    ID2D1Bitmap* bmp = nullptr;
-    if (wic && SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+    bool ok = wic && SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
                                                         WICDecodeMetadataCacheOnDemand, &dec)) &&
         SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
         SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
-                                   WICBitmapPaletteTypeMedianCut)))
-        rt->CreateBitmapFromWicBitmap(conv, nullptr, &bmp);
-    if (conv) conv->Release();
+                                   WICBitmapPaletteTypeMedianCut));
     if (frame) frame->Release();
     if (dec) dec->Release();
+    if (!ok && conv) {
+        conv->Release();
+        conv = nullptr;
+    }
+    return conv;
+}
+
+ID2D1Bitmap* decode(ID2D1RenderTarget* rt, IWICImagingFactory* wic, const std::wstring& path) {
+    ID2D1Bitmap* bmp = nullptr;
+    if (IWICFormatConverter* image = openImage(wic, path)) {
+        rt->CreateBitmapFromWicBitmap(image, nullptr, &bmp);
+        image->Release();
+    }
     return bmp;
 }
 
@@ -336,8 +355,11 @@ RECT boundsOf(const Item& it, int w, int h) {
         } else {
             b = static_cast<float>(h);
             std::lock_guard<std::mutex> lock(g_texLock);
-            if (it.align >= 0 && it.align < static_cast<int>(g_textures.size()) && g_textures[it.align].bitmap) {
-                D2D1_SIZE_F sz = g_textures[it.align].bitmap->GetSize();
+            if (it.align >= 0 && it.align < static_cast<int>(g_textures.size())) {
+                const Texture& tex = g_textures[it.align];
+                D2D1_SIZE_F sz{0, 0};
+                if (tex.bitmap) sz = tex.bitmap->GetSize();
+                else if (tex.pixels) sz = {static_cast<float>(tex.pixels->w), static_cast<float>(tex.pixels->h)};
                 if (sz.width > 0) b = t + it.w * w * sz.height / sz.width;
             }
         }
@@ -420,6 +442,230 @@ void paint(ID2D1RenderTarget* rt, IDWriteFactory* dw, IWICImagingFactory* wic, c
     brush->Release();
 }
 
+// ---- The same picture without Direct2D -------------------------------------------------------------
+
+// A picture in memory: w x h premultiplied BGRA pixels, top row first.
+struct Canvas {
+    uint32_t* bits;
+    int w, h;
+};
+
+int pixel(float v) { return static_cast<int>(std::lround(std::clamp(v, -32768.f, 32768.f))); }
+
+// `s` (premultiplied) over what is there, `cover` of 255 of it.
+void blend(uint32_t& d, uint32_t s, uint32_t cover) {
+    const uint32_t keep = 255 - ((s >> 24) * cover + 127) / 255;
+    uint32_t out = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        const uint32_t v = (((s >> shift) & 0xFF) * cover + ((d >> shift) & 0xFF) * keep + 127) / 255;
+        out |= std::min(v, 255u) << shift;
+    }
+    d = out;
+}
+
+uint32_t premultiplied(uint32_t rgba) {
+    const uint32_t a = rgba & 0xFF;
+    auto part = [&](int shift) { return (((rgba >> shift) & 0xFF) * a + 127) / 255; };
+    return a << 24 | part(24) << 16 | part(16) << 8 | part(8);
+}
+
+std::shared_ptr<Pixels> softTexture(IWICImagingFactory* wic, int id) {
+    std::wstring path;
+    {
+        std::lock_guard<std::mutex> lock(g_texLock);
+        if (id < 0 || id >= static_cast<int>(g_textures.size())) return nullptr;
+        auto& t = g_textures[id];
+        if (t.pixels || t.failed) return t.pixels;
+        path = t.path;
+    }
+    std::shared_ptr<Pixels> px;
+    if (IWICFormatConverter* image = openImage(wic, path)) {
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(image->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+            px = std::make_shared<Pixels>();
+            px->w = static_cast<int>(w);
+            px->h = static_cast<int>(h);
+            px->bgra.resize(static_cast<size_t>(w) * h);
+            if (FAILED(image->CopyPixels(nullptr, w * 4, w * h * 4, reinterpret_cast<BYTE*>(px->bgra.data())))) px.reset();
+        }
+        image->Release();
+    }
+    if (!px) hostLog("overlay: could not decode texture %d", id);
+    std::lock_guard<std::mutex> lock(g_texLock);
+    g_textures[id].pixels = px;
+    g_textures[id].failed = !px;
+    return px;
+}
+
+void softImage(const Canvas& c, const RECT& clip, const Pixels& px, float x, float y, float w, float h, uint32_t opacity) {
+    if (!(w > 0) || !(h > 0)) return;
+    const int x0 = std::max<int>(clip.left, pixel(x)), x1 = std::min<int>(clip.right, pixel(x + w));
+    const int y0 = std::max<int>(clip.top, pixel(y)), y1 = std::min<int>(clip.bottom, pixel(y + h));
+    for (int row = y0; row < y1; row++) {
+        const float v = std::clamp((row + 0.5f - y) / h * px.h - 0.5f, 0.f, px.h - 1.f);
+        const int va = static_cast<int>(v), vb = std::min(va + 1, px.h - 1);
+        const uint32_t fv = static_cast<uint32_t>((v - va) * 256.f);
+        for (int col = x0; col < x1; col++) {
+            const float u = std::clamp((col + 0.5f - x) / w * px.w - 0.5f, 0.f, px.w - 1.f);
+            const int ua = static_cast<int>(u), ub = std::min(ua + 1, px.w - 1);
+            const uint32_t fu = static_cast<uint32_t>((u - ua) * 256.f);
+            const uint32_t *top = &px.bgra[static_cast<size_t>(va) * px.w], *low = &px.bgra[static_cast<size_t>(vb) * px.w];
+            uint32_t s = 0;
+            for (int shift = 0; shift < 32; shift += 8) {
+                auto at = [&](uint32_t p) { return (p >> shift) & 0xFF; };
+                const uint32_t a = at(top[ua]) * (256 - fu) + at(top[ub]) * fu, b = at(low[ua]) * (256 - fu) + at(low[ub]) * fu;
+                s |= ((a * (256 - fv) + b * fv + 32768) >> 16) << shift;
+            }
+            blend(c.bits[static_cast<size_t>(row) * c.w + col], s, opacity);
+        }
+    }
+}
+
+// GDI writes no alpha: the text is drawn white on black in a picture of its own, whose brightness is how much of
+// each pixel the text covers.
+struct SoftText {
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP dib = nullptr;
+    HGDIOBJ firstBitmap = nullptr, firstFont = GetCurrentObject(dc, OBJ_FONT);
+    uint32_t* bits = nullptr;
+    int w = 0, h = 0;
+    std::map<std::pair<int, bool>, HFONT> fonts;  // by height in pixels, and whether fixed-width
+
+    bool room(int needW, int needH) {
+        if (dib && needW <= w && needH <= h) return true;
+        const int newW = std::max(needW, w), newH = std::max(needH, h);
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), newW, -newH, 1, 32, BI_RGB};
+        void* p = nullptr;
+        HBITMAP made = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &p, nullptr, 0);
+        if (!made) return false;
+        HGDIOBJ was = SelectObject(dc, made);
+        if (dib) DeleteObject(dib);
+        else firstBitmap = was;
+        dib = made;
+        bits = static_cast<uint32_t*>(p);
+        w = newW;
+        h = newH;
+        SetTextColor(dc, RGB(255, 255, 255));
+        SetBkMode(dc, TRANSPARENT);
+        return true;
+    }
+
+    void font(int px, bool mono) {
+        const auto key = std::make_pair(px, mono);
+        auto it = fonts.find(key);
+        if (it == fonts.end()) {
+            if (fonts.size() > 96) {
+                SelectObject(dc, firstFont);
+                for (auto& f : fonts) DeleteObject(f.second);
+                fonts.clear();
+            }
+            HFONT f = CreateFontW(-px, 0, 0, 0, mono ? FW_NORMAL : FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                  CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                                  mono ? FIXED_PITCH | FF_MODERN : DEFAULT_PITCH | FF_SWISS, mono ? L"Consolas" : L"Segoe UI");
+            it = fonts.emplace(key, f).first;
+        }
+        SelectObject(dc, it->second);
+    }
+
+    void draw(const Canvas& c, const RECT& clip, const std::wstring& str, float x, float y, float size, int align, uint32_t rgba) {
+        if (str.empty()) return;
+        font(std::clamp(pixel(size), 1, 1024), (align & kMonoText) != 0);
+        align &= ~kMonoText;
+        const UINT how = DT_NOPREFIX | DT_NOCLIP | (align == 1 ? DT_CENTER : align == 2 ? DT_RIGHT : DT_LEFT);
+        RECT box{0, 0, 0, 0};
+        DrawTextW(dc, str.c_str(), static_cast<int>(str.size()), &box, how | DT_CALCRECT);
+        const int left = pixel(align == 1 ? x - box.right * 0.5f : align == 2 ? x - box.right : x), top = pixel(y);
+        // A margin: letters can reach a little out of their box.
+        RECT on{left - 4, top - 4, left + box.right + 4, top + box.bottom + 4};
+        if (!IntersectRect(&on, &on, &clip)) return;
+        const int tw = on.right - on.left, th = on.bottom - on.top;
+        if (!room(tw, th)) return;
+        RECT all{0, 0, tw, th};
+        FillRect(dc, &all, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        OffsetRect(&box, left - on.left, top - on.top);
+        DrawTextW(dc, str.c_str(), static_cast<int>(str.size()), &box, how);
+        GdiFlush();
+        const uint32_t s = premultiplied(rgba);
+        for (int row = 0; row < th; row++) {
+            const uint32_t* from = bits + static_cast<size_t>(row) * w;
+            uint32_t* to = c.bits + static_cast<size_t>(on.top + row) * c.w + on.left;
+            for (int col = 0; col < tw; col++) {
+                const uint32_t p = from[col], cover = std::max({p & 0xFF, (p >> 8) & 0xFF, (p >> 16) & 0xFF});
+                if (cover) blend(to[col], s, cover);
+            }
+        }
+    }
+
+    SoftText() = default;
+    SoftText(const SoftText&) = delete;
+    SoftText& operator=(const SoftText&) = delete;
+    ~SoftText() {
+        SelectObject(dc, firstFont);
+        for (auto& f : fonts) DeleteObject(f.second);
+        if (dib) {
+            SelectObject(dc, firstBitmap);
+            DeleteObject(dib);
+        }
+        DeleteDC(dc);
+    }
+};
+
+// paint() without Direct2D: the `part` of the picture, straight into its pixels.
+void paintSoft(const Canvas& c, const RECT& part, SoftText& text, IWICImagingFactory* wic, const std::vector<Item>& items) {
+    for (LONG row = part.top; row < part.bottom; row++)
+        std::fill_n(c.bits + static_cast<size_t>(row) * c.w + part.left, part.right - part.left, 0u);
+    for (auto& it : items) {
+        const float x = it.x * c.w, y = it.y * c.h;
+        if (it.kind == IMAGE_) {
+            auto px = softTexture(wic, it.align);
+            if (!px) continue;
+            const float w = it.w * c.w, h = it.h > 0 ? it.h * c.h : w * px->h / px->w;
+            softImage(c, part, *px, x, y, w, h, it.rgba & 0xFF);
+        } else if (it.kind == RECT_) {
+            RECT r{pixel(x), pixel(y), pixel(x + it.w * c.w), pixel(y + it.h * c.h)};
+            // A line thinner than a pixel still shows.
+            if (it.w > 0 && r.right == r.left) r.right++;
+            if (it.h > 0 && r.bottom == r.top) r.bottom++;
+            if (!IntersectRect(&r, &r, &part)) continue;
+            const uint32_t s = premultiplied(it.rgba);
+            for (LONG row = r.top; row < r.bottom; row++)
+                for (LONG col = r.left; col < r.right; col++) blend(c.bits[static_cast<size_t>(row) * c.w + col], s, 255);
+        } else {
+            text.draw(c, part, it.str, x, y, std::max(6.f, it.h * c.h), it.align, it.rgba);
+        }
+    }
+}
+
+// Direct2D's way to draw into a DIB, or null when this system has none.
+ID2D1DCRenderTarget* directTarget(IDWriteFactory** dw) {
+    ID2D1Factory* d2d = nullptr;
+    HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d);
+    if (SUCCEEDED(hr))
+        hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw));
+    ID2D1DCRenderTarget* rt = nullptr;
+    if (SUCCEEDED(hr)) {
+        // Software: the picture ends up in a DIB in memory anyway, and a hardware target would render on the GPU and
+        // read every repaint back (a 4K frame is 33 MB), competing with the layer's own GPU work for nothing.
+        // 96 dpi: one unit is one pixel whatever this thread's DPI awareness (the layout below is in pixels).
+        auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                                                  D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                                  96.f, 96.f);
+        hr = d2d->CreateDCRenderTarget(&props, &rt);
+        if (FAILED(hr)) {
+            props.type = D2D1_RENDER_TARGET_TYPE_DEFAULT;
+            rt = nullptr;
+            hr = d2d->CreateDCRenderTarget(&props, &rt);
+        }
+    }
+    if (FAILED(hr) || !rt) {
+        hostLog("overlay: no Direct2D DC target (0x%08lX), drawing with GDI", static_cast<unsigned long>(hr));
+        return nullptr;
+    }
+    rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    return rt;
+}
+
 DWORD WINAPI overlayThread(void*) {
     const bool perMonitor = setPerMonitorDpi();
     WNDCLASSW wc{};
@@ -428,38 +674,18 @@ DWORD WINAPI overlayThread(void*) {
     wc.lpszClassName = L"VimpOverlay";
     RegisterClassW(&wc);
 
-    ID2D1Factory* d2d = nullptr;
-    IDWriteFactory* dw = nullptr;
-    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d)) ||
-        FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                   reinterpret_cast<IUnknown**>(&dw)))) {
-        hostLog("overlay: Direct2D unavailable, drawing is off");
-        return 0;
-    }
     IWICImagingFactory* wic = nullptr;
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) ||
         FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))))
         hostLog("overlay: no Windows Imaging Component, images are off");
-    // Software: the picture ends up in a DIB in memory anyway, and a hardware target would render on the GPU and
-    // read every repaint back (a 4K frame is 33 MB), competing with the layer's own GPU work for nothing.
-    // 96 dpi: one unit is one pixel whatever this thread's DPI awareness (the layout below is in pixels).
-    auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                                              D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-                                              96.f, 96.f);
-    ID2D1DCRenderTarget* rt = nullptr;
-    if (FAILED(d2d->CreateDCRenderTarget(&props, &rt))) {
-        props.type = D2D1_RENDER_TARGET_TYPE_DEFAULT;
-        rt = nullptr;
-    }
-    if (!rt && FAILED(d2d->CreateDCRenderTarget(&props, &rt))) {
-        hostLog("overlay: no Direct2D DC target, drawing is off");
-        return 0;
-    }
-    rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    IDWriteFactory* dw = nullptr;
+    ID2D1DCRenderTarget* rt = directTarget(&dw);
+    SoftText softText;
 
     HWND overlay = nullptr, target = nullptr;
     HDC mem = CreateCompatibleDC(nullptr);
     HBITMAP dib = nullptr;
+    void* bits = nullptr;  // the picture's pixels
     int dibW = 0, dibH = 0;
     bool shown = false, front = false;
     std::vector<Item> items, onScreen;  // the list to show, and the one the picture holds now
@@ -544,7 +770,6 @@ DWORD WINAPI overlayThread(void*) {
             if (dib) DeleteObject(dib);
             BITMAPINFO bi{};
             bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
-            void* bits = nullptr;
             dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
             if (!dib) {
                 hostLog("overlay: could not make a %dx%d picture (error %lu)", w, h, static_cast<unsigned long>(GetLastError()));
@@ -559,10 +784,15 @@ DWORD WINAPI overlayThread(void*) {
         bool full = moved || !shown || !dirty;
         RECT part = full ? RECT{0, 0, w, h} : changedPart(onScreen, items, w, h, &full);
         if (full) part = RECT{0, 0, w, h};
-        rt->BindDC(mem, &part);
-        rt->BeginDraw();
-        paint(rt, dw, wic, items, w, h, part.left, part.top);
-        rt->EndDraw();
+        if (rt) {
+            rt->BindDC(mem, &part);
+            rt->BeginDraw();
+            paint(rt, dw, wic, items, w, h, part.left, part.top);
+            rt->EndDraw();
+        } else {
+            GdiFlush();
+            paintSoft({static_cast<uint32_t*>(bits), w, h}, part, softText, wic, items);
+        }
         onScreen = items;
 
         POINT src{0, 0};

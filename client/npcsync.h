@@ -4,27 +4,27 @@
 // nobody but each player's leftovers: 22 to 39 people within 150 m on 2026-12-12) and no two saw the same. FiveM
 // (OneSync) does it with GTA Online's own network objects, which this game does not give us; the idea is the same:
 // - Whose game makes a person drives it: it CLAIMs an ENTITY_PED entity for it, sends its model (APPEARANCE), its
-//   pose (MOVE, npc_rate a second, or the server's vimp_npc_rate) and its death (HEALTH), and GONE when its game removes it or it is left behind.
+//   pose (MOVE, kShareRate a second, or the server's vimp_npc_rate) and its death (HEALTH), and GONE when its game removes it or it is left behind.
 // - Everyone else makes a copy (a mission entity, as a player's copy) and drives it with the same follow and gait
 //   code as a player's copy. The server passes it to whoever is in range, as any entity.
 // - Only with a server that answers blob HELLO_NPCS (vimp_worldsync on, with the traffic: trafficsync.h). With no
 //   answer nobody has any of the game's own people (population.h). There is no client setting.
-// What is shared: the people on foot within npc_radius (120 m) of us, the nearest ones up to the server's
+// What is shared: the people on foot within kShareRadius (120 m) of us, the nearest ones up to the server's
 // limit (vimp_npc_max); not players, not our or anyone's copies, not people a script made (mission entities),
 // people in a vehicle only when the others see it too (ours or shared traffic). The game makes people again
 // (vimp_npc_dense of its usual number, so two players together do not see twice as many), and world_sweep deletes the
-// people within npc_radius that are not shared once we share all we may and another player is near (keepsMore): near us, everyone sees the
-// same people. Further off, a game's own people stay its own (the game culls them anyway).
-// Damage (npc_damage=1, with a server that says so: vimp_npc_damage on): a copy can be hurt. What our shot, blow or
-// car takes from it is found the way a player copy's is (combat.h, damage_by_me) and goes to the server as NPC_HIT;
+// people within kShareRadius that are not shared once we share all we may and another player is near (keepsMore):
+// near us, everyone sees the same people. Further off, a game's own people stay its own (the game culls them anyway).
+// Damage (with a server that says so: vimp_npc_damage on): a copy can be hurt. What our shot, blow or
+// car takes from it is found the way a player copy's is (combat.h) and goes to the server as NPC_HIT;
 // the server tells the person's owner (NPC_HURT), whose game hurts the person (APPLY_DAMAGE_TO_PED, from the copy of
 // who did it, so it reacts to them), and its health (HEALTH node, 4 times a second at most) and death come back to
-// every copy. npc_damage=0, or an older server: copies stay invincible, as before.
-// Clothes (npc_outfit=1, with outfit_sync=1): the owner reads what each person it shares wears (the game's outfit
+// every copy. vimp_npc_damage off, or an older server: copies stay invincible, as before.
+// Clothes: the owner reads what each person it shares wears (the game's outfit
 // capture, as for our own ped: outfitsync.h) once it has its entity, again every 15 s, and sends the list on the
 // person's entity in the OUTFIT nodes when it changes; one person read every 100 ms at most. The others dress the
 // copy in it as they dress a player's copy, after every player's copy that needs it. The server keeps the nodes as
-// any entity's (nothing changed there). npc_outfit=0: a copy wears the model's own pick, as before.
+// any entity's (nothing changed there).
 // Where two players' areas meet, one game makes the people (npcowner.h): of the players who share people, the one
 // with the lowest id whose keep range reaches a place. Ours there are dropped (GONE) and removed, the game's own new
 // ones too (here and in clearworld.h's sweeps), and that player's copies are shown instead: two games used to show
@@ -43,6 +43,8 @@ constexpr uint8_t KIND_NPC_RELEASE = 44;
 constexpr uint8_t NODE_NPC_REACT = 15;
 constexpr uint8_t REACT_NONE = 0, REACT_FLINCH = 1, REACT_KNOCKDOWN = 2, REACT_HANDS_UP = 3, REACT_FLEE = 4, REACT_COWER = 5;
 constexpr uint16_t kLocals = 0x4000;      // how many of those numbers there are: the traffic's begin at 0x5000 (trafficsync.h)
+constexpr float kShareRadius = 120.0f;    // we share the people this near us (metres)
+constexpr int kShareRate = 10;            // poses a second of each, when the server does not say (vimp_npc_rate)
 constexpr int kShowMax = 255;             // the most copies of others' people we make
 constexpr uint16_t kLocalBase = 0x1000;  // our people's CLAIM numbers: apart from our vehicles' (1..250)
 
@@ -72,6 +74,7 @@ struct Mine {
     int8_t sentSeat = -2;
     uint64_t sentWeapon = 0;     // S18/S19: last NODE_WEAPON sent for armed/police NPCs
     uint64_t lastShotAt = 0;     // S18/S19: rate-limit EVENT_SHOOT per NPC
+    speech::Watch speech;        // N11: the line it says
 };
 
 struct State {
@@ -87,7 +90,7 @@ struct State {
     uint32_t hurts = 0, hurtsLost = 0, hurtsSet = 0;  // NPC_HURTs taken, for people no longer ours, set by hand
     // A person hurt in another game flinches here (ours when the hit comes, a copy when its health drops)
     std::map<uint16_t, int> copyHealth;  // each copy's health as its owner last sent it
-    std::map<uint16_t, uint64_t> shielded;  // ours fought by another player's copy here (melee_npc): invincible until then
+    std::map<uint16_t, uint64_t> shielded;  // ours fought by another player's copy here: invincible until then
     int shields = 0;
     int reacted = 0, reactBroken = 0, fled = 0;
     uint64_t outfitReadAt = 0;
@@ -109,11 +112,11 @@ struct State {
 bool active() { return g.active; }
 bool makes() { return g.active && g_cfg.npcDensity > 0.0f; }  // our game makes people to share (vimp_npc_dense)
 bool local() { return !g.active && g_cfg.npcOwn && g_cfg.npcDensity > 0.0f; }  // it makes its own, nobody else's (vimp_worldsync off)
-bool damage() { return active() && g.damage && g_cfg.npcDamage; }
+bool damage() { return active() && g.damage; }
 constexpr uint8_t KIND_NPC_HIT = 28, KIND_NPC_HURT = 29;
 bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
 bool full() { return static_cast<int>(g.mine.size()) >= g.max; }
-float radius() { return g_cfg.npcRadius; }
+float radius() { return kShareRadius; }
 // The next CLAIM number none of ours has.
 uint16_t freeLocal() {
     uint16_t local;
@@ -330,6 +333,26 @@ inline bool guardedPedShooting(Ped ref, bool& shooting) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Where one of our people shoots: at whom the game says they fight.
+void shotGoes(Ped p, const float from[3], float heading, float at[3]) {
+    static bool broken = false;
+    float target[3];
+    bool named = false;
+    if (!broken) {
+        __try {
+            const auto t = vimp::gamehost::ped::current_target({p.a, p.b});
+            const Entity e{t.first, t.second};
+            if (e.valid() && ENTITY::DOES_ENTITY_EXIST(e)) {
+                const Vector3 c = ENTITY::GET_ENTITY_COORDS(e, FALSE);
+                target[0] = c.x, target[1] = c.y, target[2] = c.z;
+                named = true;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { broken = true; }
+        if (broken) logf("npcs: GET_CURRENT_TARGET_FOR_PED faulted (guarded): people's shots go the way they face");
+    }
+    combat::personShotAt(from, heading, named ? target : nullptr, at);
+}
+
 // S11: Before spawning a new NPC copy, look for an unshared ambient ped of the same model within 2.5 m to adopt.
 bool adoptAmbient(const Remote& rm, Ped& out) {
     if (rm.kind != ENTITY_PED || !rm.model || population::g.posAt < 0 || rm.samples.empty()) return false;
@@ -368,11 +391,11 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     g.damage = b.size() >= 2 && (b[1] & 1);
     g.handover = b.size() >= 2 && (b[1] & 2);
     logf("npcs: hits on people %s", !g.damage ? "are not passed by this server: copies stay invincible"
-                                    : g_cfg.npcDamage ? "go to their owner (copies can be hurt)" : "off here (npc_damage=0)");
+                                    : "go to their owner (copies can be hurt)");
     for (auto& [id, rm] : g_remotes) csync::tame(id, rm);
     logf("npcs: the server shares the game's own people (up to %d a player): we share the nearest %d on foot within %.0f m, "
          "%d times a second, and show the others' (up to %d copies)",
-         server, g.max, g_cfg.npcRadius, g_cfg.npcRate, kShowMax);
+         server, g.max, kShareRadius, kShareRate, kShowMax);
     return true;
 }
 
@@ -400,12 +423,16 @@ void sendPose(const Mine& m, const Pose& p, uint64_t at) {
     Writer w(MOVE);
     w.put<uint16_t>(m.net);
     w.put<uint32_t>(++g_seq);
-    w.put<uint32_t>(sharedNow(at));
+    const uint32_t sentT = sharedNow(at);
+    w.put<uint32_t>(sentT);
     w.pose(p);
     sendMsg(w);
+    standin::Kept k{p, sentT, at};
+    k.fresh = standin::kCrowdFreshMs;
+    g_standIn.sent(m.net, k);  // said again while our game stands, or everyone here goes from the others' streets
 }
 
-// A person standing or sitting still is said once a second, not npc_rate times: much of a street does. When it moves
+// A person standing or sitting still is said once a second, not kShareRate times: much of a street does. When it moves
 // again the last still pose goes first, or its copies would slide from a second ago.
 constexpr uint64_t kStillMs = 1000;
 void poseGoes(Mine& m, const Pose& p, uint64_t now) {
@@ -433,7 +460,7 @@ void scan(Ped me, uint64_t now) {
     g.myPos[0] = at.x;
     g.myPos[1] = at.y;
     g.myPos[2] = at.z;
-    float r2 = g_cfg.npcRadius * g_cfg.npcRadius, out2 = (g_cfg.npcRadius + 20) * (g_cfg.npcRadius + 20);
+    float r2 = kShareRadius * kShareRadius, out2 = (kShareRadius + 20) * (kShareRadius + 20);
     // Ours that are gone, another entity now, or left behind.
     double asked = 0;  // poses a second
     for (auto it = g.mine.begin(); it != g.mine.end();) {
@@ -462,7 +489,7 @@ void scan(Ped me, uint64_t now) {
         for (const auto& p : g.players)
             nearest = std::min(nearest, (x - p[0]) * (x - p[0]) + (y - p[1]) * (y - p[1]) + (z - p[2]) * (z - p[2]));
         m.slower = g.alone ? 5 : npcowner::slower(nearest);
-        asked += 1000.0 / (g_rates.everyMs(syncrates::kNpc, std::max(1, g_cfg.npcRate)) * m.slower);
+        asked += 1000.0 / (g_rates.everyMs(syncrates::kNpc, kShareRate) * m.slower);
         ++it;
     }
     g.stretch = npcowner::stretch(asked);
@@ -536,7 +563,7 @@ void scan(Ped me, uint64_t now) {
 }
 
 // world_sweep_new (clearworld.h): a person the game just made stays while we can still share it, and farther off than
-// npc_radius (it may walk in; the 2 s world sweep leaves those too), unless another game makes the people there.
+// kShareRadius (it may walk in; the 2 s world sweep leaves those too), unless another game makes the people there.
 bool keepsNew(uintptr_t p, Ped me) {
     if (!makes() || population::g.posAt < 0) return false;
     float x = 0, y = 0, z = 0;
@@ -561,7 +588,7 @@ Entity refOf(uint16_t net) {
         if (m.net == net && ENTITY::DOES_ENTITY_EXIST(m.ref)) return m.ref;
     return Entity{};
 }
-// melee_npc: another player's copy fights a person here with the game's fighting AI (one of ours, or a copy of a
+// Another player's copy fights a person here with the game's fighting AI (one of ours, or a copy of a
 // third player's), so its blows show; they would hurt the person a second time (the real ones come as NPC_HURT, and
 // its owner's health after), so it is invincible while the fight lasts.
 Entity personOf(uint16_t net) {
@@ -604,8 +631,8 @@ void step(Ped me, uint64_t now) {
     }
     copiesReact(now);
     unshield(now, false);
-    // npc_rate a second: the server's (vimp_npc_rate, vimp_sync_hz), else vimp.ini's.
-    double every = g_rates.everyMs(syncrates::kNpc, std::max(1, g_cfg.npcRate));
+    // The server's rate (vimp_npc_rate, vimp_sync_hz), else kShareRate.
+    double every = g_rates.everyMs(syncrates::kNpc, kShareRate);
     for (auto& [local, m] : g.mine) {
         if (!m.net || now < m.nextMove) continue;
         if (!ENTITY::DOES_ENTITY_EXIST(m.ref)) continue;  // the next scan drops it
@@ -696,8 +723,8 @@ void step(Ped me, uint64_t now) {
             bool shooting = false;
             if (w && now - m.lastShotAt >= 100 && guardedPedShooting(m.ref, shooting) && shooting) {
                 m.lastShotAt = now;
-                float hr = p.heading;  // radians in this build
-                float aim[3] = {p.pos[0] - std::sin(hr) * 40.0f, p.pos[1] + std::cos(hr) * 40.0f, p.pos[2] + 0.5f};
+                float aim[3];
+                shotGoes(m.ref, p.pos, p.heading, aim);
                 Item ev;
                 ev.kind = ITEM_EVENT;
                 ev.net = m.net;
@@ -708,11 +735,12 @@ void step(Ped me, uint64_t now) {
                 g_relSend.push(ev);
                 ++g.shotsSent;
             }
+            speechsync::person(m.net, m.ref, m.speech, now);
         }
         poseGoes(m, p, now);
     }
     // Clothes: one person read at most every 100 ms; each again 15 s later, or 3 s after a failed read (3 at most).
-    if (g_cfg.npcOutfit && osync::on() && now - g.outfitReadAt >= 100) {
+    if (osync::on() && now - g.outfitReadAt >= 100) {
         for (auto& [local, m] : g.mine) {
             if (!m.net || now < m.outfitAt || m.outfitFails >= 3 || !ENTITY::DOES_ENTITY_EXIST(m.ref)) continue;
             g.outfitReadAt = now;

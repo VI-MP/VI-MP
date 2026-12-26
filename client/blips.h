@@ -182,7 +182,7 @@ void step(uint64_t now) {
     globalStep(now);
     for (auto& [id, rm] : g_remotes) {
         if (id == kMirrorId || rm.kind != ENTITY_PLAYER) continue;
-        bool alive = !rm.left && rm.spawned && !rm.stale && entity_view::exists(rm.ped);
+        bool alive = !rm.left && rm.spawned && !rm.stale && entity_view::exists(rm.ped) && !unseensync::hidden(id);
         if (rm.blip && (!alive || rm.blipPed != rm.ped)) dropBlip(rm);
         if (rm.blip) {
             bool exists = false;

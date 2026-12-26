@@ -13,13 +13,13 @@
 // Changed: written in C++; only player copies (peds) are tracked, not vehicles or other entities; the game is asked
 // through `CopyView`; the HURT check (`HurtCheck`) is VI:MP's own.
 //
-// The "done by me" filter (`Config::byMe`, `kMinDrop`; vimp.ini damage_by_me) follows the `Fight` function of
+// The "done by me" filter (`Config::byMe`, `kMinDrop`) follows the `Fight` function of
 // elaaabozak's VI-MP (https://github.com/elaaabozak/VI-MP, commit 6a80b04, plugin/vimp_sync.cpp), GPL-3.0-or-later,
 // Copyright (c) elaaabozak and the VI-MP contributors: a copy's drop counts only when the game's damage record names our
 // ped (HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY) and it is at least 2 (the copy loses a point now and then on its own: falls,
 // being placed; those added up to a kill). Changed: our shot's line still blames a drop in mode 1 (A79: the record
 // misses many shots), the record naming our car counts too, and mode 0 keeps the rule from before. VI:MP's own: in mode
-// 1 a drop on a copy in reach while we fight in melee (`meleeHit`, vimp.ini melee_blame) is ours as well, so punches
+// 1 a drop on a copy in reach while we fight in melee (`meleeHit`) is ours as well, so punches
 // the record misses still hurt.
 #pragma once
 #include <algorithm>
@@ -100,6 +100,8 @@ inline void muzzle(const float pos[3], const float to[3], float out[3]) {
     for (int i = 0; i < 3; ++i) out[i] = from[i] + d[i] * k;
 }
 
+constexpr float kPersonShotM = 300.0f;
+
 // Where another player's shot starts on their copy here (ReVIved-MP's A78, client/src/game/dedicated.rs): the gun hand,
 // 0.5 m ahead toward the target, 0.2 m to the right, 0.45 m up from the copy's root; and the heading that faces it
 // (0 to 2 pi, as SET_ENTITY_HEADING takes it in this build).
@@ -112,6 +114,18 @@ inline void gunHand(const float copy[3], const float at[3], float from[3], float
     from[2] = copy[2] + 0.45f;
     heading = std::atan2(-fx, fy);
     if (heading < 0) heading += 6.2831853f;
+}
+
+// Where a shot of one of the game's own people goes (npcsync.h): at whom they fight, chest high (`target` null: the game
+// names nobody, or someone out of a shot's reach), else 40 m the way they face.
+inline void personShotAt(const float from[3], float heading, const float* target, float at[3]) {
+    if (target && dist2(from, target) <= kPersonShotM * kPersonShotM) {
+        at[0] = target[0], at[1] = target[1], at[2] = target[2] + 0.3f;
+        return;
+    }
+    at[0] = from[0] - std::sin(heading) * 40.0f;
+    at[1] = from[1] + std::cos(heading) * 40.0f;
+    at[2] = from[2] + 0.5f;
 }
 
 // Whether the line from `from` through `to` (on to kShotRangeM) passes within `within` of `at`.
@@ -261,7 +275,7 @@ struct Config {
     bool mirror = true;   // a copy's health follows its player's
     bool death = false;   // death_sync: dead there, killed here; dead here while its player lives, remade
     uint64_t respawnMs = 1500;
-    // respawn_ms: after its player was seen dead and is alive again (a respawn), the dead copy is made again this soon.
+    // After its player was seen dead and is alive again (a respawn), the dead copy is made again this soon.
     // It waited respawnMs too: the copy came back 1.5 s after its player, placed each frame meanwhile (12-12, 11:34).
     uint64_t respawnAfterDeathMs = 400;
     // copy_health_floor (with death_sync): while its player lives, a copy is kept at this much health at least. With
@@ -457,7 +471,7 @@ constexpr bool blowPushes(bool seated, bool ragdoll, bool climbing, bool swimmin
 }
 
 // C5: a copy feels its player's hits. Its player's health (NODE_HEALTH) dropping by kReactMinDrop or more
-// is played on the copy as a cry and a small push (combatsync.h), as melee_react plays a blow on our own ped. Not a
+// is played on the copy as a cry and a small push (combatsync.h), as a blow is played on our own ped. Not a
 // drop we did here (the game already reacted to our bullet or blow on the copy), not twice within kReactGapMs (fire,
 // drowning, a burst), and not its death (death_sync plays that).
 constexpr int kReactMinDrop = 5;

@@ -13,9 +13,11 @@
 # (tools/package-release.ps1) and VI-MP-server-v<version>-linux-{x64,arm64}.tar.gz (tools/package-server.sh, built in
 # the linux-server job). None of their names ends with -windows-x64.zip: the launcher's updater takes that one.
 # Jobs: version; then linux-server (x64, arm64), windows-rust, windows-rust-test and windows-client side by side;
-# windows-nui (Chromium for resource pages) follows windows-rust; windows packs the Windows files once those are done; publish releases everything once
-# windows, windows-rust-test and linux-server are done. The Rust tests run beside the packing instead of before it.
-# On a beta, macos-beta comes after publish and adds its zip to the release: no Mac to build on never holds it back.
+# windows-nui (Chromium for resource pages) follows windows-rust; windows packs the Windows files once those are done;
+# publish releases everything once windows, windows-rust-test and linux-server are done. The Rust tests run beside the
+# packing instead of before it.
+# The macOS app (release-macos.yml) comes after publish and adds its zip to the release, beta or stable: no Mac to build
+# on never holds it back.
 name: Release
 
 on:
@@ -48,7 +50,7 @@ jobs:
       tag: ${{ steps.ver.outputs.tag }}
       version: ${{ steps.ver.outputs.version }}
       prerelease: ${{ steps.ver.outputs.prerelease }}
-      macos_beta: ${{ steps.ver.outputs.macos_beta }}
+      macos: ${{ steps.ver.outputs.macos }}
     defaults:
       run:
         shell: pwsh
@@ -81,8 +83,9 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$ver" >> $env:GITHUB_OUTPUT
           "prerelease=$pre" >> $env:GITHUB_OUTPUT
-          $macBeta = if ($ver -match '^\d+\.\d+\.\d+-beta\.\d+$' -and $ver -eq $cargo) { 'true' } else { 'false' }
-          "macos_beta=$macBeta" >> $env:GITHUB_OUTPUT
+          # The Mac app takes its version from cli/Cargo.toml, so a "-ci." test tag has none.
+          $mac = if ($ver -eq $cargo) { 'true' } else { 'false' }
+          "macos=$mac" >> $env:GITHUB_OUTPUT
           Write-Host "release $tag, prerelease $pre (cli/Cargo.toml: $cargo)"
           exit 0  # the tag lookup above leaves a failing exit code when the tag is new
 
@@ -284,7 +287,7 @@ jobs:
           cargo test --release --locked -q
           if ($LASTEXITCODE) { throw 'cargo test failed' }
 
-  # vimp.asi and its loader, and the C# API (client and server).
+  # vimp.dll and its loader, and the C# API (client and server).
   windows-client:
     needs: version
     if: needs.version.outputs.skip != 'true'
@@ -315,28 +318,28 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build vimp.asi
+      - name: Build vimp.dll
         env:
           # cl.exe compiles a project's files side by side (/MP), and --parallel builds independent projects (lua54,
           # opus) side by side too.
           CL: /MP
         run: |
           cmake -S client -B build/client -A x64 -DVIMP_JS=ON -DVIMP_CSHARP=ON
-          if ($LASTEXITCODE) { throw 'vimp.asi configure failed' }
-          cmake --build build/client --config Release --parallel --target vimp vimp_stream vimp_loader vimp_compat
-          if ($LASTEXITCODE) { throw 'vimp.asi build failed' }
+          if ($LASTEXITCODE) { throw 'vimp.dll configure failed' }
+          cmake --build build/client --config Release --parallel --target vimp vimp_loader vimp_compat
+          if ($LASTEXITCODE) { throw 'vimp.dll build failed' }
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll)) { throw 'the client C# API was not built' }
           if (-not (Test-Path build/client/Release/cs/vimp-cs.exe)) { throw 'the box client C# runs in was not built' }
           dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -v q -o target/release/cs
           if ($LASTEXITCODE) { throw 'the server C# host build failed' }
 
-      # What the windows job packs from this one: vimp.asi and vimp_stream.dll with the v8 and cs folders, the server's
+      # What the windows job packs from this one: vimp.dll with the v8 and cs folders, the server's
       # C# host, the loader (xinput1_4.dll) and the ViceHook.dll for older launchers.
       - name: Gather the client files
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'client-out'
           New-Item -ItemType Directory -Force "$out/client", "$out/server-cs" | Out-Null
-          Copy-Item build/client/Release/vimp.asi, build/client/Release/vimp_stream.dll, build/client/Release/loader, build/client/Release/compat, build/client/Release/v8, build/client/Release/cs "$out/client" -Recurse
+          Copy-Item build/client/Release/vimp.dll, build/client/Release/loader, build/client/Release/compat, build/client/Release/v8, build/client/Release/cs "$out/client" -Recurse
           Copy-Item target/release/cs/* "$out/server-cs" -Recurse
           "CLIENT_OUT=$out" >> $env:GITHUB_ENV
 
@@ -408,7 +411,7 @@ jobs:
         run: |
           $files = @(
             'target/release/vimp.exe', 'target/release/vimp-server.exe', 'target/release/vimp-bot.exe',
-            'build/client/Release/vimp.asi', 'build/client/Release/vimp_stream.dll',
+            'build/client/Release/vimp.dll',
             "$env:RUNNER_TEMP/nui-cef/vimp_nui_game.dll", "$env:RUNNER_TEMP/nui-cef/vimp_nui_backend.dll",
             'build/client/Release/cs/vimp-cs.exe',
             'build/client/Release/loader/xinput1_4.dll', 'build/client/Release/compat/ViceHook.dll'
@@ -574,56 +577,35 @@ jobs:
           }
           if ($LASTEXITCODE) { throw 'publishing the release failed' }
 
-  # The experimental macOS launcher of a beta, added to the release once it is out. GitHub's Macs can be out of
-  # capacity for longer than a job may wait, so this never holds the release back: without it the beta has no Mac zip,
-  # and "Re-run failed jobs" adds it later.
-  # Build first-party NUI helpers from this tag; never bundle the game, VODKA or an external Play client.
-  macos-beta:
+  # The macOS launcher, added to the release once it is out. GitHub's Macs can be out of capacity for longer than a job
+  # may wait (about 15 minutes, then GitHub cancels it), so this never holds the release back and is tried three times:
+  # Apple silicon, Intel (another pool of machines, the same universal app) and Apple silicon again. If none is to be
+  # had, "Re-run failed jobs" or release-macos.yml started by hand adds the app later. always() because a job that no
+  # Mac took ends as cancelled.
+  macos:
     needs: [version, publish]
-    if: needs.version.outputs.macos_beta == 'true'
-    runs-on: macos-26
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install the Win64 C compiler for the NUI bridge
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
-        run: brew install mingw-w64
-      - name: Build first-party NUI helpers and verify universal launcher
-        env:
-          VIMP_MACOS_WITH_NUI: '1'
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          unset VIMP_MACOS_NUI_DIRECTORY VIMP_MACOS_PLAY_ZIP VIMP_MACOS_PLAY_BETA8_ZIP VIMP_MACOS_PLAY_VERSION VIMP_MACOS_PLAY_SHA256SUMS
-          bash tools/package-macos-launcher.sh "$RUNNER_TEMP/mac-release"
-          cd "$RUNNER_TEMP/mac-release"
-          shasum -a 256 -c SHA256SUMS.txt
-          test -s "VI-MP-Launcher-v${VERSION}-macos-universal-preview.zip"
-      - uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: ${{ runner.temp }}/mac-release/*.zip
-      # SHA256SUMS.txt of the release is left alone, so the Windows updater never finds it missing: this zip's sum goes
-      # in the notes.
-      - name: Add it to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.version.outputs.tag }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          zip="VI-MP-Launcher-v${VERSION}-macos-universal-preview.zip"
-          cd "$RUNNER_TEMP/mac-release"
-          gh release upload "$TAG" "$zip" --clobber
-          gh release view "$TAG" --json body --jq .body > notes.md
-          if ! grep -q '^\*\*Experimental macOS launcher' notes.md; then
-            {
-              echo
-              echo '**Experimental macOS launcher:** Play on Apple Silicon requires a compatible external VODKA installation and the official Windows client downloaded separately. Intel supports server browsing only. The ZIP includes the VI:MP NUI helpers, not VODKA, the game or Windows client. Ad-hoc signed, not Apple-notarized; in-game NUI rendering has not been visually certified.'
-              echo
-              echo "SHA-256: \`$(shasum -a 256 "$zip" | cut -d ' ' -f 1)\`"
-            } >> notes.md
-            gh release edit "$TAG" --notes-file notes.md
-          fi
+    if: needs.version.outputs.macos == 'true'
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      runner: macos-26
+
+  macos-second-try:
+    needs: [version, publish, macos]
+    if: >-
+      ${{ always() && needs.publish.result == 'success' && needs.version.outputs.macos == 'true' &&
+          needs.macos.result != 'success' }}
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      runner: macos-26-intel
+
+  macos-third-try:
+    needs: [version, publish, macos, macos-second-try]
+    if: >-
+      ${{ always() && needs.publish.result == 'success' && needs.version.outputs.macos == 'true' &&
+          needs.macos.result != 'success' && needs.macos-second-try.result != 'success' }}
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+      runner: macos-26

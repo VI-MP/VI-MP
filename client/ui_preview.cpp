@@ -109,6 +109,7 @@ int wmain(int argc, wchar_t** argv) {
             TagView a{"Lucia", "", kSand, false, 0.82f, 4, 606 * sx, 262 * sy, 1, 1};
             TagView b{"Mateo", "armed", kSunset, false, 0.46f, 5, 700 * sx, 156 * sy, 1, 1};
             a.typing = true;  // Lucia has the chat open (typing.h)
+            b.stars = 3;      // the police look for Mateo (wanted.h)
             tag(c); tag(a); tag(b);
             std::vector<RowView> rows = {
                 {"Alex", "you", kSun, false, true, 1.0f, -1}, {"Lucia", "", kOk, false, false, 0.82f, 4},

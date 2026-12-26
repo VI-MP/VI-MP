@@ -190,7 +190,7 @@ struct Reader {
     }
 };
 
-// A thread of CreateThread's, not std::thread: that one would keep vimp.asi loaded after ViceHook lets it go.
+// A thread of CreateThread's, not std::thread: that one would keep vimp.dll loaded after ViceHook lets it go.
 DWORD WINAPI work(void*) {
     {
         Reader reader;

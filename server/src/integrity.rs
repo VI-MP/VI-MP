@@ -68,6 +68,25 @@ pub struct Lists {
     pub blocked: Vec<Rule>,
 }
 
+impl Lists {
+    /// The allowed entries as server.cfg writes them, for info.json: the launcher leaves those files in the player's
+    /// mods. Not one that is blocked too (blocked wins), and at most [`MAX_ANNOUNCED`], as info.json has to stay small.
+    pub fn announced(&self) -> Vec<String> {
+        self.allowed
+            .iter()
+            .filter(|r| !self.blocked.contains(r))
+            .take(MAX_ANNOUNCED)
+            .map(|r| match r {
+                Rule::Hash(h) => hex(h),
+                Rule::Name(n) => n.clone(),
+            })
+            .collect()
+    }
+}
+
+/// The most entries of vimp_allowed_files said in info.json.
+pub const MAX_ANNOUNCED: usize = 200;
+
 fn hex32(s: &str) -> Option<[u8; 32]> {
     if s.len() != 64 || !s.is_ascii() {
         return None;
@@ -556,6 +575,16 @@ mod tests {
             loader: true,
             modules: &[("victory.exe", false, PLACE_GAME, PLACE_GAME), ("victory-image-b99f876b74d4a77f.dll", false, PLACE_OTHER, PLACE_GAME)],
         },
+        // WinMac, on a Mac under Wine: the program under target\, its Metal bridge in another folder there.
+        Build {
+            name: "WinMac",
+            loader: false,
+            modules: &[
+                ("winmac.exe", false, PLACE_GAME, PLACE_GAME),
+                ("winmac_metal.dll", false, PLACE_OTHER, PLACE_GAME),
+                ("winmac-image-b99f876b74d4a77f.dll", false, PLACE_OTHER, PLACE_GAME),
+            ],
+        },
     ];
 
     /// The report of a clean game of `b`: `now` false as 0.3.3 sends it. What every player has loaded from outside
@@ -693,6 +722,9 @@ mod tests {
         let lists = Lists { allowed, ..Lists::default() };
         assert!(judge(&f, "1.0.0", &release(), &lists, true).ok());
 
+        assert_eq!(lists.announced(), ["mymenu.asi".to_string(), hex(&[99; 32])]);
+        let both = Lists { blocked: parse_rules("mymenu.asi").0, ..lists.clone() };
+        assert_eq!(both.announced(), [hex(&[99; 32])]);
         // Blocked wins over allowed, and reaches the game's folder too.
         let (blocked, _) = parse_rules(&format!("vodka.exe {}", hex(&[50; 32])));
         let v = judge(&f, "1.0.0", &release(), &Lists { allowed: lists.allowed.clone(), blocked, allow_mods: false }, true);

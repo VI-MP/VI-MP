@@ -226,7 +226,7 @@ inline const char* foundName(Found f) {
 enum class Draw { Frame, Overlay, Window };
 inline const char* drawName(Draw d) { return d == Draw::Frame ? "frame" : d == Draw::Overlay ? "overlay" : "window"; }
 
-// The mode the pages start in. `wantFrame`: frame (vimp.asi always asks for it). `trialMark`: the file
+// The mode the pages start in. `wantFrame`: frame (vimp.dll always asks for it). `trialMark`: the file
 // left by a session that was trying the frame drawing and never confirmed it (it crashed, froze or was killed while
 // drawing in the game's frame was new): that one stays in the overlay until the file is deleted.
 inline Draw initialMode(bool wantFrame, bool trialMark, std::string& why) {
@@ -311,7 +311,7 @@ std::string gpuDiagnosticCommand(const std::string& action);
 void disable(uint32_t& gen, uint32_t& front);
 // Takes the interface's picture from ViceHook from now on (after install). False: this ViceHook keeps it in its window.
 bool takeOverlay();
-// vimp.asi is being unloaded (DllMain): the vtables are put back, nothing is released.
+// vimp.dll is being unloaded (DllMain): the vtables are put back, nothing is released.
 void stop();
 
 }  // namespace nuiframe

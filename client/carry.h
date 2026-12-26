@@ -1,4 +1,4 @@
-// Carrying a body (carry_sync=1; 0: off, as before).
+// Carrying a body.
 //
 // In the 12-12 test a player picking a person up from the ground was seen by nobody else: the body stayed where it lay
 // in the other games (a dead copy is held where it fell). Now the carrier's game says whom it carries, in a CARRY node
@@ -216,14 +216,14 @@ void stepTheirs(uint64_t now) {
 }
 
 void step(Ped me, uint64_t now) {
-    if (!g_cfg.carrySync || g_myId < 0) return;
+    if (g_myId < 0) return;
     stepOurs(me, now);
     stepTheirs(now);
 }
 
 // A person held on a carrier here (or carried by us): not placed at its pose meanwhile.
 bool held(Entity p) {
-    return g_cfg.carrySync && p.valid() && gta::invoke<BOOL>(0x40A63F48119529C5ull, p) != 0;  // IS_ENTITY_ATTACHED
+    return p.valid() && gta::invoke<BOOL>(0x40A63F48119529C5ull, p) != 0;  // IS_ENTITY_ATTACHED
 }
 
 // After WELCOME: nothing is carried in the new session.

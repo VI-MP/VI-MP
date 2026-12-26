@@ -118,6 +118,19 @@ int main() {
     const Params k;
     CHECK(ourDoing(k, true, 6, 20) && !ourDoing(k, true, 6, 5) && !ourDoing(k, false, 6, 20) && ourDoing(k, false, 1, 1e9f));
 
+    {  // Whose explosion or shot moves it
+        Causes c;
+        const float mine[3] = {0, 0, 0}, his[3] = {30, 0, 0}, near[3] = {5, 0, 0}, between[3] = {21, 0, 0}, far[3] = {12, 0, 0};
+        CHECK(c.of(near, 1000) == Whose::Nobodys);
+        c.add(mine, kBlastM, kBlastMs, true, 1000);
+        c.add(his, kBlastM, kBlastMs, false, 1000);
+        CHECK(c.of(near, 1000) == Whose::Ours && c.of(between, 1000) == Whose::Theirs && c.of(far, 1000) == Whose::Nobodys);
+        c.add(near, kShotM, kShotMs, false, 1200);  // his bullet, right at it
+        CHECK(c.of(near, 1300) == Whose::Theirs && c.of(near, 1900) == Whose::Ours && c.of(near, 2500) == Whose::Nobodys);
+        for (int i = 0; i < 200; ++i) c.add(mine, kShotM, kShotMs, true, 3000);
+        CHECK(c.all.size() == 64);
+    }
+
     std::printf("moved_test: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }

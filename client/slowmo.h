@@ -37,7 +37,7 @@ constexpr uint8_t kSetScaleBytes[16] = {0x48, 0x83, 0xEC, 0x18, 0xC5, 0xF8, 0x29
 // (0x8EDAEADB), the kill, headshot and stunt ones, and the AFK idle camera (0x37B019E7), which a resource can turn back
 // on with SetIdleCamEnabled(true). The camera a player picks while driving (0x5B5279AC) stays the game's. The gameplay
 // and script cameras are not touched, and a context already running ends by itself. The array is read again each
-// frame, as the game may build it again, and restoreCinematics() puts every pointer back before vimp.asi unloads.
+// frame, as the game may build it again, and restoreCinematics() puts every pointer back before vimp.dll unloads.
 constexpr uint32_t kGetCinDir = 0x4E761D0;
 constexpr uint32_t kCinDirPtr = 0x98C1478;
 constexpr uint32_t kCtxUpdate = 0x5069930;
@@ -177,7 +177,7 @@ void resourceStopped(const std::string& resource) {
     if (g.allowIdleCam && g.idleCamOwner == resource) setIdleCamEnabled(resource, false);
 }
 
-// vimp.asi unloads while the game goes on: nothing of the game's may point at our byte any more.
+// vimp.dll unloads while the game goes on: nothing of the game's may point at our byte any more.
 void restoreCinematics() {
     if (g.cinMem == 1) guardedSyncCinematicContexts(false, true);
 }

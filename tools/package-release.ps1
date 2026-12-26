@@ -1,6 +1,6 @@
 # Builds the release folder and zip from built binaries:
 #   tools\package-release.ps1 -Version 0.2.5 -NuiCef C:\nui-cef [-Out dist]
-# Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.asi with its
+# Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.dll with its
 # loader (loader\xinput1_4.dll) and compat\ViceHook.dll, and libopus in third_party\opus.
 # Writes <Out>\VI-MP-v<Version>-windows-x64\ and its .zip, and prints the
 # SHA-256 of the zip and of every file in it (also saved as <Out>\SHA256SUMS.txt).
@@ -45,8 +45,10 @@ Copy-Need "$root\target\release\vimp.exe" $dir
 Copy-Need "$root\target\release\vimp-server.exe" $dir
 Copy-Need "$root\packaging\server.cfg.example" $dir
 Copy-Need "$root\target\release\vimp-bot.exe" $dir
-Copy-Need "$root\build\client\Release\vimp.asi" $dir
-Copy-Need "$root\build\client\Release\vimp_stream.dll" $dir
+Copy-Need "$root\build\client\Release\vimp.dll" $dir
+# The same file under the client's older name, for what still installs that one: VI:MP's macOS app and launchers up to
+# 0.4.0-beta.1. This one's launcher does not use it. The two must stay the same file (hand_back_settings in cli/src/main.rs).
+Copy-Need "$root\build\client\Release\vimp.dll" "$dir\vimp.asi"
 # Not ViceHook: a small file of ours that loads vimp.asi. VI:MP's launchers up to 0.3.x (Windows and macOS) and
 # others refuse a release without a ViceHook.dll; this one's launcher does not install it (client/host/compat_vicehook.cpp).
 Copy-Need "$root\build\client\Release\compat\ViceHook.dll" $dir
@@ -115,7 +117,7 @@ foreach ($resource in $resources) {
 
 # Fingerprints for the client files the launcher copies into a game (cli/src/client_digest.rs).
 $digestLines = @('# VI:MP: SHA-256 of client files beside vimp.exe. Checked before Connect; do not edit.')
-foreach ($rel in @('vimp.asi', 'ViceHook.dll', 'vimp_stream.dll')) {
+foreach ($rel in @('vimp.dll', 'vimp.asi', 'ViceHook.dll')) {
   $digestLines += "$((Get-FileHash (Join-Path $dir $rel) -Algorithm SHA256).Hash.ToLower())`t$rel"
 }
 $digestLines += "$((Get-FileHash (Join-Path $dir 'loader\xinput1_4.dll') -Algorithm SHA256).Hash.ToLower())`tloader/xinput1_4.dll"

@@ -1,6 +1,6 @@
 # Client Reference (API, Natives, NUI, Voice, Console & `vimp.ini`)
 
-Complete reference for client-side Lua scripting, GTA VI natives, NUI web pages, voice chat, the F8 developer console, and `vimp.ini` settings in `vimp.asi`.
+Complete reference for client-side Lua scripting, GTA VI natives, NUI web pages, voice chat, the F8 developer console, and `vimp.ini` settings in `vimp.dll`.
 
 Interactive searchable reference for all client APIs and 6,829 GTA VI game natives: **[vimp.app/natives](https://vimp.app/natives)**.
 For server-side scripting, events, console commands, and `server.cfg`, see [SERVER-API.md](SERVER-API.md) and [NATIVES.md](NATIVES.md).
@@ -23,13 +23,15 @@ For server-side scripting, events, console commands, and `server.cfg`, see [SERV
 
 ## Client scripting runtime & security sandbox
 
-Client scripts are downloaded from whichever server a player joins, so `vimp.asi` runs each resource in an isolated, sandboxed **CfxLua (Lua 5.4 + LuaGLM)** state:
+Client scripts are downloaded from whichever server a player joins, so `vimp.dll` runs each resource in an isolated, sandboxed **CfxLua (Lua 5.4 + LuaGLM)** state:
 
 - **Allowed standard libraries:** base, `coroutine`, `table`, `string`, `math`, `utf8`; `os` (`clock`, `date`, `time`, `difftime` only); `debug` (`traceback` only).
 - **Blocked:** `io`, `package`, `require`, `dofile`, `loadfile`, `string.dump`, FFI, and binary Lua bytecode chunks (`load` enforces text mode `'t'`).
 - **Path & name guards:** resource names must be 1–64 chars of `A-Z a-z 0-9 _ -` (no Windows device names); resource file paths must be relative `/`-separated with no `..`, `\`, or `:`.
 - **Client KVP isolation:** `SetResourceKvp*` writes strictly inside the client data folder, separately for each server address and resource.
-- **Opt-out switch:** setting `scripts=0` in `vimp.ini` disables downloading and running all server scripts.
+- **Time and memory:** a call into a script that uses the processor for more than 10 seconds, such as an endless loop, is
+  stopped with an error (`stopped: it ran for more than 10 seconds`), and the resource goes on. `Wait` ends the call, so
+  a thread that waits runs for ever. The Lua of all resources together holds at most 1 GB.
 - **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena. A few natives whose parameters in the table are wrong and hang the game are refused with a Lua error, by name and through `InvokeNative` alike: `SetAmmoInClip` (`client/scripts.cpp`, `kRefusedNatives`). `SetEntityHealth` does nothing on an animal that nothing has hurt yet: the game would hang. `ApplyDamageToPed(ped, damage, -1, 0, true, 0)` works on most of them.
 
 All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetVimpServerTime`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
@@ -37,7 +39,7 @@ All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `Se
 ### Shared server clock
 
 `GetVimpServerTime()` returns the server's clock in ms (see [SERVER-API.md](SERVER-API.md#resources--utilities-shared)),
-or `nil` until the game has heard from the server. It is the clock `vimp.asi` stamps and draws every pose with, so a
+or `nil` until the game has heard from the server. It is the clock `vimp.dll` stamps and draws every pose with, so a
 script that schedules with it lines up with what the player sees of the others.
 
 - **How it is estimated:** the game pings the server once a second. Of the last 8 answers it takes the one with the
@@ -59,7 +61,7 @@ end)
 
 ## Calling GTA VI game natives
 
-`vimp.asi` exposes **6,829** GTA VI natives (Xbox Series build `1.0.2.1`):
+`vimp.dll` exposes **6,829** GTA VI natives (Xbox Series build `1.0.2.1`):
 
 ```lua
 local ped = PlayerPedId()
@@ -80,7 +82,7 @@ print(('pos=(%.2f, %.2f, %.2f) h=%.2f'):format(pos.x, pos.y, pos.z, heading))
   - Output pointer markers (up to 8 per call; written values are returned as extra Lua results):
     `Citizen.PointerValueInt()`, `Citizen.PointerValueIntInitialized(v)`, `Citizen.PointerValueFloat()`, `Citizen.PointerValueFloatInitialized(v)`, `Citizen.PointerValueVector()`, `Citizen.PointerValueEntity()`.
   - `Citizen.PointerValueEntity()` is for a native that writes an entity through a pointer (GTA VI writes a 16-byte reference there, which `PointerValueInt()` would cut to 4 bytes): the result is the entity's handle, `0` for none. Example: `local found, ped = GetEntityPlayerIsFreeAimingAt(PlayerId(), Citizen.PointerValueEntity())`.
-  - `GetCurrentPedWeapon(ped, true)` needs no pointer: `local armed, weapon = GetCurrentPedWeapon(PlayerPedId(), true)`. Other natives with output pointers do (`local min, max = GetModelDimensions(model, Citizen.PointerValueVector(), Citizen.PointerValueVector())`): without them the call is safe, but its values are lost and the log names the native.
+  - `GetCurrentPedWeapon(ped, true)` and `GetModelDimensions(model)` need no pointer, as in FiveM: `local armed, weapon = GetCurrentPedWeapon(PlayerPedId(), true)`, `local min, max = GetModelDimensions(model)`. Other natives with output pointers do (`local one, two = GetVehicleColours(vehicle, Citizen.PointerValueInt(), Citizen.PointerValueInt())`): without them the call is safe, but its values are lost and the log names the native.
   - Untyped return markers: `Citizen.ResultAsString()`, `Citizen.ResultAsInteger()`, `Citizen.ResultAsFloat()`, `Citizen.ResultAsVector()`, `Citizen.ResultAsLong()`, `Citizen.ReturnResultAnyway()`.
 
 See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vimp.app/natives](https://vimp.app/natives)**.
@@ -176,9 +178,9 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `SetIdleCamEnabled(enabled)`, `IsIdleCamEnabled()` | `enabled: boolean` | — / `boolean` | **VI:MP extension:** the camera that circles an idle player. Off unless a resource turns it on, and off again when that resource stops. The slow-motion crash and kill cameras stay off either way. |
 | `SetPlayerModel(player, model)` | `player`, `model` (**64-bit hex key** `'0x...'` or int) | `started: boolean` | **On foot only.** Spawns target ped and transfers control over several frames. Poll with `GetPlayerModelChangeState()`. |
 | `GetPlayerModelChangeState()` | — | `integer` | **VI:MP extension:** `0` idle, `1` in progress, `2` done, `-1` failed (check `vimp.log`). |
-| `SetPlayerOutfitPiece(hash, variant?, remove?)` | nonzero uint32 item, uint32 variant (default 0), boolean remove (default false) | `ok, reason?` | Local player only. Loads one piece and puts it on; the rest of the outfit is left alone. On by default; a player turns it off with `outfit_edit=0` or `outfit_piece=0` in vimp.ini (it also needs `outfit_sync` and `outfit_body`, on by default): then `disabled`. True means accepted. Check GetPlayerOutfit after streaming. A second request can return busy. Removal requires one worn match by hash. Also takes the pieces of a person's model the game's catalog does not list (the beards, heads and eyes NPCs wear), and catalog items with no slot of their own (the barber's beards, the makeup) on a body whose catalog has them. `unknown item` means the game has no such piece for this body: the catalog's beards and makeup have none on an NPC model's body. |
-| `RebuildPlayerOutfit()` | none | `ok, reason?` | Local player only, once a second at most; `outfit_edit=0` in vimp.ini turns it off. Builds what the ped wears again as a whole, after pieces put on one by one with `SetPlayerOutfitPiece`. True means the build started. Check `GetPlayerOutfit` after it. |
-| `SetPlayerOutfitItem(hash, variant?)` | unsigned 32-bit integers, variant defaults to zero | `ok: bool, reason?: string` | On by default with outfit sync and body support; `outfit_edit=0` in the client's vimp.ini turns it off. Replaces one occupied non-body slot inferred from the item. Captures the current body and keeps unrelated item variants. True means the game accepted a build request. Check the appearance after streaming. Wait at least 1.5 seconds between requests. |
+| `SetPlayerOutfitPiece(hash, variant?, remove?)` | nonzero uint32 item, uint32 variant (default 0), boolean remove (default false) | `ok, reason?` | Local player only. Loads one piece and puts it on; the rest of the outfit is left alone. True means accepted. Check GetPlayerOutfit after streaming. A second request can return busy. Removal requires one worn match by hash. Also takes the pieces of a person's model the game's catalog does not list (the beards, heads and eyes NPCs wear), and catalog items with no slot of their own (the barber's beards, the makeup) on a body whose catalog has them. `unknown item` means the game has no such piece for this body: the catalog's beards and makeup have none on an NPC model's body. |
+| `RebuildPlayerOutfit()` | none | `ok, reason?` | Local player only, once a second at most. Builds what the ped wears again as a whole, after pieces put on one by one with `SetPlayerOutfitPiece`. True means the build started. Check `GetPlayerOutfit` after it. |
+| `SetPlayerOutfitItem(hash, variant?)` | unsigned 32-bit integers, variant defaults to zero | `ok: bool, reason?: string` | Replaces one occupied non-body slot inferred from the item. Captures the current body and keeps unrelated item variants. True means the game accepted a build request. Check the appearance after streaming. Wait at least 1.5 seconds between requests. |
 | `SetPlayerOutfit(items, variants?)` | `items: (int\|string)[]` (max **64** MetaPed item hashes), `variants: int[]` (the style of each item, at the same place) | `ok: bool, reason?: string` | **VI:MP extension:** dresses local ped in GTA VI MetaPed items (unlisted items come off; without `variants` each in its plain style) and syncs to others within 1–2 s. Items the outfit leaves off (beards, heads and eyes outside the catalog; catalog beards and makeup, which have no slot) go on one by one about 2 s later, on the player and on the copies the others see, when the game has the piece for that body. |
 | `GetPlayerOutfit()` | — | `{hash, variant, category}[]` | **VI:MP extension:** last read MetaPed items worn by local ped (updated 1 Hz). |
 | `GetSharedNpcs()` | — | table keyed by network ID | Lua. Local ped handles for shared NPCs in scope, including remote copies. Iterate with `pairs`. Handles can change. |
@@ -203,6 +205,7 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `RestoreVehicleTuning(vehicle, token)` | Target vehicle, capture token | `true` or `nil, reason` | Submit an equipment difference for the same model, kit and preset. |
 | `ReleaseVehicleTuning(token)` | Capture token | Boolean | Discard a capture. Returns false for an unknown token. |
 | `GetVehicleDrivetrain(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the engine and the gearbox](#vehicle-drivetrain): gear, ratios, maximum rpm, load, temperature. Read-only. |
+| `SetVehicleClutch(vehicle, clutch)` | Vehicle handle, `0.0` open to `1.0` engaged | `true` or `false, reason` | Holds [the clutch](#vehicle-drivetrain) there for 250 ms: call it every frame to keep it. `1.0` gives it back to the game, which closes it by itself. One vehicle at a time. |
 | `GetVehicleDeformationData(vehicle)` | Vehicle handle | Binary Lua string or `nil, reason` | Capture the current body shape in [VDF1](PROTOCOL.md#vehicle-deformation). |
 | `SetVehicleDeformationData(vehicle, data)` | Vehicle handle, binary string from the getter | `true` or `false, reason` | Restore the shape on a local vehicle or one this client controls. See [Vehicle deformation](#vehicle-deformation). |
 | `VimpBuildingDoor(entity [, mode [, expectedDoorId [, ratio]]])` | `entity: entity`, `mode?: 'read' \| 'unlock' \| 'lock' \| 'clear' \| 'move'` (default `'read'`), `expectedDoorId?: integer` (64-bit door ID filter, `0` = any), `ratio?: number` (target open ratio for `'move'`, default `0.0`) | `doorId: integer, locked: boolean, openRatio: number` (or nothing if entity is not a building door) | **VI:MP extension:** inspects or controls a GTA VI building door purely via game natives (`GetDoorFromEntity`, `RequestSetDoorFlags`, `ClearDoorFlagsRequest`, `IsLockedDoor`, `GetDoorOpenRatio`, `SetDoorOpenRatio`, `CloseDoor`). Local to this client. |
@@ -303,6 +306,8 @@ game build.
 | `gears`, `hasReverse` | integer, boolean | Forward gears, and whether there is a reverse |
 | `ratios`, `finalDrive` | array of numbers, number | Ratio of each forward gear, and the final drive |
 | `clutch` | number | `1` engaged, `0` open |
+| `slipping` | boolean | The clutch slips: the engine and the wheels turn at different speeds |
+| `wheelRpm` | number or `nil` | The engine speed the wheels ask for in the current gear, equal to `rpm` once the clutch holds. Only for the last vehicle given to `SetVehicleClutch` |
 | `rpm`, `idleRpm`, `maxRpm` | number | Engine speed now, at idle, and its maximum |
 | `load` | number | Engine load as the game keeps it, about -0.9 at idle and 1 at full throttle; the sum when there is more than one engine |
 | `temperature` | number | Engine temperature in Celsius; the mean when there is more than one engine |
@@ -321,6 +326,22 @@ The same data under FiveM's names, `0` when the vehicle cannot be read:
 | `GetVehicleGearRatio(vehicle, gear)` | Ratio of a forward gear, without the final drive; `0.0` for any other |
 
 `GetVehicleTurboPressure` is not offered: the game keeps the level of the turbo's sound, not a pressure.
+
+`SetVehicleClutch(vehicle, clutch)` holds the clutch of one vehicle, for a clutch pedal in a manual gearbox. With it open
+the engine revs freely and the car gets no drive. Let go (`1.0`, or 250 ms without a call) and the game closes it in about
+0.1 to 0.2 s. A call for another vehicle lets go of the one before. It returns `false` and a reason for a vehicle
+that cannot be read or has no clutch, a value outside 0 to 1, or another game build. It is local: nothing is sent to other players.
+
+```lua
+-- Hold the mouse's back button to open the clutch.
+CreateThread(function()
+    while true do
+        Wait(0)
+        local vehicle = GetVehiclePedIsIn(PlayerPedId(), false)
+        if vehicle ~= 0 and IsRawKeyDown(0x05) then SetVehicleClutch(vehicle, 0.0) end
+    end
+end)
+```
 
 ### Vehicle tuning
 
@@ -430,7 +451,22 @@ end)
 - `TaskPlayAnim` with `-1` and flag `1` or `2` lasts until `ClearPedTasks` or `StopAnimTask(ped, dict, name, blend)`;
   with flag `0` it ends with the clip. Flag `16` leaves the legs to whatever the ped does, so it can walk meanwhile.
 
+- `TaskHandsUp` on `PlayerPedId()` is seen by the other players, until it ends. The game makes `-1` 20 s; for longer, call
+  `UpdateTaskHandsUpDuration(ped, 0)` once the hands are up: they stay up until `ClearPedTasks`.
+
+### Hiding the player
+
+`SetEntityVisible(PlayerPedId(), false)` hides the player from everyone: the other games hide their copy, its weapons, name
+tag and map blip until `SetEntityVisible(PlayerPedId(), true)`. `SetEntityAlpha` and `ResetEntityAlpha` on `PlayerPedId()` are
+seen by all too. A new body (`SetPlayerModel`) starts in view. On a vehicle
+they are seen by all when the game that calls them runs it (its driver's, or the one that made it); who sits in it is hidden
+apart. On other entities they stay in the game that calls them.
+
 ### Emotes
+
+`AttachEntityToEntity(PlayerPedId(), other, ...)` on a player, a person or a vehicle the others see too (carried on a
+shoulder, led along, hidden in a trunk) is shown in every game, until `DetachEntity(PlayerPedId(), true, true)`. Each
+player's script attaches its own player: attaching another player's copy changes this game only.
 
 `TaskPlayAnim` on `PlayerPedId()` plays an animation on the player, and the other players see it: their copy plays the
 same clip, with the same flags and blends, and stops when the player's does. It begins the clip when it hears of it
@@ -452,6 +488,45 @@ RegisterCommand('stopemote', function() ClearPedTasks(PlayerPedId()) end, false)
 - On the whole body it is for a player who stands: a copy whose player walks off stops playing it. With flag `17` (repeat,
   upper body) the player can walk and the copy walks too. In a vehicle it returns `false`.
 - For two players together (a handshake) have the server tell both clients to start: each one plays its own half.
+
+### Particle effects
+
+FiveM's functions, for smoke, sparks, flares and the like. The asset and the effect are GTA VI's own (GTA V's names are not
+in this game): load the asset with `RequestNamedPtfxAsset`, wait for `HasNamedPtfxAssetLoaded`, and name it with
+`UseParticleFxAsset(asset)` (or `UseParticleFxAssetNextCall`) before **each** start.
+
+| Function | Returns |
+|---|---|
+| `StartParticleFxLoopedAtCoord(effect, x, y, z, rotX, rotY, rotZ, scale, flipX, flipY, flipZ)` | its handle, or `0, reason` |
+| `StartParticleFxLoopedOnEntity(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, scale, flipX, flipY, flipZ)` | the same |
+| `StartParticleFxLoopedOnEntityBone(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, boneIndex, scale, flipX, flipY, flipZ)` | the same |
+| `StartParticleFxNonLoopedAtCoord`, `...OnEntity`, `...OnEntityBone` | the same arguments; it plays once. `true`, or `false, reason` |
+| `StartNetworkedParticleFx...`, each of the six | the same, and the other players see it |
+
+- Places are meters or a `vector3`, turns are **degrees**, `scale` is above 0 and at most 100.
+- A looped one goes on until `StopParticleFxLooped(handle, false)` or `RemoveParticleFx(handle, false)`, or until the
+  resource stops. `SetParticleFxLoopedColour`, `...Alpha`, `...Scale` and `...Evolution` take its handle, and change it in
+  this game only.
+- The networked ones are seen by the players near **this player**. On an entity they need one the others have too: a player,
+  a shared car or person; otherwise only this game shows them. At most 8 looped ones a player at once and 20 a second of
+  the others (40 in a burst): what is past that is seen in this game only.
+
+```lua
+RegisterCommand('smoke', function(_, args)  -- /smoke <asset> <effect>
+    local asset, effect = args[1], args[2]
+    RequestNamedPtfxAsset(asset)
+    local giveUp = GetGameTimer() + 5000
+    while not HasNamedPtfxAssetLoaded(asset) do
+        if GetGameTimer() > giveUp then return print('no such asset') end
+        Wait(0)
+    end
+    UseParticleFxAsset(asset)
+    local fx, why = StartNetworkedParticleFxLoopedOnEntity(effect, PlayerPedId(), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    if fx == 0 then return print(why) end
+    Wait(10000)
+    StopParticleFxLooped(fx, false)
+end, false)
+```
 
 ### Zones (colshapes)
 
@@ -759,8 +834,7 @@ stream-out, replacements or reconnects. A bare bag name does not identify an ent
 
 ### Resource drawing
 
-Client Lua can draw text, rectangles and slanted plates over the game (the `voice` resource's HUD uses it). Always on; it does
-not run with `scripts=0`.
+Client Lua can draw text, rectangles and slanted plates over the game (the `voice` resource's HUD uses it). Always on.
 
 | Function | Arguments | Returns |
 |---|---|---|
@@ -780,7 +854,7 @@ clients, check `if DrawVimpPlate then ... end` before calling it.
 
 All four calls share a limit of 256 per frame across resources; exceeding it or passing invalid arguments raises
 a Lua error. Draws are submitted in call order after the built-in HUD and voice UI, before settings and the F8
-console. They are hidden with the HUD when `pause_hide_hud` applies. Draw again each frame: queued draws are
+console. They are hidden with the HUD while the pause menu is up. Draw again each frame: queued draws are
 discarded when the resource stops, the session resets, or the next frame begins.
 
 ```lua
@@ -799,7 +873,7 @@ end)
 
 ### Resource settings in F2
 
-Client Lua can add personal preferences to the existing F2 menu:
+Client Lua can add personal preferences to the in-game settings menu (Shift + F2):
 
 ```lua
 local showPanel = true
@@ -826,14 +900,13 @@ Keys beginning `__vimp_setting:` are reserved for these settings and cannot be a
 Resources already using that prefix must migrate their keys to another prefix before updating clients.
 Guard the functions as in the example when supporting older clients that do not provide this API.
 Rows and pending changes disappear when a resource stops or the client disconnects; restarting the resource
-registers its rows again and restores the saved values. They are unavailable with `scripts=0`, and do not appear
-in the launcher. Settings are preferences, not an authorization or trust boundary.
+registers its rows again and restores the saved values. They do not appear in the launcher. Settings are preferences, not an authorization or trust boundary.
 
 ---
 
 ## Native UI prompts (`UiPrompt*`)
 
-GTA VI renders bottom-right interaction prompts only if their group is added to the prompt manager every frame. `vimp.asi` automatically places every prompt registered by a client script into VI:MP's group, draws it each frame, and deletes a resource's prompts when that resource stops:
+GTA VI renders bottom-right interaction prompts only if their group is added to the prompt manager every frame. `vimp.dll` automatically places every prompt registered by a client script into VI:MP's group, draws it each frame, and deletes a resource's prompts when that resource stops:
 
 ```lua
 local prompt = UiPromptRegisterBegin()
@@ -1095,7 +1168,7 @@ Only on your own PC's server or one that allows them ([`vimp_dev_tools`](SERVER-
 | `/players` | Lists players with IDs and distances in meters. |
 | `/id` | Prints your current server ID and name. |
 | `/pos` | Prints your coordinates & heading and copies them to the clipboard. |
-| `/time [HH[:MM] \| day \| night \| dawn \| dusk]` | Prints or sets your local clock. |
+| `/time [HH[:MM] \| day \| night \| dawn \| dusk]` | Prints or sets your local clock. Where the server (`vimp_world`) or a resource sets the time, it only prints it. |
 | `/kill` | Kills your character to respawn. |
 | `/ping` | Shows your round-trip latency (**ms**) to the server. |
 | `/fps` | Prints FPS; run again to toggle the on-screen FPS counter. |
@@ -1106,7 +1179,7 @@ Only on your own PC's server or one that allows them ([`vimp_dev_tools`](SERVER-
 
 ## Client settings (`vimp.ini`)
 
-Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.example` for the full annotated list). Most settings can also be changed live in-game via **F2** or the launcher's Settings tab:
+Located in `%APPDATA%\ViMP\client\vimp.ini`, one for every game layer (see `client/vimp.ini.example` for the full annotated list). Most settings can also be changed live in-game via **F2** or the launcher's Settings tab:
 
 ### Connection, scripts & UI
 
@@ -1119,14 +1192,13 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 | `personal_pages` | `1` | `0` \| `1` | Enable/disable personal HUD pages from `resources.vimp.app`. |
 | `theme` | *(last installed)* | name \| `none` | Active personal UI color theme. |
 | `console` / `console_key` | `1` / `F8` | bool / key | Enable/key for the F8 developer console. |
-| `menu_key` | `F2` | key | In-game VI:MP settings menu key. |
+| `menu_key` | `F2` | key | Opens the launcher in the game; with Shift, the settings menu. |
 | `players_key` | `F3` | key | Player list key (the list is on while the server runs `playerlist`). |
 | `debug` / `debug_key` | `0` / `F11` | bool / key | Debug panel & test commands toggle/key. |
 | `prompt_debug` | `0` | `0` \| `1` | Log native prompt diagnostics and label hashes. |
-| `tags` / `tag_range` / `tag_height` | `1` / `150` / `1.0` | bool / **m** / **m** | Overhead name tag visibility, range, and height offset. |
+| `tag_range` | `150` | **m** | How far overhead name tags are seen. |
 | `ui_scale` | `1` | `0.5..3.0` | Built-in and resource drawing UI scale factor. |
 | `notices` | `1` | `0` \| `1` | Top-left connection/drop notices. |
-| `conn_lost_after` / `conn_lost_countdown` | `3` / `15` | **s** / **s** | Disconnect banner timing (at 0 the client disconnects and stays in the game). |
 
 ### Voice chat
 
@@ -1142,12 +1214,11 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 
 | Key | Default | Units / values | Description |
 |---|---|---|---|
-| `delay_ms` / `delay_max_ms` / `adaptive_delay` | `70` / `400` / `1` | **ms** / **ms** / bool | Remote player interpolation buffer bounds. |
-| `teleport_m` | `8` | **meters** | Distance threshold to snap a lagging remote ped. |
-| `world_sweep` / `world_sweep_radius` | `2` / `300` | **s** / **meters** | Periodic cleanup of the game's own people and cars that nobody shares. |
-| `pause_block` / `pause_keep_running` / `pause_world_runs` | `1` / `1` / `1` | bool | Keep multiplayer world & sync running while Escape pause menu is open. |
-| `world_sync` | `1` | `0` \| `1` | Accept server-synced clock and weather (`vimp_world`). |
 | `sync_log` / `sync_stats` | `1` / `0` | bool | Periodic sync telemetry lines in `vimp.log`. |
+
+What a player does to the others, and what the others do to them (hits, shots, deaths, explosions, vehicles, clothes,
+the time and the weather), is not a setting of the player's: it is always on, or the server's to say. So is the world
+going on under the pause menu.
 
 ## Local player bone preview (Lua)
 

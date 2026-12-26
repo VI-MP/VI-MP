@@ -1,4 +1,4 @@
-// Wet and bloody clothes (L14) and a player on fire (W2): grime.h has the rules and the node, grime_test.exe checks them. Ours: our wetness
+// Wet, sweaty and bloody clothes (L14) and a player on fire (W2): grime.h has the rules and the node, grime_test.exe checks them. Ours: our wetness
 // and whether we are bloody, sent while we are alive. Theirs: each copy is wetted, dried, bloodied and washed as its
 // player is. The natives are named as rage.tools names them for this build, and each handler was read in the exe:
 // the ped in the first 16 bytes of the arguments, the float or the hash in the next 8.
@@ -27,13 +27,14 @@ struct Theirs {
     grime::Blood blood;
     grime::Fire fire;
     Ped ped{};
-    uint64_t wetAt = 0;
+    uint64_t wetAt = 0, sweatAt = 0;
     bool saidWet = false, saidBloody = false;
 };
 std::unordered_map<uint16_t, Theirs> g_theirs;
 grime::Sender g_sent;
 bool g_broken = false;
 bool g_fireBroken = false;
+bool g_sweatBroken = false;
 
 void broke(const char* what) {
     if (g_broken) return;
@@ -55,6 +56,23 @@ bool fireCopy(Ped p, grime::FireDo what) {
     __try {
         if (what == grime::FireDo::Light) gta::invoke<void>(kLight, p, 1.0f, -1, 0);
         else gta::invoke<void>(kPutOut, p, FALSE, FALSE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void sweatBroke(const char* what) {
+    if (!g_sweatBroken) logf("grime: %s faulted (guarded): sweat is not shared", what);
+    g_sweatBroken = true;
+}
+bool readSweat(Ped p, float& amount) {
+    __try {
+        amount = vimp::gamehost::ped::sweat({p.a, p.b});
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool sweatCopy(Ped p, float amount) {
+    __try {
+        vimp::gamehost::ped::set_sweat({p.a, p.b}, amount);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -104,6 +122,10 @@ void ours(Ped me, uint64_t now) {
     }
     if (!g_fireBroken && !readFire(me, s.onFire)) fireBroke("reading whether we burn");
     s.tellsFire = !g_fireBroken;
+    float sweat = 0;
+    if (!g_sweatBroken && !readSweat(me, sweat)) sweatBroke("reading our sweat");
+    s.tellsSweat = !g_sweatBroken;
+    if (s.tellsSweat) s.sweat = grime::wetStep(sweat);
     if (!g_sent.due(s, now)) return;
     pushNode(static_cast<uint16_t>(g_myId), grime::NODE_GRIME, grime::write(s));
     g_sent.done(s, now);
@@ -124,7 +146,7 @@ void theirs(uint64_t now) {
             continue;
         if (!(t.ped == rm.ped)) {  // a new copy: its player's wetness and blood go on it again
             t.ped = rm.ped;
-            t.wetAt = 0;
+            t.wetAt = t.sweatAt = 0;
             t.blood.fresh();
             t.fire = grime::Fire{};
         }
@@ -140,6 +162,17 @@ void theirs(uint64_t now) {
             if (!wetCopy(rm.ped, w, t.s.wet)) {
                 broke("wetting a copy");
                 return;
+            }
+        }
+        float sweat = 0;
+        if (t.s.tellsSweat && !g_sweatBroken && (!t.sweatAt || now - t.sweatAt >= grime::kFixMs)) {
+            t.sweatAt = now ? now : 1;
+            if (!readSweat(rm.ped, sweat)) sweatBroke("reading a copy's sweat");
+            else if (grime::sweatFix(sweat, t.s)) {
+                if (!sweatCopy(rm.ped, grime::wetAmount(t.s.sweat))) sweatBroke("setting a copy's sweat");
+                static uint32_t told = 0;
+                if (++told <= 20)
+                    logf("grime: player %u (%s): its copy's sweat set to %d of %d (it had %.2f)", r->first, rm.name.c_str(), t.s.sweat, grime::kWetSteps, sweat);
             }
         }
         grime::BloodDo b = t.blood.step(bloody, now);

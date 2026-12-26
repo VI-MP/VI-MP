@@ -96,8 +96,9 @@ int main() {
         Use u{kFlashlight, true, 0x45F9C754u};
         Use back;
         check(readGadget(writeGadget(u), back) && back == u, "the GADGET node read back as sent");
-        check(sendable(Use{0x362C337Eu, true, 5}) == Use{}, "a gun in hand sends an empty one");
-        check(!sendable(Use{kRod, true, 5}).light && sendable(Use{kRod, true, 5}).itemState == 5, "only the flashlight has a light");
+        check(sendable(Use{0x362C337Eu, true, 5}) == Use{0x362C337Eu, true, 0}, "a gun goes with its light");
+        check(sendable(Use{0, true, 5}) == Use{}, "empty hands send nothing");
+        check(!sendable(Use{kRod, true, 5}).light && sendable(Use{kRod, true, 5}).itemState == 5, "a rod has no light");
     }
     {
         Copy c;
@@ -122,7 +123,18 @@ int main() {
         check(!c.drifted(8, 0), "another object: a first set, not a drift");
         Copy bin;
         bin.set(Use{kBinoculars, true, 0}, 0);
-        check(bin.lightToSet(7) == -1, "only the flashlight has a light");
+        check(bin.lightToSet(7) == -1 && bin.gunLight(1) == -1, "binoculars have no light");
+        Copy gun;
+        gun.set(Use{0x362C337Eu, false, 0}, 0);
+        gun.checked = 1000;
+        check(gun.due(1001), "a gun's is looked at every frame");
+        check(gun.gunLight(1) == 0, "its player's laser is off and the copy's was made lit: put out");
+        check(gun.gunLight(0) == -1 && gun.gunLight(-1) == -1, "dark, without one, or unread: left");
+        gun.set(Use{0x362C337Eu, true, 0}, 0);
+        check(gun.gunLight(0) == 1 && gun.gunLight(1) == -1, "lit with its player's");
+        Copy old;
+        old.set(Use{}, 0);
+        check(old.gunLight(1) == -1, "an older client says nothing of its gun: left as it is");
     }
     {
         Copy c;

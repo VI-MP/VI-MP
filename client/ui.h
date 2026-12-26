@@ -125,6 +125,7 @@ Cam frameCamera() {
 
 // ---- name tags --------------------------------------------------------------------------------------
 void tag(uint16_t id, const Remote& rm, Vector3 mePos, const Cam& cam, uint64_t now) {
+    if (unseensync::hidden(id)) return;  // a script hid that player (unseen.h)
     Vector3 pp = entity_view::coords(rm.ped, FALSE);
     float dx = pp.x - mePos.x, dy = pp.y - mePos.y, dz = pp.z - mePos.z;
     float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -151,6 +152,7 @@ void tag(uint16_t id, const Remote& rm, Vector3 mePos, const Cam& cam, uint64_t 
     v.fade = std::clamp((s.tagRange - dist) / (s.tagRange * 0.4f), 0.0f, 1.0f);
     v.talking = g_voiceOn && g_voice.talking(id, now);
     v.typing = typingsync::typingNow(id, now);
+    v.stars = crimesync::starsOf(id);
     kit::tag(v);
 }
 
@@ -257,7 +259,7 @@ bool joinScreenOpen(Ped me, bool meValid, uint64_t now) {
     }
     if (g_myId >= 0) {
         if (g_joinScreenDone) return false;
-        if (g_cfg.scripts && scripts::joinBusy()) {
+        if (scripts::joinBusy()) {
             g_joinHideAfter = 0;
             return true;
         }
@@ -277,8 +279,7 @@ void drawJoinScreen(Ped me, bool meValid, uint64_t now) {
     kit::JoinScreenView j;
     j.server = g_cfg.server;
     j.player = g_cfg.name;
-    scripts::JoinProgress jp;
-    if (g_cfg.scripts) jp = scripts::joinProgress();
+    const scripts::JoinProgress jp = scripts::joinProgress();
     j.log = jp.log;
     j.resourceCount = jp.resourceCount;
 
@@ -303,7 +304,7 @@ void drawJoinScreen(Ped me, bool meValid, uint64_t now) {
             j.detail = "Contacting the server and waiting for a slot...";
             j.progress = 0.1f + 0.06f * (0.5f + 0.5f * std::sin(static_cast<float>(now % 1800) / 1800.f * 3.14159f));
         }
-    } else if (g_cfg.scripts && scripts::joinBusy()) {
+    } else if (scripts::joinBusy()) {
         const size_t resN = std::max<size_t>(jp.resourceCount, 1);
         const float dl = std::min(1.0f, static_cast<float>(jp.fileCount) / static_cast<float>(resN * 3 + 1));
         const float st = static_cast<float>(jp.startedCount) / static_cast<float>(resN);
@@ -332,23 +333,23 @@ void drawJoinScreen(Ped me, bool meValid, uint64_t now) {
 // ---- connection badge (bottom left) -------------------------------------------------------------------
 // The game's minimap comes up bottom left for a few seconds with the down arrow, under the badge and the chat
 // (12-13 screenshot). Nothing a script calls tells it is shown (two trace counts, with and without it, differ only
-// in stats and traffic), so the key does: while it is held and map_show_s after, both go up by map_lift, gliding.
+// in stats and traffic), so the key does: while it is held and mapShowMs after, both go up by mapLift, gliding.
 extern bool g_typing, g_menuOpen;  // further down
 uint64_t g_mapUntil = 0;
 bool g_mapKeyDown = false;
 void liftOverMap(uint64_t now) {
-    if (g_cfg.mapKey && g_cfg.mapLift > 0) {
+    if (g_cfg.mapKey) {
         bool down = gameInFront() && !g_typing && !g_menuOpen && (GetAsyncKeyState(g_cfg.mapKey) & 0x8000);
         if (down) g_mapUntil = now + static_cast<uint64_t>(g_cfg.mapShowMs);
         if (down && !g_mapKeyDown) logf("hud: the minimap key, the badge and the chat go up for %d ms", g_cfg.mapShowMs);
         g_mapKeyDown = down;
     }
-    // map_lift_vehicle: in a vehicle the game shows its minimap the whole time (12-13 screenshot), so they stay up
+    // In a vehicle the game shows its minimap the whole time (12-13 screenshot), so they stay up
     // while we sit in one, and come down when we get out (the minimap goes with us).
-    // Higher than the key's lift (map_lift_vehicle, 250): the car's minimap has the status icons over its top edge
+    // Higher than the key's lift (mapLiftCar): the car's minimap has the status icons over its top edge
     // (12-13 screenshot of beta.5: the badge covered them at 200).
     bool inCar = false;
-    if (g_cfg.mapLiftVehicle && g_cfg.mapLiftCar > 0) {
+    {
         static bool was = false;
         Ped me = pedread::local_ped();
         bool in = me.valid() && pedread::read(me, pedread::State::in_any_vehicle);
@@ -838,7 +839,7 @@ void onChat(const std::vector<uint8_t>& b) {
 
 // ---- every frame ---------------------------------------------------------------------------------------
 // Draws the tags, the list and the badge; returns how many players are near (shown as peds).
-// pause_hide_hud: the game's pause menu (Escape) is up (pausekeep.h): our interface goes with the game's, as in GTA
+// The game's pause menu (Escape) is up (pausekeep.h): our interface goes with the game's, as in GTA
 // Online, but for the connection-lost box and the join screen (12-13: the chat, the list and the badge stayed over
 // the menu). Set by tick before draw.
 bool g_pauseHud = false;

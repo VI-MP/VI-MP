@@ -37,7 +37,7 @@ struct Hooks {
 // gameBase: the game's module; build: its build stamp. False (and logged) when it stays off.
 bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks);
 bool on();
-// The game's functions back as they were: before vimp.asi goes while the game goes on.
+// The game's functions back as they were: before vimp.dll goes while the game goes on.
 void stop();
 
 }  // namespace pausemenu

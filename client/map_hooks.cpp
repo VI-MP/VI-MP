@@ -1,4 +1,4 @@
-// Native pause-map hooks for game build 1.0.2.1. Use the same guarded patcher as vimp_stream
+// Native pause-map hooks for game build 1.0.2.1. Use the same guarded patcher as VISE
 // (VISE, MIT, third_party/vise_vfs/LICENSE). No script can supply a code address or patch bytes.
 #include "map_hooks.h"
 #include "third_party/vise_vfs/hook_memory.hpp"

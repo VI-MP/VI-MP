@@ -1,6 +1,6 @@
 [package]
 name = "vimp"
-version = "0.3.10-beta.2"
+version = "0.4.0-beta.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "VI:MP: install the client, list servers, host, and start the game connected (std only)."
@@ -22,7 +22,7 @@ tao = "0.38"
 webview2-com = "0.39"
 windows-core = "0.62"
 # In-game pages (cli/src/nui_surface.rs): the page window captured with Windows.Graphics.Capture into shared
-# memory that vimp.asi draws in the game, and the game's input read back from shared memory. Same crate, more features.
+# memory that vimp.dll draws in the game, and the game's input read back from shared memory. Same crate, more features.
 windows = { version = "0.62", features = [
     "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell",
     "Foundation", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11",

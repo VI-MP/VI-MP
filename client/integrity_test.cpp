@@ -63,6 +63,9 @@ int main() {
         check(layerRoot(normDir("C:\\Vodka\\vodka-win64")) == "c:\\vodka\\vodka-win64\\", "VODKA: the program's folder");
         check(layerRoot(normDir("D:\\src\\larp\\target\\release")) == "d:\\src\\larp\\", "built from source: above target\\release");
         check(layerRoot(normDir("D:\\src\\bogdy\\target\\amd")) == "d:\\src\\bogdy\\", "and above target\\amd");
+        check(layerRoot(normDir("Z:\\WinMac\\target\\x86_64-pc-windows-gnullvm\\release")) == "z:\\winmac\\", "built for a named target: above target too");
+        check(layerRoot(normDir("Z:\\WinMac\\target\\engine\\x86_64-pc-windows-gnullvm\\release")) == "z:\\winmac\\", "and WinMac's ready-built engine");
+        check(layerRoot(normDir("Z:\\target\\x86_64-pc-windows-gnullvm\\release")) == "z:\\target\\x86_64-pc-windows-gnullvm\\release\\", "a target folder at a drive's top gives no drive");
         check(layerRoot(normDir("D:\\games\\release")) == "d:\\games\\release\\", "a release folder without target is itself");
         check(layerRoot(normDir("C:\\bin")) == "c:\\bin\\", "never a whole drive");
         check(layerRoot("") == "", "nothing known stays nothing");
@@ -120,6 +123,14 @@ int main() {
               {"C:\\VIctory\\xinput1_4.dll", kPlaceGame},
               {"C:\\Users\\ana\\AppData\\Local\\victory\\cache\\images\\victory-image-b99f876b74d4a77f.dll", kPlaceGame},
               {"C:\\VIctory\\mods\\vimp.asi", kPlaceMods}}},
+            {"WinMac (on a Mac, under Wine: Z: is the Mac's root, the mods are the session's)", "Z:\\Users\\ana\\WinMac\\target\\engine\\x86_64-pc-windows-gnullvm\\release",
+             "Z:\\Users\\ana\\Library\\Application Support\\VI-MP\\Play\\1\\mods",
+             {{"LOCALAPPDATA", local}},
+             {{"Z:\\Users\\ana\\WinMac\\target\\engine\\x86_64-pc-windows-gnullvm\\release\\winmac.exe", kPlaceGame},
+              {"Z:\\Users\\ana\\WinMac\\target\\metal\\x86_64-windows\\winmac_metal.dll", kPlaceGame},
+              {"C:\\Users\\ana\\AppData\\Local\\winmac\\cache\\images\\winmac-image-b99f876b74d4a77f.dll", kPlaceGame},
+              {"Z:\\Users\\ana\\Library\\Application Support\\VI-MP\\Play\\1\\mods\\vimp.asi", kPlaceMods},
+              {"Z:\\Users\\ana\\Downloads\\inject.dll", kPlaceOther}}},
         };
         const std::string win = normDir("C:\\Windows");
         for (const Build& b : builds) {

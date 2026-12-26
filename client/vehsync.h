@@ -1,8 +1,7 @@
 // A vehicle's look and state the same in every game: its preset (variant, paint and fitted parts), its doors, tyres,
 // windows and health, whether it burns out and its headlights go from whoever drives it to the others in
 // NODE_VEHSTATE (vehstate.h), and their copies apply what differs.
-// vimp.ini: veh_state=0 turns the whole node off; veh_look the preset, veh_parts the doors, tyres, windows and
-// health, veh_lights the headlights and high beams. Included by vimp.cpp inside its
+// Included by vimp.cpp inside its
 // namespace, after pendingguard.h; log lines start "veh state:", "veh look:", "veh paint:" and
 // "veh lights:".
 //
@@ -62,7 +61,7 @@ struct Known {
 };
 std::map<uint16_t, Known> g_known;
 // C12: windows and tyres others broke on their copies of our vehicles (KIND_VEH_HIT), broken on ours at the next step.
-struct HitIn { uint16_t net; uint8_t windows, tyres; };
+struct HitIn { uint16_t net; uint8_t windows, tyres, engine, tank; };
 std::vector<HitIn> g_hitsIn;
 // D2: doors others opened or shut on their copies of our vehicles (KIND_VEH_DOORS), moved on ours at the next step.
 struct DoorsIn { uint16_t net; uint8_t moved, open; };
@@ -97,7 +96,7 @@ struct Copy {
     uint64_t busyUntil = 0, saidAt = 0;
     Entity seats[4] = {};
     bool seatsRead = false, weIn = false;
-    bool wrecked = false;  // blown up here because its driver's blew up (veh_wreck)
+    bool wrecked = false;  // blown up here because its driver's blew up
     vehstate::EngineWatch engine;  // D8
     bool horn = false, engineOn = false, sirenAudio = false, locked = false;  // horn: the copy's is sounding (ours)
     uint64_t sirenAt = 0;     // when the copy's siren was last set (at most every 1.5 s)
@@ -110,10 +109,14 @@ struct Copy {
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;     // what its driver's were when last set here
     uint64_t indicatorsAt = 0;  // when the copy's indicators were last set
-    uint32_t radio = 0;
+    vehstate::RadioWatch radio;  // D9
+    uint16_t loose = 0;  // D11: the parts taken off it here as its owner's
+    uint8_t rolled = 0;  // D12: its windows that are only rolled down
     // C12: windows and tyres broken here that we told its owner of (KIND_VEH_HIT), and when we last looked.
     uint8_t toldWindows = 0, toldTyres = 0;
     uint64_t hitScanAt = 0;
+    vehstate::HurtWatch engineHurt, tankHurt;
+    uint64_t hurtLookAt = 0;
     vehstate::DoorWatch doors;  // D2: doors opened or shut here by us
     uint64_t doorsPutAt = 0;    // when its doors were last moved as its owner's: still swinging for a while
     // Windows smashed on it (SMASH_VEHICLE_WINDOW): looked at again at smashCheckAt, and removed if still there.
@@ -128,19 +131,11 @@ uint64_t g_lastStep = 0;
 bool on() {
     if (g_on >= 0) return g_on == 1;
     g_on = 0;
-    if (!g_cfg.vehState) {
-        logf("veh state: off: veh_state=0");
-        logf("veh look: off: veh_state=0");
-        logf("veh lights: off: veh_state=0");
-        g_look = g_lights = 0;
-        return false;
-    }
     g_on = 1;
-    logf("veh state: on (node %u; parts %d)", vehstate::NODE_VEHSTATE, (int)g_cfg.vehParts);
+    logf("veh state: on (node %u)", vehstate::NODE_VEHSTATE);
     g_look = 0;
     g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
-    if (!g_cfg.vehLook) logf("veh look: off: veh_look=0");
-    else if (!g_base) logf("veh look: off: no game image");
+    if (!g_base) logf("veh look: off: no game image");
     else if (!headMatches(g_base, kLookComp) || !headMatches(g_base, kObjectFromRef)) {
         const GameFn& f = !headMatches(g_base, kLookComp) ? kLookComp : kObjectFromRef;
         logf("veh look: off: the %s at +0x%X is not what the dump has (%s)", f.what, f.rva, headText(g_base, f.rva).c_str());
@@ -158,8 +153,7 @@ bool on() {
         logf("veh paint: on (mod-slot natives found; Kerosene vehcustom path)");
     }
     g_lights = 0;
-    if (!g_cfg.vehLights) logf("veh lights: off: veh_lights=0");
-    else if (!g_base) logf("veh lights: off: no game image");
+    if (!g_base) logf("veh lights: off: no game image");
     else {
         const GameFn* wrong = nullptr;
         for (const GameFn* f : {&kStateStore, &kStateBool, &kObjectFromRef})
@@ -332,8 +326,28 @@ bool askParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere) {
     }
 }
 
+// The windows of `gone`, just read, that are only rolled down (vehstate::rolledDown). A query that fails: broken, as before.
+uint8_t readRolled(Vehicle v, uint8_t gone, uint8_t wasGone, uint8_t wasRolled) {
+    if (!gone) return 0;
+    __try {
+        return vehstate::rolledDown(gone, wasGone, wasRolled, vimp::gamehost::vehicle_glass_whole({v.a, v.b}));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool rollWindows(Vehicle v, uint8_t mask, bool down) {
+    __try {
+        for (int i = 0; i < 6; ++i)
+            if (mask & (1 << i)) vimp::gamehost::roll_vehicle_window({v.a, v.b}, i, down);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool readParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere = 0) {
-    if (!g_cfg.vehParts || g_partsBroken) return false;
+    if (g_partsBroken) return false;
     if (askParts(v, b, doorsWere)) return true;
     g_partsBroken = true;
     logf("veh state: parts off: a vehicle query failed (guarded)");
@@ -343,9 +357,9 @@ bool readParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere = 0)
 // What differs between `have` and `want` is put on `v`. Returns the calls made, -1 when one failed. `made`: the copy was
 // just made, so a door it lacks was lost before, elsewhere.
 // smash: a window broken now breaks (SMASH_VEHICLE_WINDOW, its glass falls) and is added to `smashed`; else it is
-// removed (REMOVE_VEHICLE_WINDOW), as on a copy just made.
+// removed (REMOVE_VEHICLE_WINDOW), as on a copy just made. rolled: the windows that are only down at its owner's.
 int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t (&want)[vehstate::kParts], bool made,
-             bool smash, uint8_t& smashed) {
+             bool smash, uint8_t rolled, uint8_t& smashed) {
     __try {
         uint8_t have[vehstate::kParts];
         std::memcpy(have, have0, sizeof have);
@@ -383,7 +397,9 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
                 ++calls;
             }
             if ((want[vehstate::kWindows] & bit) && !(have[vehstate::kWindows] & bit)) {
-                if (smash) {
+                if (rolled & bit) {
+                    vimp::gamehost::roll_vehicle_window({v.a, v.b}, i, true);
+                } else if (smash) {
                     // SMASH_VEHICLE_WINDOW (natives batch 1: OpenRage "model-verified"; its handler, rva 0x04A95660,
                     // reads the vehicle and the window index as REMOVE_VEHICLE_WINDOW's does and calls the game's
                     // damage on that window's part).
@@ -425,7 +441,7 @@ bool removeWindows(Vehicle v, uint8_t mask) {
 
 // Others' hits on our vehicle `v`: each window still intact is smashed, each tyre not burst is burst. The calls made
 // (0: all were broken already), -1 when one failed.
-int breakOurs(Vehicle v, uint8_t windows, uint8_t tyres) {
+int breakOurs(Vehicle v, uint8_t windows, uint8_t tyres, uint8_t engine, uint8_t tank) {
     __try {
         int calls = 0;
         for (int i = 0; i < 6; ++i) {
@@ -437,6 +453,10 @@ int breakOurs(Vehicle v, uint8_t windows, uint8_t tyres) {
                 gta::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
                 ++calls;
             }
+        }
+        if (engine || tank) {
+            vimp::gamehost::hurt_vehicle({v.a, v.b}, engine / 250.f, tank / 250.f);
+            ++calls;
         }
         return calls;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -567,7 +587,7 @@ bool readDirt(Vehicle v, float& dirt) {
 }
 int g_roofSeen = -1;  // the last roof state read on our vehicle, logged when it changes
 uint64_t g_hornSaidAt = 0;
-// enter_lock_door (passenger.h) locks a car's driver's door here for a moment while we get in by G; the car's lock
+// passenger.h locks a car's driver's door here for a moment while we get in by G; the car's lock
 // status reads 11 meanwhile. That lock is ours alone: a car we own is not sent as locked for it (the lock status it
 // had before is), or every copy of it was locked with SET_VEHICLE_DOORS_LOCKED 2 and stayed so.
 Vehicle g_doorLockHere;
@@ -590,7 +610,7 @@ bool engineWanted(uint16_t net) {
 }
 
 // S6/S7/S8 guarded native helpers (hashes verified against client/host/natives.h).
-bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
+bool readPolish(Vehicle v, Ped me, vehstate::State& st, bool say = true) {
     if (g_polishBroken) return false;
     __try {
         if (pedInSeat(v, -1) == me && gta::invoke<BOOL>(kPressingHorn, me)) {
@@ -601,7 +621,7 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
         float dirt = 0.f;
         if (readDirt(v, dirt)) st.dirt = static_cast<uint8_t>(dirt * vehstate::kDirtSteps + 0.5f);
         int roof = gta::invoke<int>(kRoofState, v);
-        if (roof != g_roofSeen) {
+        if (say && roof != g_roofSeen) {
             if (g_roofSeen >= 0 || roof) logf("veh polish: ours: convertible roof state %d (was %d)", roof, g_roofSeen);
             g_roofSeen = roof;
         }
@@ -615,6 +635,7 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
         st.flags3 |= vehstate::kEngineKnown;
         if (vehstate::gearUp(gta::invoke<int>(kGearState, v))) st.flags3 |= vehstate::kGearUp;
         if (vimp::gamehost::vehicle_searchlight({v.a, v.b})) st.flags3 |= vehstate::kSearchlight;
+        st.loose = vimp::gamehost::vehicle_parts_off({v.a, v.b}, vehstate::kLooseBones, vehstate::kLooseCount);
         int lockSt = v == g_doorLockHere ? g_doorLockWas : gta::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
         if (pedread::in_vehicle(me, v)) {
@@ -813,9 +834,17 @@ void applyPolish(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint6
             c.locked = wantLock;
             ++g_polishApplied;
         }
-        if ((st.flags2 & vehstate::kRadioKnown) && st.radioStation != c.radio) {
-            c.radio = st.radioStation;
+        if (c.radio.set((st.flags2 & vehstate::kRadioKnown) ? st.radioStation : 0, now)) {
+            const vimp::gamehost::EntityRef car{c.v.a, c.v.b};
+            const uint32_t plays = c.radio.plays;
+            const bool on = plays && vimp::gamehost::play_vehicle_radio(car, static_cast<int>(std::min(plays, 255u)) - 1);
+            if (!on) vimp::gamehost::release_vehicle_radio(car);
             ++g_polishApplied;
+            static int lines = 0;
+            if (lines < 40) {
+                ++lines;
+                logf("veh polish: copy of vehicle %u: radio %s (station %u)", net, on ? "on as its driver's" : plays ? "not put on" : "off", plays);
+            }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_polishBroken = true;
@@ -864,9 +893,21 @@ void send(uint16_t net, Known& k, const vehstate::State& st) {
 // goes to its owner (KIND_VEH_HIT, through the server), whose game breaks it on the car itself (SMASH_VEHICLE_WINDOW,
 // SET_VEHICLE_TYRE_BURST) and tells everyone in its VEHSTATE, as a window it broke itself.
 
+// A vehicle our game moves: ours, or a car of the street we share (trafficsync.h).
+struct Held { Vehicle veh; };
+std::optional<Held> held(uint16_t net) {
+    for (auto& [l, mv] : g_myVehicles)
+        if (mv.net == net && ENTITY::DOES_ENTITY_EXIST(mv.veh)) return Held{mv.veh};
+    std::vector<std::pair<uint16_t, Vehicle>> street;
+    trafficsync::shared(street);
+    for (const auto& [n, v] : street)
+        if (n == net && ENTITY::DOES_ENTITY_EXIST(v)) return Held{v};
+    return std::nullopt;
+}
+
 // A KIND_VEH_HIT for one of our vehicles (from the network, broken at the next step). At most 64 waiting.
-void onHit(uint16_t net, uint8_t windows, uint8_t tyres) {
-    if (g_hitsIn.size() < 64) g_hitsIn.push_back({net, windows, tyres});
+void onHit(uint16_t net, uint8_t windows, uint8_t tyres, uint8_t engine, uint8_t tank) {
+    if (g_hitsIn.size() < 64) g_hitsIn.push_back({net, windows, tyres, engine, tank});
 }
 
 void takeHits(uint64_t now) {
@@ -878,22 +919,20 @@ void takeHits(uint64_t now) {
             g_hitsIn.push_back(h);
             continue;
         }
-        const MyVehicle* mine = nullptr;
-        for (auto& [l, mv] : g_myVehicles)
-            if (mv.net == h.net && ENTITY::DOES_ENTITY_EXIST(mv.veh)) mine = &mv;
+        const std::optional<Held> mine = held(h.net);
         if (!mine) {
             logf("veh hits: vehicle %u: windows 0x%02X tyres 0x%02X broken by another player, but it is not one of ours here",
                  h.net, h.windows, h.tyres);
             continue;
         }
-        int calls = breakOurs(mine->veh, h.windows & vehstate::kHitMask, h.tyres & vehstate::kHitMask);
+        int calls = breakOurs(mine->veh, h.windows & vehstate::kHitMask, h.tyres & vehstate::kHitMask, h.engine, h.tank);
         if (calls < 0) {
             logf("veh hits: vehicle %u: breaking them failed (guarded)", h.net);
             continue;
         }
         g_known[h.net].hitAt = now;
-        logf("veh hits: ours (vehicle %u): windows 0x%02X tyres 0x%02X broken by another player (%d calls)", h.net, h.windows,
-             h.tyres, calls);
+        logf("veh hits: ours (vehicle %u): windows 0x%02X tyres 0x%02X broken, engine -%u/250 tank -%u/250 by another player (%d calls)",
+             h.net, h.windows, h.tyres, h.engine, h.tank, calls);
     }
 }
 
@@ -910,9 +949,7 @@ void takeDoors(uint64_t now) {
     std::vector<DoorsIn> in;
     in.swap(g_doorsIn);
     for (const DoorsIn& d : in) {
-        const MyVehicle* mine = nullptr;
-        for (auto& [l, mv] : g_myVehicles)
-            if (mv.net == d.net && ENTITY::DOES_ENTITY_EXIST(mv.veh)) mine = &mv;
+        const std::optional<Held> mine = held(d.net);
         if (!mine) continue;
         const int calls = moveDoors(mine->veh, d.moved & vehstate::kHitMask, d.open);
         g_known[d.net].hitAt = now;  // read and sent wherever we are, as a hit
@@ -938,11 +975,34 @@ void reportDoors(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uin
     logf("veh doors: vehicle %u: we moved doors 0x%02X on our copy, open 0x%02X: its owner is told", net, tell, now6);
 }
 
+// What the copy's engine and tank lost by us since the last look (vehstate::HurtWatch). False: a query failed.
+bool lookHurt(Ped me, Copy& c) {
+    __try {
+        const vimp::gamehost::EntityRef v{c.v.a, c.v.b};
+        const bool byUs = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(c.v, me, TRUE, TRUE) != FALSE;
+        c.engineHurt.look(vehstate::health(vimp::gamehost::vehicle_engine_health(v)), byUs);
+        c.tankHurt.look(vehstate::health(vimp::gamehost::vehicle_tank_health(v)), byUs);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool g_hurtBroken = false;
+
 // Within 3 s of our last shot, every 300 ms, each copy within 150 m (the server's VEH_HIT_REACH) is read: what broke
 // on it that we did not put there and its owner does not say goes to its owner, once.
 void reportHits(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uint64_t now) {
-    if (!g_srvVehHits || !c.haveRead || !g_lastShotSent || now - g_lastShotSent > 3000 || now - c.hitScanAt < 300) return;
-    if (now - c.since < 1500 || now < c.partsAfter) return;
+    if (!g_srvVehHits || !c.haveRead || now - c.since < 1500 || now < c.partsAfter) return;
+    const bool shooting = g_lastShotSent && now - g_lastShotSent <= 3000;
+    // Its health is known before the first shot: looked at once a second while we do not shoot.
+    if (!g_hurtBroken && now - c.hurtLookAt >= (shooting ? 300u : 1000u)) {
+        c.hurtLookAt = now;
+        if (!lookHurt(me, c)) {
+            g_hurtBroken = true;
+            logf("veh hits: engine and tank off: a vehicle query failed (guarded)");
+        }
+    }
+    if (!shooting || now - c.hitScanAt < 300) return;
     c.hitScanAt = now;
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE), p = ENTITY::GET_ENTITY_COORDS(c.v, FALSE);
     float dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z;
@@ -953,11 +1013,14 @@ void reportHits(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uint
                                            want.parts[vehstate::kWindows], c.toldWindows);
     const uint8_t t = vehstate::brokenHere(real[vehstate::kTyres], c.have.parts[vehstate::kTyres], want.parts[vehstate::kTyres],
                                            c.toldTyres);
-    if (!w && !t) return;
+    const bool blast = boom::g_oursAt && now - boom::g_oursAt < vehstate::kBlastMs;
+    const uint8_t engine = c.engineHurt.tell(blast), tank = c.tankHurt.tell(blast);
+    if (!w && !t && !engine && !tank) return;
     c.toldWindows |= w;
     c.toldTyres |= t;
-    sendBlob(KIND_VEH_HIT, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8), w, t});
-    logf("veh hits: vehicle %u: we broke windows 0x%02X tyres 0x%02X on our copy: its owner is told", net, w, t);
+    sendBlob(KIND_VEH_HIT, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8), w, t, engine, tank});
+    logf("veh hits: vehicle %u: we broke windows 0x%02X tyres 0x%02X, engine -%u/250 tank -%u/250 on our copy: its owner is told", net,
+         w, t, engine, tank);
 }
 
 void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now);
@@ -998,7 +1061,10 @@ void ours(Ped me, uint64_t now) {
         // A car handed to us keeps the preset it came with: our copy of it may not have taken it.
         if (!restoring && readPreset(mv.veh, preset) && preset && !(mv.handed && st.preset)) st.preset = preset;
         uint8_t parts[vehstate::kParts];
-        if (!restoring && readParts(mv.veh, parts, st.parts[vehstate::kDoorsOpen])) std::memcpy(st.parts, parts, sizeof st.parts);
+        if (!restoring && readParts(mv.veh, parts, st.parts[vehstate::kDoorsOpen])) {
+            st.rolled = readRolled(mv.veh, parts[vehstate::kWindows], st.parts[vehstate::kWindows], st.rolled);
+            std::memcpy(st.parts, parts, sizeof st.parts);
+        }
         bool burning = false;
         askBurnout(mv.veh, burning);
         st.flags = burning ? vehstate::kBurnout : 0;
@@ -1017,13 +1083,14 @@ void ours(Ped me, uint64_t now) {
         st.flags2 = 0;
         st.radioStation = 0;
         bool dead = false;
-        if (!restoring && g_cfg.vehWreck && !g_wreckBroken && isWreck(mv.veh, dead) && dead) st.flags2 |= vehstate::kWrecked;
+        if (!restoring && !g_wreckBroken && isWreck(mv.veh, dead) && dead) st.flags2 |= vehstate::kWrecked;
         readPolish(mv.veh, me, st);
         if (restoring) {
             // Keep the last known body while still reporting lights, horn and locks.
             constexpr uint8_t body = vehstate::kWrecked | vehstate::kBodyKnown;
             st.flags2 = static_cast<uint8_t>((st.flags2 & ~body) | (k.st.flags2 & body));
             st.dirt = k.st.dirt;
+            st.loose = k.st.loose;
             st.flags3 = static_cast<uint8_t>((k.st.flags3 & ~vehstate::kEngineKnown) | (st.flags3 & vehstate::kEngineKnown));
         }
         if (!(k.read == mv.veh)) {
@@ -1039,6 +1106,75 @@ void ours(Ped me, uint64_t now) {
             logf("veh state: ours (vehicle %u) sent: %s", mv.net, partsText(st).c_str());
         }
         send(mv.net, k, changed ? st : k.st);
+    }
+}
+
+// The cars of the street our game shares (trafficsync.h). Only their model and poses went out: in the others' games each
+// had a colour of its own and stayed dark and whole, whatever hit it. Now they are read as our vehicles are, a few at
+// each step, and what changed is sent in the same node, which the copies already take.
+constexpr size_t kStreetALook = 4;  // four times a second: 28 cars, the most one game shares, in under 2 s
+bool g_streetOff = false;
+uint16_t g_streetLast = 0;
+uint32_t g_streetSent = 0;
+
+void readStreet(Vehicle v, Ped me, vehstate::State& st) {
+    uint32_t preset = 0;
+    if (g_look == 1 && readPreset(v, preset) && preset) st.preset = preset;
+    uint8_t parts[vehstate::kParts];
+    if (readParts(v, parts, st.parts[vehstate::kDoorsOpen])) std::memcpy(st.parts, parts, sizeof st.parts);
+    st.flags = 0;
+    bool lit = false, high = false;
+    if (readLights(v, lit, high))
+        st.flags |= vehstate::kLightsKnown | (lit ? vehstate::kLights : 0) | (high ? vehstate::kHighBeams : 0);
+    uint8_t indicators = 0;
+    if (readIndicators(v, indicators)) st.flags |= indicators;
+    uint32_t pri = 0, sec = 0;
+    if (g_paint == 1 && readPaint(v, pri, sec)) {
+        st.paintPri = pri;
+        st.paintSec = sec;
+    }
+    st.flags2 = 0;
+    st.radioStation = 0;
+    bool dead = false;
+    if (!g_wreckBroken && isWreck(v, dead) && dead) st.flags2 |= vehstate::kWrecked;
+    readPolish(v, me, st, false);
+    // The game locks some of its cars its own way: said, no one could take their copies.
+    st.flags2 &= static_cast<uint8_t>(~vehstate::kDoorsLocked);
+}
+
+void street(Ped me, uint64_t now) {
+    if (g_streetOff) return;
+    std::vector<std::pair<uint16_t, Vehicle>> cars;
+    trafficsync::shared(cars);
+    if (cars.empty()) return;
+    std::vector<uint16_t> nets;
+    for (const auto& c : cars) nets.push_back(c.first);
+    nets = vehstate::turns(std::move(nets), g_streetLast, kStreetALook);
+    // One that others just hit is looked at each time: they wait to see it.
+    for (const auto& c : cars) {
+        auto k = g_known.find(c.first);
+        if (k != g_known.end() && k->second.hitAt && now - k->second.hitAt < 3000 &&
+            std::find(nets.begin(), nets.end(), c.first) == nets.end())
+            nets.push_back(c.first);
+    }
+    for (const auto& [net, v] : cars) {
+        if (std::find(nets.begin(), nets.end(), net) == nets.end() || !ENTITY::DOES_ENTITY_EXIST(v)) continue;
+        if (tuningsync::blocked(net, now) || deformationsync::restoring(net)) continue;
+        Known& k = g_known[net];
+        vehstate::State st = k.st;
+        // What fails on a car of the street turns this off, never the same for the players' cars.
+        const auto was = std::make_tuple(g_look, g_lights, g_paint, g_partsBroken, g_polishBroken, g_wreckBroken);
+        readStreet(v, me, st);
+        if (was != std::make_tuple(g_look, g_lights, g_paint, g_partsBroken, g_polishBroken, g_wreckBroken)) {
+            std::tie(g_look, g_lights, g_paint, g_partsBroken, g_polishBroken, g_wreckBroken) = was;
+            g_streetOff = true;
+            logf("veh state: the street's cars off: reading vehicle %u failed (guarded)", net);
+            return;
+        }
+        if (k.any && !vehstate::differs(st, k.st)) continue;
+        if (g_streetSent++ < 5 || g_streetSent % 100 == 0)
+            logf("veh state: the street's vehicle %u sent: %s, preset 0x%08X (%u so far)", net, partsText(st).c_str(), st.preset, g_streetSent);
+        send(net, k, st);
     }
 }
 
@@ -1160,13 +1296,43 @@ void watchBoarding(Ped me, uint64_t now) {
     }
 }
 
+// D11: the bumpers, wings, mirrors and other parts its owner's lost come off the copy too. They fall, as a door does, but
+// on a copy just made they are gone from the start.
+void looseUp(uint16_t net, Copy& c, uint16_t want) {
+    const uint16_t todo = static_cast<uint16_t>(want & ~c.loose);
+    c.loose |= want;
+    if (!todo || g_polishBroken) return;
+    int off = 0;
+    __try {
+        for (int i = 0; i < vehstate::kLooseCount; ++i)
+            if (todo & 1 << i) off += vimp::gamehost::break_vehicle_part({c.v.a, c.v.b}, vehstate::kLooseBones[i], !c.partsSettled) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_polishBroken = true;
+        ++g_polishErrors;
+        logf("veh polish: off: taking a part off a copy failed (guarded)");
+        return;
+    }
+    static int lines = 0;
+    if (lines < 40) {
+        ++lines;
+        logf("veh polish: copy of vehicle %u: parts 0x%04X off as its owner's (%d taken off here%s)", net, todo, off,
+             c.partsSettled ? "" : ", made so");
+    }
+}
+
 // The parts and the burnout on a copy: only what differs from what we last put on it.
-void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t now) {
+void repairAndBreak(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uint64_t now) {
     if (now - c.since < 1500 || now < c.partsAfter) return;
-    if (g_cfg.vehParts && !g_partsBroken) {
+    if (!g_partsBroken) {
         if (!c.haveRead) {
             if (!readParts(c.v, c.have.parts)) return;
             c.haveRead = true;
+            c.rolled = readRolled(c.v, c.have.parts[vehstate::kWindows], 0, 0);
+            c.loose = 0;  // looked at again, each on the vehicle itself
+        }
+        if (now >= c.busyUntil && vehstate::looseRepair(c.loose, want)) {
+            c.have.parts[vehstate::kBody] = 0;  // so that it is repaired below, however little else was broken
+            c.loose = 0;
         }
         // C12: what we told its owner of and it now says is broken was broken here already: nothing to put on.
         for (auto [k, told] : {std::pair<int, uint8_t*>{vehstate::kWindows, &c.toldWindows}, {vehstate::kTyres, &c.toldTyres}}) {
@@ -1185,6 +1351,12 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
             }
             c.smashCheck = 0;
         }
+        // Rolled up again: only that, no repair.
+        if (const uint8_t up = static_cast<uint8_t>(c.rolled & ~want.parts[vehstate::kWindows])) {
+            c.rolled &= static_cast<uint8_t>(~up);
+            c.have.parts[vehstate::kWindows] &= static_cast<uint8_t>(~up);
+            if (rollWindows(c.v, up, false)) logf("veh state: vehicle %u: windows 0x%02X rolled up", net, up);
+        }
         uint8_t to[vehstate::kParts];
         std::memcpy(to, want.parts, sizeof to);
         bool busy = now < c.busyUntil;
@@ -1196,7 +1368,9 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
             const bool repaired = vehstate::needsRepair(c.have.parts, to);
             uint8_t smashed = 0;
             const bool smash = vehstate::smashLive(now - c.since) && !g_noSmash.count(modelOf(c.v));
-            int calls = putParts(c.v, c.have.parts, to, !c.partsSettled, smash, smashed);
+            const bool engineSet = repaired || std::abs(to[vehstate::kEngine] - c.have.parts[vehstate::kEngine]) >= 8;
+            if (engineSet && g_srvVehHits && !g_hurtBroken) lookHurt(me, c);  // what we shot off it since the last look
+            int calls = putParts(c.v, c.have.parts, to, !c.partsSettled, smash, want.rolled, smashed);
             if (calls < 0) {
                 g_partsBroken = true;
                 logf("veh state: parts off: a vehicle setter failed (guarded)");
@@ -1206,7 +1380,13 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
                 c.smashCheck |= smashed;
                 c.smashCheckAt = now + 1000;
             }
+            const uint8_t down = want.rolled & to[vehstate::kWindows] & (repaired ? 0xFF : ~c.have.parts[vehstate::kWindows]);
+            c.rolled = static_cast<uint8_t>((repaired ? 0 : c.rolled) | down);
+            if (down) logf("veh state: vehicle %u: windows 0x%02X rolled down", net, down);
+            if (engineSet) c.engineHurt.put(to[vehstate::kEngine]);
+            if (repaired) c.tankHurt.put(250);
             if (repaired) {
+                c.loose = 0;
                 tuningsync::invalidate(net, now);
                 deformationsync::invalidate(net, now);
                 c.toldWindows = c.toldTyres = 0;  // whole again
@@ -1219,6 +1399,7 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
                      busy ? " (doors left: someone gets in or out)" : "", c.partsSettled ? "" : " (made so)");
             }
         }
+        looseUp(net, c, want.loose);
         c.partsSettled = true;
     }
 }
@@ -1299,6 +1480,14 @@ void copies(Ped me, uint64_t now) {
         if (ENTITY::DOES_ENTITY_EXIST(c.v)) stopHorn(c.v);
         c.horn = false;
     }
+    // Its radio is the game's again: whoever drives it tunes it.
+    for (auto& [net, c] : g_copies) {
+        if (!c.radio.plays) continue;
+        auto f = g_remotes.find(net);
+        if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
+        c.radio = {};
+        if (!g_polishBroken && ENTITY::DOES_ENTITY_EXIST(c.v)) vimp::gamehost::release_vehicle_radio({c.v.a, c.v.b});
+    }
     // Nor does it stay locked because its last driver's was. 12-17 test of 0.3.5-beta.3: a player jacked our car, got
     // out, and we could never get back in. His game sent it locked (its driver's door locked for a moment by G, see
     // g_doorLockHere), our copy was locked to match, and the server gave us the wheel back while it was: ours from then
@@ -1335,7 +1524,7 @@ void copies(Ped me, uint64_t now) {
             applySiren(c.v);
             c.sirenParts = true;
         }
-        bool wreck = (st.flags2 & vehstate::kWrecked) && g_cfg.vehWreck && !g_wreckBroken;
+        bool wreck = (st.flags2 & vehstate::kWrecked) && !g_wreckBroken;
         if (wreck && !c.wrecked && now - c.since >= 1500) {
             c.wrecked = true;
             bool quiet = now - c.since < 3000;  // the copy was made of a wreck
@@ -1350,7 +1539,7 @@ void copies(Ped me, uint64_t now) {
         }
         if (!wreck) c.wrecked = false;
         if (c.wrecked) continue;  // a wreck is left as it is
-        repairAndBreak(net, c, k->second.st, now);
+        repairAndBreak(me, net, c, k->second.st, now);
         reportHits(me, net, c, k->second.st, now);
         reportDoors(me, net, c, k->second.st, now);
         lightUp(net, c, k->second.st.flags, now);
@@ -1370,6 +1559,7 @@ void step(Ped me, uint64_t now) {
     if (now - g_lastStep < 250) return;
     g_lastStep = now;
     ours(me, now);
+    street(me, now);
     copies(me, now);
 }
 

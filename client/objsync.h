@@ -14,6 +14,7 @@
 #pragma once
 
 namespace movedsync { void answered(const std::vector<uint8_t>& b); }  // movedsync.h, after this
+namespace doorsync { void answered(const std::vector<uint8_t>& b); }   // doorsync.h, after that
 
 namespace objsync {
 
@@ -62,13 +63,14 @@ inline void reset() {
 
 inline void hello() {
     reset();
-    sendBlob(KIND_HELLO_OBJECTS, {static_cast<uint8_t>(OBJECTS_TRUE_BROKEN | moved::OBJECTS_MOVES)});  // movedsync.h
+    sendBlob(KIND_HELLO_OBJECTS, {static_cast<uint8_t>(OBJECTS_TRUE_BROKEN | moved::OBJECTS_MOVES | doors::OBJECTS_DOORS)});  // movedsync.h, doorsync.h
 }
 
 inline bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     if (kind == KIND_HELLO_OBJECTS) {
         g.active = true;
         movedsync::answered(b);
+        doorsync::answered(b);
         logf("objects: server shares broken/looted world objects");
         return true;
     }

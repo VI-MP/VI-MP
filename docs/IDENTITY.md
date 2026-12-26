@@ -51,7 +51,7 @@ All three are under the SIL Open Font License 1.1.
 
 The overlay (`client/host/overlay.cpp`) only draws rectangles, text in Segoe UI, and images. To use our own typeface and the slanted shapes,
 `ui_kit.h` draws each string and each shape once with GDI+ into a small PNG (`%TEMP%\vimp-ui\<pid>`) and hands it to
-the overlay as a texture. The fonts are embedded in `vimp.asi` (`ui_fonts.rc`), so installing it does not change.
+the overlay as a texture. The fonts are embedded in `vimp.dll` (`ui_fonts.rc`), so installing it does not change.
 
 - A new string is drawn the first time it appears (up to 24 per frame); for that frame it shows in Segoe UI.
 - The overlay never frees textures. There is a cap of 6000 per session; past it, new strings show in Segoe UI. A long

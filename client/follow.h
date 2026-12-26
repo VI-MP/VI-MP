@@ -53,14 +53,6 @@ struct Params {
     // placed plays no run, so the frames between keep the animation going), the part of the gap for the time since
     // the last slide. 1: every frame, as before.
     int catchupMovingEvery = 1;
-    // lead: trim (vimp.ini trim_max_m, the server's vimp_trim_max_m; 0: off, as before). Every frame a moving copy
-    // that animates (its own speed >= 0.25 m/s) and whose walk order is not new this frame is set this much at most
-    // toward its pose (trimGain of the gap per 60 Hz frame, at most half of it), with SET_ENTITY_COORDS_NO_OFFSET:
-    // a few cm keep the run animation (GotTwoApples docs/research/loco2, Cause 2: that call does not clear tasks),
-    // where the catch-up's part-of-the-gap slides (10-25 cm a frame at 2 m) were seen gliding with no legs. Past
-    // catchupMovingFromM the catch-up still takes over.
-    float trimMaxM = 0.0f;
-    float trimGain = 0.12f;
     uint32_t taskEveryMs = 200;
     // lead: a new walk order only when it changes something (each one restarts the ped's stride):
     // the gait changed, the way turned more than this, the ped is near the last goal, or this long passed. 0: always.
@@ -70,19 +62,19 @@ struct Params {
     // test of 0.2.8-beta.4: a sprinting copy whose order was held back stood still between orders, 1.4 m/s one
     // second and placed 3 m on the next, while a walking one was fine). 0: held back whatever its speed, as beta.4.
     float retaskSlowShare = 0.0f;
-    // lead: the walk animation's rate is kept at or under this (vimp.ini rate_cap). The game drops a
+    // lead: the walk animation's rate is kept at or under this (rateCap). The game drops a
     // SET_PED_MOVE_RATE_OVERRIDE above 1.15 altogether (0x4be35c0: `if (rate < 0 || rate > 1.15) return`), so a copy
     // behind, asked for up to 1.4, ran at 1.0 and was slid the rest (12-12 test of 0.2.8-beta.5: legs at 52-82 % of
     // its player, "no legs" seen). 0: not capped, as before.
     float rateCap = 0.0f;
-    // lead: the walk order's goal at least this far from the copy while its player moves (vimp.ini lead_goal_min_m),
+    // lead: the walk order's goal at least this far from the copy while its player moves (leadGoalMinM),
     // along the way to the goal it had. The game slows a ped down as it nears its goal, and lead's goal was 1-2 m
     // ahead: the 12-13 logs of 0.2.8-beta.8 (three players, ~4500 s) had copies at 48-74 % of their player's speed
     // walking, 60-69 % running, 1.4-1.9 m behind and slid in 60-75 % of the running seconds, the rate at its cap. A
     // far goal also lets retask_deg hold orders back (it holds none while the last goal is within 2 m), so the stride
     // restarts less. The stand order still comes the frame its player stops. 0: the goal as before.
     float leadGoalMinM = 0.0f;
-    // lead: the copy's pace between walk, run and sprint, fitted to its player's speed (vimp.ini blend_gain). A copy's
+    // lead: the copy's pace between walk, run and sprint, fitted to its player's speed (blendGain). A copy's
     // walk and run are slower than a player's: in the 12-13 test of 0.2.9-beta.1 its own legs covered 56-73 % of its
     // player's way and slides the rest, so it never looked like walking or running. The move blend ratio (1 walk,
     // 2 run, 3 sprint, any value between) rises while the copy's own speed (its velocity, slides left out) is under its
@@ -153,7 +145,6 @@ struct State {
 struct Step {
     bool place = false;    // SET_ENTITY_COORDS to placePos, heading
     bool caught = false;   // lead: this place is the catch-up (a few cm toward the pose), not a placing
-    bool trim = false;     // lead: this catch-up is a trim (at most trimMaxM, the walk order goes on)
     float placePos[3] = {};
     bool setVel = false;   // SET_ENTITY_VELOCITY to vel
     float vel[3] = {};
@@ -297,26 +288,7 @@ inline Step step(Mode mode, const Params& k, State& s, const Target& t, const fl
     // frame does not walk, its walk animation played in place and the copy slid along (12-12).
     // The catch-up slides only a copy that is well behind (catchupFromM), and only until it is near (catchupToM): near
     // its pose it walks on its own, and a copy that fell behind slides back instead of jumping half the way.
-    bool trimmed = false;
-    if (mode == LEAD && k.trimMaxM > 0 && moving && !o.task && !o.place && s.lastIssued && herr > 0.05f &&
-        herr <= k.catchupMovingFromM && s.lastStep && now > s.lastStep) {
-        float cs = std::sqrt(curVel[0] * curVel[0] + curVel[1] * curVel[1]);
-        if (cs >= 0.25f) {
-            float dt = std::fmin(static_cast<float>(now - s.lastStep) / 1000.0f, 0.1f);
-            float scale = std::fmin(std::fmax(dt * 60.0f, 0.25f), 2.0f);
-            float st = std::fmin(std::fmin(herr * k.trimGain * scale, k.trimMaxM), herr * 0.5f);
-            float f = st / herr;
-            o.place = true;
-            o.caught = true;
-            o.trim = true;
-            o.placePos[0] = cur[0] + dx * f;
-            o.placePos[1] = cur[1] + dy * f;
-            o.placePos[2] = cur[2] + (std::fabs(dz) >= 0.25f ? dz * f : 0.0f);  // small height errors: the game's
-            s.catching = false;
-            trimmed = true;
-        }
-    }
-    if (mode == LEAD && k.catchupRate > 0 && !trimmed && !k.snap) {
+    if (mode == LEAD && k.catchupRate > 0 && !k.snap) {
         bool goes = speed > 0.5f;
         float from = goes ? k.catchupMovingFromM : k.catchupFromM, to = goes ? k.catchupMovingToM : k.catchupToM;
         if (goes && k.catchupMovingS > 0) {
@@ -411,7 +383,7 @@ inline bool standConverge(const float cur[3], const float pose[3], float dtS, fl
     return true;
 }
 
-// stand_heading_deg: a standing copy's heading is touched only when it is more than `minDeg` off its target, and then
+// headingGate: a standing copy's heading is touched only when it is more than `minDeg` off its target, and then
 // until it is within 1 degree (a heading set every frame for any tiny difference also kept TASK_JUMP from taking, jump
 // way 23). `turning` is the copy's state. minDeg <= 0: always (as before). `diffRad` is target minus heading.
 inline bool headingGate(float diffRad, float minDeg, bool& turning) {
@@ -423,7 +395,7 @@ inline bool headingGate(float diffRad, float minDeg, bool& turning) {
     return turning;
 }
 
-// order_budget: at most this many walk/stand orders a frame across all copies; the rest wait for the next frame (sixm,
+// OrderBudget: at most this many walk/stand orders a frame across all copies; the rest wait for the next frame (sixm,
 // mods/sixm/src/walk.rs, "orders per frame", GPL-3.0-or-later: 16). cap <= 0: no limit.
 struct OrderBudget {
     int left = 0;

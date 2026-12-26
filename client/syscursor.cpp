@@ -53,7 +53,7 @@ bool resolve() {
     return true;
 }
 
-// Points a module's imports of the functions at the hooks, also those an older vimp.asi took (importhook.h), or
+// Points a module's imports of the functions at the hooks, also those an older client took (importhook.h), or
 // (`back`) at user32 again. Returns the imports changed.
 int repoint(HMODULE m, const Entry* list, size_t n, bool back, HMODULE self) {
     __try {

@@ -74,7 +74,7 @@ take FiveM's *architecture* and drive it with what we can reach: natives.
   (docs/PROTOCOL.md).
 - A server with no socket inside (`server/src/lib.rs`).
 - The protocol client in Rust (`proto/src/client.rs`), used by vimp-bot.
-- The C++ copy (`client/wire.h`), used by vimp.asi.
+- The C++ copy (`client/wire.h`), used by vimp.dll.
 - Tests:
   - `cargo test`: 30+ tests.
   - Replaying a real recording through the server with 30 % loss: about 3 cm average error, 15 cm
@@ -120,8 +120,7 @@ take FiveM's *architecture* and drive it with what we can reach: natives.
   without a pass, the thread that pings says its last poses again, still, once a second (`client/standin.h`,
   `standin_test.exe`).
 
-**Outfit sync (shipped 0.2.7+, Kerosene pass 2026-12):** `NODE_OUTFIT` via the outfit pool (`outfitsync.h`); optional
-`outfit_mode` 1/2 adds MetaPed inventory dress from [Kerosene](https://github.com/ACDevkit/Kerosene); format 2 sends
+**Outfit sync (shipped 0.2.7+, Kerosene pass 2026-12):** `NODE_OUTFIT` via the outfit pool (`outfitsync.h`); format 2 sends
 MetaPed category per item; see [`docs/notes/KEROSENE-SYNC.md`](notes/KEROSENE-SYNC.md).
 
 **Vehicle paint / siren (Kerosene-inspired):** optional PAINT1/PAINT2 items and the siren flag (always on) in extended `VEHSTATE`
@@ -134,11 +133,11 @@ MetaPed category per item; see [`docs/notes/KEROSENE-SYNC.md`](notes/KEROSENE-SY
 Every part is on by default since 0.3.0-beta.8 (it was off in beta.7) and can be turned off on its own (client
 and server); each logs a line a minute with its counters.
 - Parked cars stay: a car left behind is given to the server (blob PARK) instead of going from the others' games; it
-  stays where it stands for `vimp_vehicle_keep` minutes (`car_park`; `cargo test`: `a_car_left_parked_stays_in_everyones_game`).
+  stays where it stands for `vimp_vehicle_keep` minutes (`cargo test`: `a_car_left_parked_stays_in_everyones_game`).
 - Explosions: each game finds the explosions near it and tells them once (EVENT_EXPLOSION); the others show them
-  (`explosion_sync`; `an_explosion_reaches_the_others_once`). Part of the plan's S30 (projectiles in flight: not yet).
-- Wrecks: a car that blew up says so in VEHSTATE (flags2); its copies blow up too (`veh_wreck`; wire_test).
-- The clock and weather from the server, the plan's S2 and S3 (`vimp_world`, `world_sync`; world.rs tests and
+  (`an_explosion_reaches_the_others_once`). Part of the plan's S30 (projectiles in flight: not yet).
+- Wrecks: a car that blew up says so in VEHSTATE (flags2); its copies blow up too (wire_test).
+- The clock and weather from the server, the plan's S2 and S3 (`vimp_world`; world.rs tests and
   `games_are_told_the_servers_clock_and_weather`): a running, real or no clock, one weather or a weighted list that
   cycles in order or at random, a blend between weathers, and every convar live through SetConvar.
 - The siren (D7) and the horn (D6) were found in the exe later; the horn's natives with rage.tools' names (vehsync.h).

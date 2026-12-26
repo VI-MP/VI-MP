@@ -55,7 +55,7 @@ static std::vector<Row> load(const char* path) {
 // A drive scripted through a straight, a long bend, hard braking, a sharp turn and a pull away. Its driver sends a pose
 // every 50 ms (its velocity and its spin, measured since its pose before); each one comes `lat` ms later plus up to
 // `jit` ms. Every 16 ms the receiver works out the point its copy follows, the old way and the new, and how far that is
-// from where the car really is at that moment, and how far that point jumps when a pose comes (what error_blend_ms
+// from where the car really is at that moment, and how far that point jumps when a pose comes (what the error blend
 // eases in). The copy's physics and its pull add their own lag to both; this is the point it follows.
 struct SimPose {
     double t;
@@ -257,6 +257,38 @@ int main(int argc, char** argv) {
             check(std::fabs(interp::bikeYaw(h, 0.1f, sign * 1.24999f) - h) < 1e-4f,
                   "the yaw correction fades out before the fallback");
         }
+    }
+
+    // The same at any tilt: a player's jet in the air (pitch, roll, heading, Z angle as its game gave them, 2026-12-25).
+    {
+        const float jet[][4] = {{-0.225f, 2.806f, 1.572f, -1.572f}, {0.023f, -2.385f, 1.669f, -1.643f}, {0.653f, 2.053f, 1.448f, -1.492f},
+                                {0.278f, 2.606f, 1.767f, -1.742f},  {-0.412f, 1.913f, 1.892f, -1.711f}, {-0.117f, -2.915f, 4.958f, 1.331f},
+                                {0.845f, 2.957f, 4.992f, 1.189f},   {-0.01f, -3.029f, 1.965f, -1.962f}, {0.006f, 3.094f, 1.978f, -1.978f}};
+        for (const auto& j : jet) {
+            const float yaw = interp::yawOf(j[2], j[0], j[1], nullptr);
+            check(std::fabs(std::remainder(yaw - j[3], interp::kTwoPi)) < 0.015f, "a jet's Z angle from its heading");
+            check(std::fabs(std::remainder(interp::headingOf(j[3], j[0], j[1]) - j[2], interp::kTwoPi)) < 0.01f, "and back");
+        }
+        check(interp::yawOf(5.0f, 0, 0, nullptr) == 5.0f, "a level vehicle keeps its heading");
+        check(std::isfinite(interp::yawOf(1.0f, 0.2f, NAN, nullptr)) && std::isfinite(interp::yawOf(1.0f, 1.5707963f, 1.5707963f, nullptr)),
+              "always a number");
+        // A jet that turns while it rolls all the way round, its nose 4 degrees off its way, its angles rounded as a
+        // snapshot rounds them: how far off its Z angle is, with the heading written as before and now.
+        float worst = 0.0f, was = 0.0f;
+        for (int i = 0; i < 720; ++i) {
+            const float z = 0.7f * i / 40.0f, pitch = 0.3f * std::sin(i / 60.0f), roll = std::remainder(i / 57.29578f * 2.0f, interp::kTwoPi);
+            const float way = z + 0.07f, vel[3] = {-120.0f * std::sin(way), 120.0f * std::cos(way), 0.0f};
+            const float p = std::round(pitch * 100) / 100, r = std::round(roll * 100) / 100;
+            const float h = std::round(interp::headingOf(z, pitch, roll) * 57.29578f / 0.3f) * 0.3f / 57.29578f;
+            worst = std::max(worst, std::fabs(std::remainder(interp::yawOf(h, p, r, vel) - z, interp::kTwoPi)));
+            was = std::max(was, std::fabs(std::remainder(h - z, interp::kTwoPi)));
+        }
+        std::printf("  a jet that rolls round as it turns: Z angle at most %.2f rad off (its heading %.2f)\n", worst, was);
+        check(worst < 0.16f && was > 3.0f, "a rolling jet's nose stays on its way");
+        // Standing on its side, still: there is no way to go by; the heading's own answer.
+        const float still[3] = {0, 0, 0};
+        check(std::fabs(std::remainder(interp::yawOf(interp::headingOf(1.0f, 0.1f, 1.3f), 0.1f, 1.3f, still) - 1.0f, interp::kTwoPi)) < 1e-3f,
+              "a still car on its side keeps its own angle");
     }
 
     constexpr float deg = 1.0f / 57.29578f;
@@ -560,6 +592,78 @@ int main(int argc, char** argv) {
         check(better, "drawn in the present, a car is less than half as far from where it really is, on every line");
         check(turnBetter, "turning at its spin past the newest pose is nearer than straight on average, its worst no worse");
         check(jumpsOk, "the steps a new pose makes stay under car_snap (eased in, not put back at once)");
+    }
+
+    // steady: a car at 45 m/s whose poses are stamped a few ms off the way it went (a frame is not the game's step), its
+    // velocity one frame's way over one frame's time. Where it is drawn 160 ms on must not step at each pose.
+    {
+        struct Drive { float speed, turn; const char* name; };
+        for (const Drive& d : {Drive{45, 0, "a straight"}, Drive{20, 0.5f, "a bend"}}) {
+            std::vector<double> stamps;
+            std::vector<interp::Fix> way;
+            unsigned seed = 7u;
+            auto place = [&](double t, float out[3]) {
+                const float v[3] = {0, d.speed, 0}, o[3] = {};
+                float ov[3];
+                interp::turnOn(o, v, d.turn, static_cast<float>(t), out, ov);
+            };
+            for (int i = 0; i < 80; ++i) {
+                seed = seed * 1103515245u + 12345u;
+                const double t = i * 0.033, off = (static_cast<int>((seed >> 16) % 13) - 6) / 1000.0;
+                interp::Fix f;
+                place(t, f.pos);
+                f.heading = d.turn * static_cast<float>(t);
+                stamps.push_back(t + off);
+                if (i) for (int k = 0; k < 3; ++k) f.vel[k] = (f.pos[k] - way.back().pos[k]) / static_cast<float>(stamps[i] - stamps[i - 1]);
+                way.push_back(f);
+            }
+            double was = 0, now = 0, off = 0;
+            float before[2][3] = {};
+            int n = 0;
+            for (int i = 12; i + 1 < 80; ++i) {
+                float at[2][3];
+                for (int next = 0; next < 2; ++next) {
+                    interp::Fix last[8];
+                    for (int k = 0; k < 8; ++k) {
+                        last[k] = way[i + next - k];
+                        last[k].ago = static_cast<float>(stamps[i + next] - stamps[i + next - k]);
+                    }
+                    const float ms = static_cast<float>(stamps[i + 1] + 0.16 - stamps[i + next]);
+                    float p[3], v[3], w = d.turn, ov[3];
+                    interp::turnOn(last[0].pos, last[0].vel, d.turn, ms, before[next], ov);
+                    check(interp::steady(last, 8, p, v, w), "a steady drive is measured");
+                    interp::turnOn(p, v, w, ms, at[next], ov);
+                }
+                float real[3];
+                place(stamps[i + 1] + 0.16, real);
+                was += std::hypot(before[1][0] - before[0][0], before[1][1] - before[0][1]);
+                now += std::hypot(at[1][0] - at[0][0], at[1][1] - at[0][1]);
+                off += std::hypot(at[1][0] - real[0], at[1][1] - real[1]);
+                ++n;
+            }
+            std::printf("%s at %.0f m/s: a new pose moves the car %.2f m on average, %.2f from its newest pose alone; %.2f m off\n", d.name,
+                        d.speed, now / n, was / n, off / n);
+            check(now < 0.35 * was, "a car's place no longer steps at each pose");
+            check(off / n < 0.4, "and is where the car is");
+        }
+        interp::Fix f[6];
+        for (int i = 0; i < 6; ++i) {
+            f[i].ago = 0.033f * i;
+            f[i].pos[1] = -30.0f * f[i].ago;
+            f[i].vel[1] = 30.0f;
+        }
+        float p[3], v[3], w = 0;
+        check(!interp::steady(f, 2, p, v, w), "two poses are too few");
+        const float jet[3] = {0, 190, 0}, still[3] = {}, there[3] = {0, 19, 0}, here[3] = {};
+        check(interp::hermite(here, jet, there, jet, 0.1f, 0.5f, p, v) && std::fabs(p[1] - 9.5f) < 0.1f, "a jet's 19 m between two poses is its way");
+        check(!interp::hermite(here, still, there, jet, 0.1f, 0.5f, p, v), "19 m from a standstill is a teleport");
+        f[0].vel[1] = f[1].vel[1] = 0.5f;
+        check(!interp::steady(f, 6, p, v, w), "a car that hit a wall is not carried on through it");
+        f[0].vel[1] = f[1].vel[1] = 30.0f;
+        for (int i = 3; i < 6; ++i) f[i].pos[0] = 500.0f;
+        check(interp::steady(f, 6, p, v, w) && std::fabs(v[0]) < 0.01f && std::fabs(v[1] - 30.0f) < 0.1f, "poses from before it was put elsewhere are left out");
+        for (int i = 0; i < 6; ++i) f[i].pos[0] = 0, f[i].heading = 2.5f * -f[i].ago;
+        check(interp::steady(f, 6, p, v, w) && w <= interp::kGrip / 30.0f + 0.01f, "a slide is not taken for a bend");
     }
 
     // The recording: every other pose drawn from its neighbours.

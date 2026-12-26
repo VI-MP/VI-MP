@@ -35,7 +35,7 @@ int main() {
     }
     {
         Watch w;
-        check(w.step(9000, 1000, true, 0, count) == NOTHING, "conn_lost_after=0: never");
+        check(w.step(9000, 1000, true, 0, count) == NOTHING, "after 0 s: never");
         Watch v;
         v.step(5000, 1000, true, after, count);
         check(v.step(5100, 1000, false, after, count) == BACK, "a rejoin in progress that is not let in yet: the box goes");

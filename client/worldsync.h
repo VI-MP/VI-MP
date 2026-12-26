@@ -1,4 +1,4 @@
-// The server's clock and weather (world_sync=1, with a server whose vimp_world is on; docs/PROTOCOL.md, KIND_WORLD).
+// The server's clock and weather (with a server whose vimp_world is on; docs/PROTOCOL.md, KIND_WORLD).
 // Included by vimp.cpp inside its anonymous namespace.
 //
 // The server says the time of day and how fast it runs (or that there is no clock: each game keeps its own), the
@@ -39,7 +39,7 @@ uint64_t g_sumAt = 0;
 int g_clockSets = 0, g_weatherChanges = 0, g_yields = 0;
 
 void hello() {
-    if (g_cfg.worldSync) sendBlob(KIND_HELLO_WORLD, {});
+    sendBlob(KIND_HELLO_WORLD, {});
 }
 
 void unpause() {
@@ -69,12 +69,12 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     std::memcpy(&w.weather, b.data() + 6, 4);
     w.blendS = b.size() >= 12 ? static_cast<uint16_t>(b[10] | b[11] << 8) : 0;
     if (!g_w.have || w.weather != g_w.weather || w.msPerMinute != g_w.msPerMinute || w.noClock != g_w.noClock)
-        logf("world: the server's clock %s, weather 0x%08X (a change takes %u s)%s",
+        logf("world: the server's clock %s, weather 0x%08X (a change takes %u s)",
              w.noClock ? "none (each game keeps its own)"
                        : (std::to_string(b[0]) + ":" + (b[1] < 10 ? "0" : "") + std::to_string(b[1]) +
                           (w.msPerMinute ? ", " + std::to_string(w.msPerMinute) + " ms a game minute" : ", stands still"))
                              .c_str(),
-             w.weather, w.blendS, g_cfg.worldSync ? "" : " (world_sync=0: not applied)");
+             w.weather, w.blendS);
     g_w = w;
     g_appliedAt = 0;  // at once
     return true;
@@ -142,9 +142,14 @@ void summary(uint64_t now) {
     g_clockSets = g_weatherChanges = g_yields = 0;
 }
 
+// Whether the time is the server's: its own clock (vimp_world), or a resource that sets it. /time only says it then.
+bool timeIsServers() {
+    return g_myId >= 0 && ((g_w.have && !g_w.noClock && !g_broken) || scripts::worldTouchedAgoMs() < kYieldMs);
+}
+
 // Every frame: a weather coming in moves on each frame; the rest once a second.
 void step(uint64_t now) {
-    if (!g_cfg.worldSync || !g_w.have || g_broken || g_myId < 0) return;
+    if (!g_w.have || g_broken || g_myId < 0) return;
     static uint64_t readySince = 0;
     Ped me = PLAYER::PLAYER_PED_ID();
     if (!me.valid() || DLC::GET_IS_LOADING_SCREEN_ACTIVE() || !vimp::gamehost::GameCamera::is_screen_faded_in()) {

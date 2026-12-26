@@ -5,10 +5,10 @@
 //
 // - The loadout is read from our ped's own inventory with weaponsync.h's reads, so it needs a build whose functions
 //   match the dump; it is given to a copy with the inventory's own add, one
-//   weapon every 200 ms, none put in its hand (the hand is weaponsync.h's). body_weapons=1 (with loadout_sync) then
+//   weapon every 200 ms, none put in its hand (the hand is weaponsync.h's). The body part then
 //   shows the body attach points.
 // - Gadgets: binoculars at the eyes go as aiming (vimp.cpp asks binocularsUp() beside IS_PLAYER_FREE_AIMING), so the
-//   copy raises them with aim_sync. The flashlight's light and the rod's item state go in the GADGET node.
+//   copy raises them (aimsync.h). The flashlight's light and the rod's item state go in the GADGET node.
 // - Pointing works offline too (our own character points); the others see it while we are connected.
 //
 // Included by vimp.cpp inside its namespace, after carry.h. Log lines start "gear:".
@@ -109,13 +109,13 @@ std::string maskText(uint32_t m) {
 std::string bodyObjects(Ped p);
 
 // Every 30 s, and when ours change: which attach points hold a weapon on us and on each player's copy, so a game shows
-// whether a carried weapon is on the body here and missing on the copy (body_weapons).
+// whether a carried weapon is on the body here and missing on the copy.
 void attachReport(Ped me, uint64_t now) {
     static uint64_t next = 0;
     static uint32_t lastA = ~0u, lastB = ~0u;
     static bool broken = false;
     static int lines = 0;
-    if (broken || !g_cfg.bodyWeapons || lines >= 200) return;
+    if (broken || lines >= 200) return;
     uint32_t a = 0, b = 0;
     static uint64_t readAt = 0;
     if (now - readAt < 1000) return;
@@ -290,17 +290,13 @@ void loadoutTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
         break;
     }
     case gear::Stow::BODY: {
-        if (!g_cfg.bodyWeapons) break;
         if (g_bodyOk < 0) {
             g_bodyOk = vimp::gamehost::has_native({0xA3F368F3981DE533ull}) ? 1 : 0;
             if (!g_bodyOk) logf("gear: _SET_PED_WEAPON_ATTACH_POINT_VISIBILITY is not in this game: carried weapons are not shown on the body");
         }
         if (!g_bodyOk) break;
         int made = 0, calls = 0;
-        if (g_cfg.bodyPointsAll)
-            for (int p = 0; p < gear::kAttachPoints; ++p, ++calls) made += showAttachPoint(rm.ped, p) ? 1 : 0;
-        else
-            for (int p : gear::kBodyPoints) made += (++calls, showAttachPoint(rm.ped, p) ? 1 : 0);
+        for (int p = 0; p < gear::kAttachPoints; ++p, ++calls) made += showAttachPoint(rm.ped, p) ? 1 : 0;
         uint32_t a = 0, b = 0;
         bool read = attachMask(rm.ped, a, b);
         logf("gear: player %u (%s): its copy's body attach points shown (%d of %d calls made); points holding a weapon: %s / %s", id,
@@ -322,11 +318,11 @@ void loadoutTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
 // there the way the game stows one (weaponsync.h). GET_PED_WEAPON_GUID_AT_ATTACH_POINT tells which weapon a point is
 // meant for, also with no object on it, so the object itself is asked for.
 void bodyTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
-    if (!g_cfg.bodyWeapons || !wsync::on() || !wsync::bodyOn()) return;
+    if (!wsync::on() || !wsync::bodyOn()) return;
     uint32_t pid = pedId(rm.ped);
     if (!pid) return;
     t.body.holds(pid, rm.arm.shown, now);
-    if (t.body.drawnDue(now))
+    if (t.body.drawnDue(now) && !unseensync::hidden(id))
         for (int point : gear::kBackPoints) {
             Entity o;
             if (!weaponObject(rm.ped, o, point) || !o.valid() || ENTITY::IS_ENTITY_VISIBLE(o)) continue;
@@ -377,7 +373,7 @@ void gadgetOurs(Ped me, uint64_t weapon, uint64_t now, bool connected) {
     g_useReadAt = now;
     gear::Use u;
     u.weapon = static_cast<uint32_t>(weapon);
-    if (u.weapon == gear::kFlashlight) {
+    if (u.weapon && u.weapon != gear::kRod && u.weapon != gear::kBinoculars) {
         Entity o;
         if (weaponObject(me, o) && o.valid()) u.light = lightRead(o) == 1;
     }
@@ -385,7 +381,9 @@ void gadgetOurs(Ped me, uint64_t weapon, uint64_t now, bool connected) {
     u = gear::sendable(u);
     if (g_useSentOnce && u == g_useSent) return;
     pushNode(static_cast<uint16_t>(g_myId), gear::NODE_GADGET, gear::writeGadget(u));
-    if (u.weapon || g_useSentOnce)
+    if (!gear::isGadget(u.weapon) && (u.light || g_useSent.light))
+        logf("gear: our weapon 0x%08X: its light or laser is %s; sent", u.weapon, u.light ? "lit" : "dark");
+    if (gear::isGadget(u.weapon) || gear::isGadget(g_useSent.weapon))
         logf("gear: our %s: %s%s, item state 0x%08X; sent", gear::gadgetName(u.weapon), u.weapon == gear::kFlashlight ? (u.light ? "lit" : "dark") : "",
              u.weapon == gear::kFlashlight ? "," : "", u.itemState);
     g_useSent = u;
@@ -397,6 +395,17 @@ void gadgetTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
     t.gadget.checked = now;
     // Only while the copy holds what its player does (weaponsync.h drew it).
     if (arm::normalize(rm.weapon) != t.gadget.want.weapon) return;
+    if (t.gadget.gun()) {
+        Entity o;
+        const int set = weaponObject(rm.ped, o) && o.valid() ? t.gadget.gunLight(lightRead(o)) : -1;
+        if (set < 0 || !lightWrite(o, set == 1)) return;
+        const uint64_t key = static_cast<uint64_t>(resolveEntity(&o));
+        if (t.gadget.litOn != key || t.gadget.litTo != (set == 1))
+            logf("gear: player %u (%s): its copy's 0x%08X has its light or laser %s, as its player's", id, rm.name.c_str(), t.gadget.want.weapon,
+                 set ? "lit" : "put out");
+        t.gadget.lightSet(key, set == 1);
+        return;
+    }
     if (t.gadget.want.weapon == gear::kFlashlight) {
         Entity o;
         if (weaponObject(rm.ped, o) && o.valid()) {

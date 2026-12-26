@@ -245,7 +245,7 @@ bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks) {
     bool made = false;
     Hub* hub = findHub(made);
     if (!hub || hub->magic != kHubMagic || hub->version != kHubVersion) {
-        say("pause menu: off: %s", hub ? "an older vimp.asi in this game holds the pause menu" : "no shared table");
+        say("pause menu: off: %s", hub ? "an older client in this game holds the pause menu" : "no shared table");
         return false;
     }
     if (!made && hub->owner) {

@@ -1,5 +1,5 @@
 // nui_game_test: in-game resource pages in a program that stands in for the game: a window with a Direct3D 12 swap chain,
-// presenting as the game does. nui_surface.cpp and nui_frame.cpp run in it as they do in vimp.asi; the test plays the
+// presenting as the game does. nui_surface.cpp and nui_frame.cpp run in it as they do in vimp.dll; the test plays the
 // page helper (cli/src/nui_surface.rs): it writes the pictures and reads the input ring. No game, no WebView2.
 // It moves the PC's real mouse and presses real keys for a few seconds, on its own windows.
 //   nui_game_test
@@ -179,19 +179,19 @@ struct Page {
         return static_cast<uint8_t*>(must(MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, bytes), name));
     }
     static void put(uint8_t* p, size_t at, uint32_t v) { std::memcpy(p + at, &v, 4); }
-    void start() {
-        view = section("Local\\vimp-nui-gametest", surfaceBytes(W, H));
+    void start(const std::string& name) {
+        view = section(name.c_str(), surfaceBytes(W, H));
         put(view, kOffMagic, kSurfaceMagic);
         put(view, kOffVersion, kSurfaceVersion);
         put(view, kOffWidth, W);
         put(view, kOffHeight, H);
         put(view, kOffStride, W * 4);
         put(view, kOffMiddle, 1);
-        ring = section("Local\\vimp-nui-gametest-input", kInOffEvents + kEvents * kEventBytes);
+        ring = section((name + "-input").c_str(), kInOffEvents + kEvents * kEventBytes);
         put(ring, 0, kInputMagic);
         put(ring, kInOffCapacity, kEvents);
-        frameEvent = must(CreateEventA(nullptr, FALSE, FALSE, "Local\\vimp-nui-gametest-frame"), "the frame event");
-        must(CreateEventA(nullptr, FALSE, FALSE, "Local\\vimp-nui-gametest-wake"), "the input event");
+        frameEvent = must(CreateEventA(nullptr, FALSE, FALSE, (name + "-frame").c_str()), "the frame event");
+        must(CreateEventA(nullptr, FALSE, FALSE, (name + "-wake").c_str()), "the input event");
     }
     // A picture: clear, with one box of a premultiplied colour.
     void publish(Rect box, uint32_t colour) {
@@ -214,7 +214,7 @@ struct Page {
         reinterpret_cast<std::atomic<uint32_t>*>(ring + kInOffTail)->store(tail);
         return got;
     }
-} g_page;
+} g_page, g_launcher;
 
 void logLines() {
     takeLog([](const char* s) { std::printf("     %s\n", s); });
@@ -298,7 +298,7 @@ int main() {
     DeleteFileW(mark.c_str());  // one left by a run that was stopped
 
     g_game.start();
-    g_page.start();
+    g_page.start("Local\\vimp-nui-gametest");
     expect(shows(100, 100, kBlue), "the game's own frame");
     open("Local\\vimp-nui-gametest", W, H, "Local\\vimp-nui-gametest-frame", "Local\\vimp-nui-gametest-input", "Local\\vimp-nui-gametest-wake");
     setCursorMode(1);  // Windows' cursor: a machine without a mouse shows none, and the page's would start in the middle
@@ -367,12 +367,75 @@ int main() {
     front(g_game.window);
     settle();
     expect(count(EV_KEY_UP, 'W') == 1, "once");
+
+    // The launcher's page over it (launcherpage.h), while the resource's page keeps asking for everything.
+    g_page.publish(Rect{50, 50, 150, 150}, 0xFFE02010u);
+    expect(shows(100, 100, 0xFFE02010u), "the resource's page again");
+    g_launcher.start("Local\\vimp-nui-gametest-launcher");
+    expect(open("Local\\vimp-nui-gametest-launcher", W, H, "Local\\vimp-nui-gametest-launcher-frame", "Local\\vimp-nui-gametest-launcher-input",
+                "Local\\vimp-nui-gametest-launcher-wake", Source::Launcher), "the launcher's page is opened");
+    g_launcher.publish(Rect{200, 50, 300, 150}, 0xFF20C040u);
+    settle();
+    expect(!launcherShown() && shows(250, 100, kBlue), "and is not shown before it is asked for");
+    front(g_game.window);
+    mouseTo(100, 100);
+    settle();
+    g_got.clear();
+    key('W', true);
+    expect(comes(EV_KEY_DOWN, 'W'), "a key held in the resource's page");
+    showLauncher(true, VK_F2);
+    expect(shows(250, 100, 0xFF20C040u) && shows(100, 100, kBlue), "the launcher is shown instead of the resource's page");
+    expect(comes(EV_KEY_UP, 'W'), "which gets the release of the key it had");
+    key('W', false);
+    settle();
+    g_got.clear();
+    std::vector<Event> launcher;
+    const auto launcherHas = [&](uint8_t kind, uint32_t a) {
+        for (const Event& e : g_launcher.input()) launcher.push_back(e);
+        return std::any_of(launcher.begin(), launcher.end(), [&](const Event& e) { return e.kind == kind && (e.a & 0xFF) == a; });
+    };
+    launcherHas(0, 0);
+    launcher.clear();
+    setFocus(Focus{true, true, true}, "test");  // what a script does meanwhile
+    int cx = 0, cy = 0;
+    expect(!cursorPos(cx, cy) && !placeCursor(0.5f, 0.5f), "no script reads or moves the mouse there");
+    key('P', true);
+    key('P', false);
+    mouseTo(220, 90);
+    mouseButton(MOUSEEVENTF_LEFTDOWN);
+    mouseButton(MOUSEEVENTF_LEFTUP);
+    expect(until([&] { return launcherHas(EV_KEY_UP, 'P') && launcherHas(EV_CHAR, 'p') && launcherHas(EV_BUTTON_UP, 0); }), "keys and clicks go to the launcher");
+    settle();
+    expect(g_got.empty(), "and none of it to the resource's page");
+    expect(!takeLauncherKey(), "its key was not pressed");
+    key(VK_F2, true);
+    key(VK_F2, false);
+    expect(until([] { return takeLauncherKey(); }), "F2 asks to close it");
+    settle();
+    expect(!launcherHas(EV_KEY_DOWN, VK_F2), "without the page's help");
+    showLauncher(false);
+    expect(shows(100, 100, 0xFFE02010u) && shows(250, 100, kBlue), "closed, the resource's page is back as it was");
+    settle();
+    g_got.clear();
+    launcher.clear();
+    key('Q', true);
+    key('Q', false);
+    expect(comes(EV_KEY_UP, 'Q'), "with the focus it asked for");
+    expect(!launcherHas(EV_KEY_DOWN, 'Q'), "and the launcher gets no more");
+    showLauncher(true, VK_F2);
+    expect(shows(250, 100, 0xFF20C040u), "opened again, its last picture is there at once");
+    // Its program ends, and a new picture is announced that is not there: the pages of resources go on.
+    open("Local\\vimp-nui-gametest-gone", W, H, "Local\\vimp-nui-gametest-launcher-frame", "Local\\vimp-nui-gametest-launcher-input",
+         "Local\\vimp-nui-gametest-launcher-wake", Source::Launcher);
+    std::string why;
+    expect(until([&] { return launcherLost(why); }), "a launcher without a picture is given up");
+    showLauncher(false);
+    expect(shows(100, 100, 0xFFE02010u), "alone");
     setFocus(Focus{}, "test");
     settle();
     logLines();
-    std::string why;
     expect(!failed(why), "nothing failed");
-    if (!why.empty()) std::printf("     %s\n", why.c_str());
+    if (failed(why)) std::printf("     %s\n", why.c_str());
     stop();
     std::printf(g_bad ? "%d FAILED\n" : "all passed\n", g_bad);
     std::fflush(stdout);

@@ -10,6 +10,7 @@ UI, and images, so `ui_kit.h` draws each string in Barlow Condensed into a textu
   red), and below it the state and the distance. States: `down` (name and edge in red), `shooting`, `aiming` and
   `armed` (orange edge), `driving` and `passenger`. Tags shrink with distance, fade past 60 % of `tag_range`, and
   are not drawn beyond it.
+  A player the police look for has their wanted stars over the left end of the plate, as many as their own game shows.
 - **Connection badge**, bottom left: the VI:MP logo, a dot that is green (connected), pulsing amber (connecting) or
   red (no answer or refused), the server, your name, and the ping in colour.
 - **Player list**, top right: yourself first, then every player in the server, up to 12 rows. The players in your
@@ -36,19 +37,31 @@ UI, and images, so `ui_kit.h` draws each string in Barlow Condensed into a textu
   commands that fit, ours in aqua and the server's in orange. Notices only your game sees (a seat taken, `/ents`)
   carry a tag like our commands' answers. The chat's font is loaded as you join, not in the frame of the first line.
 - **Chat commands** (client/chatcmd.h): `/help [command]`, `/clear`, `/me <action>`, `/players`, `/id`, `/pos`
-  (also copied to the clipboard), `/time [hh[:mm] | day | night]` (only in your game), `/kill`, `/ping`, `/fps` (again: a counter, top centre).
+  (also copied to the clipboard), `/time [hh[:mm] | day | night]` (only in your game, and not where the server sets the time), `/kill`, `/ping`, `/fps` (again: a counter, top centre).
   A server lists the commands it answers in its info.json (`"vimpChat"`: /passive, /pvp, /team, the admin ones and
   the resources' RegisterCommand); those go to it, even with the name of one of ours, and `/help` lists them. A
   command neither we nor the server have stays here with a note. An older
   server lists nothing: every command we do not run goes to it, as before.
-- **Settings menu**, in the middle (`menu_key`, F2: Esc is the game's own menu): the debug panel, name tags and their
+- **The launcher in the game** (`menu_key`, F2; Esc, F2 or ✕ closes it): the launcher's own page over the game, with the
+  servers, the resources, the news and the settings. It is the same page, run by `vimp.exe` with the launcher's code
+  (`cli/src/ingame.rs`) and drawn in the game's frame as the resources' pages are (`client/launcherpage.h`). While it is
+  open the game and the resources get no keyboard or mouse, and the HUD (chat, player list, name tags, badge) is hidden. What cannot be done with the game open is different:
+  - *Connect* (Quick join and Direct connect too) asks for a second press, downloads the server's resources with the game
+    still open, and then the game closes and opens again on that server. If it cannot, you stay where you are and the page says why.
+  - VI:MP's version is not changed from here: the footer says there is an update, and the launcher's window installs it
+    once the game is closed.
+  - *Host server* saves your settings; starting and stopping the server is left to the launcher's window, as a server
+    lives as long as the program that started it.
+  - Windows' folder pickers and the quick setup are left to the launcher's window too.
+- **Settings menu**, in the middle (Shift + `menu_key`; also F2 when the launcher's page cannot run, or while a resource's
+  page asks for the microphone or the webcam): the resources' own settings and permissions, the debug panel, name tags and their
   distance, the player list, notices, the text chat, the interface size, and the voice chat (on or off, push to talk
   or open microphone, volume, microphone gain; on a server where no resource uses voice the row says so). Up and down choose a row, left and right or Enter change it, Esc or F2
   close it; a pad's D-pad, A and B work too. While it is open the game gets no keyboard. A change shows at once and is
   written to `vimp.ini` (code: `client/settings.h`). Tab goes through its pages: **Servers**, Settings, Debug ·
   Tests. Servers lists your saved servers and the public ones, with players and ping (read from `vimp.exe servers
   --public --tsv`); Enter twice on one has `vimp.exe` start the game again on it. A game opened without a server (from
-  the layer's own launcher) is offline: the badge says "Offline · F2 servers" and the menu opens on Servers by itself
+  the layer's own launcher) is offline: the badge says "Offline · F2 servers" and the launcher's page opens by itself
   once the world is up (`client/lobby.h`).
 
 `vimp.ini` is watched while playing: when another program changes one of the menu's keys (the launcher's Settings,
@@ -85,9 +98,9 @@ the weapon, passenger and point keys). A key set by hand that the launcher does 
 | `disable_phone` | 1 | 1: `phone_action` is disabled every frame and the game never sees `phone_key`, so the phone does not open (F2: Game phone off). 2: also puts the phone away if it comes out anyway; untested. 0: off |
 | `phone_key` | T | Keys kept from the game, comma separated (letters, digits, F1-F24, UP DOWN LEFT RIGHT; `none`). Under larp T is the pad's d-pad up (controls.ini `dpad_up = UP, T`). The chat still gets them |
 | `phone_action` | INPUT_PHONE | The control action disabled: VI's controls are the joaat of V's names (INPUT_PHONE = 0x4CF871D0, seen by `controls`). A name, `0x<hash>`, a number, or -1 for none |
-| `menu_key` | F2 | the key that opens the settings menu |
+| `menu_key` | F2 | the key that opens the launcher in the game; with Shift, the settings menu |
 | `debug` | 0 | the debug panel (`debug_key`, F11, shows and hides it) |
-| `dev` | 0 | 1: the test bench (`mirror`, `probe`, `record`, `autotest`, `observe`, `vista`, `top_cam`, `jump_mode=test`); without it those keys are ignored |
+| `dev` | 0 | 1: the test bench (`mirror`, `probe`, `record`, `autotest`, `observe`, `vista`, `top_cam`); without it those keys are ignored |
 
 ## Trying it without the game
 

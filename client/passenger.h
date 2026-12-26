@@ -1,18 +1,18 @@
 // Getting into a car as a passenger (passenger_key, G by default; none: off).
 //
-// The game's own key gets into the driver's seat, and pulls whoever sits there out (another player too: jack_sync).
+// The game's own key gets into the driver's seat, and pulls whoever sits there out (another player too, if the server lets it).
 // To ride along with someone, press passenger_key near a car: our ped walks to the nearest car within 7 m that has a
 // free passenger seat and gets into the first one (front first), with the game's animation. From then on it is any
-// getting in: seatStep asks the server for that seat, the others see us get in (enter_anim) and sit there (the
+// getting in: seatStep asks the server for that seat, the others see us get in and sit there (the
 // VEHICLE node carries the seat), and the jack guard stays out of it (the seat is free).
 // Not while typing, in the settings menu, dead or already in a car. vimp.log: "passenger:" lines.
 //
-// From the 12-12 test of 0.2.8-beta.3 (passenger_seats, passenger_stay):
+// From the 12-12 test of 0.2.8-beta.3:
 // - Two players pressed G by a car whose driver's seat was empty in their game (its driver was still getting in
 //   there) and were seen in the driver's seat 1.5 s after sitting down: the game moves a passenger over to an empty
-//   driver's seat by itself. passenger_stay=1 puts us back in the seat we asked for while we sit (and sets the ped
-//   flag that stops that move in GTA V, 184, passenger_flag; 0 sets none). 0: the game's move, as in beta.3.
-// From the test of 0.2.8-beta.4 (passenger_stay, reworked):
+//   driver's seat by itself. We are put back in the seat we asked for while we sit (and get the ped flag that
+//   stops that move in GTA V, 184).
+// From the test of 0.2.8-beta.4:
 // - In an empty car the game moved us to the wheel every 1.3 s and we put ourselves back each time (23 times in a
 //   row, seen as a loop). Now an empty car is left to the game: it seats us at the wheel and we drive.
 // - Each of those moments at the wheel was sent, and the server gave us the wheel of a car another player drove (the
@@ -20,9 +20,9 @@
 //   the one we asked for.
 // - The driver's copy sat down here 8.5 s after its player: meanwhile the game moved us to the empty wheel, and its
 //   copy, seated at last, threw us out of the car. Now a driver the server knows is seated here as we get in.
-// - A car of two seats took three people (seats -1, 0 and 6). passenger_seats=model counts the seats of the car's
+// - A car of two seats took three people (seats -1, 0 and 6). It counts the seats of the car's
 //   model (GET_VEHICLE_MODEL_NUMBER_OF_SEATS) and takes none past them, counting the people sitting in it here and
-//   the players the server says sit in it. max: the seats GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS gives, as in beta.3.
+//   the players the server says sit in it.
 // - Getting out again (paxleave.h): the order to get out is repeated until we are out, and the game's move to the wheel
 //   is ended meanwhile, not left to take the order's place. Dead, or in a wrecked car, we are not held in the seat.
 #pragma once
@@ -50,7 +50,7 @@ struct State {
     bool keyDown = false;
     uint64_t pressedAt = 0;
     int tries = 0;
-    // passenger_stay: the car and seat we got in by G
+    // the car and seat we got in by G
     Vehicle car;
     int seat = -3;
     uint64_t since = 0, leavingUntil = 0;
@@ -59,7 +59,7 @@ struct State {
     paxleave::Moved moved;  // a resource moves us to another seat of `car` (noteSeated)
     int putBack = 0, driversSeated = 0;
     int jackStops = 0;  // the guard: times we started pulling the driver out from our seat and were put back
-    // enter_lock_door: the driver's door locked here while we get in past a player at the wheel, and how it was.
+    // the driver's door locked here while we get in past a player at the wheel, and how it was.
     Vehicle lockedCar;
     int doorWas = 0, carWas = 1;  // the driver's door's lock status, and the car's (GET_VEHICLE_DOOR_LOCK_STATUS)
     uint64_t lockedAt = 0;
@@ -70,7 +70,7 @@ struct State {
     EnterOpts pendOpts;
 } g;
 
-// enter_lock_door (12-13 test of 0.2.9-beta.1): getting in by G past bcortezf at the wheel, our ped went for the
+// The driver's door (12-13 test of 0.2.9-beta.1): getting in by G past bcortezf at the wheel, our ped went for the
 // driver's door and started to pull his copy out (93 ms in); seated at once in our seat, we were thrown out 3.3 s later
 // when his copy was put back at the wheel. With that door locked here (only in our game) the way in is the passenger's.
 void lockDriverDoor(Vehicle v, uint64_t now) {
@@ -122,21 +122,20 @@ int freeSeat(Vehicle v, std::string& why) {
         auto f = srv->find(static_cast<int8_t>(s));
         return f != srv->end() && f->second != static_cast<uint16_t>(g_myId);
     };
-    if (g_cfg.passengerSeats == 1) {  // model: no more people than the model has seats
-        int seats = gta::invoke<int>(0x00C5E83C65A878C9ull, modelOf(v));  // GET_VEHICLE_MODEL_NUMBER_OF_SEATS
-        std::set<int> taken;
-        for (int s = -1; s < 16; ++s)
-            if (pedInSeat(v, s).valid() || takenBySrv(s)) taken.insert(s);
-        if (srv)
-            for (auto& [s, who] : *srv)
-                if (who != static_cast<uint16_t>(g_myId)) taken.insert(s);
-        if (seats > 0 && static_cast<int>(taken.size()) >= seats) {
-            why = std::to_string(seats) + " seats, " + std::to_string(taken.size()) + " taken";
-            return -3;
-        }
-        if (seats > 0 && max > seats - 1) max = seats - 1;
-        if (seats <= 0 && (max <= 0 || max > 15)) max = 1;  // the model said nothing: the front one only
+    // No more people than the model has seats.
+    int seats = gta::invoke<int>(0x00C5E83C65A878C9ull, modelOf(v));  // GET_VEHICLE_MODEL_NUMBER_OF_SEATS
+    std::set<int> taken;
+    for (int s = -1; s < 16; ++s)
+        if (pedInSeat(v, s).valid() || takenBySrv(s)) taken.insert(s);
+    if (srv)
+        for (auto& [s, who] : *srv)
+            if (who != static_cast<uint16_t>(g_myId)) taken.insert(s);
+    if (seats > 0 && static_cast<int>(taken.size()) >= seats) {
+        why = std::to_string(seats) + " seats, " + std::to_string(taken.size()) + " taken";
+        return -3;
     }
+    if (seats > 0 && max > seats - 1) max = seats - 1;
+    if (seats <= 0 && (max <= 0 || max > 15)) max = 1;  // the model said nothing: the front one only
     if (max <= 0 || max > 15) {
         why = "no passenger seat";
         return -3;
@@ -167,7 +166,7 @@ int reportSeat(Vehicle v, int seat) {
 }
 
 void setFlag(Ped me, bool on) {
-    if (!g_cfg.passengerFlag || g.flagSet == on) return;
+    if (g.flagSet == on) return;
     PED::SET_PED_CONFIG_FLAG(me, g_cfg.passengerFlag, on ? TRUE : FALSE);
     g.flagSet = on;
 }
@@ -260,12 +259,12 @@ void guardCopy(Ped me, uint64_t now) {
              (g_copyMode & kCopyHard) ? "cleared and back at the wheel" : "its task cleared", g_copyFixes, g_copyMode);
 }
 
-// passenger_stay, every frame while we sit in the car we got in by G: 1.6 s after
+// Every frame while we sit in the car we got in by G: 1.6 s after
 // sitting down our ped starts pulling the driver's copy out from our seat to take the wheel; our code seats the
 // copy back and that throws us out. As FiveM's servers did with a loop: the flag again each frame, and the moment the
 // pull starts it is ended and we sit in our seat, the copy at the wheel.
 void guard(Ped me, uint64_t now) {
-    if (g_cfg.passengerFlag) PED::SET_PED_CONFIG_FLAG(me, g_cfg.passengerFlag, TRUE);
+    PED::SET_PED_CONFIG_FLAG(me, g_cfg.passengerFlag, TRUE);
     // IS_PED_JACKING: the pull of the driver (with the game's tasks 156 159 161 192 in this build, 12-15 trace; 156
     // stays on after the pull is stopped, so it is no sign of one). It starts again about every frame while we sit:
     // each time it is ended at once.
@@ -395,9 +394,9 @@ void holdScriptedSeat(Ped me, uint64_t now) {
     logf("passenger: in seat %d of vehicle %u without G, #%u at the wheel: the seat is held", seat, netOfVehicle(v), driverOther(v));
 }
 
-// passenger_stay: while we sit in the car we got in by G, in the seat we asked for.
+// While we sit in the car we got in by G, in the seat we asked for.
 void stay(Ped me, uint64_t now) {
-    // enter_lock_door: the door back as it was once we sit, give up, or after 12 s.
+    // The door back as it was once we sit, give up, or after 12 s.
     if (g.lockedCar.valid()) {
         if (!g.car.valid() || g.car != g.lockedCar) unlockDriverDoor("no longer getting in");
         else if (pedread::in_vehicle(me, g.car)) unlockDriverDoor("we sit");
@@ -416,10 +415,10 @@ void stay(Ped me, uint64_t now) {
     }
     bool inIt = exists && pedread::in_vehicle(me, g.car);
     if (!inIt) {
-        // enter_no_jack: getting in past another player's copy at the wheel, our ped took the driver's door and pulled
+        // Getting in past another player's copy at the wheel, our ped took the driver's door and pulled
         // it out; seated again, it threw us out (12-13 test of 0.2.8-beta.8, H4CKER's car). Caught as it starts: we sit
         // down in our seat at once.
-        if (g_cfg.enterNoJack && !g.sat && exists && g.seat >= 0 && gta::invoke<bool>(0xE2049E25B51B006Eull, me)) {  // IS_PED_JACKING
+        if (!g.sat && exists && g.seat >= 0 && gta::invoke<bool>(0xE2049E25B51B006Eull, me)) {  // IS_PED_JACKING
             Entity victim = gta::invoke<Entity>(0x6042CBD2AB795862ull, me);  // GET_JACK_TARGET
             const char* whom = nullptr;
             for (auto& [net, r] : g_remotes)

@@ -411,7 +411,7 @@ struct Client {
             w.put<uint8_t>(0);  // install key (empty)
             w.put<uint8_t>(0);  // password (empty)
             w.put<uint64_t>(session);
-            // Our version, as vimp.asi sends it: a server with vimp_min_client_version (its own version by
+            // Our version, as vimp.dll sends it: a server with vimp_min_client_version (its own version by
             // default) turns one that says none or an older one away.
             const char* ver = VIMP_VERSION_STR;
             w.put<uint8_t>(static_cast<uint8_t>(std::strlen(ver)));
@@ -712,7 +712,58 @@ void phase0AndPolishChecks() {
     check(vehstate::gearOrder(false, 3, true, false) == 0 && vehstate::gearOrder(false, 3, false, false) == -1 &&
               vehstate::gearOrder(false, 2, true, false) == -1,
           "K5: let down again only where we raised it");
+    // D11: parts that came off.
+    {
+        vehstate::State a, b, back;
+        a.flags2 = b.flags2 = vehstate::kBodyKnown | vehstate::kRadioKnown;
+        a.radioStation = b.radioStation = 3;
+        a.flags3 = b.flags3 = vehstate::kEngineKnown;
+        b.loose = 0x1003;  // both bumpers and the last one
+        const auto whole = vehstate::data(a), lost = vehstate::data(b);
+        check(lost.size() == whole.size() + 2 && vehstate::read(lost, back) && back == b, "D11: they go and come back the same");
+        check(vehstate::read(whole, back) && back == a, "D11: nothing is added for a whole one");
+        check(vehstate::differs(a, b) && vehstate::intact(a) && !vehstate::intact(b), "D11: losing one is sent, and said again");
+        auto cut = lost;
+        cut.pop_back();
+        check(vehstate::read(cut, back) && back == a, "D11: cut short: taken as not said");
+        check(!vehstate::looseRepair(0, a) && !vehstate::looseRepair(0x1003, b) && vehstate::looseRepair(0x1003, a),
+              "D11: whole again: the copy is repaired");
+        a.parts[vehstate::kBody] = 200;
+        check(!vehstate::looseRepair(0x1003, a), "D11: not while its owner's is damaged");
+        check(vehstate::kLooseCount <= 16, "D11: one bit each");
+    }
+    // D12: windows rolled down.
+    {
+        vehstate::State a, back;
+        a.flags2 = vehstate::kBodyKnown;
+        a.parts[vehstate::kWindows] = 0x07;
+        a.rolled = 0x05;
+        for (uint16_t loose : {0, 0x1003}) {
+            a.loose = loose;
+            const auto sent = vehstate::data(a);
+            check(sent.size() == vehstate::kSize + 4u + (loose ? 2 : 0) && vehstate::read(sent, back) && back == a,
+                  "D12: rolled down goes and comes back, with parts off and without");
+            auto cut = sent;
+            cut.pop_back();
+            check(vehstate::read(cut, back) && !back.rolled && back.loose == loose, "D12: cut short: gone, as before");
+        }
+        vehstate::State gone = a;
+        gone.rolled = 0;
+        check(vehstate::differs(a, gone), "D12: the difference is sent");
+        check(vehstate::rolledDown(0x01, 0, 0, true) == 0x01 && vehstate::rolledDown(0x01, 0, 0, false) == 0,
+              "D12: gone with no glass broken: rolled down; else broken");
+        check(vehstate::rolledDown(0x03, 0x01, 0x01, false) == 0x01, "D12: one shot while another is down: that one is broken");
+        check(vehstate::rolledDown(0x03, 0x01, 0, true) == 0x02, "D12: one missing from before stays missing");
+        check(vehstate::rolledDown(0, 0x03, 0x03, true) == 0, "D12: up again");
+    }
     // K4: the searchlight.
+    {
+        vehstate::RadioWatch r;
+        check(!r.set(0, 1000), "D9: a new copy's radio is left alone");
+        check(!r.set(4, 1000) && !r.set(5, 1300) && !r.set(5, 1600), "D9: not while its driver goes through the stations");
+        check(r.set(5, 1700) && r.plays == 5 && !r.set(5, 9000), "D9: the one they stay on, once");
+        check(!r.set(0, 9100) && r.set(0, 9500) && r.plays == 0, "D9: and off");
+    }
     {
         vehstate::SearchlightWatch s;
         check(!s.set(false, true, 1000) && !s.set(false, false, 2000), "K4: one we did not light is left on");
@@ -752,6 +803,23 @@ void vehStateChecks() {
     check(vehstate::brokenHere(0b0100, 0, 0, 0b0100) == 0, "C12: told once");
     check(vehstate::brokenHere(0b0001, 0b0001, 0, 0) == 0, "C12: a window its owner just repaired is not a hit");
     check(vehstate::brokenHere(0xC0, 0, 0, 0) == 0, "C12: windows a VEHSTATE does not carry are not told");
+    vehstate::HurtWatch hurtBy;
+    hurtBy.look(240, true);
+    check(hurtBy.tell(false) == 0 && hurtBy.tell(false) == 0, "C12: the first look at a copy's engine is no hit");
+    hurtBy.look(220, true);
+    check(hurtBy.tell(false) == 0 && hurtBy.tell(false) == 20 && hurtBy.tell(false) == 0, "C12: what we shot off is told once, a look later");
+    hurtBy.look(200, false);
+    check(hurtBy.tell(false) == 0 && hurtBy.tell(false) == 0, "C12: a crash is not our hit");
+    hurtBy.put(150);
+    hurtBy.look(150, true);
+    hurtBy.look(250, true);
+    check(hurtBy.tell(false) == 0 && hurtBy.tell(false) == 0, "C12: its owner's state put on the copy is not a hit, nor is a repair");
+    hurtBy.look(100, true);
+    check(hurtBy.tell(false) == 0 && hurtBy.tell(true) == 0 && hurtBy.tell(false) == 0, "C12: what our explosion did is its owner's game's");
+    uint16_t last = 0;
+    check(vehstate::turns({30, 10, 20}, last, 2) == std::vector<uint16_t>({10, 20}) && last == 20, "the street: a few at a time");
+    check(vehstate::turns({30, 10, 20}, last, 2) == std::vector<uint16_t>({30, 10}), "the street: round and round");
+    check(vehstate::turns({40}, last, 2) == std::vector<uint16_t>({40}) && vehstate::turns({}, last, 2).empty(), "the street: few cars, or none");
     check(!vehstate::smashLive(1500) && vehstate::smashLive(vehstate::kSmashAfterMs),
           "C12: a copy just made has its windows removed, a live one smashed");
     vehstate::State lit, back;

@@ -118,13 +118,22 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// than mods ([`foreign`]).
 const OTHER_CLIENTS: &[&str] = &["americasm.asi", "sixm.dll", "sixm_host.dll"];
 
+/// Whether `p` cannot share a game with VI:MP, whatever a server allows: another multiplayer's client, or a
+/// ViceHook.dll (it hooks the same places as VI:MP, and larp leaves every .asi beside one to it).
+pub fn never_beside_vimp(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| {
+        let n = n.to_string_lossy().to_ascii_lowercase();
+        n == "vicehook.dll" || OTHER_CLIENTS.contains(&n.as_str())
+    })
+}
+
 /// Whether a layer would load this file as a program.
 fn is_program(name: &str) -> bool {
     [".asi", ".dll", ".exe"].iter().any(|e| name.ends_with(e))
 }
 
 /// The folder where the client's F8 console keeps its binds, in `mods`. Ours as long as it holds only text.
-const CONSOLE_DIR: &str = "vimp-console";
+pub const CONSOLE_DIR: &str = "vimp-console";
 
 /// Whether there is anything in folder `d` that could bring code into a game: a program, or another folder.
 fn holds_program(d: &Path) -> bool {

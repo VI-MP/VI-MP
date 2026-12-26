@@ -1,4 +1,4 @@
-//! In-game resource pages (always on): the pages are drawn by vimp.asi inside the game's
+//! In-game resource pages (always on): the pages are drawn by vimp.dll inside the game's
 //! window instead of in a window of this program over it, so the game never loses the foreground (no hitch when a
 //! page takes or gives back the keyboard) and every key reaches the page from the game's own message queue.
 //!
@@ -10,11 +10,11 @@
 //! - publishes premultiplied BGRA from either CEF off-screen paint or a WGC staging texture into a shared
 //!   memory section of three slots (a lock-free triple buffer: the game always reads a whole picture, never one
 //!   being written), with the rectangle that changed since the picture the game last took;
-//! - reads the game's input (keys, characters, mouse) from a second shared section, a ring vimp.asi fills from the
+//! - reads the game's input (keys, characters, mouse) from a second shared section, a ring vimp.dll fills from the
 //!   game window's message queue, and gives it to the page with the DevTools protocol (`Input.dispatchKeyEvent`,
 //!   `Input.dispatchMouseEvent`), which needs neither focus nor the foreground.
 //!
-//! Both sections are named, made here, and announced to vimp.asi with a `FROM_SURFACE` frame on the socket
+//! Both sections are named, made here, and announced to vimp.dll with a `FROM_SURFACE` frame on the socket
 //! (client/nui.cpp). client/nui_surface.h reads the same layouts; keep both in step.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -214,7 +214,7 @@ impl Publisher {
     }
 }
 
-/// The reader's side (vimp.asi does the same in client/nui_surface.h; here for the tests).
+/// The reader's side (vimp.dll does the same in client/nui_surface.h; here for the tests).
 #[cfg(test)]
 #[derive(Debug)]
 pub struct Taker {
@@ -245,7 +245,7 @@ impl Taker {
 
 // ---- the input: layout --------------------------------------------------------------------------------------
 //
-// Section `Local\vimp-nui-input-<helper pid>`, filled by vimp.asi (one writer: the game window's thread):
+// Section `Local\vimp-nui-input-<helper pid>`, filled by vimp.dll (one writer: the game window's thread):
 //
 //   0 u32 magic "VNIN"   4 u32 version (1)   8 u32 capacity (events, a power of two)   12 u32 event size (16)
 //   64 u32 head: events written (wraps)      128 u32 tail: events read (wraps)          132 u32 dropped (ring full)
@@ -257,7 +257,7 @@ pub const INPUT_CAPACITY: u32 = 4096;
 pub const INPUT_EVENT_BYTES: usize = 16;
 pub const IN_OFF_HEAD: usize = 64;
 pub const IN_OFF_TAIL: usize = 128;
-#[allow(dead_code)] // written by vimp.asi; part of the layout
+#[allow(dead_code)] // written by vimp.dll; part of the layout
 pub const IN_OFF_DROPPED: usize = 132;
 pub const IN_OFF_EVENTS: usize = 256;
 
@@ -464,7 +464,7 @@ impl Clicks {
     }
 }
 
-/// Turns vimp.asi's input events into DevTools protocol calls: mouse moves in a row become the last one, a high
+/// Turns vimp.dll's input events into DevTools protocol calls: mouse moves in a row become the last one, a high
 /// surrogate waits for its low half, and pixels become CSS pixels (`scale`: the page's device pixel ratio).
 #[derive(Debug, Default)]
 pub struct Translator {
@@ -1608,7 +1608,7 @@ mod tests {
         assert!(c.is_empty());
     }
 
-    /// The layouts are written twice, here and in client/nui_surface.h (vimp.asi): the numbers must agree.
+    /// The layouts are written twice, here and in client/nui_surface.h (vimp.dll): the numbers must agree.
     #[test]
     fn layouts_match_the_game_side() {
         let h = include_str!("../../client/nui_surface.h");

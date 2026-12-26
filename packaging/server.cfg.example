@@ -86,8 +86,8 @@
 # Minutes a vehicle no one drives stays in everyone's game, kept by the server (left parked, or its owner left).
 # 0: until the server stops (256 at most). Default: 30.
 #set vimp_vehicle_keep 30
-# The world's clock and weather, the same in every game (on by default; off: each game keeps its own, as before; a
-# player can say no with world_sync=0). A resource that sets them (vimp-timeweather, a trainer) wins in the
+# The world's clock and weather, the same in every game (on by default; off: each game keeps its own, as before).
+# A player cannot turn it off. A resource that sets them (vimp-timeweather, a trainer) wins in the
 # games while it does. Each of these may also change while the server runs (SetConvar).
 # vimp_time: the time of day at the start (HH:MM), real (the server's clock plus vimp_time_utc_offset hours), or off
 #   (no clock: each game keeps its own). For a fixed clock, vimp_time_scale is real ms per game minute:
@@ -116,6 +116,9 @@
 set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # Metres within which players see each other. 50 to 1000. Default: 300.
 #set vimp_range 300
+# Metres within which a plane or a helicopter with a pilot is seen and heard, with everyone in it, its missiles and their
+# explosions. 50 to 2400, and never less than vimp_range. Default: 1500.
+#set vimp_aircraft_range 1500
 # Streamed game files (a resource's stream/ folder, docs/MAPS.md): the largest file and the largest total a
 # server may publish, in MB. Defaults: 64 and 2048.
 #set vimp_stream_max_file_mb 64
@@ -133,10 +136,6 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # Players send their pose 30 times a second, fixed since 0.3.3. Only older clients read vimp_pose_hz (default 20);
 # set it to 30 so they match.
 #setr vimp_pose_hz 30
-# How the players' copies follow them, for the players of this server (replicated: setr), in place of their vimp.ini
-# (ahead_cap; see client/vimp.ini.example). Default: 1. Unset: each player's vimp.ini. Clients before this version
-# ignore it.
-#setr vimp_ahead_cap 1
 # VI:MP's own interface, for the players of this server (replicated: setr), whatever their vimp.ini says. For a
 # server with an interface of its own (a chat page, its own name tags, a HUD). off: that part is not drawn.
 #   vimp_builtin_ui   all of the parts below
@@ -169,6 +168,7 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # release the player has; no other .asi/.dll/.exe in the game's mods folder; no unsigned DLL loaded from outside
 # the game's folder), docs/HOSTING.md, "Modified games". A player who fails (a trainer, a changed client) is put out
 # with a text that names the files. true: mods are allowed; the player stays, and the server's log names the files.
+# The launcher asks for this before the game starts, and sets aside the mods that are not allowed.
 # Default: false.
 #set vimp_allow_mods true
 # These two lists tune the check.

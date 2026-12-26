@@ -122,6 +122,8 @@ pub struct EntityView {
     pub death: Option<(u16, u64)>,
     pub state: Option<vimp_proto::VehState>,
     pub plate: Option<vimp_proto::Plate>,
+    /// A player's wanted stars, as their own game shows them.
+    pub stars: u8,
 }
 
 /// Distance rates (always on, vehicles too): the least time between two poses of one entity that go

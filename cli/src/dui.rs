@@ -1,4 +1,4 @@
-//! FiveM's DUI (`CreateDui`): a page with a browser of its own, drawn nowhere on the screen, whose picture vimp.asi
+//! FiveM's DUI (`CreateDui`): a page with a browser of its own, drawn nowhere on the screen, whose picture vimp.dll
 //! puts in a texture of the game (client/dui_surface.h, client/page_texture.h).
 //!
 //! Each DUI is a WebView2 window like the resource pages' in in-game mode: off every monitor, never activated,
@@ -26,6 +26,7 @@ const MAX_QUEUED: usize = 256;
 const PICTURE_INTERVAL_100NS: i64 = 160_000;
 const ROOT_URL: &str = "http://nui.localhost/";
 const BAD_ADDRESS: &str = "its address is not a resource's page, https, http or data";
+const OWN_NETWORK: &str = "its address is on the player's own PC or network";
 
 /// What an address given to `CreateDui` or `SetDuiUrl` shows.
 #[derive(Debug, PartialEq, Eq)]
@@ -71,6 +72,32 @@ pub fn target(url: &str) -> Option<Target> {
         "data" => (url.len() <= 2 * 1024 * 1024).then(|| Target::Web(url.to_string())),
         "about" => (rest.eq_ignore_ascii_case("blank")).then(|| Target::Web("about:blank".into())),
         _ => None,
+    }
+}
+
+/// Whether `url`, as the browser writes it, is on the player's own PC or network. Chromium asks before a page fetches
+/// from there, but not before a whole DUI goes there (`SetDuiUrl`, a redirect), so that is refused here. A name that
+/// only leads there is not known from the address.
+fn on_own_network(url: &str) -> bool {
+    use std::net::IpAddr;
+    let url = url.trim().to_ascii_lowercase();
+    let Some(rest) = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")) else { return false };
+    let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or("");
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    match host.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V4(ip)) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || a == 0 || (a == 100 && (64..128).contains(&b))
+        }
+        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unspecified() || matches!(ip.segments()[0], 0xfc00..=0xfdff | 0xfe80..=0xfebf),
+        Err(_) => false,
     }
 }
 
@@ -141,7 +168,7 @@ impl Mouse {
 }
 
 /// The callbacks the DUIs' pages wait for. Each root page counts its calls from 1, and so does the resource pages'
-/// root: vimp.asi gets a number of its own for a DUI's, from the upper half of theirs.
+/// root: vimp.dll gets a number of its own for a DUI's, from the upper half of theirs.
 #[derive(Default)]
 struct Calls {
     next: u32,
@@ -181,7 +208,7 @@ struct Dui {
     mouse: Mouse,
 }
 
-/// The DUIs open, by the number vimp.asi gave each.
+/// The DUIs open, by the number vimp.dll gave each.
 pub struct Duis {
     open: HashMap<u32, Dui>,
     calls: Rc<RefCell<Calls>>,
@@ -221,7 +248,22 @@ impl Duis {
         }
     }
 
-    /// vimp.asi says it in vimp.log, and the DUI is not available.
+    /// Whether the player's own network is closed to DUIs: not on a server that is on it.
+    fn asks(&self) -> bool {
+        self.browser_args.as_ref().is_some_and(|a| a.contains(super::ASK_LOCAL_NETWORK))
+    }
+
+    /// Where an address leads, or why a DUI may not go there. The own network is looked at here and not only in the
+    /// navigation handler: WebView2 has already sent the request when it asks about a navigation.
+    fn aim(&self, url: &str) -> Result<Target, &'static str> {
+        match target(url) {
+            None => Err(BAD_ADDRESS),
+            Some(Target::Web(url)) if self.asks() && on_own_network(&url) => Err(OWN_NETWORK),
+            Some(to) => Ok(to),
+        }
+    }
+
+    /// vimp.dll says it in vimp.log, and the DUI is not available.
     fn failed(&self, id: u32, why: &str) {
         eprintln!("vimp nui: dui {id}: {why}");
         send(&self.writer, FROM_DUI_FAILED, &[id.to_string().as_bytes(), why.as_bytes()]);
@@ -234,7 +276,10 @@ impl Duis {
         if !(MIN_SIDE..=MAX_SIDE).contains(&w) || !(MIN_SIDE..=MAX_SIDE).contains(&h) {
             return self.failed(id, "its size is out of range");
         }
-        let Some(to) = target(url) else { return self.failed(id, BAD_ADDRESS) };
+        let to = match self.aim(url) {
+            Ok(to) => to,
+            Err(why) => return self.failed(id, why),
+        };
         match self.build(at, web, id, to, w, h) {
             Ok(dui) => {
                 self.open.insert(id, dui);
@@ -271,6 +316,7 @@ impl Duis {
             Target::Web(url) => (url, String::new(), None),
         };
         let served = self.files.clone();
+        let asks = self.asks();
         let (calls, writer, proxy, load_proxy) = (self.calls.clone(), self.writer.clone(), self.proxy.clone(), self.proxy.clone());
         let builder = WebViewBuilder::new_with_web_context(web)
             .with_transparent(true)
@@ -302,7 +348,16 @@ impl Duis {
             })
             .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
             .with_download_started_handler(|_url, _path| false)
-            .with_navigation_handler(|url| from_root(&url) || matches!(target(&url), Some(Target::Web(_))))
+            .with_navigation_handler(move |url| {
+                if from_root(&url) {
+                    return true;
+                }
+                if asks && on_own_network(&url) {
+                    eprintln!("vimp nui: a DUI may not open the player's own network: {:?}", url.chars().take(200).collect::<String>());
+                    return false;
+                }
+                matches!(target(&url), Some(Target::Web(_)))
+            })
             .with_on_page_load_handler(move |event, url| {
                 if matches!(event, wry::PageLoadEvent::Finished) && !from_root(&url) && url != "about:blank" {
                     let _ = load_proxy.send_event(Ev::DuiReady(id, false));
@@ -364,8 +419,9 @@ impl Duis {
 
     /// `CreateDui`'s address, or `SetDuiUrl`'s.
     pub fn navigate(&mut self, id: u32, url: &str) {
-        let Some(to) = target(url) else {
-            return self.failed(id, BAD_ADDRESS);
+        let to = match self.aim(url) {
+            Ok(to) => to,
+            Err(why) => return self.failed(id, why),
         };
         let Some(d) = self.open.get_mut(&id) else { return };
         d.queued.clear();
@@ -506,7 +562,12 @@ fn ask_nothing(webview: &wry::WebView) -> windows_core::Result<()> {
         let mut token = 0i64;
         core.add_PermissionRequested(
             &PermissionRequestedEventHandler::create(Box::new(|_, args| match args {
-                Some(args) => args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY),
+                Some(args) => {
+                    let mut kind = Default::default();
+                    args.PermissionKind(&mut kind)?;
+                    eprintln!("vimp nui: a DUI was refused WebView2's permission {}", kind.0);
+                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)
+                }
                 None => Ok(()),
             })),
             &mut token,
@@ -534,6 +595,19 @@ mod tests {
     }
     fn web(url: &str) -> Option<Target> {
         Some(Target::Web(url.into()))
+    }
+
+    #[test]
+    fn the_players_own_network_is_known_by_its_address() {
+        for own in ["http://127.0.0.1:8080/x", " HTTP://LocalHost:80", "http://127.0.0.1\\x", "http://localhost/", "http://a.localhost/", "http://192.168.1.1/?a", "https://10.0.0.5/",
+                    "http://172.16.0.1/", "http://169.254.1.1/", "http://100.64.0.1/", "http://0.0.0.0/", "http://u:p@127.0.0.1/", "http://[::1]:80/",
+                    "http://[fd12::1]/", "http://[fe80::1]/", "http://[::ffff:7f00:1]/"] {
+            assert!(on_own_network(own), "{own}");
+        }
+        for far in ["https://vimp.app/127.0.0.1", "http://8.8.8.8/", "http://172.32.0.1/", "http://127.0.0.1.example.com/", "http://127.0.0.1@example.com/",
+                    "http://[2606:4700::1]/", "about:blank", "data:text/html,http://127.0.0.1/"] {
+            assert!(!on_own_network(far), "{far}");
+        }
     }
 
     #[test]

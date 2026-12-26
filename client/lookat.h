@@ -1,4 +1,4 @@
-// look_sync (on by default): a player's copy turns its head where its player looks (look.h has the rules and the
+// A player's copy turns its head where its player looks (look.h has the rules and the
 // node; look_test.exe checks them). Ours: the camera's spot 60 m ahead (aimPoint), sent while on foot, not aiming
 // and within 100 degrees of where we face. Theirs: SET_IK_TARGET on the copy's head every frame while it is on, and
 // not while the copy aims, is in a vehicle or is dead (the aim and the seat turn the head their own way).
@@ -28,7 +28,7 @@ void ours(Ped me, uint64_t now) {
     if (g_myId < 0) return;
     bool on = false;
     float at[3] = {};
-    if (g_cfg.lookSync && entity_view::exists(me) && !ENTITY::IS_ENTITY_DEAD(me) &&
+    if (entity_view::exists(me) && !ENTITY::IS_ENTITY_DEAD(me) &&
         !pedread::read(me, pedread::State::in_any_vehicle) && !pedread::read(me, pedread::State::ragdoll) &&
         !gta::invoke<BOOL>(0xB41E31626C906982ull, gta::invoke<int>(0x26A8372BB81C7A4Full))) {  // IS_PLAYER_FREE_AIMING(GET_PLAYER_INDEX)
         aimPoint(at);
@@ -52,7 +52,7 @@ void theirs() {
         Remote& rm = r->second;
         Theirs& t = it->second;
         bool here = rm.kind == ENTITY_PLAYER && rm.spawned && !rm.stale && entity_view::exists(rm.ped);
-        if (g_cfg.lookSync && here && t.on && !rm.dead && !rm.vehNet && !rm.aiming && !g_ikBroken) {
+        if (here && t.on && !rm.dead && !rm.vehNet && !rm.aiming && !g_ikBroken) {
             if (!headAt(rm.ped, t.at)) {
                 g_ikBroken = true;
                 logf("look: SET_IK_TARGET faulted (guarded): copies' heads are not turned");

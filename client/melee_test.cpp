@@ -778,6 +778,45 @@ static void guardLeft() {
     CHECK(g.due(false, true, 20016) && !g.due(false, true, 20032));   // let go, once
 }
 
+// A move that takes whoever it is at along is played at the air; one is learned by the same answer, soon after it, twice.
+static void takenAlong() {
+    Pulls p;
+    CHECK(p.pulls(0x56E4BEE1) && p.pulls(0x9DD4F469) && !p.pulls(kJab) && !p.pulls(0));
+    CHECK(!p.saw(0x56E4BEE1, 0x7DF3B37B, 30));  // known: nothing to learn
+    CHECK(!p.saw(kJab, kHook, 40) && !p.pulls(kJab));
+    CHECK(!p.saw(kJab, 0x1234, 40) && !p.pulls(kJab));  // another one: our player's own, by chance
+    CHECK(!p.saw(kJab, 0x1234, kPullMs + 1) && !p.pulls(kJab));  // too late to be its answer
+    CHECK(p.saw(kJab, 0x1234, 40) && p.pulls(kJab));
+    CHECK(!p.saw(kJab, 0x1234, 40));  // said once
+    CHECK(!p.saw(0, 0x1234, 10) && !p.saw(kHook, 0, 10) && !p.pulls(kHook));
+}
+
+// What is told of our own blows.
+static void ourBlows() {
+    OurBlows o;
+    OurBlow b;
+    o.begins(kJab, 7, 1.2f, 10.f, 1000);
+    o.nears(7, 0.8f);
+    o.nears(7, 1.0f);
+    o.nears(8, 0.1f);  // somebody else
+    o.answered(7, 0x7DF3B37B, false, 4, 1350);
+    o.answered(7, 0x11, false, 0, 1400);  // the first one stays
+    CHECK(!o.over(2499, b));
+    CHECK(o.over(2500, b) && b.move == kJab && b.nearest == 0.8f && b.from == 1.2f && b.answer == 0x7DF3B37B && b.bars == 4 &&
+          b.answerAt == 1350 && !b.reacts && b.damage == 0);
+    CHECK(!o.over(9000, b));
+    // Two in a row: the damage told just after the second began is the first one's; a reaction counts over another move.
+    o.begins(kJab, 7, 1.f, 0.f, 1000);
+    o.begins(kHook, 7, 1.f, 0.f, 1600);
+    o.hit(7, 8, 1700);
+    o.hit(9, 50, 1700);
+    o.answered(7, 0x11, false, 0, 1700);
+    o.answered(7, 0x22, true, 0, 2000);
+    o.hit(7, 5, 2100);
+    CHECK(o.over(2500, b) && b.move == kJab && b.damage == 8 && !b.answer);
+    CHECK(!o.over(2500, b) && o.over(3100, b) && b.move == kHook && b.damage == 5 && b.answer == 0x22 && b.reacts);
+}
+
 int main() {
     everyBlowOnce();
     noGap();
@@ -802,6 +841,8 @@ int main() {
     oldOrder();
     guardLeft();
     glides();
+    takenAlong();
+    ourBlows();
     std::printf("melee_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

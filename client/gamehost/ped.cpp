@@ -1,6 +1,8 @@
 #include "ped.h"
 #include "../host/natives.h"
 
+#include <cstddef>
+
 namespace vimp::gamehost::ped {
 
 std::int32_t read(EntityRef ref, State state) {
@@ -27,10 +29,71 @@ std::int32_t read(EntityRef ref, State state) {
 std::int32_t in_vehicle(EntityRef ped, EntityRef vehicle) {
     return PED::IS_PED_IN_VEHICLE({ped.first, ped.second}, {vehicle.first, vehicle.second}, FALSE, FALSE, FALSE);
 }
+
+std::uint32_t speech_context(EntityRef p) {
+    return static_cast<std::uint32_t>(AUDIO::_0x56C92433B5671DD7(Ped{p.first, p.second}));
+}
+bool ambient_speech(EntityRef p) { return AUDIO::IS_AMBIENT_SPEECH_PLAYING(Ped{p.first, p.second}) != FALSE; }
+
+// What PLAY_PED_AMBIENT_SPEECH_NATIVE (game+0x4BF3050) is given, as game+0x4C0D280 and game+0x2AAA9E0 read it. Every
+// field is written over the default of the game's own record (its constructor, game+0x7D1E30), so each holds that
+// default here; only the context is ours.
+struct SpeechArgs {
+    std::uint64_t unread = 0;
+    std::uint64_t name = 0;          // the context as a script's string; none: the number below is used
+    std::uint32_t context = 0;       // joaat without its last three steps
+    std::int32_t variation = 0;      // 0: any of its recordings
+    std::int32_t repeat = 0;         // read when over 0
+    std::uint32_t voice = 0;         // 0: the ped's own
+    std::int32_t volume = 0;
+    std::int32_t priority = 4;
+    std::int32_t option = 0;
+    std::uint32_t listener[4] = {};  // whom it speaks to: no one
+    std::uint8_t flag34 = 2, pad35[3] = {};  // 2: not said
+    std::uint8_t flag38 = 2, pad39[3] = {};
+    std::uint8_t flag3c = 2, flag3d = 1, flag3e = 1, flag3f = 0;
+    std::uint32_t more[2] = {};
+    std::uint64_t tail[4] = {};      // not read
+};
+static_assert(offsetof(SpeechArgs, name) == 8 && offsetof(SpeechArgs, context) == 8 + 0x08 && offsetof(SpeechArgs, voice) == 8 + 0x14);
+static_assert(offsetof(SpeechArgs, listener) == 8 + 0x24 && offsetof(SpeechArgs, flag34) == 8 + 0x34);
+static_assert(offsetof(SpeechArgs, flag3c) == 8 + 0x3C && offsetof(SpeechArgs, more) == 8 + 0x40);
+
+bool say(EntityRef p, std::uint32_t unfinished_context) {
+    SpeechArgs a;
+    a.context = unfinished_context;
+    return AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE(Ped{p.first, p.second}, reinterpret_cast<Any>(&a)) != FALSE;
+}
+
+
+EntityRef current_target(EntityRef ped) {
+    const auto t = PED::GET_CURRENT_TARGET_FOR_PED({ped.first, ped.second});
+    return {t.a, t.b};
+}
 EntityRef local_ped() {
     const auto p = PLAYER::PLAYER_PED_ID();
     return {p.a, p.b};
 }
 std::int32_t local_player_index() { return PLAYER::GET_PLAYER_INDEX(); }
+
+void place(EntityRef ped, float x, float y, float z) {
+    Vector3 p{};
+    p.x = x, p.y = y, p.z = z;
+    ENTITY::SET_ENTITY_COORDS({ped.first, ped.second}, p, FALSE, FALSE, FALSE, FALSE, 0.0f);
+}
+void turn(EntityRef ped, float heading) { ENTITY::SET_ENTITY_HEADING({ped.first, ped.second}, heading); }
+void hold(EntityRef ped, bool still) { ENTITY::FREEZE_ENTITY_POSITION({ped.first, ped.second}, still ? TRUE : FALSE); }
+void ask_ground(float x, float y, float z) {
+    Vector3 p{};
+    p.x = x, p.y = y, p.z = z;
+    STREAMING::REQUEST_COLLISION_AT_COORD(p);
+}
+std::int32_t stars(EntityRef ped) { return PLAYER::GET_PLAYER_WANTED_LEVEL({ped.first, ped.second}); }
+void raise_stars(EntityRef ped, std::int32_t level) { PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL({ped.first, ped.second}, level); }
+void clear_stars(EntityRef ped) { PLAYER::CLEAR_PLAYER_WANTED_LEVEL({ped.first, ped.second}); }
+// Read in the exe (1.0.2.1): _GET_PED_SWEAT (game+0x4BCD940) returns the float at +0x374 of the ped's wetness data, the
+// one SET_PED_SWEAT (game+0x4BDA790) writes.
+float sweat(EntityRef ped) { return PED::_0x3EBFABE9D5A7677E(Ped{ped.first, ped.second}); }
+void set_sweat(EntityRef ped, float amount) { PED::SET_PED_SWEAT(Ped{ped.first, ped.second}, amount); }
 
 } // namespace vimp::gamehost::ped

@@ -84,10 +84,25 @@ int main() {
     s.pass(15200, -1);
     CHECK(at(s, 20000).empty());
 
+    // The people and the traffic we share are sent less often: one sent 2 s before the stop is still said.
+    s.pass(40000, 7);
+    Kept person = walking(38000, 700);
+    s.sent(50, person);
+    person.fresh = kCrowdFreshMs;
+    s.sent(51, person);
+    v = at(s, 42000);
+    CHECK(v.size() == 1 && v[0].net == 51 && v[0].k.t == 4700 && v[0].k.pose.flags == 0x20);
+    // And those long gone do not pile up.
+    s.pass(50000, 7);
+    for (uint16_t n = 0; n < 300; ++n) s.sent(static_cast<uint16_t>(1000 + n), walking(50000 + 20 * n, 1));
+    s.pass(56000, 7);
+    CHECK(at(s, 58000).size() <= kPruneAt);
+    s.clear();
+
     // The shared clock wraps.
-    s.pass(30000, 7);
-    s.sent(7, walking(30000, 0xFFFFFF00u));
-    v = at(s, 32000);
+    s.pass(60000, 7);
+    s.sent(7, walking(60000, 0xFFFFFF00u));
+    v = at(s, 62000);
     CHECK(v.size() == 1 && v[0].k.t == 0xFFFFFF00u + 2000u);
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

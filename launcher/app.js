@@ -3,7 +3,7 @@
 //
 // Contract with the host (docs/IDENTITY.md):
 //   host -> window:  window.vimp.state({ profile, game, client, clientParts: [{ name, state }], servers: [...] })
-//                    clientParts: vimp.asi, loader as ready|missing|other|changed|absent (the footer's word)
+//                    clientParts: vimp.dll, loader as ready|missing|other|changed|absent (the footer's word)
 //                    window.vimp.server({ id, ...fields })        one server that changed (ping, players)
 //                    window.vimp.notice({ kind: 'ok'|'bad'|'info', text })   a short notice, bottom left
 //   window -> host:  { cmd: 'play', id } | { cmd: 'direct', addr } | { cmd: 'fav', id, on, name }
@@ -77,6 +77,10 @@
   const webview = window.chrome && window.chrome.webview;
   const mac = window.vimpPlatform === 'macos';
   if (mac) document.documentElement.classList.add('macos');
+  // Drawn inside the running game (F2, cli/src/ingame.rs) instead of in the launcher's window. The same page: what
+  // differs is what cannot be done with the game open, and the host answers for that (window.rs `game_rule`).
+  const inGame = window.vimpInGame === true;
+  if (inGame) document.documentElement.classList.add('ingame');
   const send = (m) => (window.ipc ? window.ipc.postMessage(JSON.stringify(m)) : webview ? webview.postMessage(m) : sample(m));
 
   // ---- languages ----
@@ -87,7 +91,9 @@
   // docs/TRANSLATING.md.
   const I18N = { en: {}, cur: {}, code: 'en', pref: null, list: [], plural: null };
   const fill = (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? v[k] : m)) : s);
-  const t = (k, v) => fill(I18N.cur[k] ?? I18N.en[k] ?? k, v);
+  // On a Mac every text can name the game layer in use ({runtime}: VODKA, WinMac).
+  let macRuntime = 'VODKA / WinMac';
+  const t = (k, v) => fill(I18N.cur[k] ?? I18N.en[k] ?? k, mac ? { runtime: macRuntime, ...v } : v);
   // The same, with every {value} made safe for innerHTML (names, addresses and errors come from servers).
   const th = (k, v) => t(k, v && Object.fromEntries(Object.entries(v).map(([a, b]) => [a, esc(b)])));
   const tn = (k, n, v) => {
@@ -524,13 +530,15 @@
   const starting = () => !!st.session && st.session.stage === 'starting';
   const playingOn = (s) => !!st.session && st.session.stage === 'ingame' && !!s && st.session.addr === s.addr;
   // Connect: while the game starts it says so and waits, with a bar that moves; on the server you play on, "In game".
-  const macCanPlay = (s) => !!(st.info?.macPlay && !st.info.macClientUpdating && s?.listed && !s.locked && !(s.slots > 0 && s.players >= s.slots));
+  // On a Mac: a server of the public list, or one the player added or starred. Only the list says whether it is locked.
+  const macKnown = (s) => !!(s && (s.listed || s.manual || s.fav));
+  const macCanPlay = (s) => !!(st.info?.macPlay && !st.info.macClientUpdating && macKnown(s) && !(s.slots > 0 && s.players >= s.slots));
   function connectButton(s, can) {
     if (mac && st.info?.macClientUpdating) {
       return `<div class="connect no" aria-disabled="true"><span>${esc(t('mac.update_wait'))}</span></div>`;
     }
     if (mac && !st.info?.macPlay) {
-      if (st.info?.macSupported && s?.listed && !s.locked) {
+      if (st.info?.macSupported && macKnown(s)) {
         return `<button type="button" class="connect mac-action" data-mac-update><span>${esc(t('mac.install_client'))}</span></button>`;
       }
       const key = st.info?.macBrowseOnly ? 'mac.browse_only' : st.info?.macSupported ? 'mac.play_unavailable' : 'mac.play';
@@ -539,13 +547,14 @@
     if (mac) can = macCanPlay(s) && !st.session;
     if (starting()) return `<div class="connect no busy" id="connect" title="${esc(t('session.starting.hint'))}"><span>${esc(t('session.starting.btn'))}</span></div>`;
     if (playingOn(s)) return `<div class="connect no in" id="connect"><span>${esc(t('session.ingame.btn'))}</span></div>`;
+    if (can && st.restart && s && st.restart.addr === s.addr) return `<div class="connect again" id="connect"><span>${esc(t('ingame.again'))}</span><small>${esc(t('key.enter'))}</small></div>`;
     return `<div class="connect ${can ? '' : 'no'}" id="connect"><span>${esc(t(mac ? (can ? 'mac.play_vodka' : 'mac.play_unavailable') : !alive(s) ? 'detail.connect.noanswer' : can ? 'detail.connect' : 'detail.connect.full'))}</span><small>${can ? esc(t('key.enter')) : ''}</small></div>`;
   }
   // The footer's first words while a game of ours runs: what it is doing, and on which server.
   function sessionFooter() {
     const x = st.session;
     if (!x || !['starting', 'ingame', 'running'].includes(x.stage)) return '';
-    const name = x.name || x.addr || '';
+    const name = x.name || (st.servers.find((s) => s.addr === x.addr) || {}).name || x.addr || '';
     return `<span class="sess ${x.stage}" title="${esc(t(`session.${x.stage}.hint`))}"><i class="p"></i>${th(`session.${x.stage}`, { name })}</span>`;
   }
   // A Connect that must wait says why, once, instead of starting a second game.
@@ -554,6 +563,18 @@
     if (!starting() && !playingOn(s)) return false;
     window.vimp.notice({ kind: 'info', text: t(starting() ? 'session.starting.hint' : 'session.ingame.hint') });
     return true;
+  };
+
+  // In the game, Connect closes it and opens it again on the server: the first press says so, the second one does it.
+  const RESTART_WAIT = 6000;
+  const mustConfirm = (addr, name) => {
+    if (!inGame) return false;
+    const armed = st.restart && st.restart.addr === addr;
+    if (st.restart) clearTimeout(st.restart.timer);
+    st.restart = armed ? null : { addr, timer: setTimeout(() => { st.restart = null; if (st.view === 'all') drawDetail(); }, RESTART_WAIT) };
+    if (!armed) window.vimp.notice({ kind: 'info', text: t('ingame.restart', { name }) });
+    if (st.view === 'all') drawDetail();
+    return !armed;
   };
 
   // A server's name over its banner: long names get a smaller size (and at most two lines, see .photo h2),
@@ -583,6 +604,7 @@
     if (!s) { d.innerHTML = ''; return; }
     const m = modeOf(s.mode);
     const can = !mac && alive(s) && s.players < s.slots;
+    const askPw = mac ? macCanPlay(s) && !st.session && (s.locked || !s.listed) : s.locked && can;
     const res = s.resources || [];
     const who = alive(s) ? s.who || [] : [];
     // Up to 10 names (two columns of five); the ping only when the server gives one.
@@ -613,7 +635,7 @@
         ${shown.length ? `<div><h3>${esc(t('detail.playing'))}</h3><div class="who">${shown.map((p) => `<div><b title="${esc(p.name)}">${esc(p.name)}</b>${p.ping > 0 ? ` <span>${p.ping} ${esc(t('unit.ms'))}</span>` : ''}</div>`).join('')}${more > 0 ? `<div>${esc(tn('detail.more', more))}</div>` : ''}</div></div>` : ''}
       </div>
       <div class="enter">
-        ${s.locked && can ? `<label class="field pw"><input id="join-pw" data-server="${esc(s.id)}" type="password" placeholder="${esc(t('detail.password'))}" spellcheck="false"></label>` : ''}
+        ${askPw ? `<label class="field pw"><input id="join-pw" data-server="${esc(s.id)}" type="password" maxlength="64" placeholder="${esc(t(s.locked ? 'detail.password' : 'mac.password_optional'))}" spellcheck="false"></label>` : ''}
         ${connectButton(s, can)}
         <div class="btn2" id="copy">${esc(t('detail.copy'))}</div>
         ${s.public || s.manual || s.fav || s.recent ? `<div class="btn2 icon" id="invite" title="${esc(t('detail.invite'))}: ${esc(t('detail.invite.title'))}" aria-label="${esc(t('detail.invite'))}">${LINK}</div>` : ''}
@@ -682,11 +704,6 @@
     ['trace_legacy_log', ONOFF()],
     ['trace_csv', [['', t('opt.auto.vista')], ['1', t('opt.on')], ['0', t('opt.off')]]],
     ['car_copies_max', [16, 32, 64, 96, 128, 256].map((v) => [String(v), String(v)])],
-    ['stand_heading_deg', [3, 6, 10].map((v) => [String(v), v + '°'])],
-    ['jump_turn_pause_ms', [150, 300, 500].map((v) => [String(v), v + ' ms'])],
-    ['order_budget', [8, 16, 32, 64].map((v) => [String(v), String(v)])],
-    ['jump_vz_air', [['0.8', '0.8 m/s'], ['1.2', '1.2 m/s'], ['1.6', '1.6 m/s']]],
-    ['duck_drop_m', [['0.20', '0.20 m'], ['0.28', '0.28 m'], ['0.36', '0.36 m']]],
   ];
   const gamePick = (g, [k, opts]) => {
     const cur = g[k] ?? '', label = esc(t(`game.${k}`)), hint = `game.${k}.hint` in I18N.en ? esc(t(`game.${k}.hint`)) : '';
@@ -721,6 +738,10 @@
       $('#settings').innerHTML = `<h1>${esc(t('nav.settings'))}</h1>
         <h2>${esc(t('set.h.language'))}</h2>${pick('language', ...lh('language'))}
         ${st.info.macSupported ? `<div class="row">
+          <label>${esc(t('mac.runtime'))}</label><span class="note">${esc(macRuntime)}</span>
+          <button type="button" class="btn2 mac-action" data-mac-runtime ${st.session ? 'disabled' : ''}>${esc(t('mac.runtime_change'))}</button>
+          <div class="hint">${esc(t('mac.runtime_hint'))}</div></div>` : ''}
+        ${st.info.macSupported && st.info.macRuntimeGraphics !== false ? `<div class="row">
           <label for="s-mac-display">${esc(t('mac.display'))}</label>
           <select id="s-mac-display">${['windowed', 'borderless'].map(mode =>
             `<option value="${mode}" ${st.info.macDisplay === mode ? 'selected' : ''}>${esc(t(`mac.display.${mode}`))}</option>`).join('')}</select>
@@ -735,8 +756,8 @@
           <select id="s-mac-upscale">
             <option value="off" ${!st.info.macMetalFX ? 'selected' : ''}>${esc(t('mac.native_render'))}</option>
             <option value="metalfx" ${st.info.macMetalFX ? 'selected' : ''}>MetalFX</option>
-          </select><span></span><div class="hint">${esc(t('mac.upscale_hint'))}</div></div>
-        <div class="row">
+          </select><span></span><div class="hint">${esc(t('mac.upscale_hint'))}</div></div>` : ''}
+        ${st.info.macSupported ? `<div class="row">
           <label>${esc(t('mac.client'))}</label><span class="note">${esc(st.info.macClientVersion || t('mac.update_none'))}</span>
           <button type="button" class="btn2 mac-action" data-mac-update ${st.info.macClientUpdating || st.session ? 'disabled' : ''}>
             ${esc(t(st.info.macClientUpdating ? 'mac.update_wait' : 'mac.update_check'))}</button>
@@ -1265,6 +1286,8 @@
   const suReach = (i) => i <= st.setup.step || [...Array(i).keys()].every(suOk);
   const suCanNext = () => !st.setup.pending && suOk(st.setup.step);
   function openSetup(manual) {
+    // The quick setup looks for the game and asks Windows for folders: the launcher's window does it.
+    if (inGame) { if (manual) window.vimp.notice({ kind: 'info', text: t('ingame.no.browse') }); return; }
     const v = st.info.settings || {};
     if (st.micOn) micTest(false);
     st.setupSeen = true;
@@ -1418,7 +1441,7 @@
       <span class="end" title="${esc(t('foot.fan'))}">${esc(t('foot.fan'))}</span>`;
   }
 
-  // The client (vimp.asi and its loader) in one word, the worst of them: ready, installs or updates on
+  // The client (vimp.dll and its loader) in one word, the worst of them: ready, installs or updates on
   // Connect, or a problem in red. The host's long English lines are the tooltip. An older host sends no
   // clientParts: its lines then show as before.
   const CLIENT_ORDER = ['ready', 'other', 'missing', 'changed', 'absent'];
@@ -1553,6 +1576,8 @@
   }
   function drawUpdate() {
     const u = st.update || {}, bar = $('#updbar');
+    // An update closes the game first: here the footer says there is one, and no more.
+    if (inGame) { bar.hidden = true; return; }
     const busy = ['downloading', 'installing', 'restarting'].includes(u.status);
     if (u.status === 'updated') {
       bar.hidden = false;
@@ -1681,12 +1706,17 @@
   const connect = () => {
     const s = st.servers.find((x) => x.id === st.sel);
     if (mac) {
-      if (macCanPlay(s) && !st.session) send({ cmd: 'mac_play', id: s.id });
+      if (!macCanPlay(s) || st.session) return;
+      const pw = $('#join-pw');
+      if (s.locked && !pw?.value) { pw?.focus(); return window.vimp.notice({ kind: 'info', text: t('toast.password', { name: s.name }) }); }
+      send({ cmd: 'mac_play', id: s.id, password: pw?.value || '' });
+      if (pw) pw.value = '';
       return;
     }
     if (!s || !alive(s) || s.players >= s.slots || waitForGame(s)) return;
     const password = $('#join-pw');
     if (s.locked && (!password || !password.value)) { password?.focus(); return window.vimp.notice({ kind: 'info', text: t('toast.password', { name: s.name }) }); }
+    if (mustConfirm(s.addr, s.name)) return;
     startJoin(s);
     const payload = { cmd: 'play', launcherLanguage: pickLang(I18N.pref), id: s.id, serverName: s.name, resources: (s.resources || []).join('\n') };
     if (s.locked) {
@@ -1797,7 +1827,7 @@
   const direct = () => {
     if (mac) return;
     const a = $('#direct').value.trim();
-    if (!a || waitForGame(null)) return;
+    if (!a || waitForGame(null) || mustConfirm(a, a)) return;
     toggleDirect(false);
     startJoin({ name: a, addr: a, resources: [] });
     send({ cmd: 'direct', launcherLanguage: pickLang(I18N.pref), addr: a, serverName: a });
@@ -1876,7 +1906,7 @@
       if (tg.closest('#h-save')) return saveHost(false);
       if (tg.closest('#h-start')) return saveHost(true);
       if (tg.closest('#h-stop')) return send({ cmd: 'host_stop' });
-      if (tg.closest('#h-play')) { const h = st.info.hosting; if (waitForGame(null)) return; return send({ cmd: 'play', launcherLanguage: pickLang(I18N.pref), id: `127.0.0.1:${h.port}`, password: f.password || '' }); }
+      if (tg.closest('#h-play')) { const h = st.info.hosting; if (waitForGame(null) || mustConfirm(`127.0.0.1:${h.port}`, h.name)) return; return send({ cmd: 'play', launcherLanguage: pickLang(I18N.pref), id: `127.0.0.1:${h.port}`, password: f.password || '' }); }
       if (tg.closest('#h-showpw')) { const i = $('#h-password'); i.type = i.type === 'password' ? 'text' : 'password'; tg.closest('#h-showpw').textContent = t(i.type === 'password' ? 'host.password.show' : 'host.password.hide'); return; }
       if (tg.closest('#h-adv')) { readHost(); f.errors = {}; f.advOpen = st.advOpen = !f.advOpen; return drawHost(); }
       if (tg.closest('#h-advreset')) { const a = f.advanced || { tickHz: [10, 20, 30], range: [50, 300, 1000] }; $('#h-hz').value = a.tickHz[1]; $('#h-range').value = a.range[1]; return; }
@@ -1925,6 +1955,7 @@
     $('#profiles').hidden = true;
     const macCandidate = mac && tg.closest('[data-mac-server-update]');
     if (macCandidate) return send({ cmd: 'mac_server_update', id: macCandidate.dataset.macServerUpdate });
+    if (mac && tg.closest('[data-mac-runtime]')) return send({ cmd: 'mac_runtime' });
     if (mac && tg.closest('[data-mac-update]')) return send({ cmd: 'mac_client_update' });
     if (tg.closest('#connect')) return connect();
     if (tg.closest('#copy')) { const s = st.servers.find((x) => x.id === st.sel); if (s) send({ cmd: 'copy', text: s.addr }); return; }
@@ -1978,6 +2009,10 @@
       return;
     }
     if (e.key === 'Escape' && !$('#modemenu').hidden) { toggleModes(false); return; }
+    // Nothing of the page's is open: Escape goes back to the game.
+    if (inGame && e.key === 'Escape' && $('#profiles').hidden && !st.confirm && !(e.target.closest && e.target.closest('#addsrv'))) {
+      return send({ cmd: 'win', what: 'close' });
+    }
     if (e.target.id === 'new-profile') {
       if (e.key === 'Enter' && e.target.value.trim()) { send({ cmd: 'profile', name: e.target.value.trim() }); $('#profiles').hidden = true; }
       if (e.key === 'Escape') $('#profiles').hidden = true;
@@ -2022,7 +2057,7 @@
   window.vimp = {
     state(e) {
       st.info = e; st.servers = hide(e.servers || []);
-      if (mac) st.session = e.session || null;
+      if (mac) { st.session = e.session || null; macRuntime = e.macRuntime || macRuntime; }
       // Another language picked (Settings, or config.ini by hand): everything is drawn again in it.
       const lang = (e.settings || {}).language || '';
       if (lang !== I18N.pref) {
@@ -2238,10 +2273,10 @@
     const d = st.sample;
     // ?setup: a first run, with the quick setup.
     if (st.sampleSetup == null) st.sampleSetup = new URLSearchParams(location.search).has('setup');
-    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', car_copies_max: '256', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2', duck_drop_m: '0.28', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'M', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
+    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', car_copies_max: '256', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'M', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
       // ?client=missing (or other, changed, absent): the footer's word for the client.
-      ...((c) => (c ? { game: 'vodka · vodka-release', client: `vimp.asi ${c === 'missing' ? 'missing, installs on Connect' : c}`, clientParts: [{ name: 'vimp.asi', state: c }] }
-        : { game: 'larp 1.3.0 · GTA VI 1.0.2.1', client: 'vimp.asi ready', clientParts: [{ name: 'vimp.asi', state: 'ready' }] }))(new URLSearchParams(location.search).get('client')),
+      ...((c) => (c ? { game: 'vodka · vodka-release', client: `vimp.dll ${c === 'missing' ? 'missing, installs on Connect' : c}`, clientParts: [{ name: 'vimp.dll', state: c }] }
+        : { game: 'larp 1.3.0 · GTA VI 1.0.2.1', client: 'vimp.dll ready', clientParts: [{ name: 'vimp.dll', state: 'ready' }] }))(new URLSearchParams(location.search).get('client')),
       host: { name: "Alex's server", port: 7788, lan: false, max: 32, password: '', spawn: '-2283.9,-5936.5,2.9,0', defaultSpawn: '-2283.9,-5936.5,2.9,0', resources: '',
         ensure: ['chat', 'hello'], convars: [['game_mode', 'freeroam']], path: 'C:\\Users\\alex\\AppData\\Roaming\\ViMP\\server\\server.cfg', saved: true,
         resdir: 'C:\\Users\\alex\\AppData\\Roaming\\ViMP\\server\\resources', available: ['chat', 'hello', 'pma-voice', 'spawnmanager'],
@@ -2303,7 +2338,7 @@
       const game = !layer.ok ? first : m.game.trim() ? (/\.exe$/i.test(m.game) ? { ok: true, text: 'game_scarlett_master.exe picked.', path: m.game.trim(), auto: false } : { ok: false, text: `${m.game} is not a file.` })
         : /vodka/i.test(p) ? { ok: true, text: 'Found by itself: D:\\XboxGames\\GTA VI\\Content\\game_scarlett_master.exe', path: 'D:\\XboxGames\\GTA VI\\Content\\game_scarlett_master.exe', auto: true }
         : { ok: false, text: `${names[fam]} does not say where the game is: pick game_scarlett_master.exe.` };
-      const client = layer.ok ? { ok: true, text: `vimp.asi: VI:MP puts it in ${layer.mods} when you connect.` } : first;
+      const client = layer.ok ? { ok: true, text: `vimp.dll: VI:MP puts it in ${layer.mods} when you connect.` } : first;
       const n = m.name.replace(/[=[\];#"]/g, '').trim().slice(0, 24);
       const name = !n ? { ok: false, text: 'Type a name: up to 24 letters and numbers.' } : { ok: true, text: `The others see ${n} over your head and in the player list.`, value: n };
       later(() => window.vimp.setupCheck({ seq: m.seq, layer, game, client, name }));

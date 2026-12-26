@@ -1,6 +1,7 @@
 // Windows companion for the sandboxed CEF bootstrap. The launcher remains a separate executable.
 #![cfg(windows)]
 
+mod goodbye;
 mod nui;
 mod nui_surface;
 

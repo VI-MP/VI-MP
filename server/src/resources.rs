@@ -691,10 +691,6 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_motion_hz",
     "vimp_delay_ms",
     "vimp_delay_max_ms",
-    "vimp_trim_max_m",
-    "vimp_ahead_cap",
-    // How a remote player's jump is played (0-25, jump_mode's ways): the jumptest resource's A/B
-    "vimp_jump_style",
     // Who may use the client's test tools; each player is told their own value (devtools.rs)
     crate::devtools::CONVAR,
     // How many people and cars the games make, 0 to 100 (world_density); the older two, 0 to 1, for clients before them
@@ -709,9 +705,6 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_player_outfit_ref",
     // Phase 3 (traffic)
     "vimp_traffic_radius",
-    // Phase 5 (player & vehicle polish)
-    "vimp_look_sync",
-    "vimp_ladder_sync",
     // The game's full map for everyone: the key that opens it, and the fog lifted (client/mapreveal.h)
     "vimp_big_map_key",
     "vimp_map_reveal",

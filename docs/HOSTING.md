@@ -219,6 +219,7 @@ The settings most servers touch (all of them, with defaults, are in
 | `vimp_big_map_key` | not set: `M` | The key that opens and closes the game's full map in freeroam. `none` leaves M to your resources. Game 1.0.2.1 only; a key other than M that a player chose stays theirs |
 | `vimp_map_reveal` | not set: lifted in a new game | `on` lifts the fog over the whole map for every player, also over their own save; `off` keeps it for every player. Game 1.0.2.1 only |
 | `vimp_range` | `300` | Metres within which players see each other (50 to 1000) |
+| `vimp_aircraft_range` | `1500` | Metres within which a plane or a helicopter with a pilot is seen, with everyone in it (50 to 2400; never less than `vimp_range`) |
 | `vimp_tick_hz` | `20` | Snapshots a second (10 to 128) |
 | `setr vimp_pose_hz` | `20` | Only for clients before 0.3.3: poses a second they send. Newer clients always send 30 |
 | `setr vimp_error_blend_ms` | `200` | A late pose's step is eased out over this many ms instead of being followed at once; `0` follows it at once, as before ([sync rates](SERVER-API.md#sync-rates)) |
@@ -313,9 +314,13 @@ you let that one file in and keep the rest out. A name is easy to fake by renami
 not (the log shows its first 12 digits; `Get-FileHash <file>` in PowerShell gives all of it). The `ok` lines also name
 the unsigned files of the game layer's own folders, which are not judged, in case you want to block one.
 
-The launcher sets every other mod aside while VI:MP plays, allowed here or not (`vimp_allow_mods` and
-`vimp_allowed_files` do not change that): an allowed mod in `mods` is only there in a game opened from the layer's
-own launcher.
+Before it starts the game, the launcher asks the server what it allows (`allowMods` and `allowedFiles` in
+`/info.json`) and sets the rest of the player's `mods` aside until the game closes. With `vimp_allow_mods true` the mods
+stay. With `vimp_allowed_files` the files named there stay, with the settings beside them (`mymenu.ini` for
+`mymenu.asi`), and folders go aside. A server that does not answer, or is older than this, is taken as one that allows
+none. Another multiplayer's client (AmericasM, SixM) and another mod's `ViceHook.dll` always go aside: they cannot
+share a game with VI:MP, so a mod that needs `ViceHook.dll` does not work with it even where mods are allowed. Both
+settings are public: anyone who asks the server can read them.
 
 While mods are not allowed:
 

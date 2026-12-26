@@ -929,7 +929,7 @@ const MOVE_ASIDE_WAIT: Duration = Duration::from_millis(100);
 fn move_aside_hint(path: &Path) -> Option<&'static str> {
     let name = path.file_name()?.to_string_lossy();
     let n = name.as_ref();
-    if n.eq_ignore_ascii_case("vimp.asi") || n.eq_ignore_ascii_case("xinput1_4.dll") {
+    if n.eq_ignore_ascii_case("vimp.dll") || n.eq_ignore_ascii_case("vimp.asi") || n.eq_ignore_ascii_case("xinput1_4.dll") {
         Some("Close GTA VI if it is open, then try the update again.")
     } else if n.eq_ignore_ascii_case("vimp.exe") {
         Some("Only one VI:MP window should run during an update.")

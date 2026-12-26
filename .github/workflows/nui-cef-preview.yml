@@ -133,7 +133,7 @@ jobs:
         run: |
           cmake -S client -B build/client -G "Visual Studio 17 2022" -A x64 -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build/client --config Release --parallel 2 --target vimp vimp_stream vimp_loader vimp_compat nui_surface_test
+          cmake --build build/client --config Release --parallel 2 --target vimp vimp_loader vimp_compat nui_surface_test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./build/client/Release/nui_surface_test.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -143,7 +143,7 @@ jobs:
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'VI-MP-NUI-CEF-Game'
           New-Item -ItemType Directory -Force "$out/loader", "$out/licenses" | Out-Null
-          Copy-Item build/client/Release/vimp.asi, build/client/Release/vimp_stream.dll $out
+          Copy-Item build/client/Release/vimp.dll $out
           Copy-Item build/client/Release/compat/ViceHook.dll $out
           Copy-Item build/client/Release/loader/xinput1_4.dll "$out/loader/"
           Copy-Item target/release/vimp-server.exe, client/vimp.ini.example, LICENSE, THIRD_PARTY.md $out
@@ -171,7 +171,7 @@ jobs:
           if (-not $minhook) { throw 'Missing MinHook license' }
           Copy-Item $minhook.FullName "$out/licenses/LICENSE-MinHook.txt"
           Copy-Item assets/fonts/OFL-*.txt, third_party/licenses/* "$out/licenses/"
-          $tracked = @('vimp.asi', 'ViceHook.dll', 'vimp_stream.dll', 'loader/xinput1_4.dll')
+          $tracked = @('vimp.dll', 'ViceHook.dll', 'loader/xinput1_4.dll')
           $tracked | ForEach-Object {
             "$((Get-FileHash -LiteralPath (Join-Path $out $_) -Algorithm SHA256).Hash.ToLower())`t$_"
           } | Set-Content "$out/client.sha256"

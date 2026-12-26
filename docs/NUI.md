@@ -44,7 +44,7 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
 
 1. The server sends a resource's client files, and its `ui_page` path as one more file (`__vimp_ui_page`). An older
    client keeps that as a file nobody reads.
-2. When such a resource starts, vimp.asi (`client/nui.cpp`) starts `vimp.exe nui` once: the `vimp.exe` that started
+2. When such a resource starts, vimp.dll (`client/nui.cpp`) starts `vimp.exe nui` once: the `vimp.exe` that started
    the game says where it is (`VIMP_NUI_HOST`; `nui_host` in `vimp.ini` also works). It listens on a free local
    port and hands it over with the game's window.
 3. `vimp nui` (`cli/src/nui.rs`) opens a borderless, transparent, topmost window over the game's client area,
@@ -85,7 +85,7 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    directly (or encodes a table). Messages reach the page as a `message` event (`window.addEventListener('message')`).
    Messages sent before the page loads wait for it.
 6. While no page has the focus the window lets the mouse through and never takes the keyboard. `SetNuiFocus(true,
-   true)` brings the NUI window to the front (vimp.asi allows it to take the foreground) and gives the page both; the game does
+   true)` brings the NUI window to the front (vimp.dll allows it to take the foreground) and gives the page both; the game does
    not get keys meanwhile, and key mappings (`RegisterKeyMapping`) wait. `SetNuiFocus(false, false)` gives the game
    the foreground back.
 7. `SetNuiFocusKeepInput(true)`: with cursor-only focus (`SetNuiFocus(false, true)`), the NUI window takes mouse
@@ -120,17 +120,17 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 13 log | to the game | resource, message (JS errors, rate-limited, max 512 chars), and for an uncaught error its stack (max 2,048 chars, may be empty), which makes it an `onClientScriptError` ([CLIENT-API.md](CLIENT-API.md#script-errors)) |
 | 14 devtools | to the window | (none; opens WebView2 DevTools from the F8 console command `nui_devtools`) |
 | 15 surface | to the game | in-game mode only: picture section, width, height, frame event, input section, input event |
-| 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
+| 16 surface off | to the window | in-game mode only: vimp.dll cannot show the pictures; back to the window over the game (none) |
 | 17 console | to the game | resource, level (0 plain, 1 warning, 2 error), text: a line of the page's `console` (max 16,384 chars; 20 lines and 20 errors every 2 s per page) |
 | 17 profile | to the window | toggles local native NUI timing capture (none) |
 | 18 game view | to the game | first [live preview](#live-game-view-in-a-resource-page) request, open the shared section for this helper's process ID (none) |
 | 19 request surface off | to the game | the helper requests window fallback; distinct from the game view request (none) |
 | 19 z-index | to the window | resource, signed decimal layer |
 | 20 raw route | to the window | resource, callback type, enabled `1`/`0` |
-| 40 media ask | to the game | request id, resource, `mic` or `cam` |
+| 40 media ask | to the game | request id, resource, `mic`, `cam` or `net` (the player's own network) |
 | 41 media answer | to the window | request id, allowed `1`/`0` |
 | 42 media in use | to the game | resource, microphone `1`/`0`, webcam `1`/`0` |
-| 43 media revoke | to the window | resource, `mic` or `cam` |
+| 43 media revoke | to the window | resource, `mic`, `cam` or `net` |
 | 50 DUI open | to the window | [DUI](#pages-in-the-world-dui) id, address, width, height |
 | 51 DUI close | to the window | id |
 | 52 DUI address | to the window | id, address |
@@ -142,7 +142,7 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 ### Links out of a page
 
 A page cannot open a browser window of its own. `window.open(url)`, a link with `target="_blank"`, or
-`window.invokeNative('openUrl', url)` hands the address to Windows instead (as the launcher's links do), so a
+`window.invokeNative('openUrl', url)` hands the address to Windows instead (as the launcher's links do; at most one a second and six a minute), so a
 Discord invite opens the Discord app, or the default browser if Discord is not installed:
 
 ```js
@@ -192,9 +192,25 @@ const stream = await navigator.mediaDevices.getUserMedia({ audio: true });   // 
    requests are refused without asking for another 60 seconds.
 3. While a page uses one of them, a sign at the top of the screen says so, with the resource's name. No page or script
    can hide it.
-4. `F2` > Settings lists every resource that asked on this server under "Resource: ...", as *Allowed*, *Ask* or
+4. `Shift` + `F2` > Settings lists every resource that asked on this server under "Resource: ...", as *Allowed*, *Ask* or
    *Blocked*. Taking the microphone back ends the page's track (`ended`), and the page is loaded again if it still holds
    it 2 seconds later. Taking the webcam back loads the page again at once.
+
+#### The player's own network
+
+A page that reaches for the player's PC or a device of their network is held until the player answers, with the same card
+("**radio** wants to use your local network"), the same rows in `F2` (*Local network*) and the same file. It covers
+`fetch`, images, `WebSocket`, frames and workers to `127.0.0.1`, `localhost`, `192.168.x.x` and the like, and to names
+that lead there. The usual reason for it is a voice program that runs beside the game.
+
+- Without permission the request fails as if nobody answered there: `fetch` rejects with a `TypeError`, a `WebSocket`
+  closes. Try again when the player does something, not in a tight loop: after 60 seconds without an answer the next
+  ones are refused for another 60.
+- Taking it back loads the page again at once.
+- Nobody is asked on a server that is itself on the player's PC or network, so a resource you are writing at home can
+  fetch from it as before.
+- A page made with `CreateDui` cannot ask and is refused, and `SetDuiUrl` does not take such an address.
+- A frame of another site inside your page cannot ask for itself.
 
 The screen cannot be captured: `getDisplayMedia` is always refused, without asking. For the game's picture use the
 [live game view](#live-game-view-in-a-resource-page) or `TakeVimpScreenshot`.
@@ -209,7 +225,7 @@ What to know when you write a page:
 - The sign for the microphone follows Windows, which says whether WebView2 has one open. Windows has nothing as simple
   for the webcam: its sign goes on with the permission and off when the page's tracks end, which a hostile page could
   fake. Block the webcam of a resource you do not trust.
-- The player's own pages (kind `page`) get neither. An older `vimp.exe` or `vimp.asi` refuses every request.
+- The player's own pages (kind `page`) get neither. An older `vimp.exe` or `vimp.dll` refuses every request.
 
 Limits, for now:
 
@@ -288,7 +304,7 @@ A FiveM script therefore keeps its `CreateDui`, messages and mouse, and changes 
 ### How it works
 
 The helper (`cli/src/dui.rs`) opens each DUI as a WebView2 window of its own, off every monitor, and captures it as
-the [in-game mode](#in-game-mode-always-on) does. A thread of `vimp.asi` (`client/dui_surface.cpp`) takes each new
+the [in-game mode](#in-game-mode-always-on) does. A thread of `vimp.dll` (`client/dui_surface.cpp`) takes each new
 picture, and `client/page_texture.cpp` copies it into the game's textures of that size, as for `SetVimpPageTexture`.
 The mouse goes to the page through the browser's own protocol, so it needs no focus.
 `cli/tests/nui_dui.rs` tests the pages, `client/page_texture_test.cpp` the copy into textures, and `dui_test
@@ -348,7 +364,7 @@ second after the game: until then the game's world can show.
 ## Live game view in a resource page
 
 The [game-view example](../examples/game-view/) shows a live phone preview. Copy that folder into the server's
-`resources`, add `ensure game-view` to `server.cfg` and start the server. Join with `vimp.asi` and `vimp.exe` from
+`resources`, add `ensure game-view` to `server.cfg` and start the server. Join with `vimp.dll` and `vimp.exe` from
 the same build. Type `/gameview` in chat or `gameview` in F8 to open the preview. Turn the camera and check that
 the picture moves, the frame rate updates and the phone never appears inside itself. Run the command again to close
 it. The demo leaves the game controls alone. Preview and loopback stay on the local PC.
@@ -450,7 +466,7 @@ is what it falls back to. Resources change nothing: `SetNuiFocus`, `SetNuiFocusK
 
 WebView2 cannot render off-screen the way CEF's OSR does, so:
 
-1. vimp.asi starts `vimp nui ... --surface`. The helper keeps its WebView2 window off every monitor, never active,
+1. vimp.dll starts `vimp nui ... --surface`. The helper keeps its WebView2 window off every monitor, never active,
    with Chromium's occlusion throttling off (an off-screen window would otherwise stop drawing), at the scale of the
    game's monitor (`cli/src/nui_surface.rs`). Pages may play sound without a click (`--autoplay-policy`), as in FiveM.
 2. It captures that window with Windows.Graphics.Capture (a D3D11 texture per new picture; nothing when the page
@@ -458,16 +474,16 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    of about 60 a second), copies it into a shared section of three slots (`Local\vimp-nui-surface-<pid>-<n>`, a new
    one per size) and announces it with frame 15. The slots are a lock-free triple buffer: the game always takes a
    whole, newest picture, with the rectangle that changed since the one it holds.
-3. vimp.asi draws it into the game's frame (`client/nui_frame.cpp`). Neither
+3. vimp.dll draws it into the game's frame (`client/nui_frame.cpp`). Neither
    the client's overlay (its `drawImage` is a layered Direct2D window of its own) nor GTA VI's natives (no `DRAW_SPRITE`, no
-   runtime texture dictionary) can put a picture inside the game's frame, so vimp.asi hooks the game's Direct3D 12
+   runtime texture dictionary) can put a picture inside the game's frame, so vimp.dll hooks the game's Direct3D 12
    swap chain the way FiveM's and ReShade's overlays do: the vtable slots of `IDXGISwapChain::Present` / `Present1`,
    `ResizeBuffers` / `ResizeBuffers1` and `SetColorSpace1`, and `ID3D12CommandQueue::ExecuteCommandLists` (to learn
    the game's queue), read from a swap chain and a queue of its own made on a hidden window and released at once. At
    each Present of the swap chain on the game's window it records one command list on the game's queue: the
    rectangle of the picture that changed goes into a texture of its own through an upload buffer (only that
    rectangle, copied straight from the slot), then a quad draws the texture over the back buffer with premultiplied
-   alpha (`ONE` / `INV_SRC_ALPHA`), and the page's cursor when VI:MP draws it. Shaders are compiled into vimp.asi
+   alpha (`ONE` / `INV_SRC_ALPHA`), and the page's cursor when VI:MP draws it. Shaders are compiled into vimp.dll
    (`client/nui_frame.hlsl`, `nui_frame_shaders.h`). The render thread never waits for the helper and waits at most
    100 ms for the GPU (then that frame goes without the page); back buffer sizes, a new swap chain and a resize are
    followed. 8-bit and 10-bit SDR back buffers are drawn as they are, FP16 (scRGB) gets the page linearised; an HDR10
@@ -478,7 +494,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    section on the shared section: no copy) and only the changed rectangle, from a thread of its own woken by the
    helper's frame event.
    VI:MP's own interface (F8, the HUD, the chat, the status bar) goes the same way, over the pages, also when no page
-   is open. ViceHook still draws it, but hands each picture to vimp.asi (`overlaySink`, added by
+   is open. ViceHook still draws it, but hands each picture to vimp.dll (`overlaySink`, added by
    `third_party/vicehook-patches/0002`) instead of showing it in its window. When the frame is not drawn on, or the
    game presents nothing for a while, ViceHook's window comes back by itself; an older ViceHook keeps its window.
 4. Input: a `WH_GETMESSAGE` hook on the game window's thread takes the messages a page with the focus should get
@@ -494,7 +510,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    A layer can read the raw mouse on a window and a thread of its own, which the game window's hook never sees:
    VODKA's mouse look registers the mouse with `RIDEV_INPUTSINK` on a message-only window and reads it with
    `GetRawInputData`, and polls the buttons with `GetAsyncKeyState`. So while a page holds the cursor without
-   `SetNuiFocusKeepInput` (in either mode), or a resource has `SetGameMouseBlocked(true)`, vimp.asi empties what the
+   `SetNuiFocusKeepInput` (in either mode), or a resource has `SetGameMouseBlocked(true)`, vimp.dll empties what the
    game reads instead (`client/mouseblock.h`): every import of user32's `GetRawInputData` and `GetRawInputBuffer` in
    the game's and the layer's modules (not Windows' or ours) points at a filter that takes a mouse
    report's motion, buttons and wheel out, and the mouse buttons' `GetAsyncKeyState` reads "up" through the same
@@ -511,7 +527,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    (Alt+Tab), or the mouse button came up outside a windowed game.
 5. The cursor is Windows' own: the player's arrow, at its size, moved by Windows whatever the game's frame rate. A game
    that steers the camera hides it and clips it to the middle of the window; while a page holds the cursor (with or
-   without `SetNuiFocusKeepInput`) vimp.asi lifts that and shows the arrow (`client/syscursor.h`), and keeps what the
+   without `SetNuiFocusKeepInput`) vimp.dll lifts that and shows the arrow (`client/syscursor.h`), and keeps what the
    game asks of it meanwhile through `SetCursor`, `ShowCursor`, `SetCursorPos` and `ClipCursor` (the imports of the
    game's and the layer's modules, as for the raw mouse above) until the page lets go. The camera reads raw input, so it
    is not affected. In a window the cursor can leave the game; in a game that fills its monitor it stays on it.
@@ -528,7 +544,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    the same resource restores its last cursor position within the current window bounds.
 6. Display scaling (Windows at 125%, 150%, 200%...): the page and its picture are sized in real pixels of the
    game's client area. A game that is not per-monitor DPI aware gets its mouse messages and its client area in
-   logical pixels (the real ones over the scale), so vimp.asi carries each mouse point from the game window's own
+   logical pixels (the real ones over the scale), so vimp.dll carries each mouse point from the game window's own
    pixels to real ones before it goes to the page, works in real pixels on its own thread (the overlay's windows,
    `SetCursorLocation`), and gives `GetNuiCursorPosition` back in the game window's pixels, as the window mode did.
    VI:MP's own cursor is drawn at the monitor's scale.
@@ -544,7 +560,7 @@ saying why. The frame drawing gives way to the overlay window when:
   see);
 - the device is removed, or anything of ours throws (an access violation included) while drawing: caught on the
   render thread, the hooks then pass everything through;
-- the last session that tried it never confirmed it: before hooking, vimp.asi leaves `vimp-nui-frame-trial.txt`
+- the last session that tried it never confirmed it: before hooking, vimp.dll leaves `vimp-nui-frame-trial.txt`
   beside itself and deletes it after 600 frames drawn (or when it gives up or the game closes cleanly). If the game crashed,
   froze or was killed before that, the file is still there at the next start and the pages go to the overlay
   window until it is deleted (vimp.log says so).
@@ -553,13 +569,13 @@ A capture resize can retire a shared section before the game opens its announcem
 pictures and wait up to 750 ms for a usable section if the name is missing. A persistent miss or any other mapping
 failure still falls back.
 
-The vtables are put back when it gives way and when vimp.asi unloads. The in-game mode gives way to the window mode
+The vtables are put back when it gives way and when vimp.dll unloads. The in-game mode gives way to the window mode
 for the rest of the session whenever a step of its own fails:
 
 - the capture cannot start, or gives no picture within 10 s of a page being shown: the helper goes back to the
-  window over the game; vimp.asi has not heard frame 15, so it is still in the window mode too;
-- vimp.asi cannot open a section or the frame event's picture, make its window or bitmaps, start its thread or hook
-  the game window's thread: its thread removes the hook and ends, vimp.asi sends frame 16 and the focus held again,
+  window over the game; vimp.dll has not heard frame 15, so it is still in the window mode too;
+- vimp.dll cannot open a section or the frame event's picture, make its window or bitmaps, start its thread or hook
+  the game window's thread: its thread removes the hook and ends, vimp.dll sends frame 16 and the focus held again,
   and the helper shows its window over the game as in the window mode;
 - an older vimp.exe never sends frame 15, and an older vimp.asi never asks for `--surface`.
 
@@ -628,7 +644,7 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `GiveWeaponToPed(ped, weapon, ammo)` | GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its `WEAPONSPEC_*` name, or that name), not a GTA V weapon hash. Only the player's own ped. Returns `true`, or `false` and why |
 | `RemoveWeaponFromPed(ped, weapon)`, `RemoveAllPedWeapons(ped)` | Take one weapon's items, or every weapon but the hands, out of the player's own ped's inventory, by the item's GUID. The game keeps the weapons that came with the save. Returns `true` once asked, or `false` and why |
 | `DrawPedWeapon(ped, weapon)` | Puts a weapon the player's own ped carries in its hand, by the inventory item itself, when `SetCurrentPedWeapon` does nothing for it. Returns `true` once asked, or `false` and why. Not defined in older clients |
-| `GetPlayerOutfitRefs()` | Read-only snapshot of the local player's base outfit asset references, not the current item/variant list. Returns an opaque ASCII string, or `nil, reason` (e.g. `busy`, `no outfit refs`, `unsupported build`). Requires `outfit_sync`; capture attempts are limited to once per 100 ms across resources. Call after the model finishes changing. Snapshots are tied to the build and model; store the string unchanged. |
+| `GetPlayerOutfitRefs()` | Read-only snapshot of the local player's base outfit asset references, not the current item/variant list. Returns an opaque ASCII string, or `nil, reason` (e.g. `busy`, `no outfit refs`, `unsupported build`). Capture attempts are limited to once per 100 ms across resources. Call after the model finishes changing. Snapshots are tied to the build and model; store the string unchanged. |
 | `SetPlayerOutfitRefs(snapshot)` | Dresses the local player from a `GetPlayerOutfitRefs()` snapshot: the model's look (its face, skin and base clothes) it was taken in, instead of the random one `SetPlayerModel` gives. For the same game build and model only. A load that did not finish in 15 s fails (-1); older clients could fail it at once, about every second call, so call it again on -1. Returns `true` while it loads, or `false, reason` (e.g. `busy`, `another model's snapshot`, `another build's snapshot`). `GetPlayerOutfitRefsState()`: 0 none asked yet, 1 loading, 2 done, -1 the last one failed (the client log says why). It replaces what the player wears: call it once `GetPlayerModelChangeState()` is 2, and `SetPlayerOutfit` after it for other clothes. Not defined in older clients. Not yet tried in a game. |
 | `SetPlayerOutfit(items)`, `GetPlayerOutfit()` | What the player's own ped wears, as items of the game's item database (clothes, hair, beards). `SetPlayerOutfit({0x..., ...})` puts the whole list on (at most 64 item hashes; the rest comes off) and returns true, or false and why. `GetPlayerOutfit()` returns `{ { hash, variant, category }, ... }` as last read. The others see the change as any change of clothes. Compile-checked, not yet tried in a game. |
 | `GetPlayerOutfitNow()` | Capture local outfit rows with hash, variant and category immediately. The category is zero if slot lookup is disabled or unavailable. The periodic cache and network schedule stay unchanged. A queued edit can take several frames to appear. |

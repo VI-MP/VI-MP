@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
     env.print = print;
     env.error = error;
     env.log = log;
-    if (argc > 2) env.dotnet = std::filesystem::absolute(argv[2]).string() + "\\";  // as vimp.asi gives it
+    if (argc > 2) env.dotnet = std::filesystem::absolute(argv[2]).string() + "\\";  // as vimp.dll gives it
     std::string why;
     ULONGLONG t0 = GetTickCount64();
     const bool ok = cs::init((here / "cs").string() + "\\", env, why);

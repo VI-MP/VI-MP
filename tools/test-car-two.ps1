@@ -25,7 +25,7 @@ if (Test-Path $obs) {
         $rows += [pscustomobject]@{ Off = [double]$g[1].Value; OffMax = [double]$g[2].Value; Agl = [double]$g[3].Value; Pose = [double]$g[5].Value; Snaps = [int]$g[6].Value }
     }
 }
-if (-not $rows) { 'FAIL: no "car N:" measure in vimp-observa.log (no copy of the car, or an old vimp.asi)'; exit 1 }
+if (-not $rows) { 'FAIL: no "car N:" measure in vimp-observa.log (no copy of the car, or an old vimp.dll)'; exit 1 }
 $float = ($rows | ForEach-Object { $_.Agl - $_.Pose } | Measure-Object -Average -Maximum)
 $snaps = ($rows | Measure-Object Snaps -Sum).Sum
 $offMax = ($rows | Measure-Object OffMax -Maximum).Maximum

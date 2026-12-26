@@ -112,7 +112,9 @@ inline std::string baseName(const std::string& path) {
 
 // The layer's own folder, from the folder of its program (normDir): the one above `bin\` or `target\release\`
 // (`target\amd\`), else the program's folder itself. larp keeps larp.exe in `bin\` and its mods and cache beside
-// `bin\`; VODKA keeps vodka.exe at the top (cli/src/runtime.rs, `root_of`). Never a whole drive.
+// `bin\`; VODKA keeps vodka.exe at the top (cli/src/runtime.rs, `root_of`). WinMac's program is built for a named
+// target, `target\<target>\release\`, or comes ready-built in `target\engine\<target>\release\`, and its Metal
+// bridge is a DLL in `target\metal\`: the folder above `target\`. Never a whole drive.
 inline std::string layerRoot(const std::string& exeDir) {
     auto up = [](const std::string& dir) {  // "c:\a\b\" -> "c:\a\"
         size_t at = dir.size() < 2 ? std::string::npos : dir.find_last_of('\\', dir.size() - 2);
@@ -126,6 +128,11 @@ inline std::string layerRoot(const std::string& exeDir) {
     const std::string name = last(exeDir), parent = up(exeDir);
     if (name == "bin") root = parent;
     else if ((name == "release" || name == "amd") && last(parent) == "target") root = up(parent);
+    else if (name == "release") {
+        const std::string above = up(parent);  // of the target's folder
+        if (last(above) == "target") root = up(above);
+        else if (last(above) == "engine" && last(up(above)) == "target") root = up(up(above));
+    }
     return up(root).empty() ? exeDir : root;  // "c:\" has nothing above it: not a layer's folder
 }
 
@@ -142,10 +149,10 @@ inline std::vector<std::string> layerDirs(const std::string& exeDir, Env&& env) 
         if (d.size() > 3 && d.find('\\') != d.size() - 1 && std::find(dirs.begin(), dirs.end(), d) == dirs.end()) dirs.push_back(std::move(d));
     };
     add(layerRoot(normDir(exeDir)));
-    for (const char* var : {"LARP_CACHE_DIR", "VICTORY_CACHE_DIR", "SUSPECT_CACHE_DIR", "BOGDY_CACHE_DIR", "DARNER_CACHE_DIR"}) add(env(var));
+    for (const char* var : {"LARP_CACHE_DIR", "VICTORY_CACHE_DIR", "SUSPECT_CACHE_DIR", "BOGDY_CACHE_DIR", "DARNER_CACHE_DIR", "WINMAC_CACHE_DIR"}) add(env(var));
     const std::string local = normDir(env("LOCALAPPDATA"));
     if (!local.empty())
-        for (const char* sub : {"larp\\cache", "victory\\cache", "darner\\cache", "bogdy\\cache", "victorybogdy\\bogdy-cache"}) add(local + sub);
+        for (const char* sub : {"larp\\cache", "victory\\cache", "darner\\cache", "bogdy\\cache", "victorybogdy\\bogdy-cache", "winmac\\cache"}) add(local + sub);
     return dirs;
 }
 

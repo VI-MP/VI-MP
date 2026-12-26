@@ -77,6 +77,21 @@ int main() {
     for (uint32_t i = 0; i < kMostWaiting + 1; ++i) q.ask(100 + i, "spam", Kind::Mic, 5);
     check(replied(q, 100 + kMostWaiting, false), "a page cannot pile up asks");
 
+    Permissions n;
+    n.load("a.example:7788\tradio\tnet\tallow\n");
+    n.server("a.example:7788");
+    n.ask(1, "radio", Kind::Net, 0);
+    check(replied(n, 1, true), "the local network is kept too");
+    n.ask(2, "phone", Kind::Net, 0);
+    a = n.asking(1);
+    check(a.net && !a.mic && !a.cam && a.resource == "phone" && !n.ownNetwork(), "and asked for by itself");
+    for (const char* own : {"127.0.0.1:7788", "localhost:7788", "10.1.2.3:1", "172.31.0.1:1", "192.168.1.186:7788", "100.64.0.1:1", "169.254.1.1:1",
+                            "[::1]:7788", "[fd00::1]:7788", "[fe80::1]:7788"})
+        check(onOwnNetwork(own), own);
+    for (const char* far : {"185.1.2.3:7788", "172.32.0.1:1", "192.169.1.1:1", "100.128.0.1:1", "10.example.com:7788", "10.0.0.1.evil.example:1", "127.1:1",
+                            "[2001:db8::1]:7788", "play.example:7788", "", "1.2.3.4.5:1", "010203.1.1.1:1"})
+        check(!onOwnNetwork(far), far);
+
     if (!g_bad) std::puts("nui_media_test: ok");
     return g_bad ? 1 : 0;
 }

@@ -121,7 +121,7 @@ pub fn start_report(client: Option<&str>, launcher: Option<&str>) -> String {
     let mut out = String::from("Start (the prologue)\n");
     let has = |t: Option<&str>, w: &str| t.is_some_and(|t| t.contains(w));
     let verdict = if client.is_none() {
-        "no vimp.log in the mods folder: VI:MP's client did not load in the game (vimp-host.log beside it says how far it got; the mods folder or an \
+        "no vimp.log: VI:MP's client did not load in the game (vimp-host.log, if there is one, says how far it got; the mods folder or an \
          antivirus), so a new game plays its prologue as without VI:MP"
     } else if has(client, "lobby: no server given") {
         "the game was opened without Connect (its own launcher): VI:MP stays offline and the story plays, its \

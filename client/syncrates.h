@@ -1,12 +1,12 @@
 // syncrates.h: how many times a second each kind of sync data goes out, as the server says.
 //
-// The server decides; its players follow, whatever their vimp.ini says. All are replicated convars (setr in
+// The server decides; its players follow, and have no setting for any of it. All are replicated convars (setr in
 // server.cfg; the server replicates them even when written with set). Each has its own convar; vimp_sync_hz sets
 // every one that has none of its own at once, each within its own range:
 //
 //   setr vimp_sync_hz N        all of the below at once (each kept within its range)
 //   (no convar)                our pose, and the car we drive goes with it      fixed at 30 (since 0.3.3; 20 before)
-//   setr vimp_npc_rate N       each person (NPC) we share                        1..60,  default vimp.ini's npc_rate (10)
+//   setr vimp_npc_rate N       each person (NPC) we share                        1..60,  default 10
 //   setr vimp_traffic_hz N     each moving traffic car we share                  1..60,  default 10 (parked: 1)
 //   setr vimp_aim_hz N         our aim point while aiming                        1..60,  default 10 (5 before #320)
 //   setr vimp_controls_hz N    our car's steering, throttle and brake            1..60,  default 10
@@ -30,7 +30,7 @@ enum Kind { kPose, kNpc, kTraffic, kAim, kControls, kMotion, kKinds };
 
 struct Spec {
     const char* convar;
-    int lo, hi, def;  // def 0: the caller's own default (npc_rate: vimp.ini's)
+    int lo, hi, def;  // def 0: the caller's own default (npcsync.h's kShareRate)
 };
 
 inline const Spec& spec(int k) {

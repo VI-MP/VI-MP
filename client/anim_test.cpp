@@ -103,15 +103,15 @@ static void jumpTests() {
     JumpDetector k;
     CHECK(!k.step(1000, false, 8.f, false, false));
     CHECK(!k.step(1100, false, 8.f, true, true));
-    // jump_vz=0: IS_PED_JUMPING only.
+    // vz 0: IS_PED_JUMPING only.
     JumpDetector n;
     n.vz = 0;
     CHECK(!n.step(1000, false, 9.f, true, false));
     CHECK(n.step(1100, true, 0.f, true, false));
-    // jump_vz_air=1.2: a standing jump (IS_PED_JUMPING false, rising 1.8 m/s) counts only in the air; stairs do not.
+    // vzAir 1.2: a standing jump (IS_PED_JUMPING false, rising 1.8 m/s) counts only in the air; stairs do not.
     JumpDetector a;
     a.vzAir = 1.2f;
-    CHECK(a.needsAirCheck(1.8f) && !a.needsAirCheck(1.0f) && !a.needsAirCheck(3.0f));  // 3.0 is a jump by jump_vz anyway
+    CHECK(a.needsAirCheck(1.8f) && !a.needsAirCheck(1.0f) && !a.needsAirCheck(3.0f));  // 3.0 is a jump by vz anyway
     CHECK(!a.step(1000, false, 1.8f, true, false, false, false));  // climbing stairs: grounded
     CHECK(!a.step(1100, false, 1.8f, true, false, true, true));    // thrown up ragdolling
     CHECK(!a.step(1200, false, 1.0f, true, false, true, false));   // in the air but slow
@@ -294,16 +294,6 @@ static void boardTests() {
         BoardOut o = boardStep(k, s, in, 1500);
         CHECK(o.act == A_DONE && s.phase == P_NONE && std::strcmp(o.why, "got back in") == 0);
     }
-    {  // enter_anim=0: nothing.
-        BoardState s;
-        BoardIn in = entering(7, -1, 4.f);
-        in.enabled = false;
-        CHECK(boardStep(k, s, in, 1000).act == A_NONE);
-        BoardIn out;
-        out.inAny = true;
-        out.enabled = false;
-        CHECK(boardStep(k, s, out, 1000).act == A_NONE);
-    }
 }
 
 static void seatTests() {
@@ -379,7 +369,7 @@ static void wireTests() {
     CHECK(!readMelee({1}, rm));
 }
 
-// motion_timeline: a node waits until the timeline reaches its moment; one that waited too long is played anyway.
+// motionDue: a node waits until the timeline reaches its moment; one that waited too long is played anyway.
 static void timelineTests() {
     std::deque<TimedMotion> q;
     MotionNode a, b, shown;

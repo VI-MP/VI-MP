@@ -1,6 +1,5 @@
-// W11, step 1: what our own ped says, in the log. Nothing goes on the wire and nothing on screen changes: this only
-// tells, from real play, which lines (speech contexts) a player's ped says and when (a curse while shooting, a shout
-// when hit, a line when bumping someone), before any of them is sent to the copies.
+// W11: what our own ped says, in the log (which lines, from real play, and when), and told to speechsync.h, which sends
+// it to the copies.
 //
 // Each line our ped starts is logged once, as "speech: ours says context 0x........", with whether the game counts it
 // as ambient or scripted speech. At most kMaxLines lines a session; the rest are counted, and every minute a summary
@@ -66,6 +65,7 @@ inline void step(Ped me, uint64_t now) {
     if (!ctx) return;
     ++g.said;
     ++g.saidMinute;
+    speechsync::said(ctx, ambient, now);
     g.contexts.insert(ctx);
     if (g.lines >= kMaxLines) {
         ++g.notLogged;

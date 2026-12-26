@@ -286,7 +286,7 @@ The command runs once the script that asked has returned, so a resource may rest
 | ACE permissions | done (`server/src/ace.rs`) |
 | FiveM's limits on events from clients (`rateLimiter_netEvent*`) | done (`server/src/ratelimit.rs`) |
 | Kick and ban: console, chat commands with ACE, `bans.json`, TempBanPlayer (10 minutes) | done (`server/src/bans.rs`, `admin.rs`) |
-| Client scripts in vimp.asi | done (`client/scripts.cpp`) |
+| Client scripts in vimp.dll | done (`client/scripts.cpp`) |
 | JS scripts | no (skipped with a warning) |
 | Voice (Mumble* functions) | state only, no audio yet |
 | NUI (resource HTML pages) | done: a WebView2 window over the game (`docs/NUI.md`) |
@@ -502,7 +502,7 @@ but should not pay out or punish on them alone.
 | `playerModelChanged` | player, model, model before (all zeros the first time) | a player's body is said or changes |
 | `entityModelChanged` | entity, owner, kind (2 a vehicle, 3 a person), model, model before | the same for a vehicle or a shared person |
 | `explosionEvent` | sender, a table (place, type) | a player's game had an explosion; `CancelEvent()` keeps it from the others ([SERVER-API.md](SERVER-API.md#judging-what-players-do)) |
-| `vehicleDamageEvent` | sender, a table (vehicle, windows, tyres) | a player broke windows or tyres of someone else's vehicle; `CancelEvent()` keeps them whole |
+| `vehicleDamageEvent` | sender, a table (vehicle, windows, tyres, engineDamage, tankDamage) | a player broke windows or tyres of someone else's vehicle, or shot its engine or petrol tank; `CancelEvent()` keeps it as it was |
 | `propAttachEvent` | sender, a table (prop, target) | a player's script attaches a shared prop to another player or someone else's vehicle; `CancelEvent()` keeps it from the others |
 | `entityCreated` | entity, owner, kind | a player claims a vehicle or a shared person (FiveM gives only the entity) |
 | `entityRemoved` | entity, last owner (0: the server kept it), kind, reason (`gone`, `deleted` (a script's DeleteEntity), `released`, `left`, `silent`, `expired`, `limit`) | a vehicle or a shared person goes; the entity and its state bag can still be read in the handler (FiveM gives only the entity) |
@@ -618,7 +618,7 @@ end)
 ## On the wire
 
 Client files, events, state bags and replicated convars travel as *blobs* (`docs/PROTOCOL.md`). The server only
-sends them to a vimp.asi that said HELLO_SCRIPTS.
+sends them to a vimp.dll that said HELLO_SCRIPTS.
 
 On the client, `vimp_client_player_blips` is gone (the playerblips resource has no script now): `GetConvar` gives
 the default you pass.

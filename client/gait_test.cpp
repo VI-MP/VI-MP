@@ -30,27 +30,22 @@ int main() {
     check(standingJumpVz(0.0f, 0.0f) == 0, "no lift at a matched apex");
     check(standingJumpVz(-0.2f, -1.0f) < -1.0f, "high copy catches up on descent");
     check(standingJumpVz(10, 10) == 5 && standingJumpVz(-10, -10) == -8, "bounded vertical corrections");
-    check(fromInput(RUN, 5.4f, false, true) == SPRINT, "5.4 m/s said run (the staging log): a sprint");
-    check(fromInput(RUN, 3.9f, true, true) == SPRINT, "sprint held at 3.9 m/s: a sprint");
-    check(fromInput(RUN, 3.9f, false, true) == RUN, "3.9 m/s without the button: a run");
-    check(fromInput(WALK, 1.5f, true, true) == WALK, "sprint held but walking pace: a walk");
-    check(fromInput(WALK, 3.0f, false, true) == RUN, "said walk at 3 m/s: a run");
-    check(fromInput(SPRINT, 2.0f, false, true) == SPRINT, "never lowered");
-    check(fromInput(STILL, 0.2f, true, true) == STILL, "standing: as said");
-    check(fromInput(RUN, 5.4f, true, false) == RUN, "input_gait=0: as the game said");
-    check(horizon(5.5f, true) == 44.0f, "a sprint looks 44 m ahead");
-    check(horizon(0.8f, true) == kMinHorizonM, "a slow walk still looks 8 m ahead");
-    check(horizon(5.5f, true) - 2 * 3.0f * 5.5f > 2.0f, "two renewals (every 3 s) come before the end of the first order");
-    check(horizon(5.5f, false) == 11.0f, "run_horizon=0: 2 s ahead, as before");
-    check(renewWhenLeft(16.5f, true) > 6.5f && renewWhenLeft(16.5f, true) < 6.7f, "renewed with 40 % left");
-    check(renewWhenLeft(16.5f, false) == 4.0f, "run_horizon=0: 4 m left, as before");
+    check(fromInput(RUN, 5.4f, false) == SPRINT, "5.4 m/s said run (the staging log): a sprint");
+    check(fromInput(RUN, 3.9f, true) == SPRINT, "sprint held at 3.9 m/s: a sprint");
+    check(fromInput(RUN, 3.9f, false) == RUN, "3.9 m/s without the button: a run");
+    check(fromInput(WALK, 1.5f, true) == WALK, "sprint held but walking pace: a walk");
+    check(fromInput(WALK, 3.0f, false) == RUN, "said walk at 3 m/s: a run");
+    check(fromInput(SPRINT, 2.0f, false) == SPRINT, "never lowered");
+    check(fromInput(STILL, 0.2f, true) == STILL, "standing: as said");
+    check(horizon(5.5f) == 44.0f, "a sprint looks 44 m ahead");
+    check(horizon(0.8f) == kMinHorizonM, "a slow walk still looks 8 m ahead");
+    check(horizon(5.5f) - 2 * 3.0f * 5.5f > 2.0f, "two renewals (every 3 s) come before the end of the first order");
+    check(renewWhenLeft(16.5f) > 6.5f && renewWhenLeft(16.5f) < 6.7f, "renewed with 40 % left");
     {
         // A sprint at 5.5 m/s: how often a new order goes (along the way, from one renewal to the next).
-        float h = horizon(5.5f, true), used = h - renewWhenLeft(h, true);
+        float h = horizon(5.5f), used = h - renewWhenLeft(h);
         float s = used / 5.5f;
         check(s > 1.7f, "a sprint renews its order every ~1.8 s, not every ~1.3 s");
-        float h0 = horizon(5.5f, false), s0 = (h0 - renewWhenLeft(h0, false)) / 5.5f;
-        check(s > s0, "less often than before");
     }
     check(blendFor(5.0f) > 1.85f && blendFor(5.0f) < 1.95f, "a run at 5.0 m/s is held at its own pace, not a sprint's");
     check(blendFor(5.55f) > 1.95f && blendFor(5.55f) < 2.0f, "so is a sprint at 5.55 m/s");

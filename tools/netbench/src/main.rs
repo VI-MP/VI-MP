@@ -589,7 +589,7 @@ impl Run {
     fn stock_frame(&mut self, i: usize, id: u16, now: u64, l: u64) {
         self.shared_frame(i, l);
         if now as f64 >= self.pl[i].next_pose {
-            // As vimp.asi: on average every `every` ms whatever the frame rate, at most one a frame.
+            // As vimp.dll: on average every `every` ms whatever the frame rate, at most one a frame.
             let every = 1000.0 / self.opts.pose_hz.clamp(10, vimp_proto::MAX_POSE_HZ) as f64;
             self.pl[i].next_pose = (self.pl[i].next_pose + every).max(now as f64 + every / 2.0);
             let p = self.truth(i, now);

@@ -115,10 +115,28 @@ void tracerTests() {
     g_natives.erase(0x1111);
 }
 
+// A script's wait gives the turn back, and the script goes on from there at a later tick.
+int g_steps;
+void waitingScript() {
+    for (;;) { g_steps++; waitScript(0); }
+}
+
+void fiberTests() {
+    registerScript(nullptr, waitingScript);
+    for (int i = 0; i < 3; i++) runScripts();
+    expect(g_steps == 3, "a script that waits runs once each tick");
+    expect(g_tickFiber && currentFiber() == GetCurrentFiber() && currentFiber() == g_tickFiber,
+           "the tick is back on its own fiber");
+    unregisterScripts(nullptr);
+    runScripts();
+    expect(g_steps == 3 && g_scripts.empty(), "a script taken out runs no more");
+}
+
 }  // namespace
 
 int run(int argc, wchar_t** argv) {
     parserTests();
+    fiberTests();
     tracerTests();
     if (argc >= 2) {
         g_base = reinterpret_cast<uint8_t*>(LoadLibraryExW(argv[1], nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE)) - 2;

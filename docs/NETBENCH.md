@@ -41,7 +41,7 @@ changed, so this comparison does not isolate detector overhead or establish a pe
   quarter a wide one at highway speed (up to ~55 m/s). Each starts at its own point of its path, 5-65 m from the
   others' centre, so some leave and enter each other's 300 m range.
 - **Games.** Each client runs frames at its own 45-90 fps with a little jitter, sends its pose every 50 ms on
-  average (`--pose-hz`), at most one a frame (as `vimp.asi` does), sets its name, look, three 200-byte outfit parts, weapon and health
+  average (`--pose-hz`), at most one a frame (as `vimp.dll` does), sets its name, look, three 200-byte outfit parts, weapon and health
   nodes on joining, changes its weapon now and then, and a quarter of them send an event (a 12-byte JUMP) on 15 % of
   their poses.
 - **Drawing.** Every client draws every remote it knows on each of its frames, through `vimp_proto::Timeline` played
@@ -148,11 +148,11 @@ client's pose rate is fixed at 30, near or far, and the near rate (60 near anoth
 ## Mixed pings: is the pose rate or the line to blame? (2026-12-25, develop at 0.3.10-beta.2)
 
 The runs above give every player the same line and draw every copy a delay behind the clock. Since 0.3.5 a game does
-neither. `--pings` puts players on different lines in one server and draws each copy as `vimp.asi` does:
+neither. `--pings` puts players on different lines in one server and draws each copy as `vimp.dll` does:
 
 - **a car** where its driver is **now**: carried past its newest pose for up to `vimp_car_predict_ms` (300), and driven
   there by its velocity (`carTime`, `carryOn`, `driveVehicle`);
-- **a person** on the move at their **newest pose**, never past it (`ahead_ms`, `ahead_cap`).
+- **a person** on the move at their **newest pose**, never past it (`ahead_ms`).
 
 ```text
 cargo run --release -p vimp-netbench -- --pings 30,100,200 --players 24 --secs 30 --seeds 4 --matrix
@@ -239,8 +239,8 @@ carried 100 ms further before the car brakes. No code needed: a server can set i
 | `past_ms=500,run_on_ms=250` (the present) | 0.24 | 0.03 | 0.14 | 0.46 | 0.13 |
 
 **Candidate:** aim a person on the move up to 100 ms past their newest pose, never past the present. It halves the distance
-for a 5 cm wrong guess. This is not `vimp_ahead_cap 0`, which aims past the present on a fast line. That
-cap came in 0.3.0-beta.3 because copies overshot stops and turns, so this one has to be seen in the game first: the
+for a 5 cm wrong guess. This is not aiming past the present on a fast line: the
+cap that stops that came in 0.3.0-beta.3 because copies overshot stops and turns, so this one has to be seen in the game first: the
 bench has no legs.
 
 ### What it does not measure

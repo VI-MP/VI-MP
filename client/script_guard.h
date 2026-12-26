@@ -110,9 +110,6 @@ inline bool isScriptBlob(uint8_t kind) {
     return (kind >= 2 && kind <= 7) || kind == 14 || kind == 15 || kind == 33 || kind == 35 || (kind >= 61 && kind <= 63);
 }
 
-// Whether the script host takes a blob: never while scripts are off (scripts=0 in vimp.ini).
-inline bool acceptBlob(uint8_t kind, bool scriptsEnabled) { return scriptsEnabled && isScriptBlob(kind); }
-
 // ---- how much of the server's files the client keeps (KIND_FILE) ----
 // One file is at most a blob (4 MB, proto/src/blob.rs). Without these a server could send files, under
 // new names, until the game ran out of memory.

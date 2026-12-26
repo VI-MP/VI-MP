@@ -185,8 +185,8 @@ fn drop_others(server_dir: &Path, keep: &Path) {
     }
 }
 
-/// Downloads what the server streams and lays out its folder. `can_load`: this game will load them (vimp_stream.dll
-/// goes into its mods); when not, a server that streams is an error and nothing is downloaded. `progress` gets bytes done, bytes to fetch and the
+/// Downloads what the server streams and lays out its folder. `can_load`: this game will load them (the layer
+/// loads the DLLs of its mods as it starts); when not, a server that streams is an error and nothing is downloaded. `progress` gets bytes done, bytes to fetch and the
 /// file (resource/path) before each file, and an empty name at the end.
 pub fn fetch(a: &SocketAddr, server: &str, password: Option<&str>, base: &Path, can_load: bool, progress: impl FnMut(u64, u64, &str)) -> Result<Done, String> {
     fetch_with(a, server, password, base, can_load, true, progress)
@@ -235,7 +235,7 @@ fn fetch_with(
     }
     // Said before gigabytes are downloaded: the server would put this game out as it joins.
     if !can_load {
-        return Err(format!("{a} streams custom models and maps, and this game build cannot load them (vimp_stream.dll is missing, or the game layer loads no mods DLL)"));
+        return Err(format!("{a} streams custom models and maps, and this game build cannot load them (it does not load the DLLs of its mods folder by itself)"));
     }
     // One folder per revision: a game still running with the last one keeps its files open, and they stay.
     let server_dir = dir;

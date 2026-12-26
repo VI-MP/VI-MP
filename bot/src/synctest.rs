@@ -56,6 +56,8 @@
 //!            down with each one it is told of, it dies, and stands up again after 4 s
 //!   brawl, rival  a fist fight at arm's length with moves and hits both ways, then brawl draws a knife
 //!   grab, held    grab takes hold of held, drags them back 3 m and throws them to the ground
+//!   carry, carried  carry walks down its lane and back with carried on it: a script attached carried to it
+//!            (`AttachEntityToEntity`), then carried is let go and walks back to its own lane
 //!   throw    throws a grenade down its lane; it goes off where it landed 1.5 s later
 //!   fall     is put 6 m up and falls (a teleport, then the falling motion)
 //!   ragdoll  runs, is knocked down and slides, gets up and walks back
@@ -82,9 +84,9 @@
 
 use vimp_proto::client::Client;
 use vimp_proto::{
-    emote, emote_how, explosion, projectile, EmoteHow, EVENT_EXPLOSION, EVENT_PROJECTILE, MOTION_DEAD, NODE_EMOTE,
-    appearance, controls, health, melee, motion, shot, shot_group, vehicle, weapon, Pose, ENTITY_PED, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
-    EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_DUCK, F_JUMP, F_VEHICLE,
+    activity, emote, emote_how, held_by, NODE_HELD, explosion, projectile, EmoteHow, EVENT_EXPLOSION, EVENT_PROJECTILE, MOTION_DEAD, NODE_ACTIVITY, NODE_EMOTE,
+    appearance, controls, health, melee, speech, motion, shot, shot_group, vehicle, weapon, Pose, ENTITY_PED, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
+    EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_RELOAD, EVENT_SHOOT, EVENT_SPEECH, EVENT_TELEPORT, F_DUCK, F_JUMP, F_VEHICLE,
     MB_DUCK, MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_SPRINT, MOTION_VEHICLE, MOTION_WALK,
     blob, NODE_APPEARANCE, NODE_CONTROLS, NODE_HEALTH, NODE_PLATE,
     NODE_IDENTITY, NODE_LOADOUT, NODE_MOTION, NODE_VEHICLE, NODE_VEHSTATE, NODE_WEAPON,
@@ -147,6 +149,9 @@ pub enum Kind {
     Emote,
     Wave,
     Pose,
+    Hands,
+    Carry,
+    Carried,
 }
 
 /// Left to right, as the player sees them.
@@ -174,10 +179,11 @@ const OPTIONAL_LANES: [Kind; 15] = [
 ];
 
 /// The lanes that follow a script (stunts.rs), optional too. Pairs stand side by side.
-pub const STUNTS: [Kind; 23] = [
+pub const STUNTS: [Kind; 26] = [
     Kind::CrouchShoot, Kind::StrafeShoot, Kind::Swap, Kind::Duel, Kind::Victim, Kind::Brawl, Kind::Rival, Kind::Grab,
     Kind::Held, Kind::Throw, Kind::Fall, Kind::Ragdoll, Kind::Climb, Kind::Cover, Kind::Swim, Kind::Chute, Kind::Gunner,
-    Kind::Drift, Kind::DriveBy, Kind::JumpOut, Kind::Emote, Kind::Pose, Kind::Wave,
+    Kind::Drift, Kind::DriveBy, Kind::JumpOut, Kind::Emote, Kind::Pose, Kind::Wave, Kind::Hands,
+    Kind::Carry, Kind::Carried,
 ];
 
 /// Canonical left-to-right order; optional foot lanes go before all vehicle lanes.
@@ -268,6 +274,9 @@ impl Kind {
             Kind::Emote => "emote",
             Kind::Pose => "pose",
             Kind::Wave => "wave",
+            Kind::Hands => "hands",
+            Kind::Carry => "carry",
+            Kind::Carried => "carried",
         }
     }
     pub fn has_car(self) -> bool {
@@ -288,6 +297,8 @@ impl Kind {
             Kind::Rival => Some(Kind::Brawl),
             Kind::Grab => Some(Kind::Held),
             Kind::Held => Some(Kind::Grab),
+            Kind::Carry => Some(Kind::Carried),
+            Kind::Carried => Some(Kind::Carry),
             Kind::Gunner => Some(Kind::DriveBy),
             _ => None,
         }
@@ -361,6 +372,8 @@ const TURN_MS: u64 = 700;
 const JUMP_MS: u64 = 700;
 const JUMP_HEIGHT: f32 = 0.55;
 const JUMP_EVERY_MS: u64 = 3_000;
+/// The line a player's ped says at a standing jump (joaat of JUMP, as a game reads it).
+pub const JUMP_LINE: u32 = 0x2E90_C5D5;
 const RUNJUMP_EVERY_MS: u64 = 2_500;
 /// runjump: its first jump this long after it sets off (it is at its running speed by then).
 const RUNJUMP_FIRST_MS: u64 = 1_200;
@@ -986,6 +999,7 @@ pub struct Lane {
     trunk_open: bool,
     /// Windows and tyres players broke on its car (KIND_VEH_HIT): its VEHSTATE says them until the car goes.
     hits: (u8, u8),
+    engine_lost: u8,
     hit_cars_at: u64,
     hit_people_at: u64,
     hit_person: u16,
@@ -1109,6 +1123,7 @@ impl Lane {
             open_doors_at: 0,
             trunk_open: false,
             hits: (0, 0),
+            engine_lost: 0,
             hit_cars_at: 0,
             hit_people_at: 0,
             hit_person: 0,
@@ -1196,18 +1211,20 @@ impl Lane {
     /// C12: a KIND_VEH_HIT for its car (a player broke these on their copy): broken on its own, as a player's game does
     /// (SMASH_VEHICLE_WINDOW, SET_VEHICLE_TYRE_BURST), so its VEHSTATE takes them to everyone.
     pub fn on_veh_hit(&mut self, cl: &mut Client, body: &[u8]) {
-        let Some((net, windows, tyres)) = blob::read_veh_hit(body) else { return };
+        let Some((net, blob::VehHit { windows, tyres, engine, .. })) = blob::read_veh_hit(body) else { return };
         if Some(net) != self.car.net {
             self.say(&format!("hit: vehicle {net} is not its car"));
             return;
         }
         self.hits = (self.hits.0 | windows, self.hits.1 | tyres);
+        self.engine_lost = self.engine_lost.saturating_add(engine).min(250);
         let mut parts = PARTS_INTACT;
         parts[3] = self.hits.0;
         parts[2] = self.hits.1;
+        parts[5] = 250 - self.engine_lost;
         let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, label: None };
         cl.set_node(net, NODE_VEHSTATE, state.encode());
-        self.say(&format!("hit: a player broke windows 0x{windows:02X} tyres 0x{tyres:02X} on its car: its VEHSTATE says windows 0x{:02X} tyres 0x{:02X}", self.hits.0, self.hits.1));
+        self.say(&format!("hit: a player broke windows 0x{windows:02X} tyres 0x{tyres:02X} engine -{engine} on its car: its VEHSTATE says windows 0x{:02X} tyres 0x{:02X} engine {}", self.hits.0, self.hits.1, parts[5]));
     }
 
     pub fn has_doors(&self) -> bool {
@@ -1269,8 +1286,9 @@ impl Lane {
             self.hit_count += 1;
             let windows = 1u8 << (n % 4);
             let tyres = if n % 2 == 1 { 1u8 << ((n / 2) % 4) } else { 0 };
-            cl.send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(net, windows, tyres));
-            self.say(&format!("hit-cars: vehicle {net} (owner {owner}): windows 0x{windows:02X} tyres 0x{tyres:02X}"));
+            let engine = if n < 4 { 20 } else { 0 };
+            cl.send_blob(blob::KIND_VEH_HIT, &blob::veh_hurt(net, &blob::VehHit { windows, tyres, engine, tank: 0 }));
+            self.say(&format!("hit-cars: vehicle {net} (owner {owner}): windows 0x{windows:02X} tyres 0x{tyres:02X} engine -{engine}"));
         }
     }
 
@@ -1421,10 +1439,16 @@ impl Lane {
         self.say("stopped");
     }
 
-    /// emote, pose: whatever it played is over.
+    /// emote, pose: whatever it played is over. carried: nothing holds it.
     fn end_emote(&self, cl: &mut Client, id: u16) {
         if !stunts::emotes(self.kind).is_empty() {
             cl.set_node(id, NODE_EMOTE, emote(None));
+        }
+        if self.kind == Kind::Hands {
+            cl.set_node(id, NODE_ACTIVITY, activity(0, 0, 0, 0));
+        }
+        if self.kind == Kind::Carried {
+            cl.set_node(id, NODE_HELD, held_by(None));
         }
     }
 
@@ -1631,6 +1655,7 @@ impl Lane {
                         self.next_jump = now + JUMP_EVERY_MS;
                         self.jump_at = now;
                         cl.event(id, EVENT_JUMP, vec![], now);
+                        cl.event(id, EVENT_SPEECH, speech(JUMP_LINE), now); // the grunt a player's ped gives
                     }
                 }
                 Kind::Shoot => {
@@ -2210,6 +2235,13 @@ impl Lane {
                 return;
             }
             Cue::EmoteEnd => cl.set_node(id, NODE_EMOTE, emote(None)),
+            Cue::Hands(up) => cl.set_node(id, NODE_ACTIVITY, activity(if up { 4 } else { 0 }, 0, 0, 0)),
+            // On its shoulder, as a carry script does it.
+            Cue::Hold(true) => {
+                let how = blob::Held { net: self.partner, bone: 0, off: stunts::CARRIED_AT, rot: [0.0; 3], bits: 9, order: 2 };
+                cl.set_node(id, NODE_HELD, held_by(Some(&how)));
+            }
+            Cue::Hold(false) => cl.set_node(id, NODE_HELD, held_by(None)),
         }
         self.say(&format!("stimulus: {cue:?}"));
     }

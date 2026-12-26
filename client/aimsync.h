@@ -1,7 +1,7 @@
 // A copy that aims and fires like its player (aim.h decides): while its player aims, or for a moment after a shot,
 // the copy raises its weapon at that point with the game's weapon task (standing) or the walk-while-aiming task
 // (walking, in place of the walk order, toward the same goal). Its bullets leave the muzzle of the weapon in its hand.
-// vimp.ini: aim_sync=1 (default; 0: the copy is only turned to the aim, as before). A standing copy fires its own
+// A standing copy fires its own
 // weapon with the weapon task (the game's firing animation, muzzle flash and recoil) instead of our bullet; while it
 // does, our ped cannot be damaged by the copies' group here (animsync.h's melee guard), since its player's game
 // reports the real hits. Included by vimp.cpp inside its namespace, after
@@ -34,10 +34,6 @@ struct Counts { uint32_t stand = 0, walk = 0, ended = 0, fired = 0, failed = 0, 
 bool on() {
     if (g_on >= 0) return g_on == 1;
     g_on = 0;
-    if (!g_cfg.aimSync) {
-        logf("aim: off: aim_sync=0 (an aiming copy is only turned to its player's aim)");
-        return false;
-    }
     g_haveWeaponTask = vimp::gamehost::has_native({kTaskShootWithWeapon}) != FALSE;
     g_haveWalkAim = vimp::gamehost::has_native({kGoToWhileAiming}) != FALSE;
     g_haveMuzzle = vimp::gamehost::has_native({kWeaponEntity}) != FALSE && vimp::gamehost::has_native({kBoneIndexByName}) != FALSE && vimp::gamehost::has_native({kBonePosition}) != FALSE;
@@ -46,7 +42,7 @@ bool on() {
         return false;
     }
     g_on = 1;
-    logf("aim: on (aim_sync=1): an aiming copy raises its weapon at its player's aim (weapon task %s, walk-while-aiming "
+    logf("aim: on: an aiming copy raises its weapon at its player's aim (weapon task %s, walk-while-aiming "
          "task %s); bullets leave the weapon's muzzle: %s; a standing copy fires its own weapon",
          g_haveWeaponTask ? "found" : "NOT in this game", g_haveWalkAim ? "found" : "NOT in this game",
          g_haveMuzzle ? "yes" : "no (natives not in this game: from the gun hand)");

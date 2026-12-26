@@ -559,8 +559,7 @@ void run(const std::string& raw, uint64_t now) {
             if (t.empty()) warn("say <text>");
             else toServer(t);
         } else if (cmd == "quit") {
-            logf("console: quit");
-            TerminateProcess(GetCurrentProcess(), 0);
+            closeGame("console: quit");
         }
         return;
     }

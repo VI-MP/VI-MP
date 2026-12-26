@@ -70,6 +70,11 @@ void letGo(uint16_t id, Held& h) {
     logf("ride: player %u (%s) is off it", id, rm.name.c_str());
 }
 
+// Something else holds the copy of player `id` now (heldbysync.h).
+void leave(uint16_t id) {
+    if (auto it = g_held.find(id); it != g_held.end()) letGo(id, it->second);
+}
+
 // Before the copy of player `id` is told to walk: whether what it stands on takes it along instead.
 bool follow(uint16_t id, Ped ped, bool inVehicle, uint64_t now) {
     auto it = g_held.find(id);

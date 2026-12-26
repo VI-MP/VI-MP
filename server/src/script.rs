@@ -1359,6 +1359,8 @@ impl Runtime {
         let h = host.clone();
         t.set("entity_model", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.model as i64)))?)?;
         let h = host.clone();
+        t.set("entity_stars", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.stars)))?)?;
+        let h = host.clone();
         t.set("entity_health", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.health)))?)?;
         let h = host.clone();
         t.set(
@@ -2432,10 +2434,16 @@ impl Runtime {
         self.judged("explosionEvent", from, &f)
     }
 
-    /// Windows and tyres a player broke on someone else's vehicle (a bit each): vehicleDamageEvent, as `explosion_event`.
-    pub fn vehicle_damage_event(&mut self, from: u16, vehicle: &EntityView, windows: u8, tyres: u8) -> bool {
+    /// Windows and tyres a player broke on someone else's vehicle (a bit each), and the health (0 to 1) its engine and
+    /// petrol tank lost: vehicleDamageEvent, as `explosion_event`.
+    pub fn vehicle_damage_event(&mut self, from: u16, vehicle: &EntityView, hit: &vimp_proto::blob::VehHit) -> bool {
         let mut f = entity_fields(vehicle);
-        f.extend([("windows", Packed::Uint(windows.into())), ("tyres", Packed::Uint(tyres.into()))]);
+        f.extend([
+            ("windows", Packed::Uint(hit.windows.into())),
+            ("tyres", Packed::Uint(hit.tyres.into())),
+            ("engineDamage", Packed::Num(f64::from(hit.engine) / 250.0)),
+            ("tankDamage", Packed::Num(f64::from(hit.tank) / 250.0)),
+        ]);
         self.judged("vehicleDamageEvent", from, &f)
     }
 
@@ -3631,6 +3639,124 @@ mod tests {
     }
 
     #[test]
+    fn a_resource_tells_a_players_game_what_to_do_with_its_player() {
+        let root = tmp("player-orders");
+        let resource = res(&root, "orders", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local function say(...) local t = table.pack(...) for i = 1, t.n do t[i] = tostring(t[i]) end return table.concat(t, ':') end
+                RegisterCommand('go', function()
+                    SetEntityCoords(GetPlayerPed('7'), 1.5, -2, 30.0, false, false, false, false)
+                    SetEntityCoords(7, vector3(4.0, 5.0, 6.0))
+                    SetEntityHeading(7, 2)
+                    FreezeEntityPosition(7, true)
+                    FreezeEntityPosition(7, false)
+                    SetPlayerWantedLevel(7, 3, false)
+                    ClearPlayerWantedLevel(7)
+                    GiveWeaponToPed(GetPlayerPed('7'), 'WEAPONSPEC_TEST', 300, false, true)
+                    GiveWeaponToPed(7, 0x12345678)
+                    RemoveWeaponFromPed(7, -1)
+                    RemoveAllPedWeapons(7, true)
+                    SetPedArmour(7, 250)
+                    SetPedArmour(7, 49.9)
+                    SetConvar('test_bad', table.concat({
+                        say(SetEntityCoords(9, 1.0, 2.0, 3.0)), say(SetEntityCoords(7, 1.0, 2.0)), say(SetEntityCoords(7, 0/0, 2.0, 3.0)),
+                        say(SetEntityCoords(7, 99999.0, 2.0, 3.0)), say(SetPlayerWantedLevel(7, 6)), say(SetPlayerWantedLevel(7)),
+                        say(GiveWeaponToPed(9, 5, 1)), say(GiveWeaponToPed(7)), say(RemoveWeaponFromPed(7)), say(SetPedArmour(7)),
+                    }, '|'))
+                end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        rt.player_joined(7, "Ana", "127.0.0.1:10007", None);
+        rt.take_out();
+        assert!(rt.command("go", 0));
+        let out = rt.take_out();
+        let told: Vec<Vec<u8>> = out
+            .iter()
+            .filter_map(|o| match o {
+                Out::ClientEvent { name, target, args } if name == "__vimp_internal:player" => {
+                    assert_eq!(*target, 7);
+                    assert_eq!((args[0], args[1]), (0x91, 0xa0 | (args.len() - 2) as u8), "one short string");
+                    Some(args[2..].to_vec())
+                }
+                _ => None,
+            })
+            .collect();
+        let place = |v: [f32; 3]| [&[1u8][..], &v[0].to_le_bytes(), &v[1].to_le_bytes(), &v[2].to_le_bytes()].concat();
+        let turn = [&[2u8][..], &2f32.to_le_bytes()].concat();
+        let want = vec![place([1.5, -2.0, 30.0]), place([4.0, 5.0, 6.0]), turn, vec![3, 1], vec![3, 0], vec![4, 3], vec![4, 0],
+            [&[7u8][..], &joaat("WEAPONSPEC_TEST").to_le_bytes(), &300u16.to_le_bytes()].concat(),
+            vec![7, 0x78, 0x56, 0x34, 0x12, 120, 0], vec![8, 255, 255, 255, 255], vec![8, 0, 0, 0, 0], vec![9, 100], vec![9, 49],
+        ];
+        assert_eq!(told, want);
+        assert_eq!(out.iter().filter(|o| matches!(o, Out::AllowTeleport { id: 7, ms: 5000 })).count(), 2, "only for the two moves");
+        assert_eq!(
+            rt.convar("test_bad").as_deref(),
+            Some("false:not a connected player|false:not a place|false:not a place|false:off the map|false:level must be from 0 to 5|false:level must be from 0 to 5|false:not a connected player|false:unknown weapon|false:unknown weapon|false:not a number")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_resource_moves_a_vehicle_through_its_owners_game() {
+        let root = tmp("vehicle-orders");
+        let resource = res(&root, "orders", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                RegisterCommand('go', function()
+                    print('moved', SetEntityCoords(20, 1.5, -2, 30.0))
+                    print('turned', SetEntityHeading(20, 2))
+                    print('kept', SetEntityCoords(21, 1.5, -2, 30.0))
+                    print('held', FreezeEntityPosition(20, true))
+                end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        for id in [7, 8] {
+            rt.player_joined(id, "Ana", "127.0.0.1:10007", None);
+        }
+        rt.sync_entities(parked_and_driven());
+        rt.take_out();
+        assert!(rt.command("go", 0));
+        let out = rt.take_out();
+        let told: Vec<(i32, Vec<u8>)> = out
+            .iter()
+            .filter_map(|o| match o {
+                Out::ClientEvent { name, target, args } if name == "__vimp_internal:player" => Some((*target, args[2..].to_vec())),
+                _ => None,
+            })
+            .collect();
+        let place = [&[5u8, 20, 0][..], &1.5f32.to_le_bytes(), &(-2f32).to_le_bytes(), &30f32.to_le_bytes()].concat();
+        let turn = [&[6u8, 20, 0][..], &2f32.to_le_bytes()].concat();
+        assert_eq!(told, vec![(7, place), (7, turn)], "{out:#?}");
+        let graced: Vec<u16> = out.iter().filter_map(|o| if let Out::AllowTeleport { id, .. } = o { Some(*id) } else { None }).collect();
+        assert!(graced.contains(&7), "who drives it moves with it: {graced:?}");
+        let said: Vec<&String> = out.iter().filter_map(|o| if let Out::Print(s) = o { Some(s) } else { None }).collect();
+        for want in ["moved true", "turned true", "kept false no player's game runs this vehicle now", "held false not a connected player"] {
+            assert!(said.iter().any(|s| s.contains(want)), "{want}: {said:#?}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_resource_reads_a_players_wanted_stars() {
+        let root = tmp("wanted-stars");
+        let resource = res(&root, "stars", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", "RegisterCommand('stars', function() SetConvar('test_stars', GetPlayerWantedLevel('7') .. ':' .. GetPlayerWantedLevel(9)) end, false)"),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        rt.sync_entities(vec![EntityView { net: 7, owner: 7, kind: vimp_proto::ENTITY_PLAYER, stars: 3, ..EntityView::default() }]);
+        assert!(rt.command("stars", 0));
+        assert_eq!(rt.convar("test_stars").as_deref(), Some("3:0"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn movement_event_and_teleport_api_are_resource_visible() {
         let root = tmp("movement-api");
         let resource = res(&root, "movement", &[
@@ -4183,11 +4309,12 @@ mod tests {
                     if ev.explosionType == 4 then CancelEvent() end
                 end)
                 AddEventHandler('vehicleDamageEvent', function(sender, ev)
-                    print(('vehicle %s %d of %d %s windows %d tyres %d, posX %s'):format(sender, ev.hitGlobalId, ev.owner, ev.model, ev.windows, ev.tyres, tostring(ev.posX)))
+                    print(('vehicle %s %d of %d %s windows %d tyres %d engine %.1f tank %.1f, posX %s'):format(sender, ev.hitGlobalId, ev.owner, ev.model, ev.windows, ev.tyres, ev.engineDamage, ev.tankDamage, tostring(ev.posX)))
                     if ev.tyres ~= 0 then CancelEvent() end
                 end)
             "#),
         ]);
+        use vimp_proto::blob::VehHit;
         let mut rt = Runtime::new(HashMap::new());
         rt.start(&r).unwrap();
         prints(&mut rt);
@@ -4199,9 +4326,9 @@ mod tests {
         said(&mut rt, "boom 3 3 type -1 at 1.5 -2.0 30.0 vehicle true");
         assert!(rt.explosion_event(3, &vimp_proto::explosion([0.0; 3], 4, 0)));
         let car = EntityView { net: 41, owner: 5, kind: vimp_proto::ENTITY_VEHICLE, model: 0xAB, ..EntityView::default() };
-        assert!(!rt.vehicle_damage_event(3, &car, 2, 0));
-        said(&mut rt, "vehicle 3 41 of 5 0x00000000000000AB windows 2 tyres 0, posX nil");
-        assert!(rt.vehicle_damage_event(3, &car, 0, 1));
+        assert!(!rt.vehicle_damage_event(3, &car, &VehHit { windows: 2, engine: 125, ..VehHit::default() }));
+        said(&mut rt, "vehicle 3 41 of 5 0x00000000000000AB windows 2 tyres 0 engine 0.5 tank 0.0, posX nil");
+        assert!(rt.vehicle_damage_event(3, &car, &VehHit { tyres: 1, ..VehHit::default() }));
         std::fs::remove_dir_all(root).unwrap();
     }
 

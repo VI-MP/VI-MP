@@ -1,5 +1,5 @@
-// The server going quiet: after conn_lost_after seconds (3) with nothing from it, a box counts down
-// conn_lost_countdown seconds (15); anything from the server before 0 takes it away (the client already joins again
+// The server going quiet: after 3 seconds with nothing from it, a box counts down
+// 15 seconds; anything from the server before 0 takes it away (the client already joins again
 // by itself after 8 s of silence, and a server that restarted lets it back in); at 0 we leave cleanly: a BYE, the
 // other players' copies taken away, no more HELLOs.
 //

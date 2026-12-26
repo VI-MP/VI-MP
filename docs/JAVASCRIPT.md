@@ -7,7 +7,7 @@ sides share one implementation of that API (`server/src/js_api.js`).
 - [Server JavaScript](#server-javascript-nodejs): always on. It needs Node.js, which is in the runtimes zip.
 - [Client JavaScript](#client-javascript-v8-in-the-game): `js=1` in the player's `vimp.ini`. V8 is in the runtimes zip.
 
-The main zip carries the `vimp.asi` built for JavaScript. The runtimes themselves are in a zip of their own:
+The main zip carries the `vimp.dll` built for JavaScript. The runtimes themselves are in a zip of their own:
 
 ### The runtimes zip
 
@@ -103,7 +103,7 @@ See [Game frame capture](CLIENT-API.md#game-frame-capture) for `TakeVimpScreensh
 
 ### Turning it on
 
-1. **VI:MP's release** has it: its `vimp.asi` is built with `-DVIMP_JS=ON`. V8 comes in the
+1. **VI:MP's release** has it: its `vimp.dll` is built with `-DVIMP_JS=ON`. V8 comes in the
    [runtimes zip](#the-runtimes-zip): extracted into the VI:MP folder, it is a `v8` folder beside `vimp.exe` (about
    50 MB). To build it yourself:
 
@@ -114,10 +114,10 @@ See [Game frame capture](CLIENT-API.md#game-frame-capture) for `TakeVimpScreensh
    ```
 
    `tools\fetch-v8.ps1` downloads V8 13.0 into `third_party\v8` and checks it (see `THIRD_PARTY.md`). The build puts
-   V8's files in `build\client\Release\v8`. A `vimp.asi` built without `VIMP_JS` (the default of a build of your
+   V8's files in `build\client\Release\v8`. A `vimp.dll` built without `VIMP_JS` (the default of a build of your
    own) is the same as before and needs no `v8` folder.
-2. **The player** puts `js=1` in `vimp.ini`. `vimp.asi` then loads V8 from the `v8` folder beside the `vimp.exe`
-   that started the game (else the one beside `vimp.asi`) and writes `scripts: JavaScript ready (V8 13.0.245.25)` in
+2. **The player** puts `js=1` in `vimp.ini`. `vimp.dll` then loads V8 from the `v8` folder beside the `vimp.exe`
+   that started the game (else the one beside `vimp.dll`) and writes `scripts: JavaScript ready (V8 13.0.245.25)` in
    `vimp.log`. It also tells the server, with `HELLO_JS` ([PROTOCOL.md](PROTOCOL.md)).
 3. **The server** needs nothing. A resource names its client JS like its Lua:
    `client_script 'client.js'`.
@@ -158,7 +158,7 @@ FiveM's client JS API.
 
 ### How it works in the game
 
-- `vimp.asi` starts V8 once (`client/js.cpp`), with one isolate and a host context. The host context runs the shared
+- `vimp.dll` starts V8 once (`client/js.cpp`), with one isolate and a host context. The host context runs the shared
   API (`server/src/js_api.js`) and `client/js_client.js`. Each resource gets its own context.
 - Everything runs on the game's script fiber. Each entry into V8 sets V8's stack limit from the fiber's own stack.
 - Errors:

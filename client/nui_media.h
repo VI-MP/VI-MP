@@ -1,10 +1,11 @@
-// The microphone and the webcam for resource pages: what the player answered, per server and resource. No window, no
+// The microphone, the webcam and the player's own network for resource pages: what the player answered, per server and resource. No window, no
 // game in it (nui_media_test.cpp).
 //
-// `vimp nui` (cli/src/nui_media.rs) hands every getUserMedia of a resource's page over. An answer given before settles
+// `vimp nui` (cli/src/nui_media.rs) hands every getUserMedia of a resource's page over, and every request to the
+// player's PC or a device of their network. An answer given before settles
 // it at once; otherwise it waits up to a minute for the player, who answers in the F2 menu (settings.h). No answer is a
 // "no" for now, nothing is kept, and the same page asks nobody again for another minute. Allowed and blocked are kept in
-// a file, one line each: server, resource, `mic` or `cam`, `allow` or `block`, with tabs between.
+// a file, one line each: server, resource, `mic`, `cam` or `net`, `allow` or `block`, with tabs between.
 //
 // The menu's keys come on the host's input thread, the rest on the script thread: everything takes the lock.
 #pragma once
@@ -19,15 +20,50 @@
 
 namespace nui_media {
 
-enum class Kind { Mic, Cam };
+enum class Kind { Mic, Cam, Net };
 // In the menu's order: left is less, right is more.
 enum class Answer { Block, Ask, Allow };
 
 constexpr uint64_t kWaitMs = 60000, kQuietMs = 60000;
 constexpr size_t kMostKept = 2000, kMostWaiting = 32, kMostRows = 128;
 
-inline const char* word(Kind k) { return k == Kind::Mic ? "mic" : "cam"; }
-inline const char* device(Kind k) { return k == Kind::Mic ? "microphone" : "webcam"; }
+inline const char* word(Kind k) { return k == Kind::Mic ? "mic" : k == Kind::Cam ? "cam" : "net"; }
+inline const char* device(Kind k) { return k == Kind::Mic ? "microphone" : k == Kind::Cam ? "webcam" : "local network"; }
+// The word's kind; false for a word that is none.
+inline bool parse(const std::string& s, Kind& k) {
+    for (Kind one : {Kind::Mic, Kind::Cam, Kind::Net})
+        if (s == word(one)) {
+            k = one;
+            return true;
+        }
+    return false;
+}
+
+// Whether `address` (host:port, as serverkeys::normalize gives it) is on the player's own PC or network. The pages of
+// such a server are the player's or a neighbour's, and fetch from it: they are not asked about.
+inline bool onOwnNetwork(const std::string& address) {
+    std::string host = address.substr(0, address.rfind(':'));
+    if (!host.empty() && host.front() == '[') host = host.substr(1, host.find(']') - 1);
+    if (host == "localhost" || host == "::1") return true;
+    if (host.find(':') != std::string::npos) {
+        const std::string head = host.substr(0, host.find(':'));
+        return head.size() == 4 && (!head.compare(0, 2, "fc") || !head.compare(0, 2, "fd") || !head.compare(0, 3, "fe8"));
+    }
+    unsigned part[4] = {}, n = 0, digits = 0;
+    for (char c : host) {
+        if (c == '.') {
+            if (!digits || ++n > 3) return false;
+            digits = 0;
+        } else if (c >= '0' && c <= '9' && ++digits <= 3) {
+            part[n] = part[n] * 10 + static_cast<unsigned>(c - '0');
+        } else {
+            return false;
+        }
+    }
+    if (n != 3 || !digits) return false;
+    return part[0] == 127 || part[0] == 10 || (part[0] == 172 && part[1] >= 16 && part[1] < 32) || (part[0] == 192 && part[1] == 168) ||
+           (part[0] == 169 && part[1] == 254) || (part[0] == 100 && part[1] >= 64 && part[1] < 128);
+}
 
 struct Row {
     std::string resource;
@@ -40,7 +76,7 @@ struct Row {
 // What the player is being asked now: one resource, and the devices it wants.
 struct Asking {
     std::string resource;
-    bool mic = false, cam = false;
+    bool mic = false, cam = false, net = false;
     float left = 0;   // of the time to answer, 1 to 0
     uint64_t id = 0;  // its first row (0: nobody asks)
 };
@@ -56,11 +92,12 @@ public:
             if (!line.empty() && line.back() == '\r') line.pop_back();
             std::istringstream fields(line);
             std::string server, resource, kind, answer;
+            Kind k;
             if (!std::getline(fields, server, '\t') || !std::getline(fields, resource, '\t') || !std::getline(fields, kind, '\t') ||
-                !std::getline(fields, answer) || server.empty() || resource.empty() || (kind != "mic" && kind != "cam") ||
+                !std::getline(fields, answer) || server.empty() || resource.empty() || !parse(kind, k) ||
                 (answer != "allow" && answer != "block"))
                 continue;
-            entry(server, resource, kind == "mic" ? Kind::Mic : Kind::Cam).answer = answer == "allow" ? Answer::Allow : Answer::Block;
+            entry(server, resource, k).answer = answer == "allow" ? Answer::Allow : Answer::Block;
         }
     }
 
@@ -79,6 +116,12 @@ public:
     void server(const std::string& address) {
         std::lock_guard<std::mutex> lock(mutex_);
         server_ = address;
+    }
+
+    // Whether that server is on the player's own PC or network.
+    bool ownNetwork() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return onOwnNetwork(server_);
     }
 
     // A page asks: `request` is the helper's number for it, answered through takeReplies.
@@ -162,7 +205,7 @@ public:
         a.id = first->id;
         a.left = now <= first->since ? 1.0f : std::max(0.0f, 1.0f - static_cast<float>(now - first->since) / kWaitMs);
         for (const Entry& e : entries_)
-            if (!e.waiting.empty() && e.server == first->server && e.resource == first->resource) (e.kind == Kind::Mic ? a.mic : a.cam) = true;
+            if (!e.waiting.empty() && e.server == first->server && e.resource == first->resource) (e.kind == Kind::Mic ? a.mic : e.kind == Kind::Cam ? a.cam : a.net) = true;
         return a;
     }
 

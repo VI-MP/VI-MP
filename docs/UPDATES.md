@@ -54,8 +54,9 @@ this one or not, and VI:MP restarts on it.
   says no `minClient` (`off`, or older than this) is joined as always.
 - Releases older than 0.2.2 (`OLDEST_PICK` in `cli/src/update.rs`) cannot be picked: they have no updater,
   so VI:MP could not come back from them.
-- The game's client (vimp.asi in the layer's mods) follows on the next Connect, as after any
-  update: a file that differs from the one beside vimp.exe is replaced, older or newer.
+- The game's client (vimp.dll in the layer's mods) follows on the next Connect, as after any
+  update: a file that differs from the one beside vimp.exe is replaced, older or newer. Going back to a version from before
+  `vimp.dll` also copies your settings to where it reads them ([RUNTIMES.md](RUNTIMES.md#the-clients-files)).
 
 ## Branches
 
@@ -76,7 +77,7 @@ feature branches ──> develop ──(beta pre-release v0.2.3-beta.N)──> t
 A push to `main` or `develop` that changes `version` in `cli/Cargo.toml` to one with no tag yet (or that changes
 `release.yml` while the version has no tag, to retry one that did not come out, or
 pushing a tag `v<version>` by hand) runs `.github/workflows/release.yml` on GitHub: it builds everything on Windows
-(`vimp.exe`, `vimp-server.exe`, `vimp-bot.exe`, `vimp.asi` and its loader), runs the Rust tests, packs the zip with
+(`vimp.exe`, `vimp-server.exe`, `vimp-bot.exe`, `vimp.dll` and its loader), runs the Rust tests, packs the zip with
 `tools/package-release.ps1`, makes the tag `v<version>` on that commit and publishes the release with
 the zip attached. A job of its own builds `vimp-server` on Linux (x64 and arm64, on Ubuntu 22.04) and packs it with
 `tools/package-server.sh`; the release carries those archives too ([below](#what-a-release-needs)). A tag with a `-` suffix
@@ -92,11 +93,15 @@ The same zip can be built by hand: `tools\build.cmd`, then
 
 - One asset named `*-windows-x64.zip`, with `vimp.exe` at its root or inside one folder (as
   `VI-MP-v0.2.3-windows-x64/`), and `SHA256SUMS.txt` beside it (the workflow uploads both).
-- On exact `-beta.N` releases, an experimental `VI-MP-Launcher-v<version>-macos-universal-preview.zip`
-  may be added a few minutes after the release, with its SHA-256 in the notes (GitHub may have no Mac free: the beta
-  comes out without it, and re-running the failed job adds it). It bundles the own-source NUI helpers, is ad-hoc signed and not notarized.
-  Apple silicon gets experimental Play with a separate compatible VODKA and Windows client; Intel is browse-only.
-  It never matches the Windows updater suffix and does not replace the Windows asset. Stable is unchanged.
+- The experimental macOS launcher, `VI-MP-Launcher-v<version>-macos-universal-preview.zip`, on beta and stable releases.
+  `.github/workflows/release-macos.yml` builds it from the tag and adds it some minutes after the release, with its
+  SHA-256 in the notes. GitHub may have no Mac free, so `release.yml` tries three times (Apple silicon, Intel, Apple
+  silicon), about 15 minutes each. If the release still has no Mac app, use **Re-run failed jobs**, or start
+  **Release macOS app** by hand in the Actions tab with the tag (GitHub shows that button once the file is in `main`).
+  A try that found no Mac leaves the run marked as failed, even when the next one added the app.
+  It bundles the own-source NUI helpers, is ad-hoc signed and not notarized.
+  Apple silicon gets experimental Play with a separate VODKA or WinMac and the Windows client; Intel is browse-only.
+  It never matches the Windows updater suffix and does not replace the Windows asset.
 - The installer `VI-MP-Setup-v<version>-windows-x64.exe` (docs/INSTALLER.md) is for new players
   (vimp.app/download hands it out). The updater never takes it: it does not end in `.zip`.
 - The server alone, for people who host without the launcher ([HOSTING.md](HOSTING.md#1-start-a-server)):
