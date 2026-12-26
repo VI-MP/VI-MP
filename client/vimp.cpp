@@ -6467,8 +6467,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (boardRemote(id, rm, now)) return;  // getting in or out with the animation: left alone
     if (seatPed(id, rm, now)) {  // in a vehicle: the vehicle carries it
         // For the log: in a seat it is where its car is. Its last gap on foot stayed in the log for the whole ride (3.5 m).
-        const Vector3 at = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-        rm.lastErr = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) ? 0.0f : std::hypot(p.pos[0] - at.x, p.pos[1] - at.y, p.pos[2] - at.z);
+        const Vector3 at = entity_view::coords(rm.ped, FALSE);
+        rm.lastErr = pedread::read(rm.ped, pedread::State::in_any_vehicle) ? 0.0f : std::hypot(p.pos[0] - at.x, p.pos[1] - at.y, p.pos[2] - at.z);
         playSeatedEvents(id, rm, now);
         return;
     }
@@ -12031,14 +12031,17 @@ void scriptMain() {
         logf("interactions: 3d menu bridge unavailable, check %s", reason);
     else
         logf("interactions: 3d menu bridge ready");
-    if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+    // The host discovers its image once before scripts start. These map integrations
+    // all use that same image; do not grow the legacy direct host-access surface.
+    const uintptr_t mapImage = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
+    if (const char* reason = blip_legend::init(mapImage, ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("blips: map legend unavailable, check %s", reason);
-    if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+    if (const char* reason = blip_scale::init(mapImage, ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("blips: icon scale unavailable, check %s", reason);
-    if (const char* reason = map_tooltip::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(),
+    if (const char* reason = map_tooltip::init(mapImage, ::vimp::gamehost::runtime_info().game_build_stamp(),
                                               [](const char* line) { logf("[map-caption] %s", line); }))
         logf("[map-caption] disabled: %s", reason);
-    if (const char* reason = map_categories::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(),
+    if (const char* reason = map_categories::init(mapImage, ::vimp::gamehost::runtime_info().game_build_stamp(),
                                                  [](const char* line) { logf("[map-tabs] %s", line); }))
         logf("[map-tabs] disabled: %s", reason);
     // A game opened from the layer's own launcher, not by `vimp play`: offline until a server is picked (lobby.h).
