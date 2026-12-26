@@ -947,6 +947,10 @@ choice of key was made before HELLO.
   quiet and it brakes to a stop in 0.5 s. A new pose that moves the point it follows is eased in over
   `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m) puts it there. Until then a car aimed 80 ms
   past the time people are shown at, at most 60 ms past its newest pose. Nothing changes on the wire.
+- A passenger's view (client/smoothride.h): while we ride in another player's car, all cars of others are drawn 50 ms
+  behind the time people are shown at instead, where there are poses on both sides, eased over 2 s in and out. The car we
+  ride in is turned by small pushes every frame, and where those cannot (off its wheels, far off) its angles are written
+  every frame, letting out what it was off. Bikes keep their own lean and turn. Nothing changes on the wire.
 - Range: players, vehicles and NPCs enter your view within 300 m by default (`--range`) and leave 50 m
   beyond the entry radius. A plane or a helicopter with a pilot (`AIRCRAFT`), and the players in it, enter within
   `vimp_aircraft_range` (1500 m), and its poses come 10 times a second past 150 m. The server uses `SetEntityDistanceCullingRadius` first, then the observer's
