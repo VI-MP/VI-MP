@@ -442,6 +442,8 @@ struct Player {
     integrity_unsure: bool,
     /// The log said once that this player is not put out for its files.
     integrity_spared: bool,
+    /// The game it plays on, as its HELLO_PLATFORM said (`blob::PLATFORM_*`; 0 the PC's). Such a game owes no file report.
+    platform: u8,
     /// What the log last said of its files: why it would be refused, or that they are ok.
     integrity_said: Vec<String>,
     name: String,
@@ -1589,7 +1591,7 @@ impl Core {
         let late: Vec<(u16, String)> = self
             .players
             .iter()
-            .filter(|(_, p)| p.integrity_report.is_none() && !p.integrity_spared && now.saturating_sub(p.joined_at) > integrity::REPORT_MS)
+            .filter(|(_, p)| p.integrity_report.is_none() && !p.integrity_spared && p.platform == 0 && now.saturating_sub(p.joined_at) > integrity::REPORT_MS)
             .filter(|(_, p)| {
                 refuse
                     || p.client_version
@@ -2910,6 +2912,7 @@ impl Core {
                 integrity_judged: false,
                 integrity_unsure: false,
                 integrity_spared: false,
+                platform: 0,
                 integrity_said: Vec::new(),
                 name: name.clone(),
                 shown: None,
@@ -3369,6 +3372,18 @@ impl Core {
                         self.blob_to(id, blob::KIND_PLAYERS, &body);
                     }
                     blob::KIND_HELLO_STREAM_LIVE => p.stream_live = true,
+                    blob::KIND_HELLO_PLATFORM if p.platform == 0 => {
+                        if let Some((platform, program)) = blob::read_hello_platform(&body) {
+                            p.platform = platform;
+                            let name = blob::platform_name(platform);
+                            let who = self.who(id);
+                            self.log.push(format!("platform: {who} plays on {name} ({program})"));
+                            // Scripts read it as Player(id).state.platform (a msgpack string).
+                            let mut value = vec![0xa0 | name.len() as u8];
+                            value.extend_from_slice(name.as_bytes());
+                            self.script_in.push(ScriptIn::State { from: id, bag: format!("player:{id}"), key: "platform".into(), value });
+                        }
+                    }
                     blob::KIND_HELLO_STREAM if p.stream_checked => {
                         // After a live change (STREAM_CHANGED): the game says what it took. It stays either way: a
                         // file it could not take now is its own to take when it joins again.

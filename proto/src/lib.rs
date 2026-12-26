@@ -37,6 +37,8 @@ use queue::SendQueue;
 
 pub const MAGIC: [u8; 2] = *b"VM";
 pub const VERSION: u16 = 2;
+/// The release this protocol crate is of ("0.3.6"), as a client says it in HELLO.
+pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_PORT: u16 = 7788;
 /// The server's tick rate: snapshots of poses per second. WELCOME tells the client; the client sends its
 /// own pose 30 times a second (fixed since 0.3.3; older clients: vimp_pose_hz, 20 by default) whatever this is, so above that a snapshot often repeats the

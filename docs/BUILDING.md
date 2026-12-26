@@ -79,7 +79,8 @@ cargo test --release
   they fail with missing files, not with a clear message.
 - `bot/tests/lanes_observed.rs` plays every `--synctest` lane against the server in memory and judges what another
   player receives; `vimp-bot --synctest --check` does it over real sockets (docs/SYNC-TEST-CHECKLIST.md).
-- On Linux, test the crates that build there: `cargo test --release -p vimp-proto -p vimp-server -p vimp-bot`.
+- On Linux, test the crates that build there: `cargo test --release -p vimp-proto -p vimp-server -p vimp-bot -p vimp-ps5-bridge`.
+- The PS5 bridge as a PS5 payload (an ELF), on Linux with the PS5 payload SDK: `ps5/payload/build.sh` ([PS5.md](PS5.md)).
 - The wire format exists twice, in `proto/` (Rust) and `client/wire.h` (C++). A change to one needs the other, and
   both have tests (`cargo test -p vimp-proto`, and `wire_test`, below).
 - **The client's tests that need no game** (how a copy walks, follows, crouches, aims, takes hits...):
@@ -178,6 +179,7 @@ VI-MP/
 |-- cli/            vimp.exe: the launcher window and the `vimp` command line
 |-- launcher/       the launcher's page (HTML, CSS, JS)
 |-- bot/            vimp-bot, test players
+|-- ps5/            vimp-ps5-bridge, a jailbroken PS5's player in a server (docs/PS5.md)
 |-- packaging/      what the release zip adds: server.cfg.example, README-RELEASE.txt
 |-- examples/       other ways to run the server (Pterodactyl)
 |-- tools/          build, install, fetch libopus and V8, package a release, test scripts

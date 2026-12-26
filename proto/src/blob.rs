@@ -502,6 +502,40 @@ pub const KIND_TUNING: u8 = 71;
 /// fits them and reports what the vehicle has then in KIND_TUNING.
 pub const KIND_TUNING_ASK: u8 = 77;
 
+/// Client to server, after WELCOME: this player's game is not the PC's (`PLATFORM_*`). u8 platform, then a string:
+/// the program that speaks for it and its version ("vimp-ps5-bridge 0.3.6"). Such a game cannot report its files
+/// (HELLO_INTEGRITY), so the server does not wait for that report; scripts read it as `Player(id).state.platform`. A PC game
+/// never says it; an older server ignores it. No answer.
+pub const KIND_HELLO_PLATFORM: u8 = 78;
+/// A PlayStation 5 with a jailbreak, through `vimp-ps5-bridge` (docs/PS5.md).
+pub const PLATFORM_PS5: u8 = 1;
+
+pub fn hello_platform(platform: u8, program: &str) -> Vec<u8> {
+    let mut end = program.len().min(64);
+    while !program.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut v = vec![platform];
+    put_str(&mut v, &program[..end]);
+    v
+}
+
+/// HELLO_PLATFORM: (platform, program). None: not one, or platform 0 (the PC's, never sent).
+pub fn read_hello_platform(b: &[u8]) -> Option<(u8, String)> {
+    let (&platform, mut rest) = b.split_first()?;
+    let program = take_str(&mut rest)?;
+    (platform != 0 && program.len() <= 64).then(|| (platform, program.to_string()))
+}
+
+/// The name scripts get for a platform ("pc" for a game that never said HELLO_PLATFORM).
+pub fn platform_name(platform: u8) -> &'static str {
+    match platform {
+        0 => "pc",
+        PLATFORM_PS5 => "ps5",
+        _ => "other",
+    }
+}
+
 /// W13, props a script made for everyone (`CreateObject` with isNetwork true). 70 and 71 are taken by pending features.
 /// Client to server, after WELCOME (empty): "I share the props my scripts make for everyone, and show the others'".
 /// Server, in answer: `u8` how many props one player may share. Only then does a client send KIND_PROP_SET and

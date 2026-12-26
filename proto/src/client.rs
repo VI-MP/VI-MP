@@ -37,6 +37,8 @@ pub struct Client {
     pub key: Option<String>,
     /// A Discord pass for this server (docs/DISCORD.md), said at the end of HELLO.
     pub discord_pass: Option<String>,
+    /// The server's password (sv_password), said in HELLO; empty: none.
+    pub password: String,
     /// This start's session number, said in HELLO and repeated in WELCOME (0: an older client, sends none).
     pub session: u64,
     pub id: Option<u16>,
@@ -152,6 +154,7 @@ impl Client {
             last_hello: None,
             key: None,
             discord_pass: None,
+            password: String::new(),
             session: new_session(name),
             last_ping: None,
             pings: 0,
@@ -520,9 +523,9 @@ impl Client {
                 let ver = env!("CARGO_PKG_VERSION");
                 self.out.push(match (&self.key, self.session) {
                     (k, s) if s != 0 && self.discord_pass.is_some() => {
-                        Msg::hello_with_discord(&self.name, k.as_deref().unwrap_or(""), "", s, ver, "", self.discord_pass.as_deref().unwrap_or(""))
+                        Msg::hello_with_discord(&self.name, k.as_deref().unwrap_or(""), &self.password, s, ver, "", self.discord_pass.as_deref().unwrap_or(""))
                     }
-                    (k, s) if s != 0 => Msg::hello_with_version(&self.name, k.as_deref().unwrap_or(""), "", s, env!("CARGO_PKG_VERSION")),
+                    (k, s) if s != 0 => Msg::hello_with_version(&self.name, k.as_deref().unwrap_or(""), &self.password, s, env!("CARGO_PKG_VERSION")),
                     (Some(k), _) => Msg::hello_with_key(&self.name, k),
                     (None, _) => Msg::Hello { version: VERSION, name: self.name.clone() }.encode(),
                 });

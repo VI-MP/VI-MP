@@ -194,7 +194,7 @@ or resource shutdown.
 | API | Side | Arguments & units | Returns | Notes |
 |---|---|---|---|---|
 | `GlobalState.<key>` / `GlobalState:set(k, v, replicated)` | Shared | `k: string`, `v: any`, `replicated?: boolean` | — | On server, `GlobalState.k = v` replicates automatically to all clients. |
-| `Player(id).state` | Shared | `id: integer` | state bag | Bag name `player:<id>`. Removed automatically after `playerDropped`. |
+| `Player(id).state` | Shared | `id: integer` | state bag | Bag name `player:<id>`. Removed automatically after `playerDropped`. The server sets `platform` to `"ps5"` for a player on a PS5 ([PS5.md](PS5.md)); nil on PC. |
 | `Entity(id).state` | Shared | `id: integer` (network ID) | state bag | Bag name `entity:<id>`. A client must not pass a local gameplay handle. |
 | `GetStateBagValue(bag, key)` | Shared | `bag: string`, `key: string` | `any \| nil` | Reads and unpacks a bag key. |
 | `SetStateBagValue(bag, key, payload, len, replicated)` | Shared | `bag`, `key`, `payload`, `len` (**bytes**), `replicated: boolean` | — | Low-level pre-packed setter. |

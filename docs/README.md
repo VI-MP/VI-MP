@@ -21,6 +21,7 @@ Start with the row that describes you. Every document is listed once, under the 
 | [SECURITY.md](SECURITY.md) | What VI:MP does on your PC, antivirus warnings, checking a download, reporting a vulnerability |
 | [VOICE.md](VOICE.md) | Voice chat |
 | [CONSOLE.md](CONSOLE.md) | The in-game F8 console |
+| [PS5.md](PS5.md) | Playing from a jailbroken PS5: the game side, the bridge (`vimp-ps5-bridge`) and what crosses |
 
 ## Server owners
 

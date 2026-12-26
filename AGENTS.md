@@ -51,6 +51,7 @@ branch, so a merge there is live for players within minutes.
 | `cli/` | `vimp.exe` (Rust): the launcher window, the `vimp` command line, the updater. Windows only |
 | `launcher/` | The launcher's page (HTML, CSS, JS, `locales/`), shown by `vimp.exe` in WebView2 |
 | `bot/` | `vimp-bot`, fake players for tests |
+| `ps5/` | `vimp-ps5-bridge` (Rust): joins a server for a player on a jailbroken PS5 (`docs/PS5.md`) |
 | `dotnet/` | The C# API for resources |
 | `server-data/` | Submodule. To change a default resource: commit in `VI-MP/server-data`, then move the pointer here |
 | `packaging/` | What a release adds: `server.cfg.example`, `README-RELEASE.txt`, `installer.iss`, and for the server-only archives `README-SERVER.txt`, `start-server.*`, `server-resources.txt`; `sync-test.cfg` is the private server of `docs/SYNC-TESTING.md` |
@@ -77,8 +78,8 @@ Runbooks in `.agents/skills/`: `vimp-build-test`, `vimp-add-sync-feature`, `vimp
 
 1. Branch from `develop`. Never from `main`, never straight to `main`.
 2. Make the change with tests where the code has them. `git submodule update --init`, then
-   `cargo test --release`. On Linux only `proto`, `server` and `bot` build
-   (`cargo test --release -p vimp-proto -p vimp-server -p vimp-bot`); the client and the launcher need Windows.
+   `cargo test --release`. On Linux only `proto`, `server`, `bot` and `ps5` build
+   (`cargo test --release -p vimp-proto -p vimp-server -p vimp-bot -p vimp-ps5-bridge`); the client and the launcher need Windows.
    A pull request runs `.github/workflows/test.yml`: those Linux tests, the client's file report test, and the
    launcher's tests on Windows. Nothing runs the game: say what you tested there, and what you did not.
 3. A new feature is on by default and has no on/off switch, not even a "test" one: if the tests in the game show it
