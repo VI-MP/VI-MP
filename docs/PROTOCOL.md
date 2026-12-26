@@ -930,8 +930,9 @@ choice of key was made before HELLO.
   a second thinned to 20 sends two of three), and every pose of what it aims at (its WEAPON node aims within 12 m of
   the entity). A pose held back goes at no tick either.
   Nothing changes on the wire: a receiver measures each sender's interval itself (the adaptive delay). A game sends its
-  pose 30 times a second, near or far, on foot or driving (fixed since 0.3.3; 0.3.3-beta.3 to beta.11 sent 30 near
-  another player on foot and `vimp_pose_hz` otherwise).
+  pose about 30 times a second, near or far, on foot or driving (since 0.3.3; 0.3.3-beta.3 to beta.11 sent 30 near
+  another player on foot and `vimp_pose_hz` otherwise), always a whole number of frames apart: every second frame at
+  60 fps, every frame up to 49 (so 38 a second at 38 fps, where 30 came out 26, 26 and 52 ms apart).
 - Corrections (after 0.3.3-beta.6, client/blend.h): a person's copy is carried past its newest pose for at most
   `vimp_ped_run_on_ms` (150; 250 before). The on-foot player target starts braking halfway through that horizon and
   supplies zero velocity at the end. Between player samples, gait can follow the closer sample but discrete flags stay
