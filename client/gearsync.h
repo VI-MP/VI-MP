@@ -268,6 +268,43 @@ void loadoutOurs(Ped me, uint64_t now, bool connected) {
     logf("gear: we carry %zu weapons: %s; sent", g_loadout.last.size(), hashes(g_loadout.last).c_str());
 }
 
+// Some models come with weapons of their own (cs_abel: a rifle on the back): a copy is made with them though its player
+// has none. They go in the copy's first seconds, but for what its player carries or holds.
+struct Own {
+    uint32_t copy = 0;
+    uint64_t until = 0, next = 0;
+};
+std::map<uint16_t, Own> g_own;
+constexpr uint64_t kOwnForMs = 3000, kOwnEveryMs = 250;
+
+void dropOwn(uint16_t id, Remote& rm, uint64_t now) {
+    uint32_t pid = wsync::on() ? pedId(rm.ped) : 0;
+    if (!pid) return;
+    Own& o = g_own[id];
+    if (o.copy != pid) o = Own{pid, now + kOwnForMs, now};
+    if (now > o.until || now < o.next) return;
+    o.next = now + kOwnEveryMs;
+    uint64_t inv = wsync::inventoryOf(pid);
+    if (!inv) return;
+    auto t = g_theirs.find(id);
+    std::vector<uint32_t> extra;
+    wsync::eachItem(inv, [&](uint64_t, uint32_t h) {
+        if (!arm::normalize(h) || !wsync::weaponExists(h) || h == rm.arm.shown || h == rm.arm.arming || h == rm.arm.target) return true;
+        if (t != g_theirs.end())
+            for (uint32_t w : t->second.stow.want)
+                if (w == h) return true;
+        extra.push_back(h);
+        return extra.size() < 32;
+    });
+    for (uint32_t h : extra) {
+        int n = wsync::removeWeaponItems(rm.ped, inv, h);
+        static uint32_t said = 0;
+        if (csync::often(++said))
+            logf("gear: player %u (%s): its copy came with 0x%08X, its player has none: %s (%u so far)", id, rm.name.c_str(), h,
+                 n > 0 ? "taken" : "could not be taken", said);
+    }
+}
+
 void loadoutTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
     if (!t.stow.gen || !wsync::on()) return;
     uint32_t pid = pedId(rm.ped);
@@ -550,6 +587,9 @@ void step(Ped me, uint64_t weapon, uint64_t now) {
     if (gadgetOn()) gadgetOurs(me, weapon, now, connected);
     pointOurs(me, now, connected);
     if (loadoutOn()) attachReport(me, now);
+    for (auto& [id, rm] : g_remotes)
+        if (rm.kind == ENTITY_PLAYER && rm.spawned && !rm.stale && !rm.dead && ENTITY::DOES_ENTITY_EXIST(rm.ped)) dropOwn(id, rm, now);
+    for (auto it = g_own.begin(); it != g_own.end();) it = g_remotes.count(it->first) ? std::next(it) : g_own.erase(it);
     for (auto it = g_theirs.begin(); it != g_theirs.end();) {
         auto r = g_remotes.find(it->first);
         if (r == g_remotes.end()) {  // the player left (or is out of range): what it sent comes again with it

@@ -636,6 +636,7 @@ bool guardedGettingUp(Ped p) {
 
 bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (!rm.haveMotionShown || id == kMirrorId) return false;
+    if (rm.arms.on || rm.stance == 11) emotesync::arms(rm.ped, rm.arms, rm.stance == 11, now);
     uint8_t m = rm.motionShown.motion;
     bool ducking = (rm.motionShown.bits & anim::MB_DUCK) != 0;
     float speed = std::hypot(p.vel[0], p.vel[1]);
@@ -1265,14 +1266,17 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 rm.crouchTaskCheckAt = now + 100;
             } else if (evidence != crouch::Evidence::pending) {
                 const bool low = evidence == crouch::Evidence::lowered;
+                // A copy made while its player was already crouched got the task 25 ms after it was created, lost it and
+                // walked upright for the rest of the session (Staging, 26-12). So it is given again before it is given up.
+                const bool again = !low && ++rm.crouchTaskFails < crouch::kTaskTries;
                 logf("duck: player %u (%s): TASK_SET_CROUCH_MOVEMENT %s its copy's head (%.2f m over it before, %.2f after)%s",
                      id, rm.name.c_str(), low ? "lowered" : "did NOT lower", rm.crouchHeadBefore, after,
-                     low ? "" : ": the crouched motion states from here");
+                     low ? "" : again ? ": given again" : ": the crouched motion states from here");
                 rm.crouchVerify = {};
                 if (low) {
                     rm.crouchTask = 1;
                 } else {
-                    rm.crouchTask = 2;
+                    rm.crouchTask = again ? 0 : 2;
                     if (pedOrdersOk(rm.ped)) {  // taken back
                         gta::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);
                         gta::invoke<void>(kSetCrouch, rm.ped, 0, FALSE);

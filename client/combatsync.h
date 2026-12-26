@@ -74,7 +74,7 @@ combat::HurtCheck g_hurt;
 // attacker: that loss is real and stays).
 int g_hurtSinceGuard = 0;
 combat::Lives g_lives;  // which life of ours this is: told in HEALTH (vimp.cpp), and only its hurts are taken
-struct Counts { uint32_t hits = 0, damage = 0, hurts = 0, hurtSet = 0, noPart = 0, unheld = 0, tamed = 0, killed = 0, respawned = 0, underMin = 0, unconfirmed = 0,
+struct Counts { uint32_t hits = 0, damage = 0, hurts = 0, hurtSet = 0, noPart = 0, unheld = 0, tamed = 0, killed = 0, respawned = 0, underMin = 0, unconfirmed = 0, notThrown = 0,
                 copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0, hurtsLate = 0, killedBare = 0, stands = 0; } g_n;
 std::map<uint16_t, uint64_t> g_npcHitAt;  // a shared person's copy we hit last, and when (npcsync.h: it reacted here already)
 constexpr uint64_t kRespawnMs = 1500;  // a copy dead here while its player lives is made again after this (gecko-vimp)
@@ -690,7 +690,42 @@ struct GameCopy : combat::CopyView {
 };
 
 // What we did this frame, for the blame.
+// An attack or block button pressed in the last second: an answer to a blow that the player asked for. The names are V's,
+// as INPUT_SPRINT answers in this build; the first presses go to the log.
+bool attackPressed(uint64_t now) {
+    static const char* const kNames[] = {"INPUT_ATTACK", "INPUT_ATTACK2", "INPUT_MELEE_ATTACK_LIGHT", "INPUT_MELEE_ATTACK_HEAVY",
+                                         "INPUT_MELEE_ATTACK_ALTERNATE", "INPUT_MELEE_BLOCK", "INPUT_MELEE_ATTACK1",
+                                         "INPUT_MELEE_ATTACK2", "INPUT_MELEE_ATTACK", "INPUT_MELEE_GRAPPLE"};
+    constexpr int kCount = static_cast<int>(std::size(kNames));
+    static Hash hashes[kCount]{};
+    static uint64_t at = 0;
+    static bool broken = false;
+    static int last = 0, lines = 0;
+    if (!hashes[0])
+        for (int i = 0; i < kCount; ++i) hashes[i] = static_cast<Hash>(joaatName(kNames[i]));
+    int bits = 0;
+    for (int i = 0; i < kCount && !broken; ++i) {
+        bool on = false;
+        if (!guardedControl(hashes[i], on)) {
+            broken = true;
+            logf("combat: IS_CONTROL_PRESSED failed (guarded): the attack buttons are not read");
+        }
+        if (on) bits |= 1 << i;
+    }
+    if (bits) at = now;
+    if (bits != last && bits && lines < 20) {
+        ++lines;
+        std::string names;
+        for (int i = 0; i < kCount; ++i)
+            if (bits & 1 << i) names += std::string(names.empty() ? "" : " ") + kNames[i];
+        logf("combat: attack buttons down: %s%s", names.c_str(), lines == 20 ? " (last such line)" : "");
+    }
+    last = bits;
+    return at && now - at <= 1000;
+}
+
 void noteMe(Ped me, uint64_t now) {
+    const bool pressed = attackPressed(now);
     combat::Me m;
     m.ped = me.valid() && !ENTITY::IS_ENTITY_DEAD(me);
     if (m.ped) {
@@ -700,7 +735,8 @@ void noteMe(Ped me, uint64_t now) {
         m.inVehicle = pedread::read(me, pedread::State::in_any_vehicle) != 0;
         m.melee = g_melee.on;  // animsync.h: IS_PED_IN_MELEE_COMBAT, checked 10 times a second
         const MeleeNow our = meleeNow(me);
-        m.blow = our.move && !our.reaction;
+        m.blow = our.move && (!our.reaction || pressed);
+        m.movesRead = g_meleeMoves == 1;
         if (pedread::read(me, pedread::State::shooting)) {
             m.shot = true;
             aimPoint(m.to);
@@ -805,6 +841,7 @@ void step(Ped me, uint64_t now) {
         bool npc = rm.kind == ENTITY_PED;
         if (id == kMirrorId || (rm.kind != ENTITY_PLAYER && !(npc && npcReport)) || !rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
         cfg.report = cfg.mirror = npc ? npcReport : report;
+        cfg.person = npc;
         Track& t = track(id, rm.ped);
         bool ownerDead = rm.haveHealth && rm.dead;
         // About to be killed for its player's death: no longer invincible (it is made again, and tamed, when its player
@@ -868,6 +905,9 @@ void step(Ped me, uint64_t now) {
         if (o.unconfirmed > 0 && often(++g_n.unconfirmed))
             logf("combat: player %u (%s): its copy lost %d here, near us: NOT counted as our hit (the game's damage record did not name "
                  "us and no shot of ours passed by; %u so far)", id, rm.name.c_str(), o.unconfirmed, g_n.unconfirmed);
+        if (o.notThrown > 0 && often(++g_n.notThrown))
+            logf("combat: player %u (%s): its copy lost %d here: NOT counted as our hit (our ped struck back by itself: no blow of "
+                 "ours in the last %u ms; %u so far)", id, rm.name.c_str(), o.notThrown, static_cast<unsigned>(combat::kOwnBlowMs), g_n.notThrown);
         if (o.unheld && often(++g_n.unheld))
             logf("combat: player %u (%s): its health %d did not hold on the copy (%u so far)", id, rm.name.c_str(), owner, g_n.unheld);
         if (!npc && report && stunTell(t.stunFire, rm.ped, stunFired && !ownerDead, o.damage > 0, now)) {
@@ -913,8 +953,8 @@ void step(Ped me, uint64_t now) {
             g_n.damage += dmg;
             if (o.melee) g_ourBlows.hit(id, o.damage, now);
             if (often(g_n.hits))
-                logf("combat: hit player %u (%s): %d damage by %s (damage record named us: %s; %u hits, %u damage so far)", id,
-                     rm.name.c_str(), o.damage, o.byCar ? "our car" : o.melee ? "our blow" : "our weapon", o.recorded ? "yes" : "no", g_n.hits, g_n.damage);
+                logf("combat: hit player %u (%s): %d damage by %s (%s; damage record named us: %s; %u hits, %u damage so far)", id,
+                     rm.name.c_str(), o.damage, o.byCar ? "our car" : o.melee ? "our blow" : "our weapon", o.drops.c_str(), o.recorded ? "yes" : "no", g_n.hits, g_n.damage);
         }
         if (!t.health.settled()) continue;
         if (rm.frozen) {

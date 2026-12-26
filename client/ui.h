@@ -53,7 +53,7 @@ void lookAtWindow(uint64_t now) {
 
 // ---- state ------------------------------------------------------------------------------------------
 bool g_listShown = true;
-int g_maxHealth = 100;  // the largest health seen (ours or anyone's): the full bar
+int g_maxHealth = 100;  // the largest health seen: a full bar for a player whose game does not say their most
 // Every player in the server, us too (KIND_PLAYERS, roster.h). g_rosterOn false: no list from this server yet (an
 // older one never sends it), so the player list has the players in range only, as before.
 std::map<uint16_t, std::string> g_roster;
@@ -100,7 +100,7 @@ std::string stateText(const Remote& rm, uint64_t now, uint32_t& colour) {
 float healthOf(const Remote& rm) {
     if (!rm.haveHealth) return -1;
     if (rm.dead) return 0;
-    return std::clamp(static_cast<float>(rm.health) / static_cast<float>(g_maxHealth), 0.0f, 1.0f);
+    return combat::fullness(rm.health, rm.maxHealth, g_maxHealth);
 }
 
 struct Cam {
@@ -408,7 +408,7 @@ void playerList(const std::vector<Row>& rows, bool meValid) {
         me.talking = g_voiceOn && g_voice.selfTalking(g_now);
         if (g_sentHealth != INT32_MIN) {
             bool dead = (g_sentHealth >> 16) & 1;
-            me.health = dead ? 0 : std::clamp(static_cast<float>(static_cast<int16_t>(g_sentHealth & 0xFFFF)) / static_cast<float>(g_maxHealth), 0.0f, 1.0f);
+            me.health = dead ? 0 : combat::fullness(static_cast<int16_t>(g_sentHealth & 0xFFFF), g_myMaxHealth, g_maxHealth);
         }
         out.push_back(me);
     }

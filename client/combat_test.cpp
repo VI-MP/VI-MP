@@ -454,6 +454,30 @@ void meleeFights() {
         check(o.damage == 25 && o.recorded, "one the record puts on us too is ours");
     }
     {
+        // Struck, our ped strikes back by itself, and the record names us (Staging, 2026-12-26).
+        Stub g;
+        g.at[0] = 1.5f;
+        combat::Me idle = fighting(0, 0);
+        idle.movesRead = true;
+        combat::Blame b;
+        b.note(0, idle);
+        combat::HealthTrack t;
+        t.update(g, cfg, b, 130, false, 0);
+        g.hurt(8, true);
+        combat::Outcome o = t.update(g, cfg, b, 130, false, 50);
+        const int left = o.notThrown;
+        o = t.update(g, cfg, b, 130, false, 50 + combat::kHitSumMs);
+        check(o.damage == 0 && left == 8, "an answer to a blow that we did not throw is not our hit");
+        combat::Me mine = idle;
+        mine.blow = true;
+        b.note(1000, mine);
+        b.note(1700, idle);
+        g.hurt(8, true);
+        o = t.update(g, cfg, b, 130, false, 1700);
+        o = t.update(g, cfg, b, 130, false, 1700 + combat::kHitSumMs);
+        check(o.damage == 8 && o.recorded, "the blow we threw is");
+    }
+    {
         combat::Config off = cfg;
         off.meleeBlame = false;
         Stub g;
@@ -581,6 +605,16 @@ void lives() {
     combat::sayLife(old, -1);
     check(hit.size() == 13 && combat::lifeSaid(hit, combat::kHitLifeAt) == 200, "a hit says the life at its end");
     check(old.size() == 12 && combat::lifeSaid(old, combat::kHitLifeAt) == -1, "or, when it is not known, nothing");
+    std::vector<uint8_t> hp{130, 0, 0};
+    check(combat::maxSaid(hp) == 0, "an older game does not say the most health");
+    combat::sayMax(hp, 130);
+    check(hp.size() == 3, "it is said after the life only");
+    combat::sayLife(hp, 4);
+    combat::sayMax(hp, 130);
+    check(hp.size() == 6 && combat::maxSaid(hp) == 130 && combat::lifeSaid(hp, combat::kHealthLifeAt) == 4, "the most health, after the life");
+    check(combat::fullness(130, 130, 164) == 1.0f, "a player at their most has a full bar, whatever others have");
+    check(combat::fullness(65, 130, 164) == 0.5f && combat::fullness(82, 0, 164) == 0.5f, "half, by their most or by the largest seen");
+    check(combat::fullness(0, 0, 0) == 0.0f, "nothing known: empty, no division by 0");
 }
 
 // A blow is told 0.2 s after it landed. Its player died and came back meanwhile: it is not told as one at the new life. Nor
@@ -772,10 +806,11 @@ void wounds() {
 }
 
 // Our blows at a copy with 150 of 150, one drop to each health of `to` a frame apart; what its player is told in all.
-int told(std::initializer_list<int> to, bool shot = false) {
+int told(std::initializer_list<int> to, bool shot = false, bool person = false) {
     combat::Blame b;
     combat::HealthTrack t;
     combat::Config cfg;
+    cfg.person = person;
     Stub g;
     g.hp = g.most = 150;
     g.at[0] = 1;
@@ -794,11 +829,13 @@ int told(std::initializer_list<int> to, bool shot = false) {
 }
 
 void levelledBlows() {
-    check(told({50, 50}) == 100, "0x003280C0: 150 to 50 in two frames running is one blow of 100");
-    check(told({50}) == 100 && told({10}) == 140, "a wound and a knock-out as they come");
-    check(told({50, 10}) == 140, "a wound that ends in a knock-out: 140, not 240");
-    check(told({136, 50}) == 100, "a plain blow and then a wound: down to the wound's level, as in one body");
-    check(told({50, 136}) == 114, "a plain blow after a wound counts too");
+    check(told({50, 50}) == combat::kHardBlow, "0x003280C0: 150 to 50 in two frames running is one hard blow");
+    check(told({50}) == combat::kHardBlow && told({10}) == combat::kHardBlow, "a wound or a knock-out is a hard blow, not the health it sets");
+    check(told({0}) == 150, "a blow that kills is told whole");
+    check(told({50, 10}) == combat::kHardBlow, "a wound that ends in a knock-out is one");
+    check(told({136, 50}) == combat::kHardBlow, "a plain blow and then a wound: one hard blow");
+    check(told({50, 136}) == combat::kHardBlow + 14, "a plain blow after a wound counts too");
+    check(told({50}, false, true) == 100 && told({50, 10}, false, true) == 140, "one of the street is wounded or knocked out by it");
     check(told({143, 143}) == 14, "two plain blows are two");
     check(told({40, 40}, true) == 220, "two bullets are two");
 
@@ -816,7 +853,7 @@ void levelledBlows() {
     g.hp = 10;
     g.lies = true;
     t.update(g, cfg, b, 150, false, 17);
-    check(t.update(g, cfg, b, 150, false, 17 + combat::kHitSumMs).damage == 140 && g.hp == 150, "a knock-out is told as 140");
+    check(t.update(g, cfg, b, 150, false, 17 + combat::kHitSumMs).damage == combat::kHardBlow && g.hp == 150, "a knock-out is told as a hard blow");
     b.note(1000, m);
     g.hp = 75;
     g.lies = false;

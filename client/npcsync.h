@@ -115,6 +115,11 @@ bool local() { return !g.active && g_cfg.npcOwn && g_cfg.npcDensity > 0.0f; }  /
 bool damage() { return active() && g.damage; }
 constexpr uint8_t KIND_NPC_HIT = 28, KIND_NPC_HURT = 29;
 bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
+std::vector<Entity> minePeople() {
+    std::vector<Entity> all;
+    for (const auto& [local, m] : g.mine) all.push_back(m.ref);
+    return all;
+}
 bool full() { return static_cast<int>(g.mine.size()) >= g.max; }
 float radius() { return kShareRadius; }
 // The next CLAIM number none of ours has.

@@ -98,7 +98,7 @@ Nodes:
 | 2 | APPEARANCE | u64 model key, u64 outfit (0: unknown) | the owner, when it changes |
 | 3 | WEAPON | u64 weapon (0: unarmed), u8 flags (bit 0 aiming); while aiming also f32 x, y, z (where it aims) | the owner, when it changes and the new weapon has lasted 200 ms (a passenger's game can flip it every frame; client/aim.h, OwnWeapon); the weapon is the game's item hash (low 32 bits; client/weaponsync.h maps an info hash back to its item and sends empty hands as 0) |
 | 4 | VEHICLE | u16 vehicle net (0: on foot), i8 seat (-1 driver) | the owner, when it changes |
-| 5 | HEALTH | i16 health, u8 dead; then, after 0.3.8, for a player u8 life (one more at each respawn, see [PvP](#pvp)) | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
+| 5 | HEALTH | i16 health, u8 dead; then, after 0.3.8, for a player u8 life (one more at each respawn, see [PvP](#pvp)); then, after 0.4.0-beta.1, i16 the most health they can have | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
 | 6 | MOTION | u8 motion, u8 bits, u16 vehicle net, i8 seat; then (0.2.8) u32 t | the owner, when it changes (at most 10 times a second) |
 | 7 | CONTROLS | i8 steering (-127..127), u8 throttle, u8 brake, u8 handbrake (0..255); then, after 0.3.9 and only while backing up, u8 how hard (0..255; the throttle is 0 then) | a vehicle's owner while driving it, when they change (at most 10 times a second) and once a second besides; versioned per vehicle; a receiver writes them into the car's copy |
 | 8 | VEHSTATE | u8 doors open, u8 doors broken, u8 tyres burst, u8 windows gone (bit = index), u8 body health x 250, u8 engine health x 250, u8 flags (see below), u32 preset (0: not known) | a vehicle's owner, when it changes |
@@ -667,8 +667,8 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
   on its ped or car, or that one of its shots passed by; elaaabozak's VI-MP filter; since 0.2.7
   also one on a copy within reach while its ped fights in melee). A blow with bare fists goes with the unarmed hash
   0xA2719263 (not 0), so the victim's game takes it as a blow (a cry and a small push). A blow that wounds or
-  knocks out sets the copy's health to a third of its most, or to 10, and may do it twice; it goes as one damage, down to
-  that health (100 from 150), and the health the game gives a copy that wakes up is no damage.
+  knocks out sets the copy's health to a third of its most, or to 10, and may do it twice; it goes as one hard
+  blow of 30 (a blow that kills the copy goes whole), and the health the game gives a copy that wakes up is no damage.
 - The stun gun (C17; `client/stun.h`) needs no message of its own. Its shot can take no health, or 1 point, which is not
   told as damage: the shooter's game then sends, once per shot, a HIT of damage 1 with the stun gun's hash
   (`weaponspec_special_stungun_default`) when the shot's line met the copy, or the game says the copy is being stunned.

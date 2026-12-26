@@ -61,7 +61,7 @@ struct Known {
 };
 std::map<uint16_t, Known> g_known;
 // C12: windows and tyres others broke on their copies of our vehicles (KIND_VEH_HIT), broken on ours at the next step.
-struct HitIn { uint16_t net; uint8_t windows, tyres, engine, tank; };
+struct HitIn { uint16_t net; uint8_t windows, tyres, engine, tank; uint8_t again = 0; };
 std::vector<HitIn> g_hitsIn;
 // D2: doors others opened or shut on their copies of our vehicles (KIND_VEH_DOORS), moved on ours at the next step.
 struct DoorsIn { uint16_t net; uint8_t moved, open; };
@@ -85,6 +85,7 @@ struct Copy {
     // What we last put on it (read from it first).
     vehstate::State have;
     bool haveRead = false;
+    uint8_t doorsFell = 0;      // its doors that fell onto the ground here once
     bool partsSettled = false;  // its parts compared once since it was made: what breaks after that breaks live
     uint64_t partsAfter = 0;  // not before: it was just made or dressed
     uint64_t lightsAt = 0, lightsSaidAt = 0;
@@ -122,6 +123,9 @@ struct Copy {
     // Windows smashed on it (SMASH_VEHICLE_WINDOW): looked at again at smashCheckAt, and removed if still there.
     uint8_t smashCheck = 0;
     uint64_t smashCheckAt = 0;
+    // Tyres burst on it: looked at again at tyreCheckAt, and burst again if still whole.
+    uint64_t tyreCheckAt = 0;
+    int tyreTries = 0;
 };
 std::map<uint16_t, Copy> g_copies;
 std::map<uint16_t, uint16_t> g_playerCar;  // remote player -> the vehicle its VEHICLE node last named (0: none)
@@ -305,6 +309,8 @@ void applySiren(Vehicle v) {
 // The title's own queries and setters (bit = door, wheel or window index). Guarded: one that fails turns them off.
 bool g_partsBroken = false;
 
+bool tyreBurst(Vehicle v, int i) { return gta::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE) != FALSE; }  // IS_VEHICLE_TYRE_BURST
+
 // doorsWere: the doors open at the last look (vehstate::doorOpen).
 bool askParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere) {
     __try {
@@ -315,7 +321,7 @@ bool askParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere) {
             // game+0x4AA78D0), 0 for a door the model lacks.
             if (vehstate::doorOpen(gta::invoke<float>(0x098A5D55219FEBD4ull, v, i), (doorsWere & bit) != 0)) b[vehstate::kDoorsOpen] |= bit;
             if (gta::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) b[vehstate::kDoorsBroken] |= bit;  // IS_VEHICLE_DOOR_BROKEN
-            if (gta::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) b[vehstate::kTyres] |= bit;  // IS_VEHICLE_TYRE_BURST
+            if (tyreBurst(v, i)) b[vehstate::kTyres] |= bit;
             if (!gta::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) b[vehstate::kWindows] |= bit;      // IS_VEHICLE_WINDOW_INTACT
         }
         b[vehstate::kBody] = vehstate::health(gta::invoke<float>(0x81CC3E91BDEEC47Aull, v));    // GET_VEHICLE_BODY_HEALTH
@@ -354,12 +360,25 @@ bool readParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere = 0)
     return false;
 }
 
+// Another player's car is kept invincible here, and the game bursts no tyre and smashes no window of an invincible car (2026-12-26):
+// it is not one for the length of the call.
+void burstTyre(Vehicle v, int i) {
+    ENTITY::SET_ENTITY_INVINCIBLE(v, FALSE);
+    gta::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
+    ENTITY::SET_ENTITY_INVINCIBLE(v, TRUE);
+}
+void smashWindow(Vehicle v, int i) {
+    ENTITY::SET_ENTITY_INVINCIBLE(v, FALSE);
+    gta::invoke<void>(0x6E20D1C36CF323AEull, v, i);  // SMASH_VEHICLE_WINDOW
+    ENTITY::SET_ENTITY_INVINCIBLE(v, TRUE);
+}
+
 // What differs between `have` and `want` is put on `v`. Returns the calls made, -1 when one failed. `made`: the copy was
 // just made, so a door it lacks was lost before, elsewhere.
 // smash: a window broken now breaks (SMASH_VEHICLE_WINDOW, its glass falls) and is added to `smashed`; else it is
 // removed (REMOVE_VEHICLE_WINDOW), as on a copy just made. rolled: the windows that are only down at its owner's.
 int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t (&want)[vehstate::kParts], bool made,
-             bool smash, uint8_t rolled, uint8_t& smashed) {
+             bool smash, uint8_t rolled, uint8_t& smashed, uint8_t& fell) {
     __try {
         uint8_t have[vehstate::kParts];
         std::memcpy(have, have0, sizeof have);
@@ -385,7 +404,10 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
                 // vanishing from the copy instead of falling (synctest 19-12, detach lane). A copy just made lacks it
                 // from the start (TRUE): a fallen door stays on the ground, and one fell each time such a car's copy was
                 // made again, as it came near (synctest 21-12, a heap of doors by the detach lane).
-                gta::invoke<void>(0x5E39287F699930DFull, v, i, made ? TRUE : FALSE);  // SET_VEHICLE_DOOR_BROKEN
+                // One that fell from this copy before and was repaired (`fell`) goes with no door on the ground either:
+                // each repair and break left one more there (26-12).
+                gta::invoke<void>(0x5E39287F699930DFull, v, i, made || (fell & bit) ? TRUE : FALSE);  // SET_VEHICLE_DOOR_BROKEN
+                if (!made) fell |= bit;
                 ++calls;
             } else if (!broken && ((want[vehstate::kDoorsOpen] ^ have[vehstate::kDoorsOpen]) & bit)) {
                 if (want[vehstate::kDoorsOpen] & bit) gta::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
@@ -393,7 +415,7 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
                 ++calls;
             }
             if ((want[vehstate::kTyres] & bit) && !(have[vehstate::kTyres] & bit)) {
-                gta::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
+                burstTyre(v, i);
                 ++calls;
             }
             if ((want[vehstate::kWindows] & bit) && !(have[vehstate::kWindows] & bit)) {
@@ -403,7 +425,7 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
                     // SMASH_VEHICLE_WINDOW (natives batch 1: OpenRage "model-verified"; its handler, rva 0x04A95660,
                     // reads the vehicle and the window index as REMOVE_VEHICLE_WINDOW's does and calls the game's
                     // damage on that window's part).
-                    gta::invoke<void>(0x6E20D1C36CF323AEull, v, i);
+                    smashWindow(v, i);
                     smashed |= bit;
                 } else {
                     gta::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
@@ -429,6 +451,21 @@ bool windowsIntact(Vehicle v, uint8_t mask, uint8_t& intact) {
     }
 }
 
+// The tyres of `mask` still whole on `v` are burst again. How many; -1: a native failed.
+int burstAgain(Vehicle v, uint8_t mask) {
+    __try {
+        int n = 0;
+        for (int i = 0; i < 6; ++i)
+            if ((mask & (1 << i)) && !tyreBurst(v, i)) {
+                burstTyre(v, i);
+                ++n;
+            }
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
 bool removeWindows(Vehicle v, uint8_t mask) {
     __try {
         for (int i = 0; i < 6; ++i)
@@ -449,7 +486,7 @@ int breakOurs(Vehicle v, uint8_t windows, uint8_t tyres, uint8_t engine, uint8_t
                 gta::invoke<void>(0x6E20D1C36CF323AEull, v, i);  // SMASH_VEHICLE_WINDOW
                 ++calls;
             }
-            if ((tyres & (1 << i)) && !gta::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) {  // IS_VEHICLE_TYRE_BURST
+            if ((tyres & (1 << i)) && !tyreBurst(v, i)) {
                 gta::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
                 ++calls;
             }
@@ -931,6 +968,9 @@ void takeHits(uint64_t now) {
             continue;
         }
         g_known[h.net].hitAt = now;
+        // The first burst asked of a car does nothing, the next does (2026-12-26).
+        if (h.tyres && calls > 0 && h.again < 3) g_hitsIn.push_back({h.net, 0, h.tyres, 0, 0, static_cast<uint8_t>(h.again + 1)});
+        if (h.again) continue;
         logf("veh hits: ours (vehicle %u): windows 0x%02X tyres 0x%02X broken, engine -%u/250 tank -%u/250 by another player (%d calls)",
              h.net, h.windows, h.tyres, h.engine, h.tank, calls);
     }
@@ -1351,6 +1391,12 @@ void repairAndBreak(Ped me, uint16_t net, Copy& c, const vehstate::State& want, 
             }
             c.smashCheck = 0;
         }
+        // The first burst asked of a car does nothing, the next does (2026-12-26): asked again until it takes.
+        if (c.tyreCheckAt && now >= c.tyreCheckAt) {
+            const int n = burstAgain(c.v, c.have.parts[vehstate::kTyres] & want.parts[vehstate::kTyres]);
+            c.tyreCheckAt = n > 0 && ++c.tyreTries < 6 ? now + 200 : 0;
+            if (n > 0) logf("veh state: vehicle %u: %d tyres had not burst: asked again (%d)", net, n, c.tyreTries);
+        }
         // Rolled up again: only that, no repair.
         if (const uint8_t up = static_cast<uint8_t>(c.rolled & ~want.parts[vehstate::kWindows])) {
             c.rolled &= static_cast<uint8_t>(~up);
@@ -1370,7 +1416,7 @@ void repairAndBreak(Ped me, uint16_t net, Copy& c, const vehstate::State& want, 
             const bool smash = vehstate::smashLive(now - c.since) && !g_noSmash.count(modelOf(c.v));
             const bool engineSet = repaired || std::abs(to[vehstate::kEngine] - c.have.parts[vehstate::kEngine]) >= 8;
             if (engineSet && g_srvVehHits && !g_hurtBroken) lookHurt(me, c);  // what we shot off it since the last look
-            int calls = putParts(c.v, c.have.parts, to, !c.partsSettled, smash, want.rolled, smashed);
+            int calls = putParts(c.v, c.have.parts, to, !c.partsSettled, smash, want.rolled, smashed, c.doorsFell);
             if (calls < 0) {
                 g_partsBroken = true;
                 logf("veh state: parts off: a vehicle setter failed (guarded)");
@@ -1379,6 +1425,10 @@ void repairAndBreak(Ped me, uint16_t net, Copy& c, const vehstate::State& want, 
             if (smashed) {
                 c.smashCheck |= smashed;
                 c.smashCheckAt = now + 1000;
+            }
+            if (to[vehstate::kTyres] & ~c.have.parts[vehstate::kTyres] || (repaired && to[vehstate::kTyres])) {
+                c.tyreCheckAt = now + 100;
+                c.tyreTries = 0;
             }
             const uint8_t down = want.rolled & to[vehstate::kWindows] & (repaired ? 0xFF : ~c.have.parts[vehstate::kWindows]);
             c.rolled = static_cast<uint8_t>((repaired ? 0 : c.rolled) | down);

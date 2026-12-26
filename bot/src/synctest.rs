@@ -200,6 +200,11 @@ pub fn suite_lanes() -> impl Iterator<Item = Kind> {
 }
 
 pub fn select_lanes(text: &str) -> Result<Vec<Kind>, String> {
+    select_lanes_for(text, false)
+}
+
+/// `partner_given`: the fighting lanes are told who to fight (--fights), so they need no partner lane.
+pub fn select_lanes_for(text: &str, partner_given: bool) -> Result<Vec<Kind>, String> {
     let mut requested = Vec::new();
     for name in text.split(',').map(str::trim) {
         let lane = available_lanes().find(|lane| lane.name() == name)
@@ -210,7 +215,7 @@ pub fn select_lanes(text: &str) -> Result<Vec<Kind>, String> {
         requested.push(lane);
     }
     for (lane, partner) in requested.iter().filter_map(|lane| Some((*lane, lane.partner()?))) {
-        if !requested.contains(&partner) {
+        if !partner_given && !requested.contains(&partner) {
             let (a, b) = (lane.name(), partner.name());
             return Err(format!("the {a} lane needs its {b} partner; select both {a} and {b}"));
         }
@@ -2331,6 +2336,7 @@ mod tests {
             assert!(select_lanes(name).is_err(), "{name:?}");
         }
         assert!(select_lanes("melee,shoot").is_ok());
+        assert!(select_lanes_for("brawl", true).is_ok(), "told who to fight, no partner lane");
         for kind in [Kind::Shoot, Kind::Car] {
             let lane = Lane::selected(kind, 0, 1, usize::from(!kind.has_car()), 1);
             assert_eq!(lane.lane_x(field()), 0.0);

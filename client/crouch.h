@@ -26,6 +26,7 @@ constexpr float kMaxOff = 1.6f;
 constexpr float kSettle = 0.002f;   // how fast the standing height comes down a frame while standing
 constexpr float kRiseCap = 0.10f;
 constexpr uint64_t kRiseMs = 3000;
+constexpr int kTaskTries = 3;  // the crouch task is given up for a body once this many tries did not lower its head
 
 enum class Evidence { pending, lowered, unchanged };
 

@@ -229,6 +229,7 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
         const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
         if (throwing(rm, now) && throwsync::throwHolds(now - rm.throwAt, standing)) return true;
         rm.throwAt = 0;
+        rm.aimCheckAt = now;  // the throw ended its aim: looked at now, not up to 2 s later with its gun down
     }
     if (rm.reloadPed != rm.ped || rm.dead) rm.reloadAt = 0;
     if (rm.reloadAt) {
@@ -246,6 +247,7 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
         }
         if (aim::reloadHolds(since, standing, reloading)) return rm.aimState.on;
         rm.reloadAt = 0;
+        rm.aimCheckAt = now;  // the same after a reload
     }
     aim::Input in;
     aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, in);
@@ -273,7 +275,7 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
                 rm.aimState.given = 0;
                 bb(id, "aim-miss");
             }
-            rm.aimCheckAt = now + 2000;  // looked at again while it aims
+            rm.aimCheckAt = now + (active ? 2000 : 500);  // looked at again while it aims, sooner when it did not
         }
     }
     // Walking while it aims: like walk_order=straight, one order far along its player's way (4 m past its pose) at the

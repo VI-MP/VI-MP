@@ -433,6 +433,7 @@ bool binocularsUp(Ped me, uint64_t weapon);
 void step(Ped me, uint64_t weapon, uint64_t now);
 void hello();
 }  // namespace gearsync
+struct ArmsUp { bool on = false; int tries = 0; uint64_t next = 0; };  // hands up: the clip on a ped
 struct Remote;
 namespace unseensync {  // unseensync.h, after emotesync.h; ui.h's name tags and blips.h read hidden
 bool hidden(uint16_t id);
@@ -442,6 +443,7 @@ void forget(uint16_t id);
 void hello();
 }  // namespace unseensync
 namespace emotesync {  // emotesync.h, after gearsync.h
+void arms(Ped p, ArmsUp& a, bool up, uint64_t now);
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 void step(Ped me, uint64_t now);
 void forget(uint16_t id);
@@ -546,6 +548,8 @@ namespace clearworld {
 bool command(const std::string& line);
 void doom(Entity ref, bool vehicle);
 std::string peopleHeld(Ped me);
+size_t peopleCount();
+bool guardedDelete(Entity ref, bool vehicle);
 }
 namespace population { bool carsTheirs(); }
 namespace actionprobe { bool command(const std::string& line); }
@@ -1388,6 +1392,7 @@ struct Remote : anim::CopyFight {
     Ped armPed;
     int16_t health = 0;
     bool dead = false, haveHealth = false;
+    int maxHealth = 0;  // its game's most for it, 0 not said
     int life = -1;             // which life of its player's that is (combat::Lives; -1: its game does not say)
     uint64_t lastShot = 0;
     Ped throwPed{};            // the copy that was told to throw what it holds
@@ -1505,6 +1510,7 @@ struct Remote : anim::CopyFight {
     Entity chuteCanopy{};              // ... and what the copy hangs from (0: nothing)
     uint32_t scenario = 0;             // stance 5: the scenario it plays
     activity_choice::HandsUp hands;    // stance 11
+    ArmsUp arms;                       // the clip that raises them (emotesync::arms)
     uint64_t stanceAt = 0, fallSince = 0, duckRenew = 0;
     int8_t climbTook = -1;  // -1 not checked yet, 1 the copy plays the climb, 0 it does not (followed)
     bool climbGiven = false;  // its TASK_CLIMB went out (40 ms after it is placed at the wall)
@@ -1523,6 +1529,7 @@ struct Remote : anim::CopyFight {
     // 2 does not (the motion states below then); whether it is on, and when its head is checked.
     int crouchTask = 0;
     bool crouchTaskOn = false;
+    int crouchTaskFails = 0;
     uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
     crouch::Keep crouchKeep;  // a crouched copy with an aim: its crouch given again and again
@@ -1576,6 +1583,7 @@ struct MyVehicle {
     bool haveAng = false;
     uint64_t parkAsked = 0;  // when we told the server we leave it parked (KIND_PARK); 0: not yet
     bool deleted = false;    // a script of the server's deleted it (GONE for one of ours): goes at the next step
+    uint64_t unnamedAt = 0;  // connected and still without an entity since then, or since we last claimed it again
     uint64_t fliesOf = 0;    // the model `flies` was asked of
     bool flies = false;      // a plane or a helicopter
     uint16_t fliesSaid = 0;  // the number the server was told so for (NODE_AIRCRAFT)
@@ -1688,6 +1696,7 @@ int32_t g_sentVeh = -1;            // the VEHICLE node last sent: net << 8 | sea
 uint64_t g_sentWeapon = ~0ull;     // weapon | aiming << 63
 aim::OwnAim g_ownAim;              // our aim flag as it is sent
 struct OwnShots { uint32_t sent = 0, sentNew = 0, capped = 0; } g_ownShots;  // our SHOOT events (syncreport.h)
+int g_myMaxHealth = 0;  // the most our ped can have, as last read (0: not yet)
 int32_t g_sentHealth = INT32_MIN;  // health | dead << 16 | life << 17
 uint64_t g_lastHealthSent = 0, g_lastShotSent = 0;
 uint8_t g_lastLocalFlags = 0;
@@ -2019,6 +2028,7 @@ bool applyNode(Remote& rm, uint8_t node, const std::vector<uint8_t>& d) {
         std::memcpy(&rm.health, d.data(), 2);
         rm.dead = d[2] != 0;
         rm.life = combat::lifeSaid(d, combat::kHealthLifeAt);
+        rm.maxHealth = combat::maxSaid(d);
         rm.haveHealth = true;
         return true;
     }
@@ -2166,6 +2176,23 @@ void claimAnew(uint16_t local) {
 void askWheel(uint16_t net) {
     std::vector<uint8_t> body{static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8), static_cast<uint8_t>(-1), 1};
     sendBlob(12, body);  // KIND_SEAT_REQUEST: the wheel, taking the car
+}
+
+// A car of ours the server has given no entity: it refuses a claim past the player's limit without a word, and nobody
+// asked again, so its driver rode along the road on nothing for everyone else (a motorbike on Staging, 2026-12-26: over
+// a minute). Asked again every 3 s.
+void claimAgain(uint16_t local, MyVehicle& mv, uint64_t now) {
+    if (mv.net) {
+        mv.unnamedAt = 0;
+        return;
+    }
+    for (auto& [net, r] : g_reclaim)
+        if (r.local == local) return;  // asked back under its old entity: reclaimStep's
+    if (!mv.unnamedAt) mv.unnamedAt = now;
+    if (now - mv.unnamedAt < 3000) return;
+    mv.unnamedAt = now;
+    logf("our vehicle %u: the server gave it no entity in 3 s, the others do not see it: claimed again", local);
+    claimAnew(local);
 }
 
 // Entities that never came back (an older server, or it was removed): claimed anew.
@@ -2790,6 +2817,14 @@ void onItem(const Item& it, uint64_t now) {
             }
             auto mv = g_myVehicles.find(it.local);
             if (mv != g_myVehicles.end()) {
+                if (mv->second.net && mv->second.net != it.net) {  // claimed twice (claimAgain): the first answer stands
+                    Item gone;
+                    gone.kind = ITEM_GONE;
+                    gone.net = it.net;
+                    g_relSend.push(gone);
+                    logf("our vehicle %u is entity %u already: entity %u let go", it.local, mv->second.net, it.net);
+                    break;
+                }
                 mv->second.net = it.net;
                 // Its maker drives it until the server says otherwise (it sends OWNER only on a hand-over): without
                 // this, a SEAT line first would leave it at "owner server" in ents and the log.
@@ -4337,6 +4372,7 @@ void forgetBodyPlayback(Remote& rm) {
     rm.crouchChecked = false;
     rm.crouchTask = 0;
     rm.crouchTaskOn = false;
+    rm.crouchTaskFails = 0;
     rm.crouchTaskCheckAt = rm.crouchTaskCheckUntil = 0;
     rm.crouchVerify = {};
     rm.crouchHold = {};
@@ -4775,6 +4811,10 @@ void spawnFiber() {
 bool g_carsRefused = false;
 // The same for people: at some 150 in the game, seven tries of 7 s each left no slot for the cars (36 of 100 made, 25 Dec 2026).
 bool g_peopleRefused = false;
+namespace npcsync { std::vector<Entity> minePeople(); }
+uint64_t g_peopleHoldUntil = 0;  // no person of the street is made until then: the room is a player's (freePeople)
+int freePeople(Ped me, int want, const char* what);
+constexpr int kPeopleFreed = 6;
 bool g_carRoom = false;       // a far copy just went for a nearer car (carGivesWay): that one may be asked for beside a try under way
 uint64_t g_nextGiveWay = 0;
 
@@ -5770,6 +5810,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
     if (rm.kind == ENTITY_PED) {
         // A person someone shares: its own model only (no fallback: a crowd of our model).
         const bool making = beingMade(id, rm);
+        if (!making && rm.kind == ENTITY_PED && now < g_peopleHoldUntil) return false;
         if (!making && (!npcsync::mayMake(rm, jobsOf(false)) || (g_peopleRefused && jobsOf(false)))) return false;
         // S11: adopt a matching local ambient ped within 2.5 m instead of double-spawning.
         Ped adopted;
@@ -5851,6 +5892,12 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
             if (rm.spawnFails == 1 || rm.spawnFails % 4 == 0)
                 logf("person %u: spawnPed 0x%016llX refused after %llu ms (try %d), again in %llu s", id, (unsigned long long)model,
                      (unsigned long long)(after - now), rm.spawnFails, (unsigned long long)((rm.nextSpawnTry - after) / 1000));
+            return true;
+        }
+        // Refused in a full street, the model is not to blame: with it marked bad, that player was somebody else for the rest
+        // of the session. Room is made, and it is asked for again.
+        if (rm.kind == ENTITY_PLAYER && rm.spawnFails <= 5 && freePeople(pedread::local_ped(), kPeopleFreed, "a player's copy")) {
+            rm.nextSpawnTry = after + 500;
             return true;
         }
         if (model != g_cfg.model && !badModel(model)) {
@@ -6404,6 +6451,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         rm.follow.lastTask = now;
         rm.follow.standing = false;
     }
+    // A copy some 9 m or more away gets its AI and animation worked out only every few frames: the walk motion state and
+    // the order a frame later were one and the same to it, and the jump never played (25 of 27, 26-12). Every frame for it
+    // while it takes off and jumps.
+    if (rm.jumpJudged && rm.jumpSpeed < 0.5f && !rm.jumpLanded && !rm.jumpFollowing && pedOrdersOk(rm.ped)) forcePedUpdate(rm.ped);
     if (rm.jumpForceAt && now >= rm.jumpForceAt) {
         rm.jumpForceAt = 0;
         gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE walk
@@ -7897,6 +7948,33 @@ void hideBody(Ped p, bool hide) {
     ENTITY::SET_ENTITY_COLLISION(p, hide ? FALSE : TRUE, hide ? FALSE : TRUE, FALSE);
     ENTITY::FREEZE_ENTITY_POSITION(p, hide ? TRUE : FALSE);
     ENTITY::SET_ENTITY_INVINCIBLE(p, hide ? TRUE : FALSE);
+    PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, hide ? TRUE : FALSE);  // no errand of its own while nobody is in it
+}
+// The first body after we came back to it: its own errand can start up to a second later than the clear (2026-12-26: one
+// return of two walked 22 m by itself). Until then, a body that walks with nobody pushing the stick is told to stop.
+uint64_t g_homeUntil = 0;
+int g_homeStops = 0;
+void homeStep(Ped me, uint64_t now) {
+    if (!g_homeUntil) return;
+    static uint64_t next = 0;
+    if (now >= g_homeUntil) {
+        if (g_homeStops) logf("player model: the first body set off by itself %d times: stopped", g_homeStops);
+        g_homeUntil = 0;
+        return;
+    }
+    if (now < next || !me.valid() || ENTITY::IS_ENTITY_DEAD(me)) return;
+    next = now + 100;
+    const float x = PAD::GET_CONTROL_NORMAL(0, static_cast<Hash>(joaatName("INPUT_MOVE_LR")));
+    const float y = PAD::GET_CONTROL_NORMAL(0, static_cast<Hash>(joaatName("INPUT_MOVE_UD")));
+    if (std::fabs(x) > 0.1f || std::fabs(y) > 0.1f) {
+        g_homeUntil = now;  // its player walks it: no more of this
+        return;
+    }
+    if (vimp::gamehost::entity_speed({me.a, me.b}) < 0.3f || pedread::read(me, pedread::State::in_any_vehicle)) return;
+    ++g_homeStops;
+    TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
+    if (g_homeStops > 2) TASK::TASK_STAND_STILL(me, 500);  // it goes on after the clear alone
+    next = now + 400;
 }
 void deleteBody(Ped p) {
     if (!p.valid() || !entity_view::exists(p)) return;
@@ -7907,6 +7985,45 @@ void deleteBody(Ped p) {
         ref = p;
         ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
     }
+}
+
+// The game makes no person past some 150 of them, and a full street is there all the time: a player who changed their look
+// was refused (Staging, 2026-12-26: 156 people). A player goes before the people of the street: the farthest `want` of
+// those on foot go, others' and ours, and none is made for a while. 0: the street is not full, or nobody can go.
+constexpr size_t kFullStreet = 130;
+constexpr float kFreeFromM = 25.0f;
+int freePeople(Ped me, int want, const char* what) {
+    const size_t before = clearworld::peopleCount();
+    if (before < kFullStreet || !me.valid()) return 0;
+    const Vector3 at = entity_view::coords(me, FALSE);
+    struct Far { float d; Remote* copy; Entity ref; };
+    std::vector<Far> all;
+    const auto add = [&](Entity ref, Remote* copy) {
+        if (!ref.valid() || !entity_view::exists(ref) || pedread::read(ref, pedread::State::in_any_vehicle)) return;
+        const Vector3 p = entity_view::coords(ref, FALSE);
+        const float d = std::hypot(p.x - at.x, p.y - at.y);
+        if (d >= kFreeFromM) all.push_back({d, copy, ref});
+    };
+    for (auto& [id, rm] : g_remotes)
+        if (rm.kind == ENTITY_PED && rm.spawned) add(rm.ped, &rm);
+    for (const Entity& ref : npcsync::minePeople()) add(ref, nullptr);
+    std::sort(all.begin(), all.end(), [](const Far& a, const Far& b) { return a.d > b.d; });
+    if (all.size() > static_cast<size_t>(want)) all.resize(want);
+    const uint64_t now = nowMs();
+    int others = 0;
+    for (const Far& f : all) {
+        if (f.copy) {
+            ++others;
+            deletePed(*f.copy);
+            f.copy->nextSpawnTry = now + 10000;
+        } else {
+            clearworld::guardedDelete(f.ref, false);
+        }
+    }
+    if (!all.empty()) g_peopleHoldUntil = now + 4000;
+    logf("people: %zu in the game, no room for %s: the %zu farthest go (%d others', %zu ours; %.0f m and more away)", before, what,
+         all.size(), others, all.size() - others, all.empty() ? 0.0f : all.back().d);
+    return static_cast<int>(all.size());
 }
 
 // Called by the worker, on its fiber (it waits frames).
@@ -7947,8 +8064,12 @@ void playerModelStep() {
         deleteBody(cur);
         g_modelPed = Ped{};
         g_storyPed = Ped{};
+        // While hidden it was one more ped of the game's, with an errand of its own: it walked 25 m off with us in it.
+        TASK::CLEAR_PED_TASKS_IMMEDIATELY(home, FALSE, FALSE);
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(home, at, FALSE, FALSE, FALSE, -1.0f);
         ENTITY::SET_ENTITY_HEADING(home, hd);
+        g_homeStops = 0;
+        g_homeUntil = nowMs() + 15000;
         g_myModelStale = true;
         return end(true, "back in the first body");
     }
@@ -7959,6 +8080,12 @@ void playerModelStep() {
     Ped np{};
     // A little above, so it is not made inside our capsule; placed exactly once control has moved.
     BOOL made = spawnGameEntity(vimp::gamehost::SpawnKind::ped, k, vec(pos.x, pos.y, pos.z + 0.5f), heading, &np);
+    for (int i = 0; i < 4 && (!made || !np.valid() || !entity_view::exists(np)); ++i) {
+        if (!freePeople(pedread::local_ped(), kPeopleFreed, "our new body")) break;
+        for (int w = 0; w < 5; ++w) vimp::gamehost::yield_script(100);
+        np = Ped{};
+        made = spawnGameEntity(vimp::gamehost::SpawnKind::ped, k, vec(pos.x, pos.y, pos.z + 0.5f), heading, &np);
+    }
     if (!made || !np.valid() || !entity_view::exists(np)) return end(false, "the game would not make a ped of it");
     ENTITY::SET_ENTITY_VISIBLE(np, TRUE);
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(np, TRUE, TRUE);
@@ -7998,6 +8125,7 @@ void playerModelStep() {
 // Every pass: the hidden first body stays under the player (so the game never parks it somewhere of its own), and
 // is shown again if control came back to it some other way (a respawn, the game's own switch).
 void playerModelKeep(Ped me, uint64_t now) {
+    homeStep(me, now);
     static uint64_t next = 0;
     if (!g_storyPed.valid() || g_modelAsk.state == 2) return;
     if (me == g_storyPed) {
@@ -8735,6 +8863,7 @@ void sendStage2(Ped me, uint64_t now) {
             it = g_myVehicles.erase(it);
             continue;
         }
+        if (connected) claimAgain(local, mv, now);
         if (mv.fliesOf != mv.model) {
             mv.fliesOf = mv.model;
             mv.flies = mv.model && vimp::gamehost::vehicle_model_flies(mv.model);
@@ -8944,6 +9073,8 @@ void sendStage2(Ped me, uint64_t now) {
         std::memcpy(d.data(), &h16, 2);
         d[2] = dead ? 1 : 0;
         combat::sayLife(d, life);
+        g_myMaxHealth = ENTITY::GET_ENTITY_MAX_HEALTH(me, FALSE);
+        combat::sayMax(d, g_myMaxHealth);
         pushNode(static_cast<uint16_t>(g_myId), NODE_HEALTH, d);
         g_sentHealth = packedH;
         g_lastHealthSent = now;
@@ -11072,6 +11203,7 @@ void tickBody() {
     propsync::step(me, now);
     g_step = "pedactivity";
     pedactivity::step(me, now);
+    emotesync::ownArms(me, pedactivity::g.handsUp, now);
     g_step = "speechlog";
     speechlog::step(me, now);
     speechsync::step(now);

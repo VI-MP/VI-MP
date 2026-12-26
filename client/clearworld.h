@@ -453,6 +453,8 @@ void doomStep(Ped me, uint64_t now) {
     for (int k = 0; k < 2; ++k) g_doom.late[k] = g_doom.again[k] = g_doom.back[k] = 0;
 }
 
+size_t peopleCount() { return poolEntries(3, 8192).size(); }
+
 // The people the game holds, for the log when it refuses one: copies and ours, a script's or marked for deletion, its own.
 std::string peopleHeld(Ped me) {
     int n = 0, kept = 0, mission = 0, own = 0, dead = 0, away = 0;

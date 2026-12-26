@@ -3007,6 +3007,21 @@ mod handover {
         assert_eq!(w.cl[a].seats.get(&(car, 0)), None);
     }
 
+    /// Staging, 2026-12-26: the game of who had just taken the wheel asked for it once more, and 10 s later the seat was
+    /// free with them driving.
+    #[test]
+    fn asking_again_for_the_seat_it_sits_in_does_not_free_it_later() {
+        let xs = [0.0, 4.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 6, &xs);
+        let ida = w.id(ids[0]);
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!(w.core.seat_holder(car, -1), Some(ida));
+        w.cl[ids[0]].request_seat(car, -1, true);
+        w.run(12_000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!(w.core.seat_holder(car, -1), Some(ida), "still at the wheel");
+        assert_eq!(w.cl[ids[1]].seats.get(&(car, -1)), Some(&ida), "and the others see it so");
+    }
+
     #[test]
     fn a_jack_takes_the_seat_and_tells_the_one_pulled_out() {
         let xs = [0.0, 4.0, 100.0];
@@ -5784,6 +5799,33 @@ fn traffic_claims_expand_vehicle_quota() {
     }
     w.run(800, |w| w.walk(a, at(0.0)));
     assert_eq!(w.cl[a].mine.len(), 22, "all 22 traffic/vehicle claims accepted");
+}
+
+/// A player whose limit is full of shared traffic still gets an entity for the car they get into (the others saw them
+/// ride on nothing), and what is refused after that is said in the log.
+#[test]
+fn own_car_fits_past_shared_traffic() {
+    use vimp_proto::{blob, ENTITY_VEHICLE};
+    let mut w = World::new(Conditions::PERFECT, 47);
+    w.core.cfg.worldsync = true;
+    w.core.cfg.traffic_max = 2;
+    w.core.cfg.parked_max = 2;
+    let a = w.add("Ana");
+    w.run(400, |w| w.walk(a, at(0.0)));
+    w.cl[a].send_blob(blob::KIND_HELLO_TRAFFIC, &[]);
+    w.run(400, |w| w.walk(a, at(0.0)));
+    for i in 1..=30u16 {
+        w.cl[a].claim(0x5000 + i, ENTITY_VEHICLE);
+    }
+    w.run(800, |w| w.walk(a, at(0.0)));
+    assert_eq!(w.cl[a].mine.len(), 20, "shared traffic stops at the limit");
+    assert!(!w.core.log.iter().any(|l| l.starts_with("claim:")), "and quietly");
+    for i in 1..=17u16 {
+        w.cl[a].claim(i, ENTITY_VEHICLE);
+    }
+    w.run(800, |w| w.walk(a, at(0.0)));
+    assert_eq!(w.cl[a].mine.len(), 36, "cars they get into still fit, 16 of them");
+    assert!(w.core.log.iter().any(|l| l.starts_with("claim:") && l.contains("36 of 36")), "{:?}", w.core.log);
 }
 
 /// basic-gamemode and spawnmanager run on the client, where no test starts them: their manifest loads and every
