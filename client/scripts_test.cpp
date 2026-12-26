@@ -581,6 +581,14 @@ int blipNameTest() {
         end
         mapError("invalid_amount", AddPlayerWalletCash())
         mapError("unsupported", AddPlayerWalletCash(5))
+        for _, amount in ipairs({-1, 0.5, "5", false}) do
+            mapError("invalid_amount", TakePlayerWalletCash(amount))
+            mapError("invalid_amount", SetPlayerWalletCash(amount))
+        end
+        mapError("invalid_amount", TakePlayerWalletCash(0))
+        mapError("invalid_amount", SetPlayerWalletCash())
+        mapError("unsupported", TakePlayerWalletCash(5))
+        mapError("unsupported", SetPlayerWalletCash(0))
         local cash, reason = GetPlayerWalletCash()
         assert(cash == nil and reason == "unsupported", tostring(reason))
         print("blip name checks passed")

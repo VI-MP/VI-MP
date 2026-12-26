@@ -153,6 +153,9 @@ struct Env {
     // GetPlayerWalletCash / AddPlayerWalletCash: the player's own pocket (native_wallet.h). nullptr, or why not.
     const char* (*walletCash)(int64_t& amount) = nullptr;
     const char* (*addWalletCash)(int64_t amount, int64_t& paid) = nullptr;
+    // TakePlayerWalletCash / SetPlayerWalletCash: out of the same pocket, or to an exact amount.
+    const char* (*takeWalletCash)(int64_t amount, int64_t& taken) = nullptr;
+    const char* (*setWalletCash)(int64_t amount, int64_t& target) = nullptr;
     // RemoveWeaponFromPed / RemoveAllPedWeapons: takes every item of the weapon `item` (0: every weapon but the hands)
     // out of the inventory of the player's own ped. The items asked to go (0: none carried), -1 the game refused or
     // has no way to, -2 not our ped, or this build's inventory is not the dump's.

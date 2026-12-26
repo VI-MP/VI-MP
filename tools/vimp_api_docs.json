@@ -2386,6 +2386,38 @@
       "example": "local ok, paid = AddPlayerWalletCash(50)"
     },
     {
+      "name": "TakePlayerWalletCash",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "amount", "type": "integer", "desc": "How much to take out, 1 or more."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the cash is out, false on failure."},
+        {"name": "result", "type": "integer|string", "desc": "How much came out, or why not (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Takes cash out of the local player's own pocket.",
+      "notes": "At once. 1 always stays in the pocket, so less than asked may come out.",
+      "example": "local ok, taken = TakePlayerWalletCash(50)"
+    },
+    {
+      "name": "SetPlayerWalletCash",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "amount", "type": "integer", "desc": "What the pocket should hold, 0 or more."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took the change, false on failure."},
+        {"name": "result", "type": "integer|string", "desc": "What the pocket will hold, or why not (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Makes the local player's own pocket hold an exact amount, to match a server's balance.",
+      "notes": "Pays in or takes out the difference. A pocket holds 1 to 20,000. Keep the real balance on the server.",
+      "example": "local ok, cash = SetPlayerWalletCash(2500)"
+    },
+    {
       "name": "SetIdleCamEnabled",
       "category": "Game Helpers",
       "side": "client",

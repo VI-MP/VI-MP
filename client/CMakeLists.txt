@@ -449,7 +449,7 @@ target_compile_options(moved_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(doors_test doors_test.cpp)
 target_compile_options(doors_test PRIVATE /W4 /EHsc /utf-8)
 
-# native_wallet_test: how much a pocket takes (native_wallet.h), no game.
+# native_wallet_test: how much a pocket takes and gives (native_wallet.h), no game.
 add_executable(native_wallet_test native_wallet_test.cpp)
 target_compile_options(native_wallet_test PRIVATE /W4 /EHsc /utf-8)
 

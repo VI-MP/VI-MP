@@ -934,6 +934,13 @@ function SetPlayerOutfit(items) end
 ---@return string #Why not, when false.
 function SetPlayerOutfitRefs(snapshot) end
 
+--- Makes the local player's own pocket hold an exact amount, to match a server's balance.
+--- Pays in or takes out the difference. A pocket holds 1 to 20,000. Keep the real balance on the server.
+---@param amount integer #What the pocket should hold, 0 or more.
+---@return boolean #True once the game took the change, false on failure.
+---@return integer|string #What the pocket will hold, or why not (see the table in CLIENT-API.md).
+function SetPlayerWalletCash(amount) end
+
 --- Sets the activity text shown by Discord.
 --- Only the most recently updated resource is shown. Stopping it restores the previous activity.
 ---@param text string #Up to 128 characters. An empty string releases this resource's activity.
@@ -1249,6 +1256,13 @@ function StartParticleFxNonLoopedOnEntity(effect, entity, offX, offY, offZ, rotX
 ---@return boolean #True once the game was asked for it.
 ---@return string|nil #Why it did not start.
 function StartParticleFxNonLoopedOnEntityBone(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, boneIndex, scale, flipX, flipY, flipZ) end
+
+--- Takes cash out of the local player's own pocket.
+--- At once. 1 always stays in the pocket, so less than asked may come out.
+---@param amount integer #How much to take out, 1 or more.
+---@return boolean #True once the cash is out, false on failure.
+---@return integer|string #How much came out, or why not (see the table in CLIENT-API.md).
+function TakePlayerWalletCash(amount) end
 
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.

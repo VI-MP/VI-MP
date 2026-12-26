@@ -2362,6 +2362,30 @@ int l_add_wallet_cash(lua_State* L) {
     return 2;
 }
 
+// TakePlayerWalletCash(amount): true and how much came out, or false and why.
+int l_take_wallet_cash(lua_State* L) {
+    int isInteger = 0;
+    const lua_Integer amount = lua_type(L, 1) == LUA_TNUMBER ? lua_tointegerx(L, 1, &isInteger) : 0;
+    if (!isInteger || amount < 1) return blipResult(L, "invalid_amount");
+    int64_t taken = 0;
+    if (const char* error = g_env.takeWalletCash ? g_env.takeWalletCash(amount, taken) : "unsupported") return blipResult(L, error);
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, static_cast<lua_Integer>(taken));
+    return 2;
+}
+
+// SetPlayerWalletCash(amount): true and what the pocket will hold, or false and why.
+int l_set_wallet_cash(lua_State* L) {
+    int isInteger = 0;
+    const lua_Integer amount = lua_type(L, 1) == LUA_TNUMBER ? lua_tointegerx(L, 1, &isInteger) : 0;
+    if (!isInteger || amount < 0) return blipResult(L, "invalid_amount");
+    int64_t target = 0;
+    if (const char* error = g_env.setWalletCash ? g_env.setWalletCash(amount, target) : "unsupported") return blipResult(L, error);
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, static_cast<lua_Integer>(target));
+    return 2;
+}
+
 int l_get_action_input(lua_State* L) {
     int handle = static_cast<int>(luaL_checkinteger(L, 1));
     uint16_t id1 = 0, id2 = 0;
@@ -4351,6 +4375,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"IsIdleCamEnabled", l_is_idle_cam_enabled},
         {"GetPlayerWalletCash", l_wallet_cash},
         {"AddPlayerWalletCash", l_add_wallet_cash},
+        {"TakePlayerWalletCash", l_take_wallet_cash},
+        {"SetPlayerWalletCash", l_set_wallet_cash},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);

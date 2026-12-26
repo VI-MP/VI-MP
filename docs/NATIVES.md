@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **328** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **330** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 328 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 330 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
@@ -65,6 +65,8 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `InsertListMenuItemText` | Adds a literal UTF-8 item to the game's 3D list menu. |
 | `GetPlayerWalletCash` | Reads the cash in the local player's own pocket, which the game's shops take their money from. |
 | `AddPlayerWalletCash` | Pays cash into the local player's own pocket, to be spent in the game's shops. |
+| `TakePlayerWalletCash` | Takes cash out of the local player's own pocket. |
+| `SetPlayerWalletCash` | Makes the local player's own pocket hold an exact amount, to match a server's balance. |
 | `SetIdleCamEnabled` | Turns the game's idle camera on or off for the local player. |
 | `IsIdleCamEnabled` | Says whether the idle camera is allowed. |
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |

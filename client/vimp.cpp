@@ -11448,6 +11448,18 @@ void scriptMain() {
             if (!error) logf("wallet: a resource paid %lld in", static_cast<long long>(paid));
             return error;
         };
+        env.takeWalletCash = [](int64_t amount, int64_t& taken) {
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            const char* error = me.valid() ? native_wallet::take(&me, amount, taken) : "no_player";
+            logf("wallet: a resource takes %lld out: %s, %lld out", static_cast<long long>(amount), error ? error : "ok", static_cast<long long>(taken));
+            return error;
+        };
+        env.setWalletCash = [](int64_t amount, int64_t& target) {
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            const char* error = me.valid() ? native_wallet::set(&me, amount, target) : "no_player";
+            logf("wallet: a resource sets %lld: %s, %lld", static_cast<long long>(amount), error ? error : "ok", static_cast<long long>(target));
+            return error;
+        };
         env.giveWeapon = [](Entity ped, uint32_t item, uint32_t ammo) {
             Ped me = pedread::local_ped();
             if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
@@ -11729,6 +11741,10 @@ void scriptMain() {
         logf("wallet: paying cash in unavailable, check %s", reason);
     else
         logf("wallet: paying cash in ready");
+    if (const char* reason = native_wallet::takeInit())
+        logf("wallet: taking cash out unavailable, check %s", reason);
+    else
+        logf("wallet: taking cash out ready");
     if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("blips: map legend unavailable, check %s", reason);
     if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))

@@ -711,24 +711,29 @@ go back to what the game had.
 ### The game's own cash (client Lua)
 
 The game's shops, vending machines and vendors take their money from the player's pocket in the game, not from a
-server's economy. The natives read that pocket (`InventoryGetInventoryItemCountWithItemid` with `currency_cash`) and take
-from it (`InventoryRemoveInventoryItemWithItemid`); these pay into it, so a server can let its players buy there.
+server's economy. The natives only read that pocket (`InventoryGetInventoryItemCountWithItemid` with `currency_cash`);
+these pay into it and take from it, so a server can let its players buy there and keep the pocket equal to its own balance.
 
 - `GetPlayerWalletCash()` returns the cash in the local player's pocket, or `nil, reason`.
 - `AddPlayerWalletCash(amount)` pays `amount` in and returns `true, paid`, or `false, reason`. A pocket holds 20,000 at
   most, so `paid` can be less than `amount`. The game books it a little later,
   within a few seconds.
+- `TakePlayerWalletCash(amount)` takes `amount` out at once and returns `true, taken`, or `false, reason`. 1 always stays (the
+  game removes an empty cash item), so `taken` can be less than `amount`.
+- `SetPlayerWalletCash(amount)` pays in or takes out the difference and returns `true, cash`, what the pocket will hold, or
+  `false, reason`. Use it when the player joins and after the server changed the balance, such as an admin taking money.
 
 | Reason | Meaning |
 |---|---|
-| `invalid_amount` | Expected a whole number of 1 or more. |
+| `invalid_amount` | Expected a whole number of 1 or more (0 or more to set). |
 | `wallet_full` | The pocket already holds 20,000. |
+| `wallet_empty` | Nothing to take: the pocket holds 1 or less. |
 | `busy` | The payment before is still being booked. Try again a moment later. |
 | `no_player`, `not_ready` | The player or its inventory is not up yet. |
 | `no_wallet` | This ped has no pocket of its own. |
-| `refused` | The game made no transaction. |
+| `refused` | The game made no transaction, or the cash item does not hold what the game says the pocket does. |
 | `unsupported` | The build or function checks failed, or a previous call faulted. |
-| `game_fault` | A game call faulted. Both functions are off for the session. |
+| `game_fault` | A game call faulted. All four functions are off for the session. |
 
 Vendors offered only "Greet" in freeroam's new game and sold once the game started from a save past the prologue
 (`vimp play --save`), as tested with 0.3.7 and the save it came with.
