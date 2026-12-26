@@ -308,6 +308,15 @@ target_compile_options(playerorder_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(loadscreen_test loadscreen_test.cpp)
 target_compile_options(loadscreen_test PRIVATE /W4 /EHsc /utf-8)
 
+# early_test: early.h (the start screen's button, pressed for the player), no game.
+add_executable(early_test early_test.cpp)
+target_compile_options(early_test PRIVATE /W4 /EHsc /utf-8)
+
+# quiet_test: quiet.h (the game's sound off under the loading screen), no game; needs a sound device to check anything.
+add_executable(quiet_test quiet_test.cpp)
+target_link_libraries(quiet_test PRIVATE ole32)
+target_compile_options(quiet_test PRIVATE /W4 /EHsc /utf-8)
+
 # joincard_test: joincard.h (the card of presentCard: its pieces, the answer, what comes late), no game.
 add_executable(joincard_test joincard_test.cpp)
 target_compile_options(joincard_test PRIVATE /W4 /EHsc /utf-8)

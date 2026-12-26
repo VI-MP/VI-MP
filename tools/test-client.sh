@@ -19,6 +19,7 @@ windows_only=(
   gamehost_adapter_test gamehost_ped_test gamehost_camera_adapter_test   # windows.h (client/host/host.h)
   game_view_calls_test game_view_test scripts_test    # windows.h and the scripts' Lua
   voice_local_test voice_test                         # libopus and Windows audio
+  quiet_test                                          # Windows audio; run by the Windows job
   map_catalog_test                                    # C++20 (std::erase_if); run by the Windows job
   page_texture_test                                   # windows.h and a Direct3D 12 device; run by the Windows job
   nui_game_test                                       # windows.h and a Direct3D 12 device; run by the Windows job
