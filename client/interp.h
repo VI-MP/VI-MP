@@ -314,6 +314,16 @@ inline float bendPull(float base, float gap, float rate, uint64_t frameMs, int a
 // 4 m aside was taken for one next to us: it stood for 2 s while its driver drove off, then jumped 15 m (2026-12-24).
 inline bool farToCarry(float dx, float dy, float dz) { return dx * dx + dy * dy + dz * dz > 20.0f * 20.0f; }
 
+// How long a copy may stand while its driver goes at `speed` before it is taken for one that does not move by itself: until
+// it is kStandsM behind, 100 ms at most. It was 100 ms at any speed: at 120 m/s and 34 frames a second a jet's copy was past
+// car_snap before that, was put at its pose and began again: it stood and jumped 15 to 18 m, 7 or 8 times a second, for
+// 68 of the 266 s it was seen flying fast (2026-12-26).
+constexpr float kStandsM = 4.0f;
+inline uint64_t standsMs(float speed) {
+    if (!(speed > kStandsM / 0.1f)) return 100;
+    return static_cast<uint64_t>(std::max(30.0f, 1000.0f * kStandsM / speed));
+}
+
 // A distant copy can also travel its last placement step when physics wakes up.
 // Limit the extra distance to avoid a second jump when it starts moving again.
 inline float wakeFraction(float gap, float speed, uint64_t frameMs, bool bike = false) {

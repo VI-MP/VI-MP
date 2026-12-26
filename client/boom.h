@@ -124,6 +124,13 @@ void unshield(uint64_t now) {
     }
 }
 
+// Kept from an explosion about to be made here, until it is over.
+void keepFrom(const Entity& e, uint64_t now) {
+    if (g_broken || g_shield.extend(e.a, e.b, now)) return;
+    bool was = false;
+    if (setProof(e, true, was) && !was) g_shield.add(e.a, e.b, now);
+}
+
 // Boxes with an explosion in them, halved down to kLeafM: their middles go to `out`.
 bool find(Vector3 lo, Vector3 hi, int& budget, std::vector<Vector3>& out) {
     if (budget <= 0 || out.size() >= 8) return true;

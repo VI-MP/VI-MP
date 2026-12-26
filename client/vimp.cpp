@@ -5106,7 +5106,10 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     float poseHoriz = std::hypot(p.vel[0], p.vel[1]);
     float poseSpeed = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]);
 
-    bool snap = !rm.carPlaced || errH > g_cfg.carSnap || std::fabs(dz) > 3.0f;
+    // Carried through the air it is put at its pose every frame already: one that climbs or dives 3 m between two frames
+    // was put back instead, taken for one that moves again, and had to be found standing once more.
+    const bool carriedInAir = rm.carCarried && !grounded;
+    bool snap = !rm.carPlaced || (!carriedInAir && (errH > g_cfg.carSnap || std::fabs(dz) > 3.0f));
     if (snap) {
         // carSnapLift (standing) and carSnapLiftMoving: keep above local ground without lifting low cars
         // to 0.78 m or hovering standing cars 0.30 m above elevated props.
@@ -5166,7 +5169,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     const bool settling = level && smallGap && (wheels || atRideHeight) && poseSpeed < (braking ? 5.0f : 2.0f);
 
     // Measure yaw during the first 200 ms on the wheels, before applying any impulse.
-    const bool stuck = moved <= 0.02f && now - rm.carSpotAt >= 100;
+    const bool stuck = moved <= 0.02f && now - rm.carSpotAt >= interp::standsMs(poseHoriz);
     const bool onRoad = nearby && wheels && !stuck;
     const float step = poseHoriz * (static_cast<float>(frame) / 1000.0f);
     // At speed a distant bike can fall several metres behind in the normal
@@ -5370,8 +5373,9 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     if (still || snap || moved > (rm.carCarried ? std::max(0.03f, 0.5f * step) : 0.02f)) {
         if (rm.carCarried) logf("car %u: carried no more (%s)", id, still ? "it stands" : snap ? "put back" : "it moves by itself");
         rm.carCarried = false;
-        rm.carSpot[0] = cur.x;
-        rm.carSpot[1] = cur.y;
+        // Put back, it moves or stands from there: from where it was, being put there was taken for a move of its own.
+        rm.carSpot[0] = snap ? p.pos[0] : cur.x;
+        rm.carSpot[1] = snap ? p.pos[1] : cur.y;
         rm.carSpotAt = now;
     } else if (!rm.carCarried && (stuck || missedStep) && interp::farToCarry(ox, oy, cur.z - observer.z) && std::hypot(vx, vy) > 0.3f &&
                (!stopping || now - rm.carSpotAt >= 500)) {
