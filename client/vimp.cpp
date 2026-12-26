@@ -1426,7 +1426,7 @@ struct Remote : anim::CopyFight {
     // A remote car's copy, measured each second (driveVehicle): off its pose across the ground, its height above
     // the ground here and its pose's, and how many times it was put back at once.
     struct CarStats {
-        int n = 0, snaps = 0, wheels = 0, still = 0, rotSet = 0;  // frames on all wheels, left alone, rotation written
+        int n = 0, snaps = 0, wheels = 0, still = 0, rotSet = 0, pushed = 0;  // frames on all wheels, left alone, rotation written, turned by a push
         int carried = 0;  // frames it was put at its pose: it did not move by itself
         double errSum = 0, errMax = 0, aglSum = 0, aglMax = 0, poseAglSum = 0, speedSum = 0;
         int spinN = 0;                        // frames its pose had a spin
@@ -1461,6 +1461,8 @@ struct Remote : anim::CopyFight {
     float carPrevRoll = 0;                // last roll after correction (radians)
     float carPrevYaw = 0;                 // its copy's heading last frame (the spin's measure)
     uint64_t carContact = 0;              // since the copy settled on its wheels
+    smoothride::Turn carTurn;             // its angles follow without a step (smoothride.h)
+    smoothride::Body carBody;
     float carYawRate = 0;                 // filtered yaw rate of the copy between updates (rad/s)
     bool carHaveYaw = false;
     std::optional<bool> carBike;          // checked once with carBoat, empty if unknown
@@ -4950,8 +4952,6 @@ struct Riding {
     smoothride::Ease ease;
     uint16_t car = 0;  // the copy we ride in; 0: none
     uint64_t at = 0;
-    smoothride::Turn turn;
-    smoothride::Body body;
     // For the log, a second at a time.
     int frames = 0, pushed = 0, written = 0;
     int seen = 0;  // frames in a row
@@ -5277,42 +5277,58 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     // The car we ride in: its angles follow without a step (smoothride.h).
     const bool aboard = g_riding.car == id && !bike && !snap && !hangs && !resting && frame && frame <= 100 &&
                         (poseSpeed > 0.5f || !wheels);
+    // A car near us, on its wheels on an even road, the same: its heading was written each time it was 2 degrees off.
+    const bool follows = aboard || (onRoad && level && rm.carHaveYaw && rm.carContact && now - rm.carContact >= 200 &&
+                                    poseHoriz > 0.6f && !rm.localClock);
     Vector3 before{};
-    const bool haveBefore = aboard && guardedSpeedVec(rm.ped, before);  // a rotation write can clear it
-    if (aboard) {
+    const bool haveBefore = follows && guardedSpeedVec(rm.ped, before);  // a rotation write can clear it
+    bool followed = false;  // its angles are done this frame
+    if (follows) {
         const float dt = static_cast<float>(frame) / 1000.0f;
         const float shown[3] = {rRot.x, rRot.y, rRot.z};
-        const float want[3] = {p.rot[0], p.rot[1], p.hasYaw ? p.yaw : interp::yawOf(p.heading, p.rot[0], p.rot[1], p.vel)};
         const float onTilt = interp::yawOf(p.heading, rRot.x, rRot.y, nullptr);
+        // Seen from outside only its heading is put right: its springs keep their tilt.
+        const float want[3] = {aboard ? p.rot[0] : rRot.x, aboard ? p.rot[1] : rRot.y,
+                               !aboard     ? onTilt
+                               : p.hasYaw ? p.yaw
+                                          : interp::yawOf(p.heading, p.rot[0], p.rot[1], p.vel)};
         // On its wheels its springs hold it, as its driver's do; far from its driver's tilt it is on another ground.
-        const bool sits = wheels && std::fabs(std::remainder(want[0] - rRot.x, interp::kTwoPi)) < 0.07f &&
-                          std::fabs(std::remainder(want[1] - rRot.y, interp::kTwoPi)) < 0.12f;
+        const bool sits = wheels && std::fabs(std::remainder(p.rot[0] - rRot.x, interp::kTwoPi)) < 0.07f &&
+                          std::fabs(std::remainder(p.rot[1] - rRot.y, interp::kTwoPi)) < 0.12f;
         const float rate = rm.carHaveYaw ? std::remainder(rRot.z - rm.carPrevYaw, interp::kTwoPi) / dt : 0.0f;
         float amount = 0.0f;
         const bool can = smoothride::push(rRot.z, rm.carHaveYaw ? rm.carPrevYaw : rRot.z, onTilt, p.hasSpin ? p.spin[2] : 0.0f, dt,
-                                          g_riding.body, amount);
-        if (g_riding.turn.on && sits && can && g_riding.turn.over(g_riding.body, p.hasSpin ? p.spin[2] : 0.0f)) g_riding.turn.on = false;
-        if (!g_riding.turn.on && sits && can && applyTurnImpulse(rm.ped, amount)) {
-            ++g_riding.pushed;
-        } else {
-            if (!g_riding.turn.on) g_riding.turn.start(shown, want, rate - (p.hasSpin ? p.spin[2] : 0.0f));
+                                          rm.carBody, amount, aboard ? smoothride::kSoftImpulseErr : smoothride::kSoftNearErr);
+        if (rm.carTurn.on && sits && can && rm.carTurn.over(rm.carBody, p.hasSpin ? p.spin[2] : 0.0f)) rm.carTurn.on = false;
+        const bool pushed = !rm.carTurn.on && sits && can && applyTurnImpulse(rm.ped, amount);
+        if (pushed) {
+            ++rm.car.pushed;
+            followed = true;
+        } else if (aboard || (sits && (rm.carTurn.on || !can))) {  // else as every other car, below
+            if (!rm.carTurn.on) rm.carTurn.start(shown, want, rate - (p.hasSpin ? p.spin[2] : 0.0f));
             float to[3];
-            g_riding.turn.step(want, dt, to);
+            rm.carTurn.step(want, dt, to);
             setRotation(to[0], to[1], to[2]);
-            ++g_riding.written;
+            followed = true;
+        } else {
+            rm.carTurn = {};
         }
-        // As we see it: from the start of a frame to the next one's, what was written in between with it.
-        const float seen = std::remainder(rRot.z - g_riding.lastYaw, interp::kTwoPi) / dt;
-        if (g_riding.seen > 1) g_riding.worst = std::max(g_riding.worst, std::fabs(seen - g_riding.lastRate));
-        g_riding.lastRate = seen;
-        g_riding.lastYaw = rRot.z;
-        g_riding.seen = std::min(g_riding.seen + 1, 2);
-        g_riding.off = std::max(g_riding.off, std::fabs(std::remainder(onTilt - rRot.z, interp::kTwoPi)));
-        ++g_riding.frames;
-    } else if (g_riding.car == id) {
-        g_riding.turn = {};
-        g_riding.body = {};
-        g_riding.seen = 0;
+        if (g_riding.car == id) {
+            g_riding.pushed += pushed;
+            g_riding.written += !pushed;
+            // As we see it: from the start of a frame to the next one's, what was written in between with it.
+            const float seen = std::remainder(rRot.z - g_riding.lastYaw, interp::kTwoPi) / dt;
+            if (g_riding.seen > 1) g_riding.worst = std::max(g_riding.worst, std::fabs(seen - g_riding.lastRate));
+            g_riding.lastRate = seen;
+            g_riding.lastYaw = rRot.z;
+            g_riding.seen = std::min(g_riding.seen + 1, 2);
+            g_riding.off = std::max(g_riding.off, std::fabs(std::remainder(onTilt - rRot.z, interp::kTwoPi)));
+            ++g_riding.frames;
+        }
+    } else {
+        rm.carTurn = {};
+        rm.carBody = {};
+        if (g_riding.car == id) g_riding.seen = 0;
     }
     std::optional<float> impulse;
     if ((onRoad || steerBike) && rm.carHaveYaw && !aboard) {
@@ -5363,7 +5379,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
                                        : rRot.y;
     bool rotOff = true;
     const bool correctLean = std::fabs(bank - rRot.y) > 0.015f;
-    if (aboard) {
+    if (followed) {
         rotOff = false;  // done above
     } else if (!tilt && !correctLean && (turning || steerBike) && impulse && applyTurnImpulse(rm.ped, *impulse)) {
         rotOff = false;
@@ -5560,9 +5576,9 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         double speed = cs.speedSum / cs.n;
         // Every second, moving or standing (standing too: is it at its driver's height, does it bounce?).
         logf("car %u: off its pose %.2f m (max %.2f) across, %.2f m above our ground (max %.2f), its pose %.2f m; "
-             "%d put back at once; %.1f m/s; on all wheels %d%%, left alone (still) %d%%, rotation written %d%%",
+             "%d put back at once; %.1f m/s; on all wheels %d%%, left alone (still) %d%%, rotation written %d%%, turned by a push %d%%",
              id, cs.errSum / cs.n, cs.errMax, cs.aglSum / cs.n, cs.aglMax, cs.poseAglSum / cs.n, cs.snaps, speed,
-             cs.wheels * 100 / cs.n, cs.still * 100 / cs.n, cs.rotSet * 100 / cs.n);
+             cs.wheels * 100 / cs.n, cs.still * 100 / cs.n, cs.rotSet * 100 / cs.n, cs.pushed * 100 / cs.n);
         if (cs.carried) logf("car %u: carried %d%% of frames", id, cs.carried * 100 / cs.n);
         if (rm.carAirN)
             logf("car %u: height as its pose's %d frames (car_air=pose: %s)", id, rm.carAirN, rm.carBoat == 1 ? "a boat" : "off its wheels");

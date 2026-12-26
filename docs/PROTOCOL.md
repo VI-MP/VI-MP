@@ -947,6 +947,9 @@ choice of key was made before HELLO.
   quiet and it brakes to a stop in 0.5 s. A new pose that moves the point it follows is eased in over
   `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m) puts it there. Until then a car aimed 80 ms
   past the time people are shown at, at most 60 ms past its newest pose. Nothing changes on the wire.
+- A car seen from outside (client/smoothride.h): within 60 m, on its wheels and an even road, its heading follows by a
+  small push every frame while it is under 9 degrees off; past that its angle is written every frame, letting out what
+  it was off. Anywhere else it is written when 2 degrees off, as before. Nothing changes on the wire.
 - A passenger's view (client/smoothride.h): while we ride in another player's car, all cars of others are drawn 50 ms
   behind the time people are shown at instead, where there are poses on both sides, eased over 2 s in and out. The car we
   ride in is turned by small pushes every frame, and where those cannot (off its wheels, far off) its angles are written

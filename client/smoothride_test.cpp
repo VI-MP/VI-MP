@@ -162,10 +162,36 @@ static void testRide(float bodyGain, float bodyHold) {
     assert(hard == (written > 0));
 }
 
+// A car seen from outside, in the present: each pose puts its guessed heading right, by up to 7 degrees here. It gets
+// there by pushes, without a step.
+static void testNear() {
+    const float dt = 1 / 60.f;
+    float yaw = 0, prev = 0, rate = 0, worst = 0, last = 0, target = 0;
+    Body body;
+    for (int i = 0; i < 600; ++i) {
+        if (i % 60 == 30) target += (i / 60 % 2 ? 7.0f : -7.0f) / 57.29578f;
+        yaw += rate * dt;
+        rate *= std::exp(-dt / 0.25f);
+        float amount = 0;
+        assert(push(yaw, prev, target, 0, dt, body, amount, kSoftNearErr));
+        rate += amount;
+        const float shown = (yaw - prev) / dt;
+        worst = std::max(worst, std::fabs(shown - last));
+        last = shown;
+        prev = yaw;
+        if (i % 60 == 29) assert(std::fabs(target - yaw) < 1.0f / 57.29578f);  // half a second later it is there
+    }
+    std::printf("a guess put right by 7 deg each second: its turning changes by at most %.1f deg/s between frames\n", worst * 57.3f);
+    assert(worst * 57.3f < 12);  // at a step: 420
+    float amount = 0;
+    assert(!push(0, 0, 7.0f / 57.29578f, 0, dt, body, amount));  // the car we ride in is written sooner
+}
+
 int main() {
     testAround();
     testEase();
     testTurn();
+    testNear();
     for (float gain : {1.0f, 0.5f, 2.0f})
         for (float hold : {0.25f, 0.1f, 1.0f}) testRide(gain, hold);
     std::puts("smoothride: ok");

@@ -26,6 +26,9 @@ constexpr float kEaseS = 2.0f;       // from the present to the past and back: t
 constexpr float kHalfS = 0.11f;      // the poses used: this far to each side
 constexpr float kLetOut = 12.0f;     // 1/s: an angle's error is let out as by a spring this quick, some 0.4 s
 constexpr float kHardest = 0.17f;    // the hardest push (interp::turnImpulse)
+// A car seen from outside is drawn in the present: its heading is a guess that each pose puts right, up to this in a hard
+// bend. Followed by pushes it takes a moment, at a step it jumps.
+constexpr float kSoftNearErr = 9.0f / 57.29578f;
 constexpr float kSoftImpulseErr = 6.0f / 57.29578f;  // past this small pushes are too slow
 
 // How much of the way back in time the cars are drawn. 0: the present.
@@ -112,7 +115,8 @@ struct Body {
 
 // The push that turns a car on its wheels as its driver's turns: interp::turnImpulse, also on a straight, and stronger
 // while the car stays behind. false: not by a push.
-inline bool push(float yaw, float previous, float target, float rate, float dtS, Body& body, float& impulse) {
+inline bool push(float yaw, float previous, float target, float rate, float dtS, Body& body, float& impulse,
+                 float mostOff = kSoftImpulseErr) {
     float& filtered = body.turns;
     if (!(dtS > 0.0f && dtS <= 0.055f) || !(std::fabs(rate) <= interp::kMaxTurnRate)) {
         body.restart();
@@ -125,7 +129,7 @@ inline bool push(float yaw, float previous, float target, float rate, float dtS,
     }
     filtered += (actual - filtered) * (dtS / (dtS + 0.022f));
     const float error = std::remainder(target - yaw, interp::kTwoPi);
-    if (!(std::fabs(error) < kSoftImpulseErr)) {
+    if (!(std::fabs(error) < mostOff)) {
         body.weak |= body.hardest;
         return false;
     }
