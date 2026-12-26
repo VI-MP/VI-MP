@@ -938,6 +938,34 @@ vending machine interactions.
 SEH fault leaves the helpers disabled without affecting the rest of the client. When a resource stops, the input IDs it
 replaced and the hide bits (5 and 28 of `+0x8C`) it turned on go back to what the game had.
 
+## The player's cash (`client/native_wallet.cpp`)
+
+Reads the pocket of the local player's own ped, pays into it with the game's transaction call and takes from it. Taken from
+[Kerosene](https://github.com/ACDevkit/Kerosene) `src/wallet.cpp` (MIT). Addresses are for build `1794606036` (1.0.2.1).
+Status: *seen* on 2026-12-23 in a build of 0.3.7: the cash went in and the game's ice cream vendor took it.
+
+| Name | RVA | Use | Signature in 1.0.2.1 |
+|---|---|---|---|
+| `kPedEntity` | `0x0526E340` | `entity* (const ped reference*)`; entity `+0x9C` is its handle | `56 48 83 EC 20 E8 86 8F 1C FB 48 85` |
+| `kFromHandle` | `0x050AB0D0` | `inventory* (u32 handle)`; inventory `+0x0C` id, `+0x10` storage, `+0x198` transaction query | `48 83 EC 28 E8 17 00 00 00 48 85 C0` |
+| `kReady` | `0x00129270` | `u32 (u32 id, u64 storage)`: the inventory can be used | `48 89 D0 48 85 D2 74 0A 89 CA 48 89` |
+| `kInventoryCash` | `0x00B7CA10` | `i64 (inventory*)`: the cash it holds | `48 85 C9 74 10 BA 83 70 40 7C 41 B8` |
+| `kPay` | `0x011FC930` | `void (query*, u32* transaction, u32 item, i64 amount, u32 reason, const u8* flags)` | `4D 85 C9 0F 8F A7 7E CC 01 8B 05 41` |
+| `kNoTransaction` | `0x0AB3CD80` | u32: the transaction id for "none" | — |
+| `kCurrencyDef` | `0x03338D40` | `void* (u32 currency)`; the wallet is `0x96F2DE61` | `56 48 8B 05 58 E8 87 07 48 85 C0 74` |
+| `kForEach` | `0x02EB7360` | `void (inventory*, currency definition, callback*)` | `41 56 56 57 53 48 81 EC F8 00 00 00` |
+| `kItemLookup` | `0x02EB6CA0` | `item* (items, u16 count, u32 type, u32 variant)`; item `+0x18` i64 quantity, `+0x38` definition, whose `+0x08` is the type | `56 57 66 85 D2 74 6D 0F B7 D2 C1 E2` |
+| `kCopy16` | `0x008D04C0` | the walk's callback: its copy | `48 85 C9 74 08 C5 F8 10 02 C5 F8 11` |
+| `kNoop` | `0x00004380` | the walk's callback: its destroy | `C3 CC CC CC CC CC CC CC CC CC CC CC` |
+| `kHud` | `0x00B7CA60` | `void (i64 total, cash, stash, bank)`: the HUD's "wallet updated" | `48 83 EC 48 48 8D 44 24 40 4C 8D 5C` |
+| `kBank`, `kStash`, `kCash`, `kTotal` | `0x00B7C910`, `0x00B7C990`, `0x00B7C9E0`, `0x00B7CA30` | `i64 ()`: the game's own balances | `48 83 EC 28 48 8B 05` `1D A5` / `9D A4` / `4D A4` / `FD A3` `FD 09 48` |
+
+The rows from `kCurrencyDef` on are used only to take cash out, which writes the quantity of the cash item: only when
+there is one such item and it holds exactly what `kInventoryCash` says, and the amount is read back. If one of them does
+not match, reading and paying in still work.
+
+Any other mismatch, of the build or a signature, or a fault, leaves all four functions off for the session.
+
 ## Cinematic camera contexts (`client/slowmo.h`)
 
 Keeps the built-in `camCinematicDirector` contexts from starting: the vehicle crash cutaway in slow motion `0x8EDAEADB`,

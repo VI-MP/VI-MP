@@ -5,6 +5,13 @@
 ---@type function
 AddAudioSubmixOutput = function(...) end
 
+--- Pays cash into the local player's own pocket, to be spent in the game's shops.
+--- A pocket holds 20,000 at most. The game books the payment within a few seconds. Keep the real balance on the server.
+---@param amount integer #How much to pay in, 1 or more.
+---@return boolean #True once the game took the payment, false on failure.
+---@return integer|string #How much was paid in, or why not (see the table in CLIENT-API.md).
+function AddPlayerWalletCash(amount) end
+
 --- Captures settled equipment for RestoreVehicleTuning.
 --- The resource can hold eight captures. Editing the returned table leaves the capture unchanged.
 ---@param vehicle integer #Local vehicle handle.
@@ -236,6 +243,11 @@ function GetPlayerOutfitRefsState() end
 ---@param playerIndex integer #Client player index (-1, PlayerId(), or index from GetActivePlayers()).
 ---@return integer #Player's server ID, or 0 if invalid.
 function GetPlayerServerId(playerIndex) end
+
+--- Reads the cash in the local player's own pocket, which the game's shops take their money from.
+---@return integer|nil #The cash in the pocket, or nil when it cannot be read.
+---@return string|nil #Why not, when cash is nil (see the table in CLIENT-API.md).
+function GetPlayerWalletCash() end
 
 --- Compatibility stub returning -1 (gameplay camera active).
 ---@return integer #Currently returns -1.
@@ -922,6 +934,13 @@ function SetPlayerOutfit(items) end
 ---@return string #Why not, when false.
 function SetPlayerOutfitRefs(snapshot) end
 
+--- Makes the local player's own pocket hold an exact amount, to match a server's balance.
+--- Pays in or takes out the difference. A pocket holds 1 to 20,000. Keep the real balance on the server.
+---@param amount integer #What the pocket should hold, 0 or more.
+---@return boolean #True once the game took the change, false on failure.
+---@return integer|string #What the pocket will hold, or why not (see the table in CLIENT-API.md).
+function SetPlayerWalletCash(amount) end
+
 --- Sets the activity text shown by Discord.
 --- Only the most recently updated resource is shown. Stopping it restores the previous activity.
 ---@param text string #Up to 128 characters. An empty string releases this resource's activity.
@@ -1237,6 +1256,13 @@ function StartParticleFxNonLoopedOnEntity(effect, entity, offX, offY, offZ, rotX
 ---@return boolean #True once the game was asked for it.
 ---@return string|nil #Why it did not start.
 function StartParticleFxNonLoopedOnEntityBone(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, boneIndex, scale, flipX, flipY, flipZ) end
+
+--- Takes cash out of the local player's own pocket.
+--- At once. 1 always stays in the pocket, so less than asked may come out.
+---@param amount integer #How much to take out, 1 or more.
+---@return boolean #True once the cash is out, false on failure.
+---@return integer|string #How much came out, or why not (see the table in CLIENT-API.md).
+function TakePlayerWalletCash(amount) end
 
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.
