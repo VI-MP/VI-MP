@@ -41,8 +41,12 @@ constexpr uint8_t kWrecked = 1, kHorn = 2, kEngineOn = 4, kSirenAudio = 8, kDoor
 // bit 3: the landing gear is up or going up (K5). bit 4: the searchlight is on (K4).
 // bit 5: parts have come off (D11): a u16 follows, one bit for each of kLooseBones.
 // bit 6: a u8 follows (after that u16), the windows of parts[kWindows] that are only rolled down (D12).
+// bit 7: a u8 follows (after those), the mud on it, 0..15 as the dirt (D17).
+// One more u8 at the very end, only when it is not 0: the lights a plane or a helicopter has for flying (kFlight...). The
+// game lights them for a pilot who is a player, by height, speed and landing gear, and never on a copy. Without it: off.
+constexpr uint8_t kFlightLow = 1, kFlightNear = 2, kFlightAll = kFlightLow | kFlightNear;
 constexpr uint8_t kRoofDown = 1, kOnFire = 2, kEngineKnown = 4, kGearUp = 8, kSearchlight = 16, kPartsOff = 32,
-                  kWindowsDown = 64;
+                  kWindowsDown = 64, kMudKnown = 128;
 // Joaat of the bones of the parts that can come off and are neither doors, windows nor wheels: bumper_f, bumper_r,
 // wing_lf, wing_rf, wing_lr, wing_rr, mirror_l, mirror_r, spoiler, exhaust, misc_a, misc_b, misc_c. Only ever added to at
 // the end: a part's place here is its bit.
@@ -61,10 +65,12 @@ struct State {
     uint8_t dirt = 0, flags3 = 0;                     // with flags2 & kBodyKnown: dirt 0..kDirtSteps, kRoofDown
     uint16_t loose = 0;                               // D11: kLooseBones come off (sent with flags3 & kPartsOff)
     uint8_t rolled = 0;                               // D12: of parts[kWindows], only rolled down (with flags3 & kWindowsDown)
+    uint8_t mud = 0;                                  // D17: 0..kDirtSteps, with flags3 & kMudKnown
+    uint8_t flight = 0;                               // D4: kFlightLow | kFlightNear, with flags2 & kBodyKnown
     bool operator==(const State& o) const {
         return std::memcmp(parts, o.parts, sizeof parts) == 0 && flags == o.flags && preset == o.preset &&
                paintPri == o.paintPri && paintSec == o.paintSec && flags2 == o.flags2 && radioStation == o.radioStation &&
-               dirt == o.dirt && flags3 == o.flags3 && loose == o.loose && rolled == o.rolled;
+               dirt == o.dirt && flags3 == o.flags3 && loose == o.loose && rolled == o.rolled && mud == o.mud && flight == o.flight;
     }
     bool operator!=(const State& o) const { return !(*this == o); }
 };
@@ -96,6 +102,8 @@ inline std::vector<uint8_t> data(const State& s) {
                 d.push_back(static_cast<uint8_t>(s.loose >> 8));
             }
             if (s.rolled) d.push_back(s.rolled);
+            if (s.flags3 & kMudKnown) d.push_back(s.mud > kDirtSteps ? kDirtSteps : s.mud);
+            if (s.flight) d.push_back(s.flight);
         }
     }
     return d;
@@ -124,6 +132,8 @@ inline bool read(const std::vector<uint8_t>& d, State& s) {
     s.dirt = s.flags3 = 0;
     s.loose = 0;
     s.rolled = 0;
+    s.mud = 0;
+    s.flight = 0;
     if (s.flags2 & kBodyKnown) {
         if (d.size() >= at3 + 2) {
             s.dirt = d[at3] > kDirtSteps ? kDirtSteps : d[at3];
@@ -134,6 +144,11 @@ inline bool read(const std::vector<uint8_t>& d, State& s) {
                 at4 += 2;
             }
             if ((d[at3 + 1] & kWindowsDown) && d.size() > at4) s.rolled = d[at4] & s.parts[kWindows];
+            if (d[at3 + 1] & kWindowsDown) ++at4;
+            if ((s.flags3 & kMudKnown) && d.size() > at4) s.mud = d[at4] > kDirtSteps ? kDirtSteps : d[at4];
+            else s.flags3 = static_cast<uint8_t>(s.flags3 & ~kMudKnown);  // cut short: not said
+            if (s.flags3 & kMudKnown) ++at4;
+            if (d.size() > at4) s.flight = d[at4] & kFlightAll;
         } else {
             s.flags2 = static_cast<uint8_t>(s.flags2 & ~kBodyKnown);  // cut short: taken as not said
         }
@@ -207,6 +222,23 @@ struct SearchlightWatch {
     }
 };
 
+// A copy's two lights for flying as its pilot's: which are to be set now, and to what. Only those we lit are put out.
+struct FlightLights {
+    SearchlightWatch each[2];
+    // The bits to turn on and off now, by what the pilot has and what the copy reads.
+    void step(uint8_t want, uint8_t have, uint64_t now, uint8_t& on, uint8_t& off) {
+        on = off = 0;
+        for (int i = 0; i < 2; ++i) {
+            const uint8_t bit = static_cast<uint8_t>(1 << i);
+            if (each[i].set((want & bit) != 0, (have & bit) != 0, now)) (want & bit ? on : off) |= bit;
+        }
+    }
+    uint8_t lit() const { return static_cast<uint8_t>((each[0].lit ? 1 : 0) | (each[1].lit ? 2 : 0)); }
+};
+
+// Whether a copy's headlights may be set now: a change of its driver's at once, the same again a second later.
+inline bool lightsDue(uint8_t want, uint8_t lastWant, uint64_t now, uint64_t setAt) { return want != lastWant || now - setAt >= 1000; }
+
 // K5: the landing gear, by GET_LANDING_GEAR_STATE: 0 down (also a vehicle that has none), 1 going up, 2 coming down,
 // 3 up, 4 broken.
 inline bool gearUp(int state) { return state == 1 || state == 3; }
@@ -229,7 +261,7 @@ inline bool differs(const State& a, const State& b) {
     return std::memcmp(a.parts, b.parts, kBody) != 0 || far8(a.parts[kBody], b.parts[kBody]) ||
            far8(a.parts[kEngine], b.parts[kEngine]) || a.flags != b.flags || a.preset != b.preset || a.paintPri != b.paintPri ||
            a.paintSec != b.paintSec || a.flags2 != b.flags2 || a.radioStation != b.radioStation || a.dirt != b.dirt ||
-           a.rolled != b.rolled || a.flags3 != b.flags3 || a.loose != b.loose;
+           a.rolled != b.rolled || a.mud != b.mud || a.flight != b.flight || a.flags3 != b.flags3 || a.loose != b.loose;
 }
 
 // A copy that has `have` cannot get to `want` part by part: something broken there is whole again here (a repair),

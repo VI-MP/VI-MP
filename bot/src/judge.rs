@@ -738,6 +738,9 @@ impl Check {
                 want(is(&|s| s[6] & 6 == 0), "lights off");
                 want(is(&|s| s[6] & 6 == 2), "low beams");
                 want(is(&|s| s[6] & 6 == 6), "high beams");
+                want(is(&|s| s.len() == 14), "no lights for flying");
+                want(is(&|s| s.get(14) == Some(&1)), "one light for flying");
+                want(is(&|s| s.get(14) == Some(&3)), "both lights for flying");
             }
             Kind::Hazards => {
                 want(is(&|s| s[6] & 48 == 16), "the left indicator");
@@ -756,6 +759,9 @@ impl Check {
             Kind::Dirt => {
                 for dirt in [0, 7, 15] {
                     want(states.iter().any(|s| s.get(12) == Some(&dirt)), &format!("dirt {dirt} of 15"));
+                }
+                for mud in [0, 5, 15] {
+                    want(states.iter().any(|s| s.get(13).is_some_and(|f| f & 128 != 0) && s.get(14) == Some(&mud)), &format!("mud {mud} of 15"));
                 }
             }
             _ => {}

@@ -20,6 +20,9 @@ bool vehicle_searchlight(EntityRef vehicle);
 // Gives a vehicle that has none the game's record of vehicle weapons: only for one whose owner's has its light on, or
 // to put out a light we lit.
 void set_vehicle_searchlight(EntityRef vehicle, bool on);
+// The mud on a vehicle, 0 to 1. Reads what it is drawn with, without checking it is there: call it guarded.
+float vehicle_mud(EntityRef vehicle);
+void set_vehicle_mud(EntityRef vehicle, float level);
 // Whether a model, by its whole 64-bit key, is a plane or a helicopter.
 bool vehicle_model_flies(std::uint64_t model);
 // How far away the game still draws it, in metres.
