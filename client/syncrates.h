@@ -114,4 +114,31 @@ inline std::string list(const Rates& r) {
     return out;
 }
 
+// When our pose goes, a whole number of frames after the last: at 38 fps thirty a second came to 26, 26 and 52 ms apart,
+// and who sees us waits for the longest (seen between two games, 2026-12-26). So the frames are counted, never fewer than
+// it takes to keep the longest wait as short as it was: every frame up to 49 fps, every second one to 80...
+class Pace {
+public:
+    // Called once a frame, at `now` ms. True: it goes now.
+    bool due(uint64_t now, double everyMs) {
+        const double took = last_ && now > last_ ? static_cast<double>(now - last_) : 0;
+        if (took > 0 && took < 250) frame_ = frame_ > 0 ? frame_ + (took - frame_) * 0.1 : took;
+        last_ = now;
+        ++frames_;
+        if (frames_ < frames(everyMs, frame_) && static_cast<double>(now - sent_) < everyMs * 1.5) return false;
+        frames_ = 0;
+        sent_ = now;
+        return true;
+    }
+    // How many frames of `frameMs` make one of `everyMs`.
+    static int frames(double everyMs, double frameMs) {
+        return frameMs > 0 && frameMs < everyMs ? static_cast<int>(everyMs / frameMs + 0.35) : 1;
+    }
+
+private:
+    uint64_t last_ = 0, sent_ = 0;
+    double frame_ = 0;
+    int frames_ = 0;
+};
+
 }  // namespace syncrates

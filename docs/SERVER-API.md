@@ -725,8 +725,8 @@ only the players near it get them all. Once a minute the console says how many p
 - Poses are sent once (a lost one is not sent again); aim, controls and motion are nodes, sent reliably, so they stop
   at 60.
 - Clients before 0.3.1 read only `vimp_pose_hz`, up to 60; the rest stay at their defaults there. Since 0.3.3 a
-  client sends its pose 30 times a second whatever the server says (20 vs 30 vs 60 measured: 30 the least error, 60 no
-  better for twice the upload).
+  client sends its pose about 30 times a second whatever the server says (20 vs 30 vs 60 measured: 30 the least error,
+  60 no better for twice the upload), a whole number of frames apart: up to 49 a second at 49 fps.
 - What it costs, per player (with its IP and UDP headers, ~80 bytes a pose): 128 poses a second are ~80 kbit/s up;
   each player near you adds as much down, so 32 players at 128 Hz are ~1.4 Mbit/s down each and ~44 Mbit/s out of
   the server. 24 shared people at 60 Hz are ~900 kbit/s up per player. `tools/netbench` (`--pose-hz`) measures it.
