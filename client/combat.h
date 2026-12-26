@@ -327,6 +327,23 @@ struct Config {
     bool person = false;
 };
 
+// A copy in a wreck whose player lives: nothing may hurt it there, nor for a while after. It was shielded from the explosion
+// once and burnt to death in its seat 4 s later, its player sliding on in the same jet (2026-12-26).
+struct WreckShelter {
+    static constexpr uint64_t kAfterMs = 2000;
+    bool on = false;
+    uint64_t seenAt = 0;
+    // 1: shelter it now, -1: as it was again, 0: nothing changes.
+    int step(bool inWreck, bool ownerDead, uint64_t now) {
+        if (inWreck) seenAt = now;
+        const bool want = !ownerDead && seenAt && now - seenAt < kAfterMs;
+        if (want == on) return 0;
+        on = want;
+        if (!on) seenAt = 0;
+        return on ? 1 : -1;
+    }
+};
+
 // What became of a copy this frame.
 struct Outcome {
     int damage = 0;          // >0: damage of ours to send its player (summed over kHitSumMs)

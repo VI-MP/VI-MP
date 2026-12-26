@@ -236,11 +236,19 @@ void tame(uint16_t id, Remote& rm) {
 // ---- the server ---------------------------------------------------------------------------------------------------
 void resetBursts();
 
+// Copies in a wreck here, kept from its fire (combat::WreckShelter). Theirs, or our own with them aboard.
+struct Sheltered {
+    Entity ped{};
+    combat::WreckShelter s;
+};
+std::map<uint16_t, Sheltered> g_sheltered;
+
 // After WELCOME: say we report hits and take hurts.
 void hello() {
     g_srv = false;
     g_rule = PVP_OFF;
     g_tracks.clear();
+    g_sheltered.clear();
     resetBursts();
     g_hurt = combat::HurtCheck{};
     if (!g_said) {
@@ -795,6 +803,31 @@ void copyHitGuard(Ped me, uint64_t now) {
     (void)now;
 }
 
+void shelterStep(uint16_t id, Remote& rm, Track& t, bool ownerDead, uint64_t now) {
+    auto f = g_sheltered.find(id);
+    bool inWreck = false, dead = false;
+    if (rm.vehNet) {
+        const Vehicle v = vehicleFor(rm.vehNet);
+        inWreck = v.valid() && ENTITY::DOES_ENTITY_EXIST(v) && vsync::isWreck(v, dead) && dead;
+    }
+    if (f == g_sheltered.end()) {
+        if (!inWreck) return;
+        f = g_sheltered.emplace(id, Sheltered{}).first;
+    }
+    if (!(f->second.ped == rm.ped)) f->second = Sheltered{rm.ped, {}};  // made again
+    const int turn = f->second.s.step(inWreck, ownerDead, now);
+    if (turn > 0) {
+        ENTITY::SET_ENTITY_INVINCIBLE(rm.ped, TRUE);
+        static uint32_t said = 0;
+        if (often(++said))
+            logf("death: player %u (%s) lives on in wrecked vehicle %u: its copy is kept from the fire (%u so far)", id, rm.name.c_str(), rm.vehNet, said);
+    } else if (turn < 0) {
+        t.tamed = -1;
+        tame(id, rm);
+    }
+    if (!f->second.s.on && !inWreck) g_sheltered.erase(f);
+}
+
 // Once a frame.
 void burstStep(uint64_t now);
 
@@ -844,6 +877,7 @@ void step(Ped me, uint64_t now) {
         cfg.person = npc;
         Track& t = track(id, rm.ped);
         bool ownerDead = rm.haveHealth && rm.dead;
+        if (!npc) shelterStep(id, rm, t, ownerDead, now);
         // About to be killed for its player's death: no longer invincible (it is made again, and tamed, when its player
         // lives again).
         if (ownerDead && !ENTITY::IS_ENTITY_DEAD(rm.ped) && t.tamed != 1) {

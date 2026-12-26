@@ -917,7 +917,20 @@ void peopleShoot() {
 
 }  // namespace
 
+void wreckShelterTests() {
+    combat::WreckShelter s;
+    check(s.step(false, false, 1000) == 0, "shelter: none needed on foot or in a whole car");
+    check(s.step(true, false, 1100) == 1 && s.step(true, false, 1130) == 0, "shelter: in a wreck with its player alive, once");
+    check(s.step(false, false, 3000) == 0 && s.on, "shelter: for a while after it got out");
+    check(s.step(false, false, 3200) == -1 && !s.on, "shelter: then as it was");
+    check(s.step(true, false, 5000) == 1 && s.step(true, true, 5030) == -1, "shelter: its player died: it may die too");
+    check(s.step(true, true, 5060) == 0, "shelter: and stays so while its player is dead");
+    combat::WreckShelter d;
+    check(d.step(true, true, 100) == 0 && !d.on, "shelter: never for a dead player's copy");
+}
+
 int main() {
+    wreckShelterTests();
     peopleShoot();
     geometry();
     reportedAndFollowed();

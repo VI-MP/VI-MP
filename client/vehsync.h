@@ -98,6 +98,8 @@ struct Copy {
     Entity seats[4] = {};
     bool seatsRead = false, weIn = false;
     bool wrecked = false;  // blown up here because its driver's blew up
+    uint64_t blewAt = 0;   // when, and where its explosion was last said not to be ours
+    Vector3 blewPos{};
     vehstate::EngineWatch engine;  // D8
     bool horn = false, engineOn = false, sirenAudio = false, locked = false;  // horn: the copy's is sounding (ours)
     uint64_t sirenAt = 0;     // when the copy's siren was last set (at most every 1.5 s)
@@ -589,6 +591,25 @@ bool blowUp(Vehicle v, bool quiet) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool g_wreckBroken = false;
+
+// The copies in it are kept from its explosion: whether their players lived through it is told by their own games. One was
+// killed here with its player flying on, and made again 1.8 s later (2026-12-26). Our own ped is not.
+void keepRiders(uint16_t net, uint64_t now) {
+    for (auto& [id, rm] : g_remotes)
+        if (rm.kind == ENTITY_PLAYER && rm.vehNet == net && rm.spawned && !rm.dead && ENTITY::DOES_ENTITY_EXIST(rm.ped)) boom::keepFrom(rm.ped, now);
+}
+
+// The game makes the explosion of EXPLODE_VEHICLE up to 1.4 s later, where the vehicle is by then, and it goes along with
+// it: two jets blown up in flight had 7 and 9 of them told to everyone as ours, the first 130 m on (2026-12-26).
+constexpr uint64_t kBlowsMs = 6000;
+void followBlast(Copy& c, uint64_t now) {
+    if (!c.blewAt || now - c.blewAt > kBlowsMs) return;
+    const Vector3 at = ENTITY::GET_ENTITY_COORDS(c.v, FALSE);
+    const float x = at.x - c.blewPos.x, y = at.y - c.blewPos.y, z = at.z - c.blewPos.z;
+    if (x * x + y * y + z * z < 3.f * 3.f) return;
+    c.blewPos = at;
+    boom::theirs(at.x, at.y, at.z, now);
+}
 bool g_polishBroken = false;
 uint64_t g_polishLogAt = 0;
 uint32_t g_polishApplied = 0, g_polishErrors = 0;
@@ -1580,6 +1601,9 @@ void copies(Ped me, uint64_t now) {
             bool quiet = now - c.since < 3000;  // the copy was made of a wreck
             Vector3 at = ENTITY::GET_ENTITY_COORDS(c.v, FALSE);
             boom::theirs(at.x, at.y, at.z, now);  // its explosion here is not ours to tell
+            c.blewAt = now;
+            c.blewPos = at;
+            keepRiders(net, now);
             if (!blowUp(c.v, quiet)) {
                 g_wreckBroken = true;
                 logf("veh state: wrecks off: EXPLODE_VEHICLE failed (guarded)");
@@ -1588,6 +1612,7 @@ void copies(Ped me, uint64_t now) {
             }
         }
         if (!wreck) c.wrecked = false;
+        if (c.wrecked) followBlast(c, now);
         if (c.wrecked) continue;  // a wreck is left as it is
         repairAndBreak(me, net, c, k->second.st, now);
         reportHits(me, net, c, k->second.st, now);
