@@ -155,6 +155,52 @@ int main() {
         const float odd[2] = {NAN, 0};
         check(!aimStops(odd, stands, there), "not on a bad speed");
     }
+    {
+        // Its player walks about in curves: a turn is not a new order for a copy that has not left yet.
+        check(leaveToSetOff(0.0f, 300, 0.95f) && leaveToSetOff(0.1f, 1300, 0.3f), "not left yet, its player turned a little: left to set off");
+        check(!leaveToSetOff(0.0f, 300, 0.0f), "its player turned right round: told again");
+        check(!leaveToSetOff(0.0f, 1301, 0.95f) && !leaveToSetOff(0.8f, 300, 0.95f), "too long, or already going: told again");
+        // The copy takes 0.6 s from the last order to move; its player turns 60 degrees a second.
+        auto leftAfter = [](bool wait) {
+            float way = 0, turned = 0;
+            uint64_t at = 0;
+            for (uint64_t t = 16; t < 5000; t += 16) {
+                way = static_cast<float>(t) * 0.06f;
+                const float c = std::cos((way - turned) * 0.0174533f);
+                if (t - at >= 600) return t;
+                if (c < std::cos(8 * 0.0174533f) && !(wait && leaveToSetOff(0, t - at, c))) at = t, turned = way;
+            }
+            return uint64_t{0};
+        };
+        check(leftAfter(false) == 0 && leftAfter(true) > 0 && leftAfter(true) < 700, "it leaves, where it stood for good");
+
+        // SlowRun: what the two copies did, and what must not count.
+        auto run = [](SlowRun& s, float own, float player, uint64_t from, uint64_t ms, int out[3], bool told = true) {
+            for (uint64_t t = from; t < from + ms; t += 16) ++out[s.step(told, own, player, t)];
+        };
+        int n[3] = {};
+        SlowRun slow;
+        run(slow, 2.7f, 5.5f, 1000, 5200, n);
+        check(n[SlowRun::REST] == 0, "not judged while it gets going");
+        run(slow, 2.7f, 5.5f, 6200, 400, n);
+        check(n[SlowRun::REST] == 1 && n[SlowRun::REMAKE] == 0 && near(slow.ownMps, 2.7f) && near(slow.playerMps, 5.5f), "4 s at half its player's speed: rested");
+        run(slow, 2.7f, 5.5f, 6600, 4200, n);
+        check(n[SlowRun::REST] == 1 && n[SlowRun::REMAKE] == 1, "still slow 4 s later: made again");
+        run(slow, 2.7f, 5.5f, 10800, 40000, n);
+        check(n[SlowRun::REMAKE] == 1, "once a minute at most");
+        int k[3] = {};
+        SlowRun fine, stuck, brief, helped;
+        run(fine, 5.0f, 5.5f, 1000, 30000, k);
+        run(stuck, 0.2f, 5.5f, 1000, 30000, k);
+        for (uint64_t t = 1000; t < 40000; t += 4000) run(brief, 2.7f, 5.5f, t, 3000, k);
+        check(k[SlowRun::REST] == 0 && k[SlowRun::REMAKE] == 0, "one that keeps up, one held by a wall, or short runs: nothing");
+        run(helped, 2.7f, 5.5f, 1000, 5400, k);
+        run(helped, 5.5f, 5.5f, 6400, 9000, k);
+        run(helped, 2.7f, 5.5f, 15400, 4000, k);
+        check(k[SlowRun::REMAKE] == 0, "rested and running again: starts over");
+        SlowRun odd;
+        check(odd.step(true, NAN, 5, 1000) == SlowRun::NONE && odd.step(true, 3, NAN, 1016) == SlowRun::NONE, "not on a bad speed");
+    }
     std::printf("gait_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
