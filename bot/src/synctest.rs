@@ -543,6 +543,8 @@ struct VehicleStimulus {
     dirt: Option<u8>,
     flags3: u8,
     mud: u8,
+    /// The lights of a plane or a helicopter for flying (client/vehstate.h, kFlightLow and kFlightNear). 0: not sent.
+    flight: u8,
     label: Option<&'static str>,
 }
 
@@ -561,13 +563,16 @@ impl VehicleStimulus {
             if self.flags3 & VS3_MUD_KNOWN != 0 {
                 node.push(self.mud);
             }
+            if self.flight != 0 {
+                node.push(self.flight);
+            }
         }
         node
     }
 }
 
 fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimulus {
-    let mut v = VehicleStimulus { parts: PARTS_INTACT, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, mud: 0, label: None };
+    let mut v = VehicleStimulus { parts: PARTS_INTACT, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, mud: 0, flight: 0, label: None };
     let phase = if running { elapsed / VEHSTAGE_MS } else { 0 };
     v.label = Some(match kind {
         Kind::Doors => {
@@ -589,10 +594,12 @@ fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimul
         },
         Kind::Lights => {
             v.flags = VS_LIGHTS_KNOWN;
+            // An aircraft's lights for flying go with them: this car shows none of those, and has to carry them unharmed.
+            (v.dirt, v.flags3) = (Some(0), VS3_ENGINE_KNOWN);
             match phase % 3 {
                 0 => "headlights off",
-                1 => { v.flags |= VS_LIGHTS; "low beams" }
-                _ => { v.flags |= VS_LIGHTS | VS_HIGH_BEAMS; "high beams" }
+                1 => { v.flags |= VS_LIGHTS; v.flight = 1; "low beams" }
+                _ => { v.flags |= VS_LIGHTS | VS_HIGH_BEAMS; v.flight = 3; "high beams" }
             }
         }
         Kind::VehHealth => match phase % 4 {
@@ -1233,7 +1240,7 @@ impl Lane {
         parts[3] = self.hits.0;
         parts[2] = self.hits.1;
         parts[5] = 250 - self.engine_lost;
-        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, mud: 0, label: None };
+        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, mud: 0, flight: 0, label: None };
         cl.set_node(net, NODE_VEHSTATE, state.encode());
         self.say(&format!("hit: a player broke windows 0x{windows:02X} tyres 0x{tyres:02X} engine -{engine} on its car: its VEHSTATE says windows 0x{:02X} tyres 0x{:02X} engine {}", self.hits.0, self.hits.1, parts[5]));
     }
@@ -2473,6 +2480,8 @@ mod tests {
         assert_eq!([0, 1, 2, 3].map(|p| where_byte(Kind::Burnout, p, 6)), [0, VS_BURNOUT, VS_BURNOUT, 0]);
         assert_eq!(where_byte(Kind::Lights, 0, 6), VS_LIGHTS_KNOWN);
         assert_eq!(where_byte(Kind::Lights, 1, 6), VS_LIGHTS_KNOWN | VS_LIGHTS);
+        assert_eq!(&at(Kind::Lights, 0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN]);
+        assert_eq!(&at(Kind::Lights, 2)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN, 3]);
         assert_eq!(where_byte(Kind::Lights, 2, 6), VS_LIGHTS_KNOWN | VS_LIGHTS | VS_HIGH_BEAMS);
         assert_eq!(&at(Kind::VehHealth, 3)[4..6], &[125, 5]);
         assert_eq!(&at(Kind::VehHealth, 4)[4..6], &[250, 250]);

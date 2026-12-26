@@ -69,7 +69,7 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | D2 | `doors` | On a compatible model, each of the six slots opens and closes on its own. Observe a full 48 s loop after seating. With `--open-doors` the bot also moves the trunk of the cars within 12 m, and a door you move on its car stays as you left it. |
 | D5 | `hazards` | Left indicator, right indicator and hazard lights blink on the right sides of the copy, and go off. Needs a model with indicator lights. |
 | V5 | `burnout` | The car stands 4 s, then 8 s with the throttle against the brake: the driven wheels spin and smoke, and the car stays where it is. Stand within about 20 m. |
-| D4 | `lights` | The parked copy cycles off → low beams → high beams → off (use a dark test site). |
+| D4 | `lights` | The parked copy cycles off → low beams → high beams → off (use a dark test site). A plane's and a helicopter's lights for flying need a second player: they take off, fly low, raise the gear, press the light button and land; the `veh lights: our aircraft` lines of their log and `the copy of an aircraft` of ours say which light changed. |
 | D8 | `engine` | The parked copy matches the engine state through on, off and on again. |
 | D10 (health/repair only) | `vehhealth` | The copy takes body and engine health separately and returns to full. Smoke/fire is a separate check. |
 | D11 (door only) | `detach` | On a compatible model, door slot 0 detaches and is restored by repair. Dents and bumpers are not covered. |

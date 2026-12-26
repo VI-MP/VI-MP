@@ -738,6 +738,9 @@ impl Check {
                 want(is(&|s| s[6] & 6 == 0), "lights off");
                 want(is(&|s| s[6] & 6 == 2), "low beams");
                 want(is(&|s| s[6] & 6 == 6), "high beams");
+                want(is(&|s| s.len() == 14), "no lights for flying");
+                want(is(&|s| s.get(14) == Some(&1)), "one light for flying");
+                want(is(&|s| s.get(14) == Some(&3)), "both lights for flying");
             }
             Kind::Hazards => {
                 want(is(&|s| s[6] & 48 == 16), "the left indicator");

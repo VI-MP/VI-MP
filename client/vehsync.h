@@ -41,12 +41,29 @@ constexpr uint32_t kLightsVar = 0xC6A2C4F2, kHighBeamVar = 0xE3A0BAC9;
 // others off (game+0x6C4F0), so left and right together are not the hazard lights.
 constexpr uint32_t kLeftVar = 0xE91D4563, kRightVar = 0xF9C8D7FC, kHazardVar = 0x45497C0D;
 
+// The lights for flying are two more variables of that store. The game sets them at each update of a plane or a helicopter
+// (game+0x4EC17D0): for one flown by a player by its height over the ground, its speed and its landing gear; for any other
+// it leaves them as they are, which on a copy is off. No native writes them. SET_VEHICLE_LIGHTS writes its own variable with
+// kSetHeld, which also keeps the update from changing it; kSetFree sets one and gives it back to the update.
+constexpr uint32_t kFlightVars[] = {0x7D431096, 0x46772250};  // vehstate::kFlightLow, kFlightNear
+const GameFn kSetHeld = {
+    0x19B8ECF, {0x41, 0xB2, 0x01, 0x44, 0x88, 0x54, 0x24, 0x28, 0x44, 0x88, 0x54, 0x24, 0x20, 0xE8, 0x0F, 0x36},
+    "vehicle variable write (held)"};
+const GameFn kSetFree = {
+    0x6D9A6, {0xC6, 0x44, 0x24, 0x20, 0x01, 0x49, 0x89, 0x42, 0x60, 0x31, 0xC0, 0x88, 0x44, 0x24, 0x48, 0x88},
+    "vehicle variable write (free)"};
+constexpr uint32_t kSetHeldRva = 0x19B8E40, kSetFreeRva = 0x6D920;  // where those two begin: both begin alike
+// All that tells of an aircraft's lights, for the log: the two above, headlights, high beams, searchlight and the ones the
+// game sets along with the headlights.
+constexpr uint32_t kLightVars[] = {0x7D431096, 0x46772250, kLightsVar, kHighBeamVar, 0xC933E605, 0x964DEABD, 0x82C20DEF, 0x3EDD8F5C, 0x9A7EC23C, 0x4033CB99, 0x3A6B40DB, 0xBD3F844B};
+
 constexpr uint64_t kGetPaintSlot = 0x5F92584040AFFA8Bull;  // (vehicle, slot) -> item
 constexpr uint64_t kFitModItem = 0xF8D9720AB9633C40ull;    // (vehicle, item, false)
 constexpr uint64_t kRemoveModItem = 0xBAF45734DD937C4Eull;  // (vehicle, item)
 constexpr uint32_t kPaint1 = 0xFDB508CBu, kPaint2 = 0x96853611u;
 constexpr uint32_t kSirenParts[] = {0x4FD248B1u, 0xE98F6CA0u, 0xECEABCD5u, 0x8B99F1D5u};
 
+int g_flight = 0;  // the lights for flying can be written
 int g_on = -1, g_look = -1, g_lights = -1, g_paint = -1;  // -1 not checked, 0 off, 1 on
 uintptr_t g_base = 0;
 
@@ -106,6 +123,7 @@ struct Copy {
     uint64_t gearAt = 0;      // when its landing gear was last told to move (at most every 3 s)
     bool gearRaised = false;  // K5: up because we raised it
     vehstate::SearchlightWatch searchlight;  // K4
+    vehstate::FlightLights flight;           // D4: a plane's or a helicopter's lights for flying
     bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;     // what its driver's were when last set here
@@ -167,7 +185,8 @@ bool on() {
                  headText(g_base, wrong->rva).c_str());
         } else {
             g_lights = 1;
-            logf("veh lights: on (the lights' reader matches the dump)");
+            g_flight = headMatches(g_base, kSetHeld) && headMatches(g_base, kSetFree) && carFnsReady();
+            logf("veh lights: on (the lights' reader matches the dump%s)", g_flight ? "" : "; not an aircraft's lights for flying");
         }
     }
     return true;
@@ -214,6 +233,71 @@ bool readLights(Vehicle v, bool& lights, bool& high) {
         logf("veh lights: off: reading them failed (guarded)");
     }
     return got == 1;
+}
+
+// Which of `n` variables are on, a bit for each. false: not readable.
+bool readVars(Vehicle v, const uint32_t* vars, int n, uint32_t& on) {
+    on = 0;
+    uintptr_t object = 0;
+    uint32_t id = 0;
+    if (g_lights != 1 || !vehicleObject(v, object, id)) return false;
+    __try {
+        uint64_t store = reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + kStateStore.rva)(id);
+        if (store < 0x10000) return false;
+        auto get = reinterpret_cast<bool (*)(uint64_t, uint32_t)>(g_base + kStateBool.rva);
+        for (int i = 0; i < n; ++i)
+            if (get(store, vars[i])) on |= 1u << i;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uint8_t readFlight(Vehicle v) {
+    uint32_t on = 0;
+    return readVars(v, kFlightVars, 2, on) ? static_cast<uint8_t>(on) : uint8_t(0);
+}
+
+// One light for flying, written as SET_VEHICLE_LIGHTS writes its own (game+0x58E0240), with the natives' lock.
+bool putVar(uint32_t id, uint32_t var, bool on, bool held) {
+    __try {
+        uint64_t store = reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + kStateStore.rva)(id);
+        if (store < 0x10000) return true;
+        alignas(16) uint8_t done[0x70] = {};  // what to call once it is set: nothing
+        reinterpret_cast<void (*)(uint64_t, const uint32_t*, uint8_t, bool, uint32_t, uint32_t, void*)>(
+            g_base + (held ? kSetHeldRva : kSetFreeRva))(store, &var, 4, on, 0, 0, done);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void putFlight(Vehicle v, uint8_t bits, bool on, bool held) {
+    uintptr_t object = 0;
+    uint32_t id = 0;
+    if (!g_flight || !bits || !vehicleObject(v, object, id) || !scriptLock()) return;
+    bool ok = true;
+    for (int i = 0; i < 2 && ok; ++i)
+        if (bits & (1 << i)) ok = putVar(id, kFlightVars[i], on, held);
+    scriptUnlock();
+    if (!ok) {
+        g_flight = 0;
+        logf("veh lights: an aircraft's lights for flying: off, writing them failed (guarded)");
+    }
+}
+
+// Every light of an aircraft of ours when one changes: which ones a pilot's button moves is seen here.
+void sayAircraftLights(uint16_t net, Vehicle v, const char* whose) {
+    static std::map<uint16_t, uint32_t> last;
+    static int lines = 0;
+    uint32_t on = 0;
+    if (lines >= 60 || !readVars(v, kLightVars, sizeof kLightVars / sizeof kLightVars[0], on)) return;
+    auto it = last.find(net);
+    if (it != last.end() && it->second == on) return;
+    last[net] = on;
+    ++lines;
+    logf("veh lights: %s aircraft (vehicle %u): low %d near %d headlights %d high %d searchlight %d, all 0x%03X%s", whose, net, on & 1, on >> 1 & 1,
+         on >> 2 & 1, on >> 3 & 1, on >> 4 & 1, on, lines == 60 ? " (last of these lines)" : "");
 }
 
 // The indicators as VEHSTATE flags; both: the hazard lights. false: not readable.
@@ -1135,6 +1219,8 @@ void ours(Ped me, uint64_t now) {
             st.flags |= vehstate::kLightsKnown | (lit ? vehstate::kLights : 0) | (high ? vehstate::kHighBeams : 0);
         uint8_t indicators = 0;
         if (readIndicators(mv.veh, indicators)) st.flags |= indicators;
+        st.flight = mv.flies ? readFlight(mv.veh) : uint8_t(0);
+        if (mv.flies) sayAircraftLights(mv.net, mv.veh, "our");
         if (!restoring && g_paint == 1) {
             uint32_t pri = 0, sec = 0;
             if (readPaint(mv.veh, pri, sec)) {
@@ -1480,10 +1566,10 @@ void repairAndBreak(Ped me, uint16_t net, Copy& c, const vehstate::State& want, 
 // The headlights and high beams on a copy: what differs from the copy's own reading, at most once a second and 3
 // times for the same (if something keeps putting them back, it wins).
 void lightUp(uint16_t net, Copy& c, uint8_t flags, uint64_t now) {
-    if (!(flags & vehstate::kLightsKnown) || now - c.since < 1500 || now - c.lightsAt < 1000) return;
+    const uint8_t want = flags & (vehstate::kLights | vehstate::kHighBeams);
+    if (!(flags & vehstate::kLightsKnown) || now - c.since < 1500 || !vehstate::lightsDue(want, c.lightsWant, now, c.lightsAt)) return;
     bool lit = false, high = false;
     if (!readLights(c.v, lit, high)) return;
-    const uint8_t want = flags & (vehstate::kLights | vehstate::kHighBeams);
     const uint8_t have = (lit ? vehstate::kLights : 0) | (high ? vehstate::kHighBeams : 0);
     if (want != c.lightsWant) {
         c.lightsWant = want;
@@ -1522,6 +1608,17 @@ void lightUp(uint16_t net, Copy& c, uint8_t flags, uint64_t now) {
     }
 }
 
+// The lights for flying of a copy of a plane or a helicopter, as its pilot's.
+void flightUp(uint16_t net, Copy& c, uint8_t want, uint64_t now) {
+    if (!g_flight || now - c.since < 1500 || (!want && !c.flight.lit())) return;
+    uint8_t on = 0, off = 0;
+    c.flight.step(want, readFlight(c.v), now, on, off);
+    if (!on && !off) return;
+    putFlight(c.v, on, true, true);
+    putFlight(c.v, off, false, false);
+    sayAircraftLights(net, c.v, "the copy of an");
+}
+
 // The game dips the high beams of a car the player does not drive 0.75 to 1.25 s after they come on (its light logic,
 // game+0x4EC4230). A copy's were given up on after 3 tries: they are put back on in the frame they go off instead.
 void keepHighBeams() {
@@ -1552,6 +1649,15 @@ void copies(Ped me, uint64_t now) {
         if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
         if (ENTITY::DOES_ENTITY_EXIST(c.v)) stopHorn(c.v);
         c.horn = false;
+    }
+    // Its lights for flying are the game's again: it lights them for whoever flies it.
+    for (auto& [net, c] : g_copies) {
+        const uint8_t lit = c.flight.lit();
+        if (!lit) continue;
+        auto f = g_remotes.find(net);
+        if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
+        c.flight = {};
+        if (ENTITY::DOES_ENTITY_EXIST(c.v)) putFlight(c.v, lit, true, false);
     }
     // Its radio is the game's again: whoever drives it tunes it.
     for (auto& [net, c] : g_copies) {
@@ -1587,6 +1693,7 @@ void copies(Ped me, uint64_t now) {
         if (tuningsync::blocked(net, now) || deformationsync::restoring(net)) {
             if (!c.wrecked) {
                 lightUp(net, c, st.flags, now);
+                flightUp(net, c, st.flight, now);
                 applyPolish(me, c, net, st, now, false);
             }
             continue;
@@ -1616,6 +1723,7 @@ void copies(Ped me, uint64_t now) {
         reportHits(me, net, c, k->second.st, now);
         reportDoors(me, net, c, k->second.st, now);
         lightUp(net, c, k->second.st.flags, now);
+        flightUp(net, c, k->second.st.flight, now);
         applyPolish(me, c, net, k->second.st, now, true);
     }
     if (now - g_polishLogAt >= 60000) {

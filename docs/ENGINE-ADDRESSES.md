@@ -818,6 +818,17 @@ the hazard lights are), `0x1561A233A564614A(vehicle, side, on)` sets one (side `
 `0x88638E3B8C6873BA(vehicle, on)` the hazard lights (the community's list calls it `SET_VEHICLE_HEADLIGHT_SHADOWS`). A
 model without indicator lights ignores them.
 
+A plane (type 1) and a helicopter (type 5) have two more, `0x7D431096` and `0x46772250`. `0x4EC17D0` sets them for one
+flown by a player, by its height over the ground, its speed and its landing gear, and leaves them as they are for any
+other. No native writes them. Read in the exe; which lamps they light was not seen. The client writes them on a copy with
+the functions `SET_VEHICLE_LIGHTS` (`0x58E0240`) and the update itself use, under the natives' lock:
+`(store, &variable, 4, on, 0, 0, callback)`, the callback being 0x70 zero bytes.
+
+| RVA | What it is |
+|---|---|
+| `0x19B8E40` | Writes a variable and holds it: the update no longer changes it. Known by its bytes at `0x19B8ECF`. |
+| `0x6D920` | Writes one and gives it back to the update. Known by its bytes at `0x6D9A6`. |
+
 The tyres of a car burning out smoke only while they slide over the ground: a copy held perfectly still gave one puff and no more, so
 the client rocks it by 5 mm. The game turns the drawn wheels only of a car it is drawing.
 

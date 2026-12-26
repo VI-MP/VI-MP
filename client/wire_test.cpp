@@ -783,6 +783,42 @@ void phase0AndPolishChecks() {
         check(vehstate::differs(a, clean) && vehstate::read(vehstate::data(clean), back) && (back.flags3 & vehstate::kMudKnown),
               "D17: washed is told, and said");
     }
+    // D4: a plane's and a helicopter's lights for flying, at the very end.
+    {
+        vehstate::State a, back;
+        a.flags2 = vehstate::kBodyKnown;
+        a.parts[vehstate::kWindows] = 0x03;
+        for (uint8_t flight : {1, 2, 3})
+            for (uint8_t mud : {uint8_t(0), vehstate::kMudKnown})
+                for (uint8_t rolled : {0, 0x02}) {
+                    a.flight = flight;
+                    a.flags3 = static_cast<uint8_t>(vehstate::kEngineKnown | mud);
+                    a.mud = mud ? 9 : 0;
+                    a.rolled = rolled;
+                    auto sent = vehstate::data(a);
+                    check(sent.back() == flight && vehstate::read(sent, back) && back == a, "D4: the lights for flying go and come back");
+                    sent.pop_back();
+                    check(vehstate::read(sent, back) && !back.flight && back.mud == a.mud && back.rolled == rolled, "D4: not said: off, the rest as it is");
+                }
+        vehstate::State off = a;
+        off.flight = 0;
+        check(vehstate::differs(a, off) && vehstate::data(off).size() + 1 == vehstate::data(a).size(), "D4: put out is told, by saying nothing");
+        vehstate::FlightLights f;
+        uint8_t on = 0, out = 0;
+        f.step(0, 3, 1000, on, out);
+        check(!on && !out && !f.lit(), "D4: lights we did not light are left on");
+        f = {};
+        f.step(1, 0, 2000, on, out);
+        check(on == 1 && !out && f.lit() == 1, "D4: the low one alone");
+        f.step(3, 1, 2100, on, out);
+        check(on == 2 && !out && f.lit() == 3, "D4: then the other, at once");
+        f.step(2, 3, 2200, on, out);
+        check(!on && out == 1, "D4: the low one out, the other stays");
+        f.step(2, 2, 2300, on, out);
+        check(!on && !out && f.lit() == 2, "D4: nothing more to do");
+        check(vehstate::lightsDue(2, 0, 1010, 1000) && !vehstate::lightsDue(2, 2, 1010, 1000) && vehstate::lightsDue(2, 2, 2000, 1000),
+              "D4: a driver's change is shown at once, a retry a second later");
+    }
     // K4: the searchlight.
     {
         vehstate::RadioWatch r;
