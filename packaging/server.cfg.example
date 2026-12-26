@@ -150,7 +150,9 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # the connection-lost box and the settings menu always stay. Default: all on. Clients before this version ignore it.
 #setr vimp_builtin_ui off
 # Datagrams read in one pass of the server's loop (those already waiting). 1 to 1024; 1: one a pass, as before 0.2.9.
-# Default: 64.
+# Default: 64. Linux reads and writes at most 64 per syscall, preserving UDP boundaries.
+# For large capacities Linux requests receive queue space up to 1 MiB including kernel
+# accounting (subject to OS limits). Check socket_drops and latest_age_us on /healthz.
 #set vimp_recv_batch 64
 # Where the resources keep their data (server KVP, VimpDbQuery, the oxmysql resource): an SQLite file, beside this
 # file unless a full path is given; off: in memory, nothing kept past the run. Default: vimp.db.

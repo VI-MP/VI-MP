@@ -4202,8 +4202,9 @@ mod tests {
             "busy",
             &[
                 ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
-                // About 2 ms of work on every tick, and a table that holds memory.
-                ("s.lua", "keep = {} for i = 1, 20000 do keep[i] = tostring(i) end\nCreateThread(function() while true do local t = os.clock() while os.clock() - t < 0.002 do end Wait(0) end end)\n"),
+                // os.clock counts CPU time across parallel tests. Use the runtime's monotonic clock.
+                // Three timer ticks guarantee at least two elapsed ms despite integer rounding.
+                ("s.lua", "keep = {} for i = 1, 20000 do keep[i] = tostring(i) end\nCreateThread(function() while true do local t = GetGameTimer() while GetGameTimer() - t < 3 do end Wait(0) end end)\n"),
             ],
         );
         let idle = res(&root, "idle", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"), ("s.lua", "x = 1\n")]);

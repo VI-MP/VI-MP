@@ -279,9 +279,17 @@ fn a_drive_by_from_a_fast_car() {
         w.cl[0].claim(1, ENTITY_VEHICLE);
         stand(&mut w, &[0.0, 0.0, 40.0], 3_000);
         let car = w.cl[0].mine[&1];
-        let l = w.local(0);
-        w.cl[0].send_vehicle_move(car, at(0.0), l);
-        stand(&mut w, &[0.0, 0.0, 40.0], 1_000);
+        // MOVE is unreliable. Keep reporting the stationary car during setup,
+        // just like the three players, so one lost pose cannot hide it forever.
+        w.run(1_000, |w| {
+            if w.now % 50 == 0 {
+                let l = w.local(0);
+                w.cl[0].send_vehicle_move(car, at(0.0), l);
+            }
+            for (i, x) in [0.0, 0.0, 40.0].into_iter().enumerate() {
+                w.walk(i, at(x));
+            }
+        });
         for i in 0..2 {
             let seat = i as i8 - 1;
             say(&mut w, i, EVENT_ENTER_VEHICLE, vehicle(car, seat));

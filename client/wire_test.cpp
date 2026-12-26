@@ -1181,6 +1181,10 @@ int main(int argc, char** argv) {
             Pose q = p;
             q.pos[0] += 5.0f;
             b.move(q, now);
+            // C needs a position to enter scope. Repeat it because MOVE can be lost.
+            Pose nearby = q;
+            nearby.pos[0] += 5.0f;
+            joiner.move(nearby, now);
             lastMove = now;
         }
         // Ten jumps, one every 400 ms, from second 3.

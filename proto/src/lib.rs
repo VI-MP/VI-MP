@@ -677,6 +677,14 @@ pub struct Moved {
     pub pose: Pose,
 }
 
+/// Cached absolute entries only. Headers and ACKs are built for each recipient.
+#[derive(Default)]
+pub struct QuantCache(std::collections::HashMap<u16, (Moved, Vec<u8>)>);
+
+impl QuantCache {
+    pub fn clear(&mut self) { self.0.clear(); }
+}
+
 /// What a reliable message carries.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
@@ -1328,6 +1336,13 @@ impl Msg {
         ack: Option<(u32, u32)>,
         max_bytes: usize,
     ) -> Vec<Vec<u8>> {
+        Self::encode_snapshot_quant_cached(tick, moved, ack, max_bytes, None)
+    }
+
+    pub fn encode_snapshot_quant_cached(
+        tick: u32, moved: &[Moved], ack: Option<(u32, u32)>, max_bytes: usize,
+        mut cache: Option<&mut QuantCache>,
+    ) -> Vec<Vec<u8>> {
         fn put_i24(w: &mut Vec<u8>, v: i32) {
             let c = v.clamp(-8_388_607, 8_388_607);
             let b = c.to_le_bytes();
@@ -1355,38 +1370,39 @@ impl Msg {
                 0
             }
         }
-        fn encode_entry(m: &Moved) -> Vec<u8> {
+        // 7 bytes of identity and mask, 18 mandatory, 4 rotation, 6 spin.
+        const ENTRY_MAX: usize = 35;
+        fn encode_entry(m: &Moved, out: &mut Vec<u8>) {
+            out.clear();
+            out.extend_from_slice(&m.net.to_le_bytes());
+            out.extend_from_slice(&m.t.to_le_bytes());
+            let mask_at = out.len();
+            out.push(0);
             let p = &m.pose;
-            let mut mask = 0u8;
-            let mut body = Vec::with_capacity(28);
-            mask |= Q_POS | Q_HEADING | Q_VEL | Q_FLAGS;
+            let mut mask = Q_POS | Q_HEADING | Q_VEL | Q_FLAGS;
             for v in p.pos {
-                put_i24(&mut body, (v * 1000.0).round() as i32);
+                put_i24(out, (v * 1000.0).round() as i32);
             }
-            body.extend_from_slice(&q_ang(p.heading).to_le_bytes());
+            out.extend_from_slice(&q_ang(p.heading).to_le_bytes());
             for v in p.vel {
-                body.extend_from_slice(&q_vel(v).to_le_bytes());
+                out.extend_from_slice(&q_vel(v).to_le_bytes());
             }
-            body.push(p.flags);
+            out.push(p.flags);
             // Left out only when it would be sent as 0. (Up to 0.05, 3 degrees, was left out: a slope came as flat, and
             // jumped on and off at that angle.)
             if p.rot.iter().any(|v| q_rot(*v) != 0) {
                 mask |= Q_ROT;
-                body.extend_from_slice(&q_rot(p.rot[0]).to_le_bytes());
-                body.extend_from_slice(&q_rot(p.rot[1]).to_le_bytes());
+                out.extend_from_slice(&q_rot(p.rot[0]).to_le_bytes());
+                out.extend_from_slice(&q_rot(p.rot[1]).to_le_bytes());
             }
             if let Some(s) = &p.spin {
                 mask |= Q_SPIN;
                 for &v in s {
-                    body.extend_from_slice(&spin_q(v).to_le_bytes());
+                    out.extend_from_slice(&spin_q(v).to_le_bytes());
                 }
             }
-            let mut out = Vec::with_capacity(7 + body.len());
-            out.extend_from_slice(&m.net.to_le_bytes());
-            out.extend_from_slice(&m.t.to_le_bytes());
-            out.push(mask);
-            out.extend_from_slice(&body);
-            out
+            out[mask_at] = mask;
+            debug_assert!(out.len() <= ENTRY_MAX);
         }
 
         let max_bytes = max_bytes.max(128);
@@ -1408,10 +1424,12 @@ impl Msg {
             out.push(d);
             return out;
         }
+        let mut encoded = Vec::new();
         let mut idx = 0;
         while idx < moved.len() {
             let a = ack_rem.take();
-            let mut d = vec![MAGIC[0], MAGIC[1], SNAPSHOT_QUANT];
+            let mut d = Vec::with_capacity(max_bytes.min(17 + ENTRY_MAX * (moved.len() - idx).min(255)));
+            d.extend_from_slice(&[MAGIC[0], MAGIC[1], SNAPSHOT_QUANT]);
             d.extend_from_slice(&tick.to_le_bytes());
             let count_at = d.len();
             d.push(0); // count placeholder
@@ -1427,11 +1445,21 @@ impl Msg {
             let mut count = 0u8;
             while idx < moved.len() && count < 255 {
                 let m = &moved[idx];
-                let entry = encode_entry(m);
+                let entry = if let Some(cache) = cache.as_deref_mut() {
+                    let slot = cache.0.entry(m.net).or_insert_with(|| (*m, Vec::with_capacity(ENTRY_MAX)));
+                    if slot.1.is_empty() || slot.0 != *m {
+                        slot.0 = *m;
+                        encode_entry(m, &mut slot.1);
+                    }
+                    &slot.1
+                } else {
+                    encode_entry(m, &mut encoded);
+                    &encoded
+                };
                 if count > 0 && d.len() + entry.len() > max_bytes {
                     break;
                 }
-                d.extend_from_slice(&entry);
+                d.extend_from_slice(entry);
                 count += 1;
                 idx += 1;
             }
@@ -1445,7 +1473,14 @@ impl Msg {
     pub fn encode_snapshot_quant_for(
         caps: u8, tick: u32, moved: &[Moved], ack: Option<(u32, u32)>, max_bytes: usize,
     ) -> Vec<Vec<u8>> {
-        let mut packets = Self::encode_snapshot_quant(tick, moved, ack, max_bytes);
+        Self::encode_snapshot_quant_for_cached(caps, tick, moved, ack, max_bytes, None)
+    }
+
+    pub fn encode_snapshot_quant_for_cached(
+        caps: u8, tick: u32, moved: &[Moved], ack: Option<(u32, u32)>, max_bytes: usize,
+        cache: Option<&mut QuantCache>,
+    ) -> Vec<Vec<u8>> {
+        let mut packets = Self::encode_snapshot_quant_cached(tick, moved, ack, max_bytes, cache);
         if caps & blob::NET_PACKED != 0 {
             for packet in &mut packets {
                 if let Some(smaller) = pack_snapshot(packet) {
@@ -2278,7 +2313,7 @@ pub struct RelSend {
     pub fast_retransmit: bool,
     /// How many items went out more than once (for the stats and the tests).
     pub resent: u64,
-    /// How many resends were triggered by ACK-gap fast retransmit.
+    /// Resends triggered by ACK gaps or an early tail probe.
     pub fast_resents: u64,
     /// Total reliable transmissions (initial + resends), used with `loss_ema`.
     pub sent_total: u64,
@@ -2433,6 +2468,42 @@ impl RelSend {
         !self.unsent.is_empty() || !self.bulk.is_empty() || now_ms >= self.next_check
     }
 
+    /// Next useful timer after collecting due items. New items and ACKs wake
+    /// the lane independently. A full burst yields until the next millisecond.
+    pub fn next_wake(&self, now: u64) -> Option<u64> {
+        let mut at = self.next_check;
+        if !self.unsent.is_empty() {
+            at = now;
+        } else if !self.bulk.is_empty() && self.bulk_in_flight < self.bulk_window {
+            if self.bulk_credit > 0.0 {
+                at = now;
+            } else if self.bulk_bps > 0 {
+                let delay = (-self.bulk_credit * 1000.0 / self.bulk_bps as f64).floor() as u64;
+                at = at.min(self.bulk_at.saturating_add(delay.saturating_add(1)));
+            }
+        }
+        (at != u64::MAX && now != u64::MAX).then(|| at.max(now + 1))
+    }
+
+    /// A lone packet cannot trigger an ACK gap. Allow the server to probe it once
+    /// after twice the smoothed RTT. Never shorten the regular retry interval
+    /// for bulk data, a retransmission, or a lane without an RTT sample.
+    pub fn arm_tail_probe(&mut self) {
+        if !self.fast_retransmit || !self.rto_mode || self.flight.len() != 1 || !self.unsent.is_empty() || !self.bulk.is_empty() {
+            return;
+        }
+        let Some(srtt) = self.srtt else { return };
+        let wait = ((2.0 * srtt).ceil() as u64).max(self.min_resend_ms);
+        let f = self.flight.values_mut().next().unwrap();
+        if !f.bulk && !f.again {
+            let at = f.sent.saturating_add(wait);
+            if at < self.next_check && f.fast.is_none() {
+                f.fast = Some(at);
+                self.next_check = at;
+            }
+        }
+    }
+
     fn fast_cool(&self) -> u64 {
         self.srtt.map_or(40, |s| (s * 0.6).round().clamp(25.0, 150.0) as u64)
     }
@@ -2466,8 +2537,8 @@ impl RelSend {
                 self.resent += 1;
                 if is_fast {
                     self.fast_resents += 1;
-                    f.fast = None;
                 }
+                f.fast = None;
                 f.again = true;
                 self.loss_ema = self.loss_ema * 0.9 + 0.1;
                 self.sent_total += 1;
@@ -2631,7 +2702,7 @@ impl RelSend {
         if self.fast_retransmit && mask != 0 {
             let mut marked = false;
             for (&s, f) in self.flight.iter_mut() {
-                if highest_acked.wrapping_sub(s) as i32 > 0 && f.fast.is_none() {
+                if highest_acked.wrapping_sub(s) as i32 > 0 && f.fast.is_none_or(|at| at > now) {
                     f.fast = Some(now);
                     marked = true;
                 }
@@ -2648,6 +2719,11 @@ impl RelSend {
     /// Items queued or on the wire (not the bulk pieces waiting for their pace: see `pending`).
     pub fn unacked(&self) -> usize {
         self.unsent.len() + self.flight.len()
+    }
+
+    /// First transmission time of the oldest outstanding item, including retries.
+    pub fn oldest_in_flight(&self) -> Option<u64> {
+        self.flight.values().map(|f| f.first).min()
     }
 
     /// Everything not yet acked, the bulk pieces waiting included.
@@ -3507,6 +3583,48 @@ mod tests {
         let snap_spin = Msg::snapshot_with_ack(6, &[Moved { net: 2, t: 20, pose: spun }], Some((42, 0xF)));
         assert_eq!(Msg::snapshot_ack(&snap_spin), Some((42, 0xF)));
         assert!(matches!(Msg::decode(&snap_spin), Some(Msg::Snapshot { tick: 6, .. })));
+    }
+
+    #[test]
+    fn lone_reliable_item_gets_one_probe_then_returns_to_normal_rto() {
+        let mut tx = RelSend { rto_mode: true, fast_retransmit: true, ..RelSend::default() };
+        tx.push(Item::Gone { net: 1 });
+        tx.due(0, 64);
+        tx.arm_tail_probe();
+        assert_eq!(tx.next_wake(0), Some(200), "wait for an RTT sample");
+        tx.on_ack_at(1, 0, 100);
+        tx.push(Item::Gone { net: 2 });
+        let sent = tx.due(100, 64);
+        tx.arm_tail_probe();
+        assert_eq!(tx.next_wake(100), Some(300));
+        assert!(tx.due(299, 64).is_empty());
+        assert_eq!(tx.due(300, 64), sent);
+        tx.arm_tail_probe();
+        assert_eq!(tx.next_wake(300), Some(600));
+        tx.on_ack_at(2, 0, 320);
+        assert_eq!(tx.next_wake(320), None);
+        assert_eq!(tx.srtt, Some(100.0), "a retry cannot measure the round trip");
+        tx.bulk_bps = 100_000;
+        tx.push_bulk(vec![Item::Blob { kind: 1, more: true, data: vec![1] },
+                          Item::Blob { kind: 1, more: false, data: vec![2] }]);
+        assert_eq!(tx.due(400, 64).len(), 2);
+        tx.on_ack_at(3, 0, 500);
+        tx.due(500, 64);
+        tx.arm_tail_probe();
+        assert_eq!(tx.next_wake(500), Some(400 + tx.resend_after()));
+    }
+
+    #[test]
+    fn a_gap_ack_takes_priority_over_a_future_probe() {
+        let mut tx = RelSend { rto_mode: true, fast_retransmit: true, srtt: Some(100.0), rttvar: Some(50.0), ..RelSend::default() };
+        tx.push(Item::Gone { net: 1 });
+        let first = tx.due(0, 64);
+        tx.arm_tail_probe();
+        tx.push(Item::Gone { net: 2 });
+        tx.due(5, 64);
+        tx.on_ack_at(0, 1, 100);
+        assert_eq!(tx.due(100, 64), first);
+        assert!(tx.due(200, 64).is_empty());
     }
 
     #[test]

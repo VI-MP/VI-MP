@@ -75,3 +75,22 @@ fn who_watches_a_player_far_away_sees_what_is_around_them() {
         assert!(!sees(&w, admin, near_star), "seed {seed}");
     }
 }
+
+#[test]
+fn watching_before_the_first_pose_does_not_open_world_scope() {
+    for grid_min in [1, usize::MAX] {
+        let mut w = World::new(Conditions::PERFECT, 42);
+        w.core.grid_min = grid_min;
+        let (admin, star, other) = (w.add("Admin"), w.add("Star"), w.add("Other"));
+        let (watcher, target, distant) = (w.id(admin), w.id(star), w.id(other));
+        assert!(w.core.spectate(watcher, Some(target)));
+        w.run(500, |w| {
+            w.walk(star, at(5_000.0));
+            w.walk(other, at(10_000.0));
+        });
+        assert!(w.cl[admin].remotes.is_empty());
+        w.run(500, |w| w.walk(admin, at(0.0)));
+        assert!(w.cl[admin].remotes.contains_key(&target));
+        assert!(!w.cl[admin].remotes.contains_key(&distant));
+    }
+}

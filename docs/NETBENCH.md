@@ -275,9 +275,8 @@ cargo test --release --locked -p vimp-server --test sim snapshot_budget -- --noc
   capture. No session-token or link-layer overhead is modeled.
 - **First-pose scope:** place 64 players beyond range and two nearby in one bucket. Join a new observer and withhold
   its first valid pose for one second. Report distinct near/far IDs introduced and removed, datagrams and bytes both
-  before and after enqueueing that pose. Current speculative introductions are measurements, **not a required
-  baseline**: the test expects eventual near-only visibility but permits a future change to eliminate all initial
-  far-player churn. It does not exercise NPCs, other buckets or explicitly global items.
+  before and after enqueueing that pose. The regression requires zero introductions and removals before the
+  first pose, exactly the two nearby introductions afterwards and no removals. It does not exercise NPCs, other buckets or explicitly global items.
 
 Example on the same base (`687eba4`, x86_64 release simulation): the observer negotiated quantization and the instant
 relay sent 35,534 modeled IPv4+UDP bytes at one sample/tick versus 114,974 at four, with respective nearest-pose
@@ -323,3 +322,22 @@ Loop ms/s times the bench's arrival handling (including clients), server polling
 ticks per simulated second, not CPU utilization. Drops are server flood counters from
 startup. No recorded ground truth exists for these actions, so the report omits position
 error. This does not verify the visual result, vehicle rendering or game physics.
+
+### Checking the UDP loop
+
+Run a separate server bound to loopback with the local health listener enabled.
+Compare the same topology and clock window with the same client generator. Count
+strictly newer sender timestamps at each receiver, and include missed sends in the
+denominator. Record `network.socket_drops` before and after the run and check both
+pose age and tick lateness. Linux polls for the first packet and then drains the
+socket with nonblocking `recvmmsg`. A partial `sendmmsg` advances past the sent
+prefix. Transient errors get two retries, then the unsent tail is counted and
+discarded. Reliable items remain in flight for their normal retry. Other systems
+use `recv_from` and `send_to`. Heartbeats, ACKs, MTU and negotiated formats stay
+unchanged.
+
+When profiling quantized output, count allocations and reallocations inside
+`encode_snapshot_quant_cached` separately from socket writes. Compare datagram
+lengths and bytes across warm and cold entries, including a change in rotation
+or spin, an ACK on the first chunk and a split at the datagram limit. The cache
+reuses storage for each entity within a tick. Headers remain per recipient.

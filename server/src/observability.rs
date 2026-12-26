@@ -26,6 +26,7 @@ pub struct ScriptHealth {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Counters {
+    pub network: crate::network_stats::Network,
     pub players: usize,
     pub capacity: usize,
     pub entities: usize,
@@ -67,9 +68,10 @@ fn response(now: Instant, begun: Instant, tick_hz: u16, sample: Option<Sample>) 
         "{{\"resources\":{},\"usage_us_per_s\":{},\"peak_call_us\":{},\"lua_memory_kib\":{},\"profiler_recording\":{}}}",
         x.resource_count, x.usage_us_per_s, x.peak_call_us, x.lua_memory_kib, x.profiler_recording
     ));
+    let network = counters.network.json();
     let version = http::esc(env!("CARGO_PKG_VERSION"));
     (status, format!(
-        "{{\"schema\":1,\"state\":\"{state}\",\"version\":{version},\"uptime_ms\":{uptime},\"sample_age_ms\":{},\"players\":{},\"capacity\":{},\"entities\":{},\"tick_hz\":{tick_hz},\"peak_tick_late_us\":{late_us},\"scripts\":{scripts}}}",
+        "{{\"schema\":1,\"state\":\"{state}\",\"version\":{version},\"uptime_ms\":{uptime},\"sample_age_ms\":{},\"players\":{},\"capacity\":{},\"entities\":{},\"tick_hz\":{tick_hz},\"peak_tick_late_us\":{late_us},\"scripts\":{scripts},\"network\":{network}}}",
         age.as_millis(), counters.players, counters.capacity, counters.entities
     ))
 }
@@ -154,7 +156,7 @@ mod tests {
         let stale = ask(addr, "GET /healthz", &host, "");
         assert!(stale.starts_with("HTTP/1.1 503") && stale.contains("\"state\":\"stale\""));
         o.tick(Instant::now(), Duration::from_millis(70), || Counters {
-            players: 2, capacity: 32, entities: 7,
+            players: 2, capacity: 32, entities: 7, network: Default::default(),
             scripts: Some(ScriptHealth { resource_count: 3, profiler_recording: true, ..Default::default() }),
         });
         let degraded = ask(addr, "GET /healthz", &host, "");

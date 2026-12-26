@@ -3,9 +3,10 @@
 //! The logic is in lib.rs (no socket, so the tests can drive it over a simulated network);
 //! this is the UDP socket, the clock and the console around it.
 //!
-//! Std only, one thread, no game: runs on the host's PC or on a VPS.
+//! The main loop owns the UDP socket and Core.
 
 mod preflight;
+mod udp;
 mod resource_doctor;
 
 use std::collections::HashSet;
@@ -1200,7 +1201,6 @@ fn main() {
         eprintln!("cannot bind {bind}: {e}");
         std::process::exit(1)
     });
-    let mut receiver = vimp_server::udprecv::Receiver::default();
     log(&format!(
         "VI:MP server \"{}\" v{} on {bind} (protocol {VERSION}, {} Hz, range {} m, max {}{})",
         cfg.name,
@@ -1404,7 +1404,8 @@ fn main() {
     let mut quit_at: Option<Instant> = None;
     let mut next_stats = Instant::now() + STATS_EVERY;
     let (mut pkts_in, mut pkts_out, mut bytes_out) = (0u64, 0u64, 0u64);
-    let mut buf = [0u8; 1500];
+    core.sample_network = observer.is_some();
+    let mut udp = udp::Io::new(&sock, max);
     // vimp_recv_batch (see Config::recv_batch); and for the stats line: the longest pass (its work, not its wait),
     // how late the latest tick ran, the most datagrams read in one pass.
     let recv_batch = recv_batch_cfg.max(1);
@@ -1419,29 +1420,11 @@ fn main() {
         } else {
             Duration::from_millis(5)
         };
-        match receiver.recv(&sock, &mut buf, wait) {
-            Ok((n, from)) => {
-                pkts_in += 1;
-                core.on_datagram(from, &buf[..n], ms());
-                // The ones already waiting, in this pass too.
-                let mut got = 1;
-                while got < recv_batch {
-                    match receiver.recv(&sock, &mut buf, Duration::ZERO) {
-                        Ok((n, from)) => {
-                            pkts_in += 1;
-                            got += 1;
-                            core.on_datagram(from, &buf[..n], ms());
-                        }
-                        Err(_) => break,
-                    }
-                }
-                batch_max = batch_max.max(got);
-            }
-            // Timeouts, and on Windows the ICMP "port unreachable" of an earlier send
-            // (WSAECONNRESET): the peer is gone, the timeout drops it.
-            Err(_) => {}
-        }
-        let pass_start = Instant::now();
+        let (pass_start, got) = udp.receive(&sock, recv_batch, wait, &mut core, ms);
+        pkts_in += got as u64;
+        core.network.rx += got as u64;
+        batch_max = batch_max.max(got);
+        core.network.rx_us.elapsed(pass_start);
         handle_in(rt.as_mut(), &mut core);
         if let Some(s) = rt.as_mut() {
             if s.rt.pump() {
@@ -1612,7 +1595,9 @@ fn main() {
         }
         if now >= next_tick {
             let lateness = now - next_tick;
+            if lateness > period { core.network.missed_ticks += (lateness.as_micros() / period.as_micros()) as u64; }
             tick_late_max = tick_late_max.max(lateness);
+            let scripts = Instant::now();
             if let Some(s) = rt.as_mut() {
                 for id in core.player_ids() {
                     s.rt.set_player_pos(id, core.player_pos(id));
@@ -1624,10 +1609,14 @@ fn main() {
                 core.set_script_commands(s.rt.command_names());
                 core.damage_judged = s.rt.judges_damage();
             }
+            core.network.script_us.elapsed(scripts);
+            let step = Instant::now();
             core.step(ms());
+            core.network.tick_us.elapsed(step);
             if let Some(o) = observer.as_mut() {
                 let at = Instant::now();
                 o.tick(at, lateness, || vimp_server::observability::Counters {
+                    network: core.network_sample(ms()),
                     players: core.player_count(),
                     capacity: max,
                     entities: core.entity_count(),
@@ -1640,12 +1629,14 @@ fn main() {
             }
         }
         core.poll(ms());
-        for (to, b) in core.take_out() {
-            if sock.send_to(&b, to).is_ok() {
-                pkts_out += 1;
-                bytes_out += b.len() as u64;
-            }
-        }
+        let tx = Instant::now();
+        let packets = core.take_out();
+        core.network.out_peak = core.network.out_peak.max(packets.len());
+        let (sent, bytes) = udp.send(&sock, &packets, &mut core.network);
+        pkts_out += sent;
+        bytes_out += bytes;
+        core.recycle_out(packets);
+        core.network.tx_us.elapsed(tx);
         for (version, official) in lookups.poll(core.take_integrity_wants()) {
             core.set_official(&version, official);
         }
@@ -1679,6 +1670,7 @@ fn main() {
             (pass_max, tick_late_max, batch_max) = (Duration::ZERO, Duration::ZERO, 0);
             next_stats = now + STATS_EVERY;
         }
+        core.network.pass_us.elapsed(pass_start);
         pass_max = pass_max.max(pass_start.elapsed());
     }
 }

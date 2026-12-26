@@ -232,6 +232,7 @@ mod tests {
         core.on_item(b, hello());
         core.on_item(b, Item::Blob { kind: blob::KIND_HELLO_VEHICLES, more: false, data: vec![] });
         core.entities.get_mut(&car).unwrap().pose = Some((1, vimp_proto::Pose::default()));
+        core.entities.get_mut(&b).unwrap().pose = Some((1, vimp_proto::Pose::default()));
         core.step(50);
         assert!(core.players[&b].sees.contains(&car));
         core.set_player_routing_bucket(b, 5);

@@ -54,7 +54,7 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 | 1 | HELLO | u16 version (2), string name; then (each optional, in this order) u8 + install key, u8 + password, u64 session number, u8 + client version, u8 + per-server key ([below](#per-server-keys)), u8 + Discord pass ([DISCORD.md](DISCORD.md): 64 hex digits; the per-server key is then written even when empty) | client: every 1 s until WELCOME or REFUSE. The name and the password are UTF-8; one that is not is read as Windows-1252, which is what clients up to 0.3.5-beta.1 sent for a name with an accent (they were dropped unanswered before) |
 | 16 | CONNECTING | u64 the HELLO's session number (0: it had none), u16 + text (UTF-8, at most 512 bytes) | server: not let in yet (below); an older client ignores it |
 | 27 | CARD | u64 the HELLO's session number, u8 what it says, then its fields | both ways, before WELCOME only: a form the server's scripts show ([below](#cards-while-waiting)); an older client or server ignores it |
-| 2 | MOVE | u16 net, u32 seq, u32 t, pose | client: 20 Hz, for each entity it owns; the server drops a seq not newer than the last |
+| 2 | MOVE | u16 net, u32 seq, u32 t, pose | client: 20 Hz, for each entity it owns; the server drops a seq not newer than the last. Spatial scope starts on the first tick with an accepted player pose. Until then the session still receives service traffic and empty snapshots. Spectating adds a second area after the first pose, within the same routing bucket |
 | 3 | BYE | (none) | client, on leaving |
 | 4 | PING | u64 client time (ms) | client: every 1 s (from its own thread: also keeps it alive) |
 | 5 | PONG | u64 the PING's time, u64 server ms | server, answer to PING |
@@ -1118,3 +1118,18 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
   drops one with no context. The receiver has the copy say a line of that context in its own voice
   (`PLAY_PED_AMBIENT_SPEECH_NATIVE`), if it is within 60 m, not saying something already and at most 0.7 s late. Which
   recording is picked may differ between games. A side that does not know it plays it as nothing.
+
+### Server reliable wakeups
+
+In instant mode a queued item, a changed ACK or the next resend or bulk deadline wakes
+the recipient. A session generation disambiguates reused IDs. The loop also polls on idle
+passes. The existing 64-item burst limit, per-session sequence numbers, ACK masks and
+bulk window still apply. An exhausted burst can resume the next millisecond.
+
+The server deduplicates ready sessions and services them in player ID order. When
+one non-bulk item is outstanding and no other data is queued, there is no later
+sequence to reveal a loss. With a measured RTT, the server can schedule one
+early retry at twice the smoothed RTT (at least 60 ms), only if earlier than
+the normal timeout. A gap ACK can advance that retry. The item keeps its sequence
+number and returns to the normal timeout after retransmission. Its ACK does not
+contribute an RTT sample.

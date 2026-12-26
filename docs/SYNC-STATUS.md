@@ -231,8 +231,8 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | R2 | Dying in a car, on a bike, in the water, in the air | Partial | The body stays in its seat or falls as each game has it. A dead player no longer holds the seat: the car or bike can be taken at once, also with `vimp_jacking` off, and the copy of who takes it sits down instead of standing where it was while the car drove off. Checked on a simulated network (six ways of taking the wheel); not yet checked in the game | 55 |
 | R3 | Respawning somewhere else | Done | | 100 |
 | R4 | Kill feed | Done | | 100 |
-| R5 | A player joins near me | Done | | 100 |
-| R6 | A player comes into range (300 m) or leaves it (350 m) | Done | Default distances. Server Lua can override the range per observer or entity. | 100 |
+| R5 | A player joins near me | Done | Spatial subscriptions start with the first pose, including for spectators. Checked by simulation with two nearby and 64 distant players. | 100 |
+| R6 | A player comes into range (300 m) or leaves it (350 m) | Done | Default distances. Server Lua can override the range per observer or entity. Changing buckets discards queued movement even when the sender or observer returns before the next batch. Visibility is checked again before sending. | 100 |
 | R7 | A player leaves or loses the connection | Done | Whoever closes the game any way, or whose game crashes, is gone for the others within a second or two on a server with resource pages, not yet checked in the game; before, the copy mostly stood still for 20 s | 90 |
 | R8 | A player alt-tabs or pauses | Partial | The menu does not stop the world. When the game itself stops (loading, the window lost, a stall; 5 to 125 s in players' logs), the ping's thread goes on saying the last pose, standing still, so the copy and its car stay where they were; before, they went after 5 s. Checked in the game (24-12): a game held still for 12 s, twice; another client never went over 2.5 s without a pose from it. The people and traffic a stopped game shares now stay too, standing still; not yet checked in the game | 65 |
 

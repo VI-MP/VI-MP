@@ -32,7 +32,11 @@ pub mod luaval;
 pub mod manager;
 pub mod master;
 pub mod observability;
+pub mod network_stats;
+use std::time::Instant;
 mod plates;
+mod reliable;
+mod relay;
 pub mod profiler;
 pub mod pvp;
 pub mod ratelimit;
@@ -426,6 +430,8 @@ impl LastSeen {
 }
 
 struct Player {
+    sampled_t: HashMap<u16, u32>,
+    relay: relay::Batch,
     addr: SocketAddr,
     /// The version its HELLO said ("0.3.3-beta.2"); None: a client from before it said one.
     client_version: Option<String>,
@@ -452,7 +458,7 @@ struct Player {
     move_sample: Option<([f32; 3], u64)>,
     /// Player poses are not reported as suspicious before this server time.
     move_grace_until: u64,
-    tx: RelSend,
+    tx: reliable::Lane,
     rx: RelRecv,
     /// The entities this player has been told about and still sees.
     sees: HashSet<u16>,
@@ -870,7 +876,7 @@ impl FileIndex {
 const BULK_MIN_BYTES: usize = 2048;
 
 /// Queues a blob on a player's reliable lane: a big one at the bulk pace, a small one as it is.
-fn push_blob(tx: &mut RelSend, kind: u8, body: &[u8]) {
+fn push_blob(tx: &mut reliable::Lane, kind: u8, body: &[u8]) {
     let items = blob::split(kind, body);
     if body.len() >= BULK_MIN_BYTES {
         tx.push_bulk(items);
@@ -1027,7 +1033,23 @@ fn owner_reason(r: u8) -> &'static str {
     }
 }
 
+#[derive(Default)]
+struct Outbox {
+    packets: Vec<(SocketAddr, Vec<u8>)>,
+    first: Option<Instant>,
+}
+
+impl Outbox {
+    fn push(&mut self, packet: (SocketAddr, Vec<u8>)) {
+        if self.packets.is_empty() { self.first = Some(Instant::now()); }
+        self.packets.push(packet);
+    }
+}
+
 pub struct Core {
+    pub network: network_stats::Network,
+    pub sample_network: bool,
+    reliable: reliable::Schedule,
     pub cfg: Config,
     players: BTreeMap<u16, Player>,
     by_addr: HashMap<SocketAddr, u16>,
@@ -1042,18 +1064,16 @@ pub struct Core {
     global_blips: bool,
     global_blips_seq: u32,
     global_blips_sent_at: Option<u64>,
-    out: Vec<(SocketAddr, Vec<u8>)>,
-    /// relay_instant: poses waiting for their batch, by the player they go to, with when it goes; when each player
-    /// was last sent a batch; and the soonest batch.
-    relay_out: HashMap<u16, (Vec<Moved>, u64)>,
-    relay_last: HashMap<u16, u64>,
+    out: Outbox,
+    /// One deadline per nonempty receiver batch.
+    relay_due: std::collections::BTreeSet<(u64, u16)>,
+    quant_cache: vimp_proto::QuantCache,
     /// Distance rates: (player, entity) -> when the next pose of that entity is due to that player (shared clock).
     rate_next: HashMap<(u16, u16), u32>,
     /// Poses relayed and held back by distance rates, for the minute's `rates:` line.
     rate_sent: u64,
     rate_held: u64,
     rate_log_at: u64,
-    relay_due: Option<u64>,
     /// relay_instant: a HURT was queued and nothing was flushed since.
     hurt_queued: bool,
     /// Lines for the console, for the caller to take.
@@ -1207,6 +1227,9 @@ impl Core {
         let cfg_pvp = cfg.pvp;
         let cfg_flood = cfg.flood;
         Core {
+            network: Default::default(),
+            sample_network: false,
+            reliable: Default::default(),
             cfg,
             players: BTreeMap::new(),
             by_addr: HashMap::new(),
@@ -1218,14 +1241,13 @@ impl Core {
             global_blips: false,
             global_blips_seq: 0,
             global_blips_sent_at: None,
-            out: Vec::new(),
-            relay_out: HashMap::new(),
-            relay_last: HashMap::new(),
+            out: Outbox::default(),
+            quant_cache: Default::default(),
             rate_next: HashMap::new(),
             rate_sent: 0,
             rate_held: 0,
             rate_log_at: 0,
-            relay_due: None,
+            relay_due: Default::default(),
             hurt_queued: false,
             log: Vec::new(),
             client_resources: Vec::new(),
@@ -1732,7 +1754,16 @@ impl Core {
 
     /// The datagrams to send, for the caller to take.
     pub fn take_out(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
-        std::mem::take(&mut self.out)
+        if let Some(first) = self.out.first.take() { self.network.out_age_us.elapsed(first); }
+        std::mem::take(&mut self.out.packets)
+    }
+
+    /// Return just the allocation after socket writes. No packet lives across loop passes.
+    pub fn recycle_out(&mut self, mut packets: Vec<(SocketAddr, Vec<u8>)>) {
+        packets.clear();
+        if self.out.packets.is_empty() && packets.capacity() <= 16384 {
+            self.out.packets = packets;
+        }
     }
 
     /// vimp_client_logs: what came of the players' logs since the last call, (file under client_logs_dir, text to
@@ -2052,13 +2083,19 @@ impl Core {
         if p.bucket == bucket {
             return true;
         }
+        // A return to the same bucket before the next flush must not revive old poses.
+        if let Some(due) = p.relay.due { self.relay_due.remove(&(due, id)); }
+        p.relay = relay::Batch::default();
+        p.sampled_t.clear();
         p.bucket = bucket;
         if let Some(e) = self.entities.get_mut(&id) {
             e.bucket = bucket;
         }
         p.replay_plates(id, &self.entities);
         let doors = p.objects_doors;
-        if p.objects_moves {
+        let objects_moves = p.objects_moves;
+        self.forget_queued_poses(id);
+        if objects_moves {
             self.blob_to(id, blob::KIND_OBJ_MOVED, &[]);
             self.show_moved(id);
         }
@@ -2170,6 +2207,7 @@ impl Core {
         }
         if e.bucket != bucket {
             e.bucket = bucket;
+            self.forget_queued_poses(net);
             self.publish_plate(net);
         }
         true
@@ -2238,7 +2276,7 @@ impl Core {
     /// `now`: the server's clock, in milliseconds (the shared clock).
     pub fn on_datagram(&mut self, from: SocketAddr, b: &[u8], now: u64) {
         self.now = now;
-        self.poll(now);
+        self.poll_movement(now);
         self.flood.set(self.cfg.flood);
         // The server list and freeroam ask what we are, outside any session.
         if let Some(t) = read_info_request(b) {
@@ -2278,7 +2316,10 @@ impl Core {
             }
             return;
         }
-        let Some(m) = Msg::decode(b) else { return };
+        let decode = self.sample_network.then(Instant::now);
+        let decoded = Msg::decode(b);
+        if let Some(start) = decode { self.network.decode_us.elapsed(start); }
+        let Some(m) = decoded else { return };
         let key = Msg::hello_key(b);
         self.hello_pass = Msg::hello_discord_pass(b);
         let id = self.by_addr.get(&from).copied();
@@ -2430,6 +2471,7 @@ impl Core {
                 e.pose = Some((t, pose));
                 e.last_pose_at = Some(now);
                 let kind = e.kind;
+                let bucket = e.bucket;
 
                 if reported {
                     let what = if e.kind == ENTITY_PED { "npc" } else { "vehicle" };
@@ -2457,31 +2499,39 @@ impl Core {
                 if instant {
                     // On to everyone who sees it (a player who does not yet gets it, with the entity, at the tick):
                     // at once with relay_batch_ms 0, else with the other poses of the next few ms.
-                    let mut to = self.seers_of(net);
-                    to.retain(|&i| i != id);
-                    let batch = self.cfg.relay_batch_ms;
-                    for i in to {
-                        // Distance rates: fewer of a far one's poses (a pose held back goes at no tick either: the
-                        // entity counts as relayed). The receiver's playback measures each sender's interval itself.
-                        if !self.rate_goes(i, net, kind, t, &pose) {
-                            continue;
-                        }
-                        let due = self.relay_last.get(&i).map_or(now, |&l| (l + batch).max(now));
-                        let q = self.relay_out.entry(i).or_insert_with(|| (Vec::new(), due));
-                        // Older poses of the same entity still waiting go too, oldest first (at most FRESH_KEPT of
-                        // them, as a tick sends): poses that came bunched (a sender's hitch, a burst on its link) are
-                        // each a point of its path. Keeping only the newest drew a straight line across the corner
-                        // the others turned.
-                        let waiting = q.0.iter().filter(|m| m.net == net).count();
-                        if waiting > FRESH_KEPT {
-                            if let Some(i) = q.0.iter().position(|m| m.net == net) {
-                                q.0.remove(i);
+                    let relay = self.sample_network.then(Instant::now);
+                    let flying = self.entities.get(&net).is_some_and(|e| e.flying);
+                    if let Some(viewers) = self.seers.get(&net) {
+                        for &i in viewers {
+                            let Some(viewer) = self.players.get_mut(&i) else { continue };
+                            if i == id || viewer.bucket != bucket || !viewer.sees.contains(&net) {
+                                continue;
                             }
+                            let every = Self::relay_interval(&self.entities, i, viewer, &pose, flying);
+                            if every == 0 {
+                                self.rate_next.remove(&(i, net));
+                            } else {
+                                let prev = self.rate_next.get(&(i, net)).copied();
+                                let (go, next) = entities::rate_due(prev, t, every);
+                                if !go {
+                                    self.rate_held += 1;
+                                    continue;
+                                }
+                                self.rate_next.insert((i, net), next);
+                            }
+                            self.rate_sent += 1;
+                            let q = &mut viewer.relay;
+                            if q.due.is_none() {
+                                let due = q.last.map_or(now, |l| l.saturating_add(self.cfg.relay_batch_ms).max(now));
+                                q.since = now;
+                                q.due = Some(due);
+                                self.relay_due.insert((due, i));
+                            }
+                            self.network.relay_peak = self.network.relay_peak.max(q.push(Moved { net, t, pose }));
                         }
-                        q.0.push(Moved { net, t, pose });
-                        self.relay_due = Some(self.relay_due.map_or(q.1, |d| d.min(q.1)));
                     }
-                    self.poll(now);
+                    self.poll_movement(now);
+                    if let Some(start) = relay { self.network.relay_us.elapsed(start); }
                 }
             }
             (Msg::Rel { seq, item }, Some(id)) => {
@@ -2526,7 +2576,14 @@ impl Core {
     /// relay_instant: the poses waiting for their batch go, when it is due. The server's loop calls it every pass
     /// (every datagram and at least every 5 ms); a datagram and the tick call it too.
     pub fn poll(&mut self, now: u64) {
-        if self.relay_due.is_some_and(|d| now >= d) {
+        self.poll_movement(now);
+        if self.cfg.relay_instant {
+            self.flush_reliable(now, None);
+        }
+    }
+
+    fn poll_movement(&mut self, now: u64) {
+        if self.relay_due.first().is_some_and(|&(d, _)| now >= d) {
             self.flush_relay(now);
         }
         // The scripts had the hits after their datagrams were done with.
@@ -2544,13 +2601,16 @@ impl Core {
             self.global_blips_sent_at = None;
             return;
         }
+        if self.global_blips_sent_at.is_some_and(|last| now.saturating_sub(last) < EVERY_MS) {
+            return;
+        }
         let recipients: Vec<(u16, SocketAddr, u32)> = self
             .players
             .iter()
             .filter(|(_, p)| p.global_blips)
             .map(|(&id, p)| (id, p.addr, p.session_token))
             .collect();
-        if recipients.is_empty() || self.global_blips_sent_at.is_some_and(|last| now.saturating_sub(last) < EVERY_MS) {
+        if recipients.is_empty() {
             return;
         }
         self.global_blips_sent_at = Some(now);
@@ -2590,18 +2650,21 @@ impl Core {
         }
     }
 
-    /// Distance rates, always on, players and vehicles alike: a player is sent fewer poses of what is far from it, as
-    /// GTA V's update levels do: every pose within 50 m, 20 a second to 150 m, 10 to 300 m, 5 past it
-    /// (`entities::rate_interval_ms`), but every one of what it aims at. Whether this pose of `net` (taken at `t`)
-    /// goes on to player `to`.
-    fn rate_goes(&mut self, to: u16, net: u16, _kind: u8, t: u32, pose: &Pose) -> bool {
-        let Some(me) = self.entities.get(&to) else { return true };
-        let Some((_, my)) = me.pose else { return true };
-        let from = self.watched_pose(to).map_or(f32::INFINITY, |w| w.dist2(pose));
-        let mut every = entities::rate_interval_ms(my.dist2(pose).min(from));
-        // Five a second is 38 m between two poses of a jet: 10 a second as far as it is seen.
-        if every > 100 && self.entities.get(&net).is_some_and(|e| e.flying) {
-            every = 100;
+    /// The viewer already came from the live roster. Close peers get every pose,
+    /// so only more distant peers need the spectator and aiming checks.
+    fn relay_interval(entities: &BTreeMap<u16, Entity>, to: u16, viewer: &Player, pose: &Pose, flying: bool) -> u32 {
+        let Some(me) = entities.get(&to) else { return 0 };
+        let Some((_, my)) = me.pose else { return 0 };
+        let mut every = entities::rate_interval_ms(my.dist2(pose));
+        if every == 0 { return 0; }
+        if let Some(target) = viewer.watches.and_then(|id| entities.get(&id)).filter(|e| e.bucket == viewer.bucket) {
+            if let Some((_, watched)) = target.pose {
+                every = every.min(entities::rate_interval_ms(watched.dist2(pose)));
+            }
+        }
+        // Flying entities need at least 10 updates per second even at long range.
+        if flying {
+            every = every.min(100);
         }
         // What it aims at (its WEAPON node: aiming, and the point within 12 m of this one) comes in full.
         if every > 0 && me.nodes.get(&NODE_WEAPON).and_then(|(_, d)| sync::aim_point(d)).is_some_and(|a| {
@@ -2610,35 +2673,38 @@ impl Core {
         }) {
             every = 0;
         }
-        if every == 0 {
-            self.rate_next.remove(&(to, net));
-            self.rate_sent += 1;
-            return true;
+        every
+    }
+
+    fn forget_queued_poses(&mut self, net: u16) {
+        if let Some(viewers) = self.seers.get(&net) {
+            for id in viewers {
+                if let Some(p) = self.players.get_mut(id) {
+                    p.relay.forget(net);
+                    p.sampled_t.remove(&net);
+                }
+            }
         }
-        let (go, next) = entities::rate_due(self.rate_next.get(&(to, net)).copied(), t, every);
-        self.rate_next.insert((to, net), next);
-        if go {
-            self.rate_sent += 1;
-        } else {
-            self.rate_held += 1;
-        }
-        go
     }
 
     fn flush_relay(&mut self, now: u64) {
-        let mut ready: Vec<u16> = self.relay_out.iter().filter(|(_, (_, due))| *due <= now).map(|(&i, _)| i).collect();
-        // The order of a hash is another one each time, and a simulation could not be run again as it was.
-        ready.sort_unstable();
-        self.relay_last.retain(|i, _| self.players.contains_key(i));
         let max_dgram = self.cfg.max_dgram_bytes.clamp(512, vimp_proto::SNAPSHOT_MAX_BYTES);
-        for i in ready {
-            let Some((mut moved, _)) = self.relay_out.remove(&i) else { continue };
+        while let Some(&(due, i)) = self.relay_due.first() {
+            if due > now { break; }
+            self.relay_due.pop_first();
             let Some(p) = self.players.get_mut(&i) else { continue };
-            self.relay_last.insert(i, now);
-            // A resource can change buckets while a pose is waiting in the batch, before scope is rebuilt.
-            moved.retain(|m| {
-                p.sees.contains(&m.net) && self.entities.get(&m.net).is_some_and(|e| e.bucket == p.bucket)
+            self.network.relay_age_us.record(now.saturating_sub(p.relay.since) * 1000);
+            // Resources can change buckets between scope ticks.
+            let moved = p.relay.take(now, |net| {
+                p.sees.contains(&net) && self.entities.get(&net).is_some_and(|e| e.bucket == p.bucket && e.owner != i)
             });
+            if moved.is_empty() {
+                p.relay.recycle(moved);
+                continue;
+            }
+            if self.sample_network && i % 16 == 1 {
+                network_stats::observe(&mut self.network, &mut p.sampled_t, &moved);
+            }
             let a = p.addr;
             let tok = p.session_token;
             let use_quant = (p.net_caps & blob::NET_QUANT) != 0;
@@ -2650,7 +2716,7 @@ impl Core {
             if use_quant {
                 p.quant_seq = p.quant_seq.wrapping_add(1).max(1);
                 let qseq = p.quant_seq;
-                let chunks = Msg::encode_snapshot_quant_for(p.net_caps, qseq, &moved, ack_opt.take(), max_dgram);
+                let chunks = Msg::encode_snapshot_quant_for_cached(p.net_caps, qseq, &moved, ack_opt.take(), max_dgram, Some(&mut self.quant_cache));
                 for dgram in chunks {
                     self.send_player_raw(a, tok, dgram);
                 }
@@ -2661,49 +2727,7 @@ impl Core {
                     self.send_player_raw(a, tok, dgram);
                 }
             }
-        }
-        self.relay_due = self.relay_out.values().map(|(_, d)| *d).min();
-    }
-
-    /// relay_instant: the reliable items queued by this datagram (events, nodes, seats) go now, not at the next tick,
-    /// and its sender gets its ack now (its resend wait follows the round trip it measures).
-    fn flush_reliable(&mut self, now: u64, from: Option<u16>) {
-        self.hurt_queued = false;
-        let max_dgram = self.cfg.max_dgram_bytes.clamp(512, vimp_proto::SNAPSHOT_MAX_BYTES);
-        let mut sends: Vec<(SocketAddr, u32, Vec<u8>)> = Vec::new();
-        for (&i, p) in self.players.iter_mut() {
-            let tok = p.session_token;
-            // Nothing queued and nothing due for this one (a comparison): skip it, but for the ack it owes the sender.
-            if !p.tx.has_work(now) {
-                if Some(i) == from {
-                    if let Some(a) = p.rx.take_ack() {
-                        sends.push((p.addr, tok, a.encode()));
-                    }
-                }
-                continue;
-            }
-            if (p.net_caps & blob::NET_BATCH) != 0 {
-                let (upto, mask) = p.rx.ack_pair();
-                let batches = p.tx.due_batches(now, 64, max_dgram, upto, mask);
-                if !batches.is_empty() {
-                    p.rx.clear_ack_due();
-                    for m in batches {
-                        sends.push((p.addr, tok, m.encode()));
-                    }
-                }
-            } else {
-                for m in p.tx.due(now, 64) {
-                    sends.push((p.addr, tok, m.encode()));
-                }
-            }
-            if Some(i) == from {
-                if let Some(a) = p.rx.take_ack() {
-                    sends.push((p.addr, tok, a.encode()));
-                }
-            }
-        }
-        for (a, tok, d) in sends {
-            self.send_player_raw(a, tok, d);
+            self.players.get_mut(&i).unwrap().relay.recycle(moved);
         }
     }
 
@@ -2901,6 +2925,8 @@ impl Core {
         self.players.insert(
             id,
             Player {
+                sampled_t: HashMap::new(),
+                relay: Default::default(),
                 addr: from,
                 client_version: self.client_versions.remove(&from),
                 joined_at: now,
@@ -2916,7 +2942,7 @@ impl Core {
                 last_seen: last_seen.clone(),
                 move_sample: None,
                 move_grace_until: 0,
-                tx,
+                tx: reliable::Lane::new(tx, id, generation, &self.reliable),
                 rx: RelRecv::default(),
                 sees: HashSet::new(),
                 sees_spare: HashSet::new(),
@@ -4367,6 +4393,8 @@ impl Core {
         self.crime.vehicle_gone(net);
         for p in self.players.values_mut() {
             vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
+            p.relay.forget(net);
+            p.sampled_t.remove(&net);
             if p.sees.remove(&net) {
                 p.tx.push(Item::Gone { net });
             }
@@ -4504,7 +4532,9 @@ impl Core {
 
     pub fn drop_player(&mut self, id: u16, why: &str) {
         let key = self.pvp_key(id);
-        let Some(p) = self.players.remove(&id) else { return };
+        let Some(mut p) = self.players.remove(&id) else { return };
+        p.tx.schedule(&mut self.reliable, None);
+        if let Some(at) = p.relay.due { self.relay_due.remove(&(at, id)); }
         self.pvp.leave(&key, self.now);
         self.by_addr.remove(&p.addr);
         self.limits.forget(id);
@@ -4675,6 +4705,8 @@ impl Core {
         let epoch = e.epoch;
         let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
+            p.relay.forget(net);
+            p.sampled_t.remove(&net);
             p.sees.remove(&net);
         }
         self.log.push(format!("npc {net}: {} -> {} (epoch {epoch}: {})", self.who(from), self.who(to), owner_reason(reason)));
@@ -4727,6 +4759,8 @@ impl Core {
         let epoch = e.epoch;
         let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
+            p.relay.forget(net);
+            p.sampled_t.remove(&net);
             p.sees.remove(&net);
             p.queue_vehicle_snapshots(net, e);
         }
@@ -5376,7 +5410,7 @@ impl Core {
     pub fn step(&mut self, now: u64) {
         self.record_step(now);
         self.now = now;
-        self.poll(now);
+        self.poll_movement(now);
         self.tick = self.tick.wrapping_add(1);
         let gone: Vec<u16> =
             self.players.iter().filter(|(_, p)| p.last_seen.elapsed(now) > TIMEOUT_MS).map(|(&id, _)| id).collect();
@@ -5437,6 +5471,7 @@ impl Core {
             self.log.push(format!("objects: {} tracked ({} accepted, {} deduped, {} refused)", self.world_objects.len(), o.0, o.1, o.2));
         }
 
+        let scope = self.sample_network.then(Instant::now);
         // The buffers of this tick are the last tick's, emptied: no allocation per player per tick.
         let mut sc = std::mem::take(&mut self.scratch);
         sc.ids.clear();
@@ -5475,7 +5510,7 @@ impl Core {
             let mut sees = std::mem::take(&mut p.sees_spare);
             sees.clear();
             // Who could be in range: from the grid cells around it (the same ones, in the same order, as all of them
-            // would give), or all of them (no pose yet: it sees everyone; or too few for a grid to pay).
+            // would give), or scan small worlds. A session without a pose has no spatial subscriptions yet.
             cand.clear();
             let rin = p.culling_radius.unwrap_or(self.cfg.range_in);
             let rout = p.culling_radius.map_or(self.cfg.range_out, |r| r + RANGE_HYSTERESIS);
@@ -5492,7 +5527,8 @@ impl Core {
                         cand.dedup();
                     }
                 }
-                _ => cand.extend(self.entities.keys().copied()),
+                (Some(_), false) => cand.extend(self.entities.keys().copied()),
+                (None, _) => {}
             }
             for &net in cand.iter() {
                 let Some(e) = self.entities.get(&net) else { continue };
@@ -5503,9 +5539,9 @@ impl Core {
                 if e.bucket != my_bucket {
                     continue;
                 }
-                // A player with no pose yet sees everyone; then within range, with hysteresis.
-                // How near it is to them, or to the player they watch.
-                let near = me.map(|me| me.dist2(&pose).min(watched.map_or(f32::INFINITY, |w| w.dist2(&pose))));
+                let Some(me) = me else { continue };
+                // Spectating adds a second center without moving the observer.
+                let dist_sq = me.dist2(&pose).min(watched.map_or(f32::INFINITY, |w| w.dist2(&pose)));
                 // A script's word for the entity, then for the observer; then how far an aircraft is seen.
                 let own = e.culling_radius.or_else(|| (e.flying && p.culling_radius.is_none()).then(|| self.cfg.aircraft_range.max(rin)));
                 let radius = if p.sees.contains(&net) {
@@ -5513,12 +5549,10 @@ impl Core {
                 } else {
                     own.unwrap_or(rin)
                 };
-                let keep = near.is_none_or(|d| d <= radius * radius);
-                if !keep {
+                if !(dist_sq <= radius * radius) {
                     continue;
                 }
                 sees.insert(net);
-                let dist_sq = near.unwrap_or(0.0);
                 // relay_instant: this tick's newest pose already reached the players who saw the entity.
                 let relayed = e.relayed && e.fresh_since_tick && p.sees.contains(&net);
                 // The poses that came since the last tick before the newest, oldest first (the receiver puts each in
@@ -5579,6 +5613,8 @@ impl Core {
                 p.tx.push(Item::Gone { net });
                 vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
                 self.rate_next.remove(&(id, net));
+                p.relay.forget(net);
+                p.sampled_t.remove(&net);
                 p.prio.forget(net);
                 if self.entities.get(&net).is_some_and(|e| e.kind == ENTITY_PLAYER) {
                     scope_out.push(net);
@@ -5598,6 +5634,9 @@ impl Core {
                         moved.extend_from_slice(&prio_flat[a..b]);
                     }
                 }
+            }
+            if self.sample_network && id % 16 == 1 {
+                network_stats::observe(&mut self.network, &mut p.sampled_t, moved);
             }
             for &other in scope_in.iter() {
                 self.script_in.push(ScriptIn::PlayerScope { for_player: id, other, entered: true });
@@ -5624,7 +5663,7 @@ impl Core {
                 }
                 p.quant_seq = p.quant_seq.wrapping_add(1).max(1);
                 let qseq = p.quant_seq;
-                out.extend(Msg::encode_snapshot_quant_for(p.net_caps, qseq, moved, ack_opt.take(), max_dgram));
+                out.extend(Msg::encode_snapshot_quant_for_cached(p.net_caps, qseq, moved, ack_opt.take(), max_dgram, Some(&mut self.quant_cache)));
             } else {
                 if moved.is_empty() {
                     if ack_opt.is_some() {
@@ -5640,29 +5679,17 @@ impl Core {
                     out.push(Msg::snapshot_with_ack(self.tick, chunk, ack_opt.take()));
                 }
             }
-            if use_batch {
-                let (upto, mask) = p.rx.ack_pair();
-                let batches = p.tx.due_batches(now, 64, max_dgram, upto, mask);
-                if !batches.is_empty() {
-                    p.rx.clear_ack_due();
-                    for m in batches {
-                        out.push(m.encode());
-                    }
-                }
-            } else {
-                for m in p.tx.due(now, 64) {
-                    out.push(m.encode());
-                }
-            }
-            if let Some(a) = p.rx.take_ack() {
-                out.push(a.encode());
-            }
+            p.reliable_packets(now, max_dgram, &mut self.reliable, &mut out);
             for d in out {
                 self.send_player_raw(addr, tok, d);
             }
         }
+        // Every lane was just serviced, including writes from the tick.
+        while self.reliable.inbox.try_recv().is_ok() {}
+        self.quant_cache.clear();
         self.scratch = sc;
         self.rebuild_seers();
+        if let Some(start) = scope { self.network.scope_us.elapsed(start); }
         // Every player had this tick's poses: the next snapshot starts from the newest again.
         for e in self.entities.values_mut() {
             e.fresh.clear();
