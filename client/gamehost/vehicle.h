@@ -29,6 +29,8 @@ void set_vehicle_draw_distance(EntityRef vehicle, int metres);
 bool play_vehicle_radio(EntityRef vehicle, int station);
 // ... and leaves it as the game has it again.
 void release_vehicle_radio(EntityRef vehicle);
+// Whether we turned off the radio of the car we are in. The game goes on naming its station then.
+bool player_radio_off();
 // Which of these bones' parts have come off it: bit i, bones[i] (joaat of the name). A part it never had has not.
 uint16_t vehicle_parts_off(EntityRef vehicle, const uint32_t* bones, int count);
 // Takes one off. vanish: gone at once, else it falls. False: it has no such part, or it is off already.

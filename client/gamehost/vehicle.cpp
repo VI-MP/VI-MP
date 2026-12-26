@@ -82,6 +82,9 @@ bool play_vehicle_radio(EntityRef v, int station) {
     return AUDIO::_0x334FA1E99A0A0520(car, reinterpret_cast<Any>(block)) != FALSE;
 }
 
+// Seen in the game (2026-12-26): true from the moment the driver turns it off to when they turn it on again.
+bool player_radio_off() { return AUDIO::_0x621221D12B11A7C3() != FALSE; }
+
 void release_vehicle_radio(EntityRef v) { _UNNAMED::_0x4ED9D3B85094E07B(Vehicle{v.first, v.second}); }
 
 // Read in the exe (1.0.2.1). 0xD336C4798690C1D2 (entity, bone index; game+0x3C0EBB0): that bone's piece of the vehicle is off;
