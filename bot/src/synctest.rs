@@ -2138,8 +2138,9 @@ impl Lane {
         let intro = stunts::intro_ms(k);
         let from = was.map_or(elapsed, |w| w + 1).max(elapsed.saturating_sub(LATE_MS));
         if !self.script.stopped && now >= self.since && elapsed >= intro && self.script.dead_until.is_none() {
-            // A new round of a fight starts unhurt.
-            if k.fights() && k != Kind::Victim && (elapsed - intro) / round != (from.max(intro) - intro) / round {
+            // The cue window starts one ms after the previous step and may already be in the new round.
+            let new_round = was.is_some_and(|prev| prev.saturating_sub(intro) / round < (elapsed - intro) / round);
+            if k.fights() && k != Kind::Victim && new_round {
                 self.script.hp = stunts::HEALTHY;
                 cl.set_node(id, NODE_HEALTH, health(stunts::HEALTHY, false));
             }
@@ -2283,6 +2284,24 @@ mod tests {
             let a = i as f32 * 0.7;
             let h = heading_of(-a.sin(), a.cos());
             assert!((0.0..std::f32::consts::TAU).contains(&h) && (h.sin() - a.sin()).abs() < 1e-5 && (h.cos() - a.cos()).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn a_fight_resets_even_if_the_last_step_was_one_ms_before_the_round() {
+        for kind in [Kind::Brawl, Kind::Rival, Kind::Held] {
+            let mut cl = Client::new("t");
+            let mut lane = Lane::selected(kind, 0, 2, 2, 1);
+            lane.go(&mut cl, 1, field(), 0);
+            lane.partner = 2;
+            let boundary = lane.since + stunts::intro_ms(kind) + stunts::round_ms(kind);
+            lane.step(&mut cl, 1, boundary - 1);
+            lane.script.hp -= 8;
+            lane.step(&mut cl, 1, boundary + 49);
+            assert_eq!(lane.script.hp, stunts::HEALTHY, "{kind:?}");
+            lane.script.hp -= 8;
+            lane.step(&mut cl, 1, boundary + 99);
+            assert_eq!(lane.script.hp, stunts::HEALTHY - 8, "{kind:?}");
         }
     }
 
