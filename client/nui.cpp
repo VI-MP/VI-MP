@@ -482,8 +482,8 @@ std::string pendingFramesForTest() { return g_out; }
 void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, int cursorMode, bool inFrame,
           bool (*devtoolsOff)()) {
     g_exe = hostExe;
-    g_triedCef = false;
-    g_cefAttempt = false;
+    // The page window may run since the start of the game (vimp.cpp, earlyMain): what was tried for it still counts.
+    if (!g_proc) g_triedCef = g_cefAttempt = false;
     g_log = logFn;
     g_devtoolsOff = devtoolsOff;
     g_ingameWanted = ingame;
@@ -509,6 +509,8 @@ bool keyboardTaken() {
 }
 
 bool cursorTaken() { return nuisurf::launcherShown() || (!g_failed && !g_focusRes.empty() && g_cursor && !keepInputOf(g_focusRes)); }
+
+void warm() { start(); }
 
 void page(const std::string& res, const std::string& path, const std::map<std::string, std::string>& files) {
     start();

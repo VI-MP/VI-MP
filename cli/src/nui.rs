@@ -1392,7 +1392,8 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                 // handle disappeared, e.g. fullscreen/borderless toggle): the one vimp.dll passed can be
                 // another window of the game (larp's monitor-sized backdrop), or the game can remake its own.
                 let game_gone = game != 0 && unsafe { IsWindow(game) } == 0;
-                if game_gone || looked_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(1)) {
+                // Started before the game had a window (client/early.h): at each tick until there is one.
+                if game == 0 || game_gone || looked_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(1)) {
                     looked_at = Some(std::time::Instant::now());
                     let found = find_game_window(game_pid);
                     if found != 0 && found != game {

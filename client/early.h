@@ -19,6 +19,11 @@ constexpr uint64_t kGiveUpMs = 180000;
 // either side of the keyboard or as both.
 constexpr int kKeys[] = {0x10 /* VK_SHIFT */, 0xA0 /* VK_LSHIFT */, 0x0D /* VK_RETURN */};
 
+// The page is drawn into the game's own frame (nui_frame.h), which needs Direct3D 12 in the process: asked for before,
+// it would go to a window over the game for the whole session. A layer without it gets that window after a while.
+constexpr uint64_t kNoDirect3dMs = 5000;
+inline bool mayShow(bool direct3d, uint64_t windowAt, uint64_t now) { return direct3d || now - windowAt >= kNoDirect3dMs; }
+
 struct Presses {
     uint64_t next = 0;
     int n = 0;

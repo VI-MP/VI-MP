@@ -169,7 +169,8 @@ int main() {
     const float after = play(t, 800);
     std::printf("plain: before %.5f, quiet %.5f, after %.5f\n", before, during, after);
     check(before > 0, "the tone is heard");
-    check(during == 0, "nothing is heard while it is on");
+    // Not zero: some sound drivers add a trace of their own to silence (6e-10 on a Realtek).
+    check(during < before / 1000, "nothing is heard while it is on");
     check(after > 0, "the tone is heard again");
     t.client->Stop();
     Spatial s;

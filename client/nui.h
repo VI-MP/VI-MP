@@ -50,6 +50,8 @@ bool keyboardTaken();
 // A page holds the cursor without SetNuiFocusKeepInput (either mode): the game must not read the mouse, so its camera
 // does not turn and its clicks do not land under the page (mouseblock.h).
 bool cursorTaken();
+// Starts the page window with no page in it yet: the next page() shows at once instead of after the browser's start.
+void warm();
 // A resource with a page started: its files go over and the page opens (the helper starts the first time).
 void page(const std::string& res, const std::string& path, const std::map<std::string, std::string>& files);
 // It stopped: its page goes, and with it the focus it held.

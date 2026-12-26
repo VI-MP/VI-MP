@@ -11471,40 +11471,50 @@ std::atomic<bool> g_earlyStop{false};
 HANDLE g_earlyThread = nullptr;
 std::string g_earlyShown;  // the resource whose page is up
 
+// An environment variable `vimp play` set, empty without it.
+std::wstring earlyEnv(const wchar_t* name) { return datadir::env(name); }
+
 DWORD WINAPI earlyMain(void*) {
-    wchar_t dir[1024];
-    const DWORD got = GetEnvironmentVariableW(L"VIMP_LOADSCREEN_DIR", dir, sizeof dir / sizeof dir[0]);
-    char host[1024];
-    const DWORD hostLen = GetEnvironmentVariableA("VIMP_NUI_HOST", host, sizeof host);
+    const auto log = [](const char* line) { logf("%s", line); };
+    const std::string host = kit::narrow(earlyEnv(L"VIMP_NUI_HOST").c_str());
+    const std::wstring dir = earlyEnv(L"VIMP_LOADSCREEN_DIR");
+    loadscreen::Folder screen;
+    bool ready = false;
+    WSADATA wsa;
+    if (!host.empty() && !dir.empty() && WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
+        std::string why;
+        ready = loadscreen::readFolder(std::filesystem::path(dir), screen, why);
+        if (!ready) logf("early: the launcher's loading screen is not usable: %s", why.c_str());
+    }
+    if (ready) {
+        // What takes a moment is done while the game has no window yet: the browser's start, and finding its sound.
+        nui::init(host, log, true, 0, true, nullptr);
+        // Before the page window starts: it is told there whether the server is on the player's own network.
+        nui::mediaInit(datadir::ansi(datadir::of(g_self)) + "vimp-nui-media.txt", kit::narrow(earlyEnv(L"VIMP_SERVER").c_str()));
+        nui::warm();
+        quiet::find();
+    }
     uint64_t windowAt = 0;
     early::Presses presses;
-    WSADATA wsa;
-    const bool net = WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
     while (!g_earlyStop.load(std::memory_order_acquire)) {
         const uint64_t now = GetTickCount64();
         if (!windowAt) {
             if (!gamewindow::find()) {
-                Sleep(50);
+                Sleep(20);
                 continue;
             }
             windowAt = now;
             logf("early: the game's window is here");
-            if (net && hostLen > 0 && hostLen < sizeof host && got > 0 && got < sizeof dir / sizeof dir[0]) {
-                loadscreen::Folder f;
-                std::string why;
-                if (loadscreen::readFolder(std::filesystem::path(std::wstring(dir, got)), f, why)) {
-                    nui::init(host, [](const char* line) { logf("%s", line); }, true, 0, true, nullptr);
-                    nui::page(f.res, f.page, f.files);
-                    if (!f.message.empty()) nui::message(f.res, f.message);
-                    g_earlyShown = f.res;
-                    const quiet::Ways w = quiet::on();
-                    logf("early: the game's sound is off (its spatial streams: %s, plain ones: %s)", w.spatial ? "yes" : "no",
-                         w.plain ? "yes" : "no");
-                    logf("early: the loading screen of %s shows from the start of the game", f.res.c_str());
-                } else {
-                    logf("early: the launcher's loading screen is not usable: %s", why.c_str());
-                }
-            }
+        }
+        // Drawn into the game's frame, so once the game has Direct3D (nui_frame.h); without it, over its window.
+        if (ready && g_earlyShown.empty() &&
+            early::mayShow(GetModuleHandleW(L"d3d12.dll") && GetModuleHandleW(L"dxgi.dll"), windowAt, now)) {
+            nui::page(screen.res, screen.page, screen.files);
+            if (!screen.message.empty()) nui::message(screen.res, screen.message);
+            g_earlyShown = screen.res;
+            const quiet::Ways w = quiet::on();
+            logf("early: the loading screen of %s shows from the start of the game; the game's sound is off (spatial: %s, plain: %s)",
+                 screen.res.c_str(), w.spatial ? "yes" : "no", w.plain ? "yes" : "no");
         }
         if (early::gaveUp(windowAt, now)) {
             logf("early: the world is not up after %llu s: the screen is the player's again", early::kGiveUpMs / 1000);
@@ -11521,9 +11531,10 @@ DWORD WINAPI earlyMain(void*) {
             if (presses.n == 1)
                 logf("early: the start screen's button is pressed for the player%s", sent ? "" : ": no module reads the keyboard");
         }
-        nui::poll([](const std::string&, const std::string&, const std::string&, uint32_t id, const std::string&) {
-            nui::reply(id, "{}");
-        });
+        if (!g_earlyShown.empty())
+            nui::poll([](const std::string&, const std::string&, const std::string&, uint32_t id, const std::string&) {
+                nui::reply(id, "{}");
+            });
         Sleep(10);
     }
     logf("early: %d presses", presses.n);
