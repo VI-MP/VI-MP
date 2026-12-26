@@ -85,17 +85,41 @@ bool refTable(uint32_t& capacity, uint32_t& used) {
            readU32(table + 0x10, used);
 }
 
-// Whether one more reference may be made. Said once each time a limit is reached.
+// The game's maker. Mode 0: only a reference the entity has; 2: else a new one.
+bool guardedRef(uintptr_t obj, Entity& out, int mode) {
+    out = Entity{};
+    const uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
+    if (!base || !obj) return false;
+    __try {
+        reinterpret_cast<void (*)(uintptr_t, Entity*, int)>(base + kMakeRefRva)(obj, &out, mode);
+        return out.valid();
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// How many entities of a pool have a reference already; none is made.
+int refsOf(int type) {
+    int n = 0;
+    for (uintptr_t p : poolEntries(type, 8192)) {
+        Entity e;
+        n += guardedRef(p, e, 0);
+    }
+    return n;
+}
+
+// Whether one more reference may be made. Said once each time a limit is reached, with who holds them.
 bool refRoom(refbudget::For who) {
-    static bool saidOf[2] = {};
-    bool& said = saidOf[who == refbudget::For::List];
+    static bool saidOf[3] = {};
+    bool& said = saidOf[static_cast<int>(who)];
     uint32_t capacity = 0, used = 0;
     refTable(capacity, used);
     const uint32_t room = refbudget::room(capacity, used, who);
     if (!room && !said) {
         said = true;
-        logf("references: %u of %u in use: no new ones for %s until some are free", used, capacity,
-             who == refbudget::For::List ? "the objects of GetGamePool" : "the game's own entities");
+        logf("references: %u of %u in use (%d vehicles, %d people, %d objects): no new ones for %s until some are free", used, capacity,
+             refsOf(2), refsOf(3), refsOf(4),
+             who == refbudget::For::List      ? "the objects of GetGamePool"
+             : who == refbudget::For::Objects ? "objects near us"
+                                              : "the game's own entities");
     } else if (said && room > capacity / 8) {
         said = false;
     }
@@ -104,23 +128,33 @@ bool refRoom(refbudget::For who) {
 
 // The reference the entity has, else a new one while refRoom allows it.
 bool guardedMakeRef(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
-    out = Entity{};
-    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
-    if (!base || !obj) return false;
-    using Fn = void (*)(uintptr_t, Entity*, int);
-    __try {
-        const auto make = reinterpret_cast<Fn>(base + kMakeRefRva);
-        make(obj, &out, 0);  // only one it has
-        if (out.valid() || !refRoom(who)) return out.valid();
-        make(obj, &out, 2);
-        return out.valid();
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return guardedRef(obj, out, 0) || (refRoom(who) && guardedRef(obj, out, 2));
 }
 
 // A reference for a pool pointer, checked both ways; false: not usable.
 bool refOf(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
     if (!guardedMakeRef(obj, out, who)) return false;
     return resolveEntity(&out) == obj && ENTITY::DOES_ENTITY_EXIST(out);
+}
+
+struct ObjectAt {
+    uintptr_t ptr = 0;
+    float at[3] = {};
+    float d2 = 0;  // from us, squared
+};
+
+// The game's objects, the nearest first: they get a reference before the far ones when few are left.
+std::vector<ObjectAt> objectsByDistance(const float us[3]) {
+    std::vector<ObjectAt> out;
+    for (uintptr_t p : poolEntries(4, 2048)) {
+        ObjectAt o;
+        if (!population::entityPos(p, o.at[0], o.at[1], o.at[2])) continue;
+        o.ptr = p;
+        for (int i = 0; i < 3; ++i) o.d2 += (o.at[i] - us[i]) * (o.at[i] - us[i]);
+        if (std::isfinite(o.d2)) out.push_back(o);
+    }
+    std::sort(out.begin(), out.end(), [](const ObjectAt& a, const ObjectAt& b) { return a.d2 < b.d2; });
+    return out;
 }
 
 bool stillNew(uintptr_t p);  // below: a person made a moment ago, not judged yet
