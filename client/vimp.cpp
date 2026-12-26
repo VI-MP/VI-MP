@@ -11439,23 +11439,23 @@ void scriptMain() {
         env.askPlayerModel = [](uint64_t model) { return askPlayerModel(model); };
         env.playerModelState = []() { return playerModelState(); };
         env.walletCash = [](int64_t& amount) {
-            const Ped me = PLAYER::PLAYER_PED_ID();
+            const Ped me = pedread::local_ped();
             return me.valid() ? native_wallet::cash(&me, amount) : "no_player";
         };
         env.addWalletCash = [](int64_t amount, int64_t& paid) {
-            const Ped me = PLAYER::PLAYER_PED_ID();
+            const Ped me = pedread::local_ped();
             const char* error = me.valid() ? native_wallet::add(&me, amount, paid) : "no_player";
             if (!error) logf("wallet: a resource paid %lld in", static_cast<long long>(paid));
             return error;
         };
         env.takeWalletCash = [](int64_t amount, int64_t& taken) {
-            const Ped me = PLAYER::PLAYER_PED_ID();
+            const Ped me = pedread::local_ped();
             const char* error = me.valid() ? native_wallet::take(&me, amount, taken) : "no_player";
             logf("wallet: a resource takes %lld out: %s, %lld out", static_cast<long long>(amount), error ? error : "ok", static_cast<long long>(taken));
             return error;
         };
         env.setWalletCash = [](int64_t amount, int64_t& target) {
-            const Ped me = PLAYER::PLAYER_PED_ID();
+            const Ped me = pedread::local_ped();
             const char* error = me.valid() ? native_wallet::set(&me, amount, target) : "no_player";
             logf("wallet: a resource sets %lld: %s, %lld", static_cast<long long>(amount), error ? error : "ok", static_cast<long long>(target));
             return error;
@@ -11733,11 +11733,12 @@ void scriptMain() {
         logf("blips: custom labels unavailable, check %s", reason);
     else
         logf("blips: custom labels ready");
-    if (const char* reason = native_interactions::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+    const uintptr_t image = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
+    if (const char* reason = native_interactions::init(image, ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("interactions: 3d menu bridge unavailable, check %s", reason);
     else
         logf("interactions: 3d menu bridge ready");
-    if (const char* reason = native_wallet::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+    if (const char* reason = native_wallet::init(image, ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("wallet: paying cash in unavailable, check %s", reason);
     else
         logf("wallet: paying cash in ready");
