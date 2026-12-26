@@ -292,6 +292,10 @@ target_compile_options(propshare_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(interp_test interp_test.cpp)
 target_compile_options(interp_test PRIVATE /W4 /EHsc /utf-8)
 
+# smoothride_test: smoothride.h (the car we ride in as a passenger, without steps) on a made-up drive, no game.
+add_executable(smoothride_test smoothride_test.cpp)
+target_compile_options(smoothride_test PRIVATE /W4 /EHsc /utf-8)
+
 # netlost_test: netlost.h (the connection-lost box and its countdown), no game.
 add_executable(netlost_test netlost_test.cpp)
 target_compile_options(netlost_test PRIVATE /W4 /EHsc /utf-8)
