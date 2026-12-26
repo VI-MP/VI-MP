@@ -52,6 +52,16 @@ void set_vehicle_searchlight(EntityRef v, bool on) {
     VEHICLE::_0x656F4E4D7BF52DB0(Vehicle{v.first, v.second}, on ? TRUE : FALSE, FALSE, FALSE);
 }
 
+// _SET_VEHICLE_MUD_LEVEL (vehicle, 0..1; game+0x4AA1020) writes +0xBC of what the vehicle is drawn with, next to its dirt
+// (+0xA4), and ignores anything outside; 0x0A701377E82B5CF3 (vehicle; game+0x4AAEEA0) returns that same field.
+float vehicle_mud(EntityRef v) {
+    return _UNNAMED::_0x0A701377E82B5CF3(Vehicle{v.first, v.second});
+}
+
+void set_vehicle_mud(EntityRef v, float level) {
+    VEHICLE::_SET_VEHICLE_MUD_LEVEL(Vehicle{v.first, v.second}, level);
+}
+
 // Each compares the type in the model's info (+0x1DC, which a vehicle keeps at +0xFA): 1 for a plane (game+0x213BCE0), 5 for a helicopter (game+0x213BD70). Lists of names have the last
 // one, 0x6241EB3F464A92E9, as IS_THIS_MODEL_A_CAR; the rotor natives (game+0x5A52A20) take types 5 and 6 only.
 bool vehicle_model_flies(std::uint64_t model) {

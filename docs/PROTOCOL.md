@@ -1079,7 +1079,8 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
   IS_VEHICLE_SEARCHLIGHT_ON; also after 0.3.9, bit 5: parts have come off, and `u16 parts` follows, one bit for each of
   the bones bumper_f, bumper_r, wing_lf, wing_rf, wing_lr, wing_rr, mirror_l, mirror_r, spoiler, exhaust, misc_a, misc_b
   and misc_c, in that order, whose piece is off; bit 6: `u8 windows` follows, after `u16 parts` when there is one: which of
-  the windows gone are only rolled down). A copy rolls those down and up instead of breaking them and being repaired. The same parts come off a copy; they are put back by the game's repair
+  the windows gone are only rolled down; after 0.4.0-beta.2, bit 7: `u8 mud` follows, after those: the mud on the
+  vehicle, 0..15 as the dirt; a copy whose driver never says it keeps its own). A copy rolls those down and up instead of breaking them and being repaired. The same parts come off a copy; they are put back by the game's repair
   once its driver's has them again and is whole. A copy takes its driver's dirt, lowers or raises its
   roof, and is set on fire (START_ENTITY_FIRE) while its driver's burns; a fire lit that way is put out when its
   driver's is. An older reader stops before them; a

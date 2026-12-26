@@ -123,7 +123,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D14 | A car on fire | Untested | The copy burns while its driver's car does | 70 |
 | D15 | Convertible roof up or down | Untested | The copy lowers and raises its roof with its driver | 70 |
 | D16 | Car alarm | Partial | The copy of the very car sounds, also one made up to 30 s after it began. Before, the copy was only told it has an alarm (`SET_VEHICLE_ALARM`), which sounds nothing, and any car within 3 m was. The copy's alarm ends when its driver's does; before, it sounded on. Seen in the game with a bot, not with two players | 75 |
-| D17 | Dirt, a washed car | Untested | The copy takes its driver's dirt, in 16 steps | 75 |
+| D17 | Dirt, a washed car | Untested | The copy takes its driver's dirt, in 16 steps, and now its mud too, which the game keeps apart: before, each game put its own on the copy. Read and written through the same field, checked in the exe; told and passed on with bots; not yet checked in the game | 75 |
 | D18 | Fuel, battery (if the game has them) | Untested | How full a vehicle's petrol tank is goes with it: everyone's copy has it, and so does who drives it next or joins later (node FUEL, #582). Also when a script fills or empties it. Measured with bots; not yet checked in the game. Batteries are not covered | 50 |
 
 ## Kinds of vehicle
