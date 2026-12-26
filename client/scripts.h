@@ -306,6 +306,8 @@ struct JoinProgress {
     size_t fileCount = 0;
     size_t resourceCount = 0;   // resources that have at least one file
     size_t startedCount = 0;    // resources that got START
+    uint64_t askedBytes = 0;    // of the files this game did not have
+    uint64_t cameBytes = 0;     // and of those, what is here
     std::string current;        // last "res/path" or "Starting res"
     std::vector<std::string> log;
 };

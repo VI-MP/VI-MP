@@ -230,6 +230,7 @@ std::deque<std::string> g_joinLog;
 size_t g_resourcesStarted = 0;
 std::string g_currentFile;
 uint64_t g_lastFileAt = 0;
+uint64_t g_askedBytes = 0, g_cameBytes = 0;  // of the files this game did not have, in this join
 uint64_t g_scriptsHelloAt = 0;
 
 // The resource cache (filecache.h): VIMP_CACHE_DIR, set by the vimp.exe that started the game. Empty: no cache, and
@@ -238,7 +239,7 @@ std::filesystem::path g_cacheDir;
 // The files a resource still waits for (asked with KIND_FILE_WANT), and its START when it came before them: it
 // runs once the last one is in.
 struct Waiting {
-    std::set<std::string> paths;
+    std::map<std::string, uint32_t> paths;  // and their sizes
     bool start = false;
     std::vector<std::string> scripts;
 };
@@ -4614,7 +4615,10 @@ bool wanted(const std::string& res, const std::string& path) {
 void arrived(const std::string& res, const std::string& path) {
     auto w = g_waiting.find(res);
     if (w == g_waiting.end()) return;
-    w->second.paths.erase(path);
+    if (auto f = w->second.paths.find(path); f != w->second.paths.end()) {
+        g_cameBytes += f->second;
+        w->second.paths.erase(f);
+    }
     if (!w->second.paths.empty()) return;
     Waiting done = std::move(w->second);
     g_waiting.erase(w);
@@ -4768,7 +4772,10 @@ void onBlob(uint8_t kind, const std::vector<uint8_t>& body) {
         put(res);
         put(path);
         want.insert(want.end(), h.begin(), h.end());
-        g_waiting[res].paths.insert(path);
+        if (auto& asked = g_waiting[res].paths[path]; !asked) {
+            asked = std::max(size, 1u);
+            g_askedBytes += asked;
+        }
         g_currentFile = res + "/" + path;
         g_lastFileAt = GetTickCount64();
         if (g_env.sendBlob) g_env.sendBlob(KIND_FILE_WANT, want);
@@ -5056,6 +5063,7 @@ void reset() {
     g_resourcesStarted = 0;
     g_currentFile.clear();
     g_lastFileAt = 0;
+    g_askedBytes = g_cameBytes = 0;
     g_scriptsHelloAt = 0;
 }
 
@@ -5183,6 +5191,8 @@ JoinProgress joinProgress() {
         j.fileCount += files.size();
     }
     j.startedCount = g_resourcesStarted;
+    j.askedBytes = g_askedBytes;
+    j.cameBytes = g_cameBytes;
     j.current = g_currentFile;
     j.log.assign(g_joinLog.begin(), g_joinLog.end());
     return j;
@@ -5221,7 +5231,8 @@ void loadscreenClose(const char* why) {
 bool joinBusy() {
     const uint64_t now = GetTickCount64();
     const size_t resN = g_files.size();
-    if (g_scriptsHelloAt && now - g_scriptsHelloAt < 60000) {
+    // A minute with no file coming: whatever is missing then is not waited for any more.
+    if (g_scriptsHelloAt && now - std::max(g_scriptsHelloAt, g_lastFileAt) < 60000) {
         if (resN == 0) return true;
         if (g_resourcesStarted < resN || !g_waiting.empty()) return true;
         if (g_lastFileAt && now - g_lastFileAt < 500) return true;

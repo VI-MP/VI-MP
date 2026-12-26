@@ -4,8 +4,9 @@
 // start screen waits for: a player who came with `vimp play` has already said where they are going.
 //
 // This file is when to press what (early_test.cpp). The key is the game's alone (keyfilter::press): another window in
-// front gets nothing, and the start goes on behind it. It stops for good after kGiveUpMs: a game that waits for
-// something else then (a sign-in, a warning) is the player's, with the loading screen out of the way.
+// front gets nothing, and the start goes on behind it. It stops for good once nothing moved for kGiveUpMs: a game that
+// waits for something else then (a sign-in, a warning) is the player's, with the loading screen out of the way. A
+// first start that makes its shaders for ten minutes moves all along (loadprogress.h counts them).
 #pragma once
 #include <cstdint>
 
@@ -29,11 +30,12 @@ struct Presses {
     int n = 0;
 };
 
-inline bool gaveUp(uint64_t windowAt, uint64_t now) { return now - windowAt >= kGiveUpMs; }
+// `movedAt`: when the start last got further (the window came, a shader was done, the shaders were all done).
+inline bool gaveUp(uint64_t movedAt, uint64_t now) { return now - movedAt >= kGiveUpMs; }
 
 // The key to press now, 0 for none. `windowAt`: when the game's window came.
 inline int keyNow(Presses& p, uint64_t windowAt, uint64_t now) {
-    if (now - windowAt < kFirstMs || gaveUp(windowAt, now) || now < p.next) return 0;
+    if (now - windowAt < kFirstMs || now < p.next) return 0;
     p.next = now + kEveryMs;
     return kKeys[p.n++ % (sizeof kKeys / sizeof kKeys[0])];
 }

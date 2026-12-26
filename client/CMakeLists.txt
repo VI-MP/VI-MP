@@ -312,6 +312,10 @@ target_compile_options(loadscreen_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(early_test early_test.cpp)
 target_compile_options(early_test PRIVATE /W4 /EHsc /utf-8)
 
+# loadprogress_test: loadprogress.h (how far the loading is, for the server's loading screen), no game.
+add_executable(loadprogress_test loadprogress_test.cpp)
+target_compile_options(loadprogress_test PRIVATE /W4 /EHsc /utf-8)
+
 # quiet_test: quiet.h (the game's sound off under the loading screen), no game; needs a sound device to check anything.
 add_executable(quiet_test quiet_test.cpp)
 target_link_libraries(quiet_test PRIVATE ole32)

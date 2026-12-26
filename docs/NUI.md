@@ -348,8 +348,8 @@ Until the world is up no script of the game runs, so a thread of VI:MP's own doe
 `client/vimp.cpp`). It also presses the button the game's start screen waits for (Shift and Enter in turn, as the game
 layer reads them; no other window gets the key), whether or not the server has a loading screen, and turns the game's
 own sound off while the page is up (`client/quiet.h`; the page's sound is heard, and Windows' volume mixer is not
-touched). If the world is not up after three minutes the page goes and the sound comes back, so the player sees what
-the game waits for. Only in a game started by `vimp play`: one opened from the layer's own launcher starts as always.
+touched). If the start gets no further for three minutes the page goes and the sound comes back, so the player sees
+what the game waits for. Only in a game started by `vimp play`: one opened from the layer's own launcher starts as always.
 
 While it shows, VI:MP draws none of its own interface over it (the join screen, the player list, the chat, the badge,
 what resources draw), the chat does not open and the game gets no keys. It closes:
@@ -366,7 +366,21 @@ what resources draw), the chat does not open and the game gets no keys. It close
 | `ShutdownLoadingScreenNui()` | Closes it, as in FiveM. FiveM's `ShutdownLoadingScreen()` is the game's own native and does not touch the page |
 | `VimpIsLoadingScreenShown()` | VI:MP's own: whether it still shows. FiveM's `GetIsLoadingScreenActive()` is the game's native |
 
-Not there: FiveM's `loadProgress` messages and `window.nuiHandoverData`. The page starts about a
+How far the loading is comes as FiveM's `loadProgress` message, a few times a second from the game's window until the
+player is in (`client/loadprogress.h`):
+
+```js
+{ type: 'loadProgress', eventName: 'loadProgress', loadFraction: 0.42, stage: 'shaders', done: 57984, total: 100154 }
+```
+
+`loadFraction` (0 to 1, never back) is the share of the wait that has passed: 0.5 is half way in time. `stage` is
+`shaders`, `game` (the game loads), `join` (the server and its resources), `world`, then `done` with 1. The shaders are
+really counted, from the game layer's log (larp and VODKA write it), and so are the bytes of the resources' files when
+4 MB or more have to come during `join` (the launcher's Connect brings them before the game; `vimp play` alone does
+not): `done` and `total` come with those two only. The rest has no count: each stage is set against its middle time in
+the last three starts on this PC, kept in `vimp-load.txt` in the client's data folder. An older client sends none of these.
+
+Not there: `window.nuiHandoverData`. The page starts about a
 second after the game's window: until then the game's own start can show.
 
 ## Live game view in a resource page

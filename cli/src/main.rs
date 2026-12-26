@@ -1643,6 +1643,8 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             return fail(format!("cannot use {}: {e}", log.display()));
         }
     };
+    // The client reads there how many shaders are left, for the loading screen's percentage (client/loadprogress.h).
+    env.insert("VIMP_PLAY_LOG".into(), std::path::absolute(&log).unwrap_or_else(|_| log.clone()).display().to_string());
     // Our own stdout/stderr may be a pipe a caller reads to the end: the game must not inherit it, or the
     // caller waits until the game closes.
     no_inherit_std();

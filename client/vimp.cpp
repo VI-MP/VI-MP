@@ -121,6 +121,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "joincard_html.h"  // kJoinCardHtml: client/joincard.html
 #include "loadscreen.h"
 #include "early.h"
+#include "loadprogress.h"
 #include "quiet.h"
 #include "nui_frame.h"
 #include "mouseblock.h"
@@ -10528,6 +10529,7 @@ void personalStep(Ped me, uint64_t now) {
     for (auto& n : g_personal.names) nui::personalMessage(n, json);
 }
 
+void loadStep(uint64_t now);  // the loading screen's percentage
 void tickBody();
 // A pass of ours over 500 ms: the game stood still for it (a copy being made waits up to 300 ticks).
 // vimp_stream.dll (the server's streamed files, vimp_stream.cpp), when the launcher put it in the mods folder: what
@@ -11336,6 +11338,7 @@ void tickBody() {
         const loadscreen::Close c = loadscreen::decide(scripts::loadscreenManual(), out, inAt, now);
         if (c != loadscreen::Close::No) scripts::loadscreenClose(loadscreen::closeWhy(c));
     }
+    loadStep(GetTickCount64());
     // The game's own start is over with it: its sound is back (quiet.h, earlyMain).
     if (!scripts::loadscreenUp())
         if (quiet::off())
@@ -11471,6 +11474,67 @@ std::atomic<bool> g_earlyStop{false};
 HANDLE g_earlyThread = nullptr;
 std::string g_earlyShown;  // the resource whose page is up
 
+// How far the loading is (loadprogress.h), told to the loading screen's page: by earlyMain, then by tickBody.
+loadprogress::Meter g_load;
+loadprogress::ShaderLog g_loadShaders;
+std::string loadTimesFile() { return datadir::ansi(datadir::of(g_self)) + "vimp-load.txt"; }
+
+void loadSay(uint64_t now, void (*say)(const std::string&)) {
+    static uint64_t next = 0;
+    static std::string said;
+    if (now < next && g_load.running()) return;
+    next = now + 250;
+    uint64_t done = 0, total = 0;
+    if (g_load.stage() == loadprogress::kShaders && g_loadShaders.fraction() >= 0) {
+        done = g_loadShaders.done();
+        total = g_loadShaders.total();
+    } else if (g_load.stage() == loadprogress::kJoin) {
+        const scripts::JoinProgress j = scripts::joinProgress();
+        if (j.askedBytes >= loadprogress::kManyBytes && j.cameBytes < j.askedBytes) {
+            done = j.cameBytes;
+            total = j.askedBytes;
+            g_load.counted(static_cast<double>(done) / static_cast<double>(total), now);
+        }
+    }
+    const std::string m = loadprogress::message(g_load.fraction(now), g_load.stage(), done, total);
+    if (m == said) return;
+    said = m;
+    say(m);
+}
+
+// Every tick from the start of our script until the player is in.
+void loadStep(uint64_t now) {
+    if (!g_load.running()) return;
+    g_load.enter(loadprogress::kJoin, now);
+    if (g_myId >= 0 && !scripts::joinBusy() && scripts::joinProgress().startedCount) g_load.enter(loadprogress::kWorld, now);
+    if (ui::g_joinScreenDone && g_load.finish(now)) {
+        if (FILE* f = _fsopen(loadTimesFile().c_str(), "wb", _SH_DENYWR)) {
+            const std::string kept = g_load.usual.text();
+            std::fwrite(kept.data(), 1, kept.size(), f);
+            std::fclose(f);
+        }
+    }
+    loadSay(now, scripts::loadscreenMessage);
+}
+
+// What the game layer wrote in its log since the last call (the launcher made it: VIMP_PLAY_LOG).
+struct LayerLog {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    explicit LayerLog(const std::wstring& path) {
+        if (!path.empty())
+            file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    }
+    ~LayerLog() {
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    }
+    void step() {
+        if (file == INVALID_HANDLE_VALUE) return;
+        char buf[16384];
+        DWORD got = 0;
+        for (int i = 0; i < 64 && ReadFile(file, buf, sizeof buf, &got, nullptr) && got; ++i) g_loadShaders.feed(buf, got);
+    }
+};
+
 // An environment variable `vimp play` set, empty without it.
 std::wstring earlyEnv(const wchar_t* name) { return datadir::env(name); }
 
@@ -11494,8 +11558,9 @@ DWORD WINAPI earlyMain(void*) {
         nui::warm();
         quiet::find();
     }
-    uint64_t windowAt = 0;
+    uint64_t windowAt = 0, movedAt = 0, shaders = 0;
     early::Presses presses;
+    LayerLog layer(earlyEnv(L"VIMP_PLAY_LOG"));
     while (!g_earlyStop.load(std::memory_order_acquire)) {
         const uint64_t now = GetTickCount64();
         if (!windowAt) {
@@ -11503,8 +11568,22 @@ DWORD WINAPI earlyMain(void*) {
                 Sleep(20);
                 continue;
             }
-            windowAt = now;
+            windowAt = movedAt = now;
             logf("early: the game's window is here");
+            if (std::ifstream times(loadTimesFile()); times) {
+                std::stringstream kept;
+                kept << times.rdbuf();
+                g_load.usual.load(kept.str());
+            }
+            g_load.start(now);
+        }
+        layer.step();
+        if (g_load.stage() == loadprogress::kShaders) {
+            if (g_loadShaders.done() != shaders) shaders = g_loadShaders.done(), movedAt = now;
+            g_load.counted(g_loadShaders.fraction(), now);
+            // A layer that says nothing of its shaders: they are taken to be done after their usual time.
+            if (g_loadShaders.told() ? g_loadShaders.drained() : now - windowAt >= g_load.usual.ms(loadprogress::kShaders))
+                g_load.enter(loadprogress::kGame, now), movedAt = now;
         }
         // Drawn into the game's frame, so once the game has Direct3D (nui_frame.h); without it, over its window.
         if (ready && g_earlyShown.empty() &&
@@ -11516,8 +11595,8 @@ DWORD WINAPI earlyMain(void*) {
             logf("early: the loading screen of %s shows from the start of the game; the game's sound is off (spatial: %s, plain: %s)",
                  screen.res.c_str(), w.spatial ? "yes" : "no", w.plain ? "yes" : "no");
         }
-        if (early::gaveUp(windowAt, now)) {
-            logf("early: the world is not up after %llu s: the screen is the player's again", early::kGiveUpMs / 1000);
+        if (early::gaveUp(movedAt, now)) {
+            logf("early: nothing moved for %llu s and the world is not up: the screen is the player's again", early::kGiveUpMs / 1000);
             quiet::off();
             if (!g_earlyShown.empty()) nui::drop(g_earlyShown);
             for (int i = 0; i < 50 && !g_earlyStop.load(std::memory_order_acquire); ++i) {
@@ -11531,10 +11610,12 @@ DWORD WINAPI earlyMain(void*) {
             if (presses.n == 1)
                 logf("early: the start screen's button is pressed for the player%s", sent ? "" : ": no module reads the keyboard");
         }
-        if (!g_earlyShown.empty())
+        if (!g_earlyShown.empty()) {
+            loadSay(now, [](const std::string& m) { nui::message(g_earlyShown, m); });
             nui::poll([](const std::string&, const std::string&, const std::string&, uint32_t id, const std::string&) {
                 nui::reply(id, "{}");
             });
+        }
         Sleep(10);
     }
     logf("early: %d presses", presses.n);
