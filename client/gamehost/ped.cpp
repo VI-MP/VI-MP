@@ -96,4 +96,11 @@ void clear_stars(EntityRef ped) { PLAYER::CLEAR_PLAYER_WANTED_LEVEL({ped.first, 
 float sweat(EntityRef ped) { return PED::_0x3EBFABE9D5A7677E(Ped{ped.first, ped.second}); }
 void set_sweat(EntityRef ped, float amount) { PED::SET_PED_SWEAT(Ped{ped.first, ped.second}, amount); }
 
+// Read in the exe (1.0.2.1): both look up the same part of the ped (game+0x50DBE50, by its id) and answer 0 without it;
+// _GET_PED_STAMINA (game+0x4BCD8D0) returns its float at +0x58, _GET_PED_MAX_STAMINA (game+0x4BCD340) the one at +0x50.
+// _RESTORE_PED_STAMINA (game+0x4BD54C0) adds that many times the most, so 1 fills it.
+float stamina(EntityRef ped) { return PED::_GET_PED_STAMINA(Ped{ped.first, ped.second}); }
+float most_stamina(EntityRef ped) { return PED::_GET_PED_MAX_STAMINA(Ped{ped.first, ped.second}); }
+void rest(EntityRef ped) { PED::_RESTORE_PED_STAMINA(Ped{ped.first, ped.second}, 1.0f); }
+
 } // namespace vimp::gamehost::ped

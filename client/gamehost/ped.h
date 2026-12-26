@@ -28,6 +28,10 @@ std::int32_t local_player_index();
 // Sweat on its skin and clothes, 0 to 1.
 float sweat(EntityRef ped);
 void set_sweat(EntityRef ped, float amount);
+// How rested it is, and the most it can be (0 when the game keeps none for it); `rest` gives it all of it back.
+float stamina(EntityRef ped);
+float most_stamina(EntityRef ped);
+void rest(EntityRef ped);
 
 // Our own player, as a server script asks (playerorders.h). `place` takes the point as SET_ENTITY_COORDS does.
 void place(EntityRef ped, float x, float y, float z);

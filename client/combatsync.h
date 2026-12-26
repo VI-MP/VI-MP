@@ -60,12 +60,13 @@ struct Track {
     float shotAt[3] = {0, 0, 0};  // where its player's last shot went (lastShot): who a hit came from (C5)
     combat::HitReact react;
     stun::Fire stunFire;  // our shots at it with the stun gun (C17)
+    combat::LimpEnd limp;  // its copy limps and it does not
 };
 std::map<uint16_t, Track> g_tracks;
 
 Track& track(uint16_t id, Ped ped) {
     Track& t = g_tracks[id];
-    if (t.ped != ped) t = Track{ped, {}, -1, 0, {}, false, {0, 0, 0}, {}, {}};
+    if (t.ped != ped) t = Track{ped, {}, -1, 0, {}, false, {0, 0, 0}, {}, {}, {}};
     return t;
 }
 combat::Blame g_blame;
@@ -199,6 +200,56 @@ void endWound(uint16_t id, const Remote& rm) {
     if (ENTITY::GET_ENTITY_HEALTH(rm.ped) != h) setHealth(rm.ped, h, Entity{});
     static uint32_t said = 0;
     if (often(++said)) logf("combat: player %u (%s): a blow left its copy wounded, its player is not: ended (%u so far)", id, rm.name.c_str(), said);
+}
+
+// ---- a copy that limps by itself ----------------------------------------------------------------------------------
+// The game keeps how hurt a ped is apart from its health, a byte for each ped, and makes it limp at 1 and 2 (game+0x1FC75C0
+// gives it to the walk's animations). A copy that takes a fall or a crash of its own gets its player's health back, not
+// that. A player saw a copy limp on whose player walked well (2026-12-26), after it had lost 125 and 95 health by itself.
+const GameFn kHurtFns[] = {
+    // Inside game+0x4E23950, u8 (u32 pedId): these bytes hold where the table is.
+    {0x4E2395C, {0x74, 0x0C, 0x48, 0x8B, 0x05, 0x73, 0xF8, 0xE0, 0x02, 0x0F, 0xB6, 0x04, 0x08, 0xC3, 0x31, 0xC0}, "how hurt a ped is"},
+    {0x1FC7AF0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0x8B, 0x89, 0x9C, 0x00, 0x00, 0x00, 0x89}, "setting how hurt a ped is"},
+};
+constexpr uint32_t kHurtRead = 0x4E23950;
+int g_hurts = -1;  // -1 not checked, 0 off, 1 checked
+bool hurtsOk() {
+    if (g_hurts >= 0) return g_hurts == 1;
+    g_hurts = 0;
+    if (!lookupsOk()) return false;
+    for (const GameFn& f : kHurtFns)
+        if (!headMatches(g_base, f)) {
+            logf("combat: %s at +0x%X is not what the dump has (%s): a copy that limps by itself goes on", f.what, f.rva,
+                 headText(g_base, f.rva).c_str());
+            return false;
+        }
+    g_hurts = 1;
+    return true;
+}
+// -1: not known.
+int readHurt(Ped p) {
+    if (!hurtsOk() || !hasHealth(p)) return -1;
+    const uint32_t id = pedId(p);
+    __try { return static_cast<int>(reinterpret_cast<uint32_t (*)(uint32_t)>(g_base + kHurtRead)(id) & 0xFF); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { g_hurts = 0; return -1; }
+}
+bool guardedHurt(uintptr_t ped, int hurt) {
+    __try {
+        reinterpret_cast<void (*)(uintptr_t, int)>(g_base + kHurtFns[1].rva)(ped, hurt);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void endLimp(uint16_t id, const Remote& rm, int hurt) {
+    const uintptr_t ped = resolveEntity(&rm.ped);
+    if (!ped || !carFnsReady() || !scriptLock()) return;
+    const bool ok = guardedHurt(ped, 0);
+    scriptUnlock();
+    if (!ok) g_hurts = 0;
+    static uint32_t said = 0;
+    if (!ok) logf("combat: ending a copy's limp faulted (guarded): off from now on");
+    else if (often(++said))
+        logf("combat: player %u (%s): its copy limped by itself (%d), its player does not: ended, now %d (%u so far)", id, rm.name.c_str(), hurt,
+             readHurt(rm.ped), said);
 }
 
 constexpr uint64_t kOnlyDamagedByPlayer = 0xCF6A2BCFB8CA6797ull;  // SET_ENTITY_ONLY_DAMAGED_BY_PLAYER(entity, bool)
@@ -898,6 +949,10 @@ void step(Ped me, uint64_t now) {
         }
         const bool ownerDown = rm.stance == 1 || rm.ragdollSince;
         if (!npc && combat::endsWound(g.wound, owner, ownerDead, ownerDown) && !ENTITY::IS_ENTITY_DEAD(rm.ped)) endWound(id, rm);
+        if (!npc && g.hp && rm.haveMotionShown) {
+            const int hurt = readHurt(rm.ped);
+            if (t.limp.step(hurt, (rm.motionShown.bits & anim::MB_INJURED) != 0, owner, ownerDead, ownerDown, now)) endLimp(id, rm, hurt);
+        }
         // Drops the rule from before would have sent, left out by combat::Config::byMe (elaaabozak's VI-MP filter).
         if (o.underMin > 0 && often(++g_n.underMin))
             logf("combat: player %u (%s): its copy lost %d here, near us: NOT counted as our hit (under 2; %u so far)", id,
