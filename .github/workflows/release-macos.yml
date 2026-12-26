@@ -1,0 +1,91 @@
+# Builds the macOS launcher of a published release on one GitHub Mac and adds its zip to that release.
+# release.yml calls it for every beta and stable release, on another kind of Mac when the first one is not to be had.
+# It can also be started by hand for a release that came out without the Mac app: Actions > Release macOS app > Run
+# workflow, with the release's tag.
+# Everything is built from the tag: the launcher and VI:MP's own page helpers. Never the game, a game layer (VODKA,
+# WinMac) or the Windows client.
+name: Release macOS app
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The published release's tag (v<version>)
+        type: string
+        required: true
+      runner:
+        description: The GitHub Mac to build on
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release's tag (v<version>)
+        type: string
+        required: true
+      runner:
+        description: The GitHub Mac to build on
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  app:
+    runs-on: ${{ inputs.runner }}
+    # Counted from when a Mac takes the job. GitHub cancels a job no Mac took by itself, after about 15 minutes.
+    timeout-minutes: 45
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::the tag must be v<version>"
+            exit 1
+          fi
+          echo "ZIP=VI-MP-Launcher-${TAG}-macos-universal-preview.zip" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Install the Win64 C compiler for the page helper
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install mingw-w64
+      - name: Build, check and package the universal launcher
+        env:
+          VIMP_MACOS_WITH_NUI: '1'
+        run: |
+          bash tools/package-macos-launcher.sh "$RUNNER_TEMP/mac-release"
+          cd "$RUNNER_TEMP/mac-release"
+          shasum -a 256 -c SHA256SUMS.txt
+          test -s "$ZIP"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ runner.temp }}/mac-release/*.zip
+      # SHA256SUMS.txt of the release is left alone, so the Windows updater never finds it missing: this zip's sum goes
+      # in the notes. A second build of the same release replaces the zip and its sum.
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd "$RUNNER_TEMP/mac-release"
+          gh release upload "$TAG" "$ZIP" --clobber
+          gh release view "$TAG" --json body --jq .body > old.md
+          grep -v '^SHA-256 of the Mac app: ' old.md > notes.md || true
+          if ! grep -q '^\*\*Mac (experimental):\*\*' notes.md; then
+            {
+              echo
+              echo "**Mac (experimental):** \`$ZIP\` is the VI:MP launcher for macOS 13 or newer. To play you need an Apple silicon Mac, VODKA or WinMac already installed, and your own copy of the game; the launcher asks before it downloads the VI:MP client. On an Intel Mac it only shows the server list. Apple has not notarized the app, so macOS blocks it the first time: open it once, then go to System Settings > Privacy & Security and choose Open Anyway."
+              echo
+            } >> notes.md
+          fi
+          echo "SHA-256 of the Mac app: \`$(shasum -a 256 "$ZIP" | cut -d ' ' -f 1)\`" >> notes.md
+          gh release edit "$TAG" --notes-file notes.md

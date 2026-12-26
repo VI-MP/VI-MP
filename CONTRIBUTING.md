@@ -130,7 +130,7 @@ AI-written pull requests are welcome and held to the same bar as any other. If y
 - You are the author. Read the diff before you open the pull request, and be ready to explain it.
 - Say what was really tested. "It compiles" and "I played it for ten minutes with a friend" are both fine answers;
   a claim that was never checked is not.
-- Game natives, hashes and addresses are never guessed: they are checked against ViceHook's `natives.h` or
+- Game natives, hashes and addresses are never guessed: they are checked against `client/host/natives.h` or
   [docs/ENGINE-ADDRESSES.md](docs/ENGINE-ADDRESSES.md).
 - To turn what a script of yours found out about natives into notes on vimp.app/natives, use the `/vimp` skill from
   [VI-MP/natives](https://github.com/VI-MP/natives#contribute-what-you-found) (other agents follow its `SKILL.md`).

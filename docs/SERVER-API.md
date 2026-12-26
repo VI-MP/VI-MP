@@ -69,9 +69,11 @@ server_export 'getPlayerProfile'
 export 'openMenu'
 ```
 
-- Cross-resource `@resource/path.lua` includes are supported when a script loads **on the server**. Client scripts
-  must be packaged in their own resource; a cross-resource entry in `shared_scripts` only works on the server.
-  [Resource Doctor](HOSTING.md#resource-doctor-opt-in) flags these client entries before startup.
+- `@resource/path.lua` loads another resource's file, on the server and on the client (FiveM's `'@ox_lib/init.lua'`).
+  The client only gets a file that the other resource sends to players itself: one of its `shared_scripts`,
+  `client_scripts` or `files`. A server script stays on the server. The other resource must be running, so name it in
+  `dependencies`: it then starts first, and restarting it restarts the resources that use it. One entry names one file,
+  no `*`. [Resource Doctor](HOSTING.md#resource-doctor-opt-in) flags an entry that would not arrive before startup.
 - `server_export 'fn'` and `export 'fn'` automatically register the matching global function as an export.
 
 ---
@@ -236,6 +238,7 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `GetEntityHeading(ent)` | `ent: integer` | `number` (**radians**) | As the game gives it to a client script; `math.deg(h) % 360` for degrees. |
 | `GetEntityModel(ent)` | `ent: integer` | `integer` (**64-bit key**) | As the client's `GetEntityModel`; `('0x%016X'):format(...)` is the form `playerModelChanged` gives. `0` until its game said it. A `BigInt` in JavaScript when it passes 2^53; C#'s `API.GetEntityModel` keeps the low 32 bits, `Function.Call<ulong>(Hash.GET_ENTITY_MODEL, ent)` gives the whole key. |
 | `GetEntityHealth(ent)` | `ent: integer` | `integer` | A person's health, `0` when dead. `0` for a vehicle. |
+| `GetPlayerWantedLevel(id)` | `id: integer` | `integer` | The wanted stars that player's own game shows them, `0` to `5`. `0` for a client that does not say them (0.3.9 and older). |
 | `GetSelectedPedWeapon(ped)` | `ped: integer` | `integer` (hash) | The weapon in hand, to compare with `GetHashKey('WEAPON_...')`; `WEAPON_UNARMED` with empty hands, `0` when not known. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: integer`, `last?: boolean` | `integer` (`0` if none) | The vehicle it sits in; with `last`, the one it was in before that. A seat the server refused (taken, or too far from the player) does not count. |
 | `GetVehicleNumberPlateText(veh)` | vehicle network id | `string` or `nil` | The current plate, `""` if it is blank, or nil if unknown. An owner's report is untrusted. Never use a plate as proof of ownership or a persistent vehicle id. |
@@ -277,6 +280,16 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `SetPlayerChatMuted(id, muted)` | `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues a mute of ordinary chat until unmuted or disconnect. Returns false and an error for an invalid or disconnected player or invalid boolean. A queued request may later fail if the player leaves; the server logs that failure. Does not affect voice or custom resource communication. |
 | `VimpModeratePlayerChat(actor, id, muted)` | `actor: integer`, `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues the same operation with admin feedback and logging when it is applied; actor 0 is the console. The bundled admin resource uses this. |
 | `VimpAllowTeleport(playerId, ms)` | `playerId: integer`, `ms: integer` (1–60000) | `boolean, error?` | VI:MP: queues a grace period for movement reports and resets the player's sample. Call before requesting a resource-initiated teleport. A queued request may later fail if the player leaves; the server logs that failure. |
+| `SetEntityCoords(ent, x, y, z)` | `ent: integer` (`GetPlayerPed(id)`, or a vehicle), three numbers or a `vector3` | `boolean, error?` | Moves a player: the server tells their game, which does it. The movement reports let it pass, so no `VimpAllowTeleport` is needed. After a move of more than 150 m the player is held still for 1.5 s while the ground there loads. `GetEntityCoords` changes once their game has moved them. A vehicle is moved by its owner's game, with whoever is in it; one the server keeps because no one is near answers `false`. Not for NPCs. |
+| `SetEntityHeading(ent, heading)` | `ent: integer`, `heading: number` | `boolean, error?` | Turns a player or a vehicle; `heading` as in a client script. |
+| `FreezeEntityPosition(ped, on)` | `ped: integer`, `on: boolean` | `boolean, error?` | Holds a player still until told otherwise, or until they leave the server. Also over a change of body. Players only. |
+| `SetPlayerWantedLevel(id, level)` / `ClearPlayerWantedLevel(id)` | `id: integer`, `level: 0`-`5` | `boolean, error?` | Gives a player that many wanted stars, or takes them away. Going down to a lower level than now clears them first. The game may change them again: it is not a limit. |
+| `GiveWeaponToPed(ped, weapon [, ammo])` | `ped: integer`, `weapon`: a `WEAPONSPEC_...` name or its hash, `ammo: 0`-`9999` (default 120) | `boolean, error?` | Puts a weapon in a player's inventory. It waits up to a minute for a player who is still joining. The others see it once it is in the hand. FiveM's last two arguments are not used. |
+| `RemoveWeaponFromPed(ped, weapon)` / `RemoveAllPedWeapons(ped)` | `ped: integer`, `weapon` as above | `boolean, error?` | Takes a weapon, or every one, from a player. As in a client script, the game keeps the ones that came with the save. |
+| `SetPedArmour(ped, amount)` | `ped: integer`, `amount: 0`-`100` | `boolean, error?` | Sets the armour on each piece of body armour the player wears. In this game armour is a piece of clothing: a player who wears none gets none. |
+
+These functions answer `true` once the player's game has been told, or `false` and why (`not a connected player`,
+`not a place`...). A client older than these functions does nothing.
 
 When a removal reaches the script runtime, the entity and its current and historical seat references
 are retired before the next snapshot. If the server reuses the network ID, the next entity does not
@@ -428,7 +441,7 @@ the next refresh. Client-side resource discovery is unchanged.
 | `chatMessage` | player ID | Yes | `(playerId, playerName, message)` | Non-command chat line. `CancelEvent()` suppresses global broadcast. |
 | `weaponDamageEvent` | attacker ID | Yes | `(senderId, data)` | Validated player-on-player hit. `data = { hitGlobalId, hitGlobalIds, weaponType, weaponDamage, willKill }`. `CancelEvent()` blocks hit delivery. |
 | `explosionEvent` | player ID | Yes | `(senderId, data)` | An explosion in a player's game, before the others are told of it. `data = { posX, posY, posZ, explosionType, vehicle, damageScale, cameraShake, isAudible, isInvisible }` (**meters**; `explosionType` as in FiveM, `-1` not known; `vehicle`: one of the sender's vehicles was there). See [Judging what players do](#judging-what-players-do). |
-| `vehicleDamageEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player broke windows or tyres of someone else's vehicle. `data = { hitGlobalId, owner, model, posX, posY, posZ, windows, tyres }` (`model` as `"0x..."`; `windows` and `tyres`: a bit each). `CancelEvent()` leaves them whole for everyone but the sender. |
+| `vehicleDamageEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player broke windows or tyres of someone else's vehicle, or shot its engine or petrol tank. `data = { hitGlobalId, owner, model, posX, posY, posZ, windows, tyres, engineDamage, tankDamage }` (`model` as `"0x..."`; `windows` and `tyres`: a bit each; `engineDamage` and `tankDamage`: health lost, 1.0 all of it). `CancelEvent()` leaves them whole for everyone but the sender. |
 | `propAttachEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player's script attaches a shared prop to another player, or to a vehicle that is not theirs. `data = { propId, model, target, targetType, owner, bone, posX, posY, posZ }` (`model` as `"0x..."`; `target`: network ID; `targetType`: `1` = player, `2` = vehicle; `owner`: whose it is; the position is the target's). See [Judging what players do](#judging-what-players-do). |
 | `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope in the same bucket. |
 | `playerLeftScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` left `forPlayerId`'s scope or bucket. |
@@ -592,6 +605,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
 | `vimp_range` | `300` | **meters** (`50..1000`) | Default radius within which players see each other. |
+| `vimp_aircraft_range` | `1500` | **meters** (`50..2400`) | Radius within which a plane or a helicopter with a pilot is seen, with everyone in it. Never less than `vimp_range`; `SetEntityDistanceCullingRadius` and `SetPlayerCullingRadius` go first. |
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |
@@ -625,7 +639,7 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 | Convar | Type | Default | Values | Description |
 |---|---|---|---|---|
 | `vimp_pvp` | `set` | `on` | `on` \| `opt-in` \| `teams` \| `off` | Built-in player damage rule. |
-| `vimp_jacking` | `set` | `on` | `on` \| `off` | Allow pulling another player out of a vehicle seat. |
+| `vimp_jacking` | `set` | `on` | `on` \| `off` | Allow pulling another player out of a vehicle seat. The seat of a dead player can always be taken. |
 | `vimp_weapon_drops` | `set` | `on` | `on` \| `off` | Synced ground weapon drops on death/drop. |
 | `vimp_features` | (automatic) | from the resources | names with commas, or `none` | Replicated by the server itself: which of `chat`, `playerlist`, `playernames`, `playerblips` are on for every client (a started resource of that name, or `provide`). Not for `server.cfg`. |
 | `vimp_builtin_ui` | `setr` | `on` | `on` \| `off` | Turn **all** built-in VI:MP HUD elements off on clients. |
@@ -642,6 +656,7 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 | `vimp_game_controls` | `setr` | `on` | `on` \| `off` | `off`: GTA's on-screen control prompts are hidden: in-game, mini-game, bottom-right and persistent (same way). |
 | `vimp_personal` | `setr` | `1` | `1` \| `0` | Allow or disallow players' personal HUD pages (`resources.vimp.app`). |
 | `vimp_nui_devtools` | `setr` | `on` | `on` \| `off` | `off`: the F8 console's `nui_devtools` opens DevTools on the server's pages only for a player its access lists allow `vimp.nui_devtools` (`add_ace group.admin vimp.nui_devtools allow`), and the page window starts without `VIMP_NUI_DEVTOOLS` and `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (one already running from an earlier server keeps them until the game restarts). A player's game can always be changed: this stops casual copying of the pages. |
+| `vimp_dev_tools` | `set` | not set | `on` \| `off` | Who may use the client's test tools: the native console (`` ` ``) and its `vimp-natives.run` file, the F8 console's test commands (`ents`, `clearworld`, `scripts`...), the debug panel's rows and marks about other players, and `dev=1`'s bench. Not set: only a game on the server's own PC, joined through a loopback address. `on`: every player. `off`: nobody. A player the access lists allow `vimp.dev_tools` (`add_ace group.admin vimp.dev_tools allow`) always may; the lists are read when they join. Each player is told their own value (`on`, `local` or `off`), which is what `GetConvar` gives in a client script. A modified client can ignore it: money, weapons and permissions stay checked on the server. |
 
 ### Entity synchronization
 
@@ -659,7 +674,7 @@ With traffic not shared, a game also runs its own police cars, boats and trains.
 With `vimp_worldsync` on, where two players' areas meet, the game of the
 player with the lower id makes the people and the other game removes its own and shows those copies, so nobody sees
 them twice (`docs/PROTOCOL.md`, "The game's own people"). Traffic and parked cars follow the same rule, with
-`traffic_radius` (150 m) + 25 m as each game's keep range: the same parked car is not shown twice on the same spot.
+`vimp_traffic_radius` (150 m) + 25 m as each game's keep range: the same parked car is not shown twice on the same spot.
 `vimp_world_mode`, `vimp_npc_sync`, `vimp_traffic_sync` and `vimp_parked_sync` are gone and ignored (the server logs a
 line if one is set). Handing people or cars over to another player
 is not available for now: `vimp_npc_handover`, `vimp_npc_in_vehicles` and `vimp_traffic_handover` are ignored (the
@@ -692,7 +707,7 @@ A kind's own convar wins over `vimp_sync_hz`.
 |---|---|---|---|
 | `vimp_sync_hz` | none | | All of the below that have no convar of their own, each kept within its range |
 | `vimp_pose_hz` | `20` | `10..128` | Clients before 0.3.3 only: the player's pose, and the car they drive with it. Since 0.3.3 it is fixed at 30 and not part of `vimp_sync_hz` |
-| `vimp_npc_rate` | `vimp.ini`'s `npc_rate` (10) | `1..60` | Each person (NPC) the player shares |
+| `vimp_npc_rate` | `10` | `1..60` | Each person (NPC) the player shares |
 | `vimp_traffic_hz` | `10` | `1..60` | Each moving traffic car the player shares (parked ones: once a second) |
 | `vimp_aim_hz` | `10` | `1..60` | The aim point while aiming (5 before #320) |
 | `vimp_controls_hz` | `10` | `1..60` | The steering, throttle and brake of the car the player drives |
@@ -705,10 +720,6 @@ Distance rates (after 0.3.3-beta.3; always on, no convar, vehicles too since 0.3
 every pose of what is within 50 m of it, and fewer of what is farther: 20 a second to 150 m, 10 to 300 m, 5 past
 it, but every pose of what it aims at (within 12 m of its aim point). So a game sends 30 a second and
 only the players near it get them all. Once a minute the console says how many poses were held back (`rates:`).
-
-`vimp_jump_style <0..25>` (replicated, for tests): how each player's game plays the others' jumps, one of the
-client's jump ways (`jump test:` lines in `vimp.log` name them; 19 and 20 also change how a standing copy is held). Empty (the default) leaves each player's own setting.
-The `jumptest` resource (`server-data/resources/jumptest`) goes through several and measures each.
 
 - Never more than one of each a frame: a game at 60 fps sends 60 even when the server asks 128.
 - Poses are sent once (a lost one is not sent again); aim, controls and motion are nodes, sent reliably, so they stop

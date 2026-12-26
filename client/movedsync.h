@@ -2,8 +2,8 @@
 // the objects within 40 m are looked at 5 times a second (10 while one moves); one that starts to move by our doing is
 // told until it rests. Theirs: the same object here goes where the other game has it, and again whenever the game makes
 // it anew. Included by vimp.cpp after trafficsync.h, with the glide of propshare.h. Log: "moved:" lines.
-// Not told: what a script made (propsync.h), what someone holds, what the game's own people and cars move, and what a
-// shot or an explosion throws from farther off.
+// What a shot or an explosion of our player's moves is ours too, up to kShowM away (moved::Causes).
+// Not told: doors, a sliding gate among them (doorsync.h), what a script made (propsync.h), what someone holds, and what the game's own people and cars move.
 #pragma once
 #include "moved.h"
 
@@ -21,7 +21,7 @@ struct Seen {
     Entity ref{};
     uint32_t model = 0;
     Track t;
-    bool skip = false;  // a script's
+    bool skip = false;  // a script's, or a door (doorsync.h)
     uint32_t look = 0;
 };
 struct Rec {
@@ -50,9 +50,15 @@ void fault(const char* what) {
 }
 bool turnOf(const Entity& e, float r[3], bool& attached) {
     __try {
-        attached = vh::invoke<BOOL>(kIsAttached, e) != 0;
-        const Vector3 v = vh::invoke<Vector3>(kGetRotation, e, 2);
+        attached = gta::invoke<BOOL>(kIsAttached, e) != 0;
+        const Vector3 v = gta::invoke<Vector3>(kGetRotation, e, 2);
         r[0] = v.x, r[1] = v.y, r[2] = v.z;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool isDoor(const Entity& e, bool& door) {
+    __try {
+        door = vimp::gamehost::door_of({e.a, e.b}) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -142,7 +148,7 @@ void look(Ped me, uint64_t now) {
     float us[3] = {c.x, c.y, c.z};
     bool driving = false, rides = false;
     if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
-        const Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        const Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         driving = v.valid() && pedInSeat(v, -1) == me;
         rides = !driving;
         if (driving) {
@@ -159,17 +165,19 @@ void look(Ped me, uint64_t now) {
         if (f == g.seen.end()) {
             if (d > kShowM) continue;
             Seen s;
-            bool mission = false;
+            bool mission = false, door = false;
             if (!clearworld::refOf(p, s.ref)) continue;
             if (!clearworld::guardedBool(kIsMission, s.ref, mission)) return fault("IS_ENTITY_A_MISSION_ENTITY");
+            if (!isDoor(s.ref, door)) return fault("GET_DOOR_FROM_ENTITY");
             s.model = static_cast<uint32_t>(modelOf(s.ref));
-            s.skip = mission || !s.model;
+            s.skip = mission || door || !s.model;
             s.t.first(at, now);
             f = g.seen.emplace(p, s).first;
         }
         Seen& s = f->second;
         s.look = g.looks;
-        if (s.skip || (d > kLookM && s.t.phase != Phase::Ours && s.t.phase != Phase::New)) continue;
+        const Whose cause = s.skip ? Whose::Nobodys : boom::g_causes.of(s.t.pos, now);
+        if (s.skip || (d > kLookM && cause != Whose::Ours && s.t.phase != Phase::Ours && s.t.phase != Phase::New)) continue;
         float rot[3] = {};
         if (s.t.wantsTurn(k, at, now)) {
             if (!still(p, s)) {
@@ -185,7 +193,10 @@ void look(Ped me, uint64_t now) {
             }
         }
         const Phase was = s.t.phase;
-        const Say say = s.t.step(k, at, rot, [&] { return !rides && moving < k.most && ourDoing(k, driving, d, nearestOther(at)); }, g.budget, now);
+        const Say say = s.t.step(k, at, rot, [&] {
+            if (moving >= k.most || cause == Whose::Theirs) return false;
+            return cause == Whose::Ours || (!rides && ourDoing(k, driving, d, nearestOther(at)));
+        }, g.budget, now);
         moving += s.t.phase == Phase::Ours;
         if (say == Say::Nothing) continue;
         Msg m;

@@ -69,12 +69,7 @@ uint32_t pedId(Ped p) {
 // Once, with our own ped (which has every part): the functions are the dump's, and the id is a ped's.
 void pedGuardInit(Ped me) {
     if (g_pedGuard >= 0) return;
-    if (!g_cfg.pedGuard) {
-        g_pedGuard = 0;
-        logf("ped guard: off (ped_guard=0)");
-        return;
-    }
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base) { g_pedGuard = 0; logf("ped guard: off (no game image)"); return; }
     for (const GameFn& f : kPedParts)
         if (!headMatches(base, f)) {
@@ -107,7 +102,7 @@ void pedGuardInit(Ped me) {
 // true: the ped can take orders (or the guard is off). `why` gets what it lacks.
 bool pedOrdersOk(Ped p, const char** why = nullptr) {
     if (g_pedGuard != 1) return true;
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     uint32_t id = pedId(p);
     if (!id) { if (why) *why = "it does not resolve"; return false; }
     if ((id & 0x3E0000) != 0x60000) { if (why) *why = "its id is no ped id"; return false; }
@@ -157,12 +152,12 @@ float distTo(Entity a, Entity b) {
     return std::sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z));
 }
 
-// enter_no_jack: a player at the wheel here (us, or another player's copy). A copy that walks in to a passenger seat
+// A player at the wheel here (us, or another player's copy). A copy that walks in to a passenger seat
 // past such a driver may take the driver's door and pull them out: 12-13 test of 0.2.8-beta.8, Atomik0 pressed G by
 // ItsLenny's car, and in ItsLenny's game Atomik0's copy opened the driver's door and ItsLenny was out 929 ms later.
 bool playerAt(Ped p) {
     if (!p.valid()) return false;
-    if (p == PLAYER::PLAYER_PED_ID()) return true;
+    if (p == pedread::local_ped()) return true;
     for (auto& [net, r] : g_remotes)
         if (r.kind == ENTITY_PLAYER && r.spawned && r.ped == p) return true;
     return false;
@@ -176,11 +171,10 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     static const anim::BoardParams k;
     // Just out of a moving car: the car goes on past it. Told each frame that the two do not collide; before, the copy
     // was picked up by the bonnet and carried along (2 of 4 on 2026-12-22).
-    static const bool haveNoHit = nativeExists(0x7DDC3C721FC840F9ull) != FALSE;  // SET_ENTITY_NO_COLLISION_ENTITY
+    static const bool haveNoHit = vimp::gamehost::has_native({0x7DDC3C721FC840F9ull});  // SET_ENTITY_NO_COLLISION_ENTITY
     if (haveNoHit && rm.bailedAt && now - rm.bailedAt < 1000 && rm.bailedFrom.valid() && ENTITY::DOES_ENTITY_EXIST(rm.bailedFrom))
-        vh::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, rm.bailedFrom, TRUE);
+        gta::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, rm.bailedFrom, TRUE);
     anim::BoardIn in;
-    in.enabled = g_cfg.enterAnim;
     in.seatedNet = rm.vehNet;
     in.seatedSeat = rm.seat;
     // A MOTION node older than 3 s says nothing about getting in now (its sender may have gone quiet).
@@ -194,23 +188,23 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     in.vehExists = v.valid() && ENTITY::DOES_ENTITY_EXIST(v);
     in.dist = in.vehExists ? distTo(rm.ped, v) : 1e9f;
     in.drivesOff = in.vehExists && ENTITY::GET_ENTITY_SPEED(v) > anim::kDrivesOffMps;
-    in.inAny = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE);
+    in.inAny = pedread::read(rm.ped, pedread::State::in_any_vehicle);
     if (in.inAny) {
-        Vehicle mine = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle mine = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
         in.fast = mine.valid() && anim::carFast(ENTITY::GET_ENTITY_SPEED(mine));
         Pose drawn;
         in.drawnSeated = in.fast && !rm.vehNet && poseAt(rm, renderTime(rm, now), drawn) && (drawn.flags & F_VEHICLE);
     }
-    in.inTarget = in.vehExists && PED::IS_PED_IN_VEHICLE(rm.ped, v, FALSE, FALSE, FALSE);
+    in.inTarget = in.vehExists && pedread::in_vehicle(rm.ped, v);
     if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && (!rm.vehNet || in.leaving))) {  // the usual case
         if (!rm.vehNet) rm.board.refused = 0;
         if (!in.inAny) rm.board.leaveGaveUp = false;
         return false;
     }
-    // enter_no_jack: a copy walking in that starts to pull a player out is stopped and seated at once.
-    if (g_cfg.enterNoJack && rm.board.phase == anim::P_BOARDING && in.vehExists && !in.inTarget &&
-        vh::invoke<bool>(0xE2049E25B51B006Eull, rm.ped)) {  // IS_PED_JACKING
-        Entity victim = vh::invoke<Entity>(0x6042CBD2AB795862ull, rm.ped);  // GET_JACK_TARGET
+    // A copy walking in that starts to pull a player out is stopped and seated at once.
+    if (rm.board.phase == anim::P_BOARDING && in.vehExists && !in.inTarget &&
+        gta::invoke<bool>(0xE2049E25B51B006Eull, rm.ped)) {  // IS_PED_JACKING
+        Entity victim = gta::invoke<Entity>(0x6042CBD2AB795862ull, rm.ped);  // GET_JACK_TARGET
         if (playerAt(victim) && rm.board.seat >= 0) {
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
             PED::SET_PED_INTO_VEHICLE(rm.ped, v, rm.board.seat);
@@ -237,8 +231,8 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
             rm.board.refused = o.veh;
             return false;
         }
-        // enter_no_jack: a passenger seat past a player at the wheel here: seated at once, no walk to the door.
-        if (g_cfg.enterNoJack && o.seat >= 0 && canOrder && playerAt(pedInSeat(vehicleFor(o.veh), -1))) {
+        // A passenger seat past a player at the wheel here: seated at once, no walk to the door.
+        if (o.seat >= 0 && canOrder && playerAt(pedInSeat(vehicleFor(o.veh), -1))) {
             PED::SET_PED_INTO_VEHICLE(rm.ped, vehicleFor(o.veh), o.seat);
             ++g_noJack;
             logf("enter anim: player %u (%s) gets into seat %d of vehicle %u, a player at its wheel: seated at once, no animation "
@@ -291,7 +285,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         logf("enter anim: player %u (%s) stops getting into vehicle %u (%s)", id, rm.name.c_str(), o.veh, o.why);
         return false;
     case anim::A_LEAVE: {
-        Vehicle cur = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle cur = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
         if (!canOrder || !cur.valid()) {
             rm.board.phase = anim::P_NONE;
             rm.board.leaveGaveUp = true;
@@ -312,8 +306,8 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         Pose p;
         if (!canOrder || !poseAt(rm, renderTime(rm, now), p)) return false;
         bb(id, "bail");
-        Vehicle from = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
-        if (haveNoHit && from.valid()) vh::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, from, TRUE);
+        Vehicle from = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        if (haveNoHit && from.valid()) gta::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, from, TRUE);
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
         ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
@@ -326,7 +320,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         rm.follow.lastTask = 0;
         rm.follow.standing = false;
         logf("leave anim: player %u (%s) jumped out of a moving car: its copy taken out to its pose (%s)", id, rm.name.c_str(),
-             PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) ? "still in it this frame" : "out");
+             pedread::read(rm.ped, pedread::State::in_any_vehicle) ? "still in it this frame" : "out");
         return false;
     }
     case anim::A_LEAVE_FAIL:
@@ -375,13 +369,18 @@ anim::MotionNode g_motionSent;
 bool g_motionSentOnce = false;
 uint64_t g_motionSentAt = 0;
 
-// jump_vz_air: whether the ped is in the air (IS_ENTITY_IN_AIR) and ragdolling; both false when the native is missing.
+// Whether the ped is in the air (IS_ENTITY_IN_AIR) and ragdolling; both false when the native is missing.
+// Keep the typed availability query outside the SEH frame: MSVC rejects
+// aggregate temporaries in functions containing __try (C2712).
+bool haveAirNative() {
+    static const bool available = vimp::gamehost::has_native({0xB68DFF497791C813ull});
+    return available;
+}
 void airRead(Ped me, bool& inAir, bool& ragdoll) {
-    static const bool haveInAir = nativeExists(0xB68DFF497791C813ull) != FALSE;
-    if (!haveInAir) return;
+    if (!haveAirNative()) return;
     __try {
-        inAir = vh::invoke<BOOL>(0xB68DFF497791C813ull, me) != 0;
-        ragdoll = PED::IS_PED_RAGDOLL(me) != 0;
+        inAir = gta::invoke<BOOL>(0xB68DFF497791C813ull, me) != 0;
+        ragdoll = pedread::read(me, pedread::State::ragdoll) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         inAir = false;
     }
@@ -416,7 +415,7 @@ bool guardedCoverTask(Ped p, const float at[3]) {
 // and p4 are floats kept as given, p6 a position; it searches for the ladder from the ped's own position.
 bool guardedOnLadder(Ped p, bool& out) {
     __try {
-        out = PED::_IS_PED_CLIMBING_LADDER(p) != 0;
+        out = pedread::read(p, pedread::State::climbing_ladder) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -431,7 +430,7 @@ bool guardedLadderTask(Ped p, const float at[3]) {
 // compares the level at +0x44 with 1.0), so wholly under, not wading or swimming at the surface.
 bool guardedUnderWater(Ped p, bool& out) {
     __try {
-        out = PED::IS_PED_SWIMMING_UNDER_WATER(p) != 0;
+        out = pedread::read(p, pedread::State::swimming_underwater) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -446,9 +445,9 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     g_jump.vzAir = g_cfg.jumpVzAir;
     const bool swimming = (flags & F_SWIM) != 0;
     bool inAir = false, ragdoll = false;
-    if (!swimming && g_jump.needsAirCheck(vz) && !inVeh && me.valid()) airRead(me, inAir, ragdoll);  // jump_vz_air: only in the air
+    if (!swimming && g_jump.needsAirCheck(vz) && !inVeh && me.valid()) airRead(me, inAir, ragdoll);  // only in the air
     // Ragdolling (and getting up from it) moves the ped up at once: not a jump until settleMs after (anim.h).
-    const bool ragNow = PED::IS_PED_RAGDOLL(me) != 0;
+    const bool ragNow = pedread::read(me, pedread::State::ragdoll) != 0;
     if (ragNow) g_jump.unsettle(now);
     const int settledBefore = g_jump.settledOut;
     jumped = g_jump.step(now, native, vz, !inVeh, (flags & F_CLIMB) != 0, inAir, ragdoll, swimming);
@@ -460,7 +459,7 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     {
         // Our own falls in the log (seldom seen in tests so far: whether IS_PED_FALLING tells them here).
         static uint64_t fellAt = 0;
-        bool falling = PED::IS_PED_FALLING(me);
+        bool falling = pedread::read(me, pedread::State::falling);
         if (falling && !fellAt) {
             fellAt = now;
             logf("motion: ours falls (IS_PED_FALLING)");
@@ -476,7 +475,7 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     s.climbing = (flags & F_CLIMB) != 0;
     s.swimming = swimming;
     s.jumping = g_jump.held;
-    s.falling = PED::IS_PED_FALLING(me);
+    s.falling = pedread::read(me, pedread::State::falling);
     s.gait = flags & GAIT_MASK;
     if (!inVeh) {
         static bool broken = false;
@@ -498,7 +497,7 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
         if (polishsync::chuteOpen()) m.bits |= anim::MB_CHUTE_OPEN;
     }
     if (flags & F_DUCK) m.bits |= anim::MB_DUCK;
-    if (g_cfg.ladderSync && !inVeh) {
+    if (!inVeh) {
         static bool broken = false;
         bool on = false;
         if (!broken && !guardedOnLadder(me, on)) {
@@ -580,9 +579,10 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     return flags;
 }
 
-// The new jump (jump_mode=15): the walk animation at its normal rate and TASK_JUMP(ped, 0), with no clearing first:
-// the copy keeps its run (the old ways jumped only while running). Then jump_hold_ms with no walk order or placing.
-void jumpWay15(uint16_t id, Remote& rm) {
+// A moving copy's jump: the walk animation at its normal rate and TASK_JUMP(ped, 0), with no clearing first, so it keeps its
+// run. Then kJumpHoldMs with no walk order or placing.
+constexpr uint64_t kJumpHoldMs = 800;
+void jumpMoving(uint16_t id, Remote& rm) {
     if (!pedOrdersOk(rm.ped)) {
         logf("jump: player %u (%s) cannot take orders now: no jump", id, rm.name.c_str());
         return;
@@ -592,9 +592,8 @@ void jumpWay15(uint16_t id, Remote& rm) {
 }
 
 // ---- 4. stances: down (ragdoll, a long fall), ducking, climbing --------------------------------
-// true while a stance plays (no walk order, no placing). Going down is always on; the others are off by default (duck_sync,
-// climb_sync; stance_sync=1 all three).
-// The state they act on is the one the copy's timeline has reached (motion_timeline, motionStep): the copy goes down,
+// true while a stance plays (no walk order, no placing).
+// The state they act on is the one the copy's timeline has reached (motionStep): the copy goes down,
 // ducks or climbs where its player did, not where it is drawn when the node comes.
 // The crouched motion states (the joaat of V's names) and which pair crouches a copy in this build:
 // 0 MotionState_Crouch_*, 1 MotionState_Stealth_*, 2 neither (TASK_DUCK while still). Learned once a session.
@@ -604,15 +603,21 @@ constexpr uint32_t kCrouchIdle = 0x43FB099Eu, kCrouchWalk = 0x08C31A98u, kStealt
 // the new spot in the pose it had where it was. FORCE_PED_AI_AND_ANIMATION_UPDATE(ped, FALSE, FALSE) (rage.tools,
 // corroborated): its handler (game+0x4BC9FF0) calls game+0x4BEC7B0, which only queues the ped for this frame's AI update
 // and flags its animation for one (game+0x123D500); no task is cleared, the ped is not moved.
-void forcePedUpdate(Ped p) { vh::invoke<void>(0xEDB7D5E5DDF7BC7Full, p, FALSE, FALSE); }
+void forcePedUpdate(Ped p) { gta::invoke<void>(0xEDB7D5E5DDF7BC7Full, p, FALSE, FALSE); }
 
 // Whether a copy is in the air or falling itself: IS_ENTITY_IN_AIR, and IS_PED_FALLING (the ped's own flag, read from
 // the exe: game+0x2144E40 tests bit 0x40 at +0xE5B).
 bool guardedAirborne(Ped p, bool& out) {
     __try {
-        out = ENTITY::IS_ENTITY_IN_AIR(p) || PED::IS_PED_FALLING(p);
+        out = ENTITY::IS_ENTITY_IN_AIR(p) || pedread::read(p, pedread::State::falling);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Apart from the read below: MSVC takes no static with a call in its start beside a __try.
+bool haveGettingUp() {
+    static const bool have = vimp::gamehost::has_native({0x0D0FF113D58B1E2Aull});
+    return have;
 }
 
 // Whether a copy's head is as high as standing (anim::kUpHeadM). false: no, or it cannot be read.
@@ -623,10 +628,9 @@ bool copyHeadUp(Ped p) {
 }
 // Whether a copy plays the game's get-up (IS_PED_GETTING_UP). false: no, or it cannot be read.
 bool guardedGettingUp(Ped p) {
-    static const bool have = nativeExists(0x0D0FF113D58B1E2Aull) != FALSE;
-    if (!have) return false;
+    if (!haveGettingUp()) return false;
     __try {
-        return vh::invoke<BOOL>(0x0D0FF113D58B1E2Aull, p) != FALSE;
+        return gta::invoke<BOOL>(0x0D0FF113D58B1E2Aull, p) != FALSE;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
@@ -751,9 +755,40 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         clearTo(5, why);
         return true;
     }
+    // Its player has its hands up (kind 4 of the same node): so has the copy, where it stands, until its player lowers them
+    // or moves off.
+    const bool hands = pedactivity::handsUpFor(id) && m <= anim::M_WALK && !rm.dead && speed < 1.0f;
+    if (rm.stance == 11) {
+        const bool orders = pedOrdersOk(rm.ped);
+        if (hands) {
+            using Do = activity_choice::HandsUp::Do;
+            if (orders && rm.hands.due(now)) {
+                const Do what = rm.hands.step(now, pedactivity::handsUp(rm.ped));
+                if (what == Do::Start || what == Do::Keep) pedactivity::orderHandsUp(rm.ped, what == Do::Start);
+            }
+            return true;
+        }
+        if (orders) {
+            bb(id, "hands-down");
+            TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+        }
+        clearTo(0, "lowers its hands");
+        return false;
+    }
+    if (hands && rm.stance == 0 && speed < 0.5f) {
+        if (!pedOrdersOk(rm.ped)) return false;
+        bb(id, "hands-up");
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+        if (!pedactivity::orderHandsUp(rm.ped, true)) return false;
+        rm.hands.begin(now);
+        clearTo(11, "puts its hands up: TASK_HANDS_UP");
+        return true;
+    }
     // An animation a resource plays on its player (emote.h): the same one where it stands, put back at its pose when half
-    // a metre off (the clip itself may carry it about), until its player's ends or moves off.
-    if (rm.stance == 10 || rm.stance == 0) {
+    // a metre off across the ground (the clip itself may carry it about), until its player's ends or moves off.
+    // One for the upper body only is not a stance: emotesync::upper (vimp.cpp).
+    if (rm.stance == 10 || (rm.stance == 0 && !emotesync::isUpper(id))) {
         const bool stands = m <= anim::M_WALK && !rm.dead, orders = pedOrdersOk(rm.ped);
         const emote::Do what = emotesync::copy(id, rm, rm.stance == 10, orders && stands && speed < 0.5f, orders && stands && speed < 2.0f, now);
         if (what == emote::Do::Play && rm.stance == 0) {
@@ -763,25 +798,32 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (what == emote::Do::Stop || what == emote::Do::Over) {
             bb(id, "emote-end");
             clearTo(0, "its animation is over");
-            return false;
+            rm.emoteOutUntil = now + emote::kOutMs;
         }
         if (rm.stance == 10) {
             const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             const float dx = c.x - p.pos[0], dy = c.y - p.pos[1], dz = c.z - p.pos[2];
-            if (orders && dx * dx + dy * dy + dz * dz > 0.25f) {
+            // Its height by itself: a clip may lift or lower the body (push-ups: 0.25 m), and a placing ends the clip.
+            if (orders && (dx * dx + dy * dy > 0.25f || std::fabs(dz) > 1.0f)) {
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
                 ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             }
             return true;
         }
+        // Its body eases out of the animation first: the order to stand, given at once, would cut that short (its hand
+        // jumped half a metre in one frame).
+        if (now < rm.emoteOutUntil) {
+            if (orders && stands && speed < 0.5f) return true;
+            rm.emoteOutUntil = 0;
+        }
     }
-    // Ladders (ladder_sync, after 0.3.3-beta.10): its player is on a ladder (MB_LADDER). The copy is put where its
+    // Ladders (after 0.3.3-beta.10): its player is on a ladder (MB_LADDER). The copy is put where its
     // player got on, facing the same way, and given TASK_CLIMB_LADDER: the game's ladder task finds the ladder nearest
     // the ped (its own search, read from the exe: game+0x44EB3A0) and climbs it with the ladder animation. 300 ms on,
     // if the copy is on the ladder (_IS_PED_CLIMBING_LADDER) it is left to climb, placed only when 1.5 m off its pose;
     // if not, it is put at its pose every frame while its player is on the ladder. Once its player is off, placed at
     // its pose when more than 1 m off. "ladder:" lines say which.
-    bool onLadder = g_cfg.ladderSync && (rm.motionShown.bits & anim::MB_LADDER) != 0;
+    bool onLadder = (rm.motionShown.bits & anim::MB_LADDER) != 0;
     if (rm.stance == 6) {
         uint64_t held = now - rm.stanceAt;
         if (rm.ladderTook < 0 && held >= 300) {
@@ -839,7 +881,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             bool moving = speed >= 0.3f || std::fabs(p.vel[2]) >= 0.3f;
             uint32_t st = moving ? kDiveSwim : kDiveIdle;
             if ((st != rm.diveState || now - rm.diveAt >= 1500) && pedOrdersOk(rm.ped)) {
-                vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, st, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+                gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, st, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
                 rm.diveState = st;
                 rm.diveAt = now;
             }
@@ -864,7 +906,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         bool swimming = m == anim::M_SWIM;
         if (swimming && pedOrdersOk(rm.ped)) {
             bb(id, "dive-end");
-            vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, kTreadWater, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+            gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, kTreadWater, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
         }
         rm.diveState = 0;
         rm.diveCheckAt = 0;
@@ -879,7 +921,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
         bool moving = speed >= 0.3f || std::fabs(p.vel[2]) >= 0.3f;
         rm.diveState = moving ? kDiveSwim : kDiveIdle;
-        vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, rm.diveState, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+        gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, rm.diveState, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
         rm.diveAt = now;
         rm.diveCheckAt = now + 700;
         clearTo(7, moving ? "dives: MotionState_Diving_Swim" : "dives: MotionState_Diving_Idle");
@@ -893,7 +935,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         // player lay (0 of 4 went down by it, 2026-12-23): it is not.
         if (downNow && now - rm.stanceAt < 30000) {
             if (rm.downTook < 0 && now - rm.downToldAt >= anim::kDownTakesMs) {
-                rm.downTook = PED::IS_PED_RAGDOLL(rm.ped) ? 1 : 0;
+                rm.downTook = pedread::read(rm.ped, pedread::State::ragdoll) ? 1 : 0;
                 static int lines = 0;
                 if (lines < 30)
                     logf("stance: player %u (%s): its copy %s%s", id, rm.name.c_str(),
@@ -909,7 +951,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             }
             if (rm.downAgain && now >= rm.downAgain) {
                 rm.downAgain = 0;
-                if (!PED::IS_PED_RAGDOLL(rm.ped) && pedOrdersOk(rm.ped)) {
+                if (!pedread::read(rm.ped, pedread::State::ragdoll) && pedOrdersOk(rm.ped)) {
                     TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
                     TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
                     rm.downToldAt = now;
@@ -1000,9 +1042,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (rm.downEndAt) {
             if (now < rm.downEndAt) return true;
             rm.downEndAt = 0;
-            if (pedOrdersOk(rm.ped)) vh::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
+            if (pedOrdersOk(rm.ped)) gta::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
         }
-        const anim::GetUp::Do up = rm.getUp.step(now, PED::IS_PED_RAGDOLL(rm.ped) != FALSE, guardedGettingUp(rm.ped), copyHeadUp(rm.ped),
+        const anim::GetUp::Do up = rm.getUp.step(now, pedread::read(rm.ped, pedread::State::ragdoll) != FALSE, guardedGettingUp(rm.ped), copyHeadUp(rm.ped),
                                                    p.pos[0], p.pos[1]);
         if (up == anim::GetUp::WAIT) return true;
         if (pedOrdersOk(rm.ped)) PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
@@ -1114,13 +1156,11 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         return true;
     }
     // Climbing (a wall climbed or jumped over): TASK_CLIMB on its start, facing the way its player went.
-    // - climb_follow=anim (default): placed at its player's take-off spot (the drawn pose as the climb starts) first, so
+    // Placed at its player's take-off spot (the drawn pose as the climb starts) first, so
     //   the wall is in front of it. 250 ms on, if the copy climbs or vaults (IS_PED_CLIMBING / IS_PED_VAULTING) its
     //   animation is left to play (0.3.3-beta.8 put it at its pose every frame, which stopped the animation: players saw
     //   it slide up the wall); at the end it is placed at its pose only if more than 1 m off. If it does not climb, it
-    //   is put at its pose every frame while its player climbs, as climb_follow=pose.
-    // - climb_follow=pose: put at its pose every frame while its player climbs (0.6 to 3 s).
-    // - climb_follow=0: left alone 1.5 s.
+    //   is put at its pose every frame while its player climbs.
     if (rm.stance == 3) {
         uint64_t held = now - rm.stanceAt;
         bool climbing = (m == anim::M_CLIMB || held < 600) && held < 3000;
@@ -1130,8 +1170,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             rm.climbGiven = true;
             TASK::TASK_CLIMB(rm.ped, FALSE);
         }
-        if (g_cfg.climbFollow == 2 && rm.climbTook < 0 && held >= 250) {
-            bool c = PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_VAULTING(rm.ped);
+        if (rm.climbTook < 0 && held >= 250) {
+            bool c = pedread::read(rm.ped, pedread::State::climbing) || pedread::read(rm.ped, pedread::State::vaulting);
             rm.climbTook = c ? 1 : 0;
             static int lines = 0;
             if (lines < 40) {
@@ -1141,15 +1181,14 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                      lines == 40 ? " (last climb line)" : "");
             }
         }
-        bool follow = g_cfg.climbFollow == 1 || (g_cfg.climbFollow == 2 && rm.climbTook == 0);
-        if (follow && climbing) {
+        if (rm.climbTook == 0 && climbing) {
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
             ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             return true;
         }
-        if (g_cfg.climbFollow == 2 && rm.climbTook != 0) {
+        if (rm.climbTook != 0) {
             // Its own animation: until its player is over and the copy no longer climbs (3 s at most).
-            bool still = PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_VAULTING(rm.ped);
+            bool still = pedread::read(rm.ped, pedread::State::climbing) || pedread::read(rm.ped, pedread::State::vaulting);
             if ((climbing || still) && held < 3000) return true;
             Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             float off = std::sqrt((c.x - p.pos[0]) * (c.x - p.pos[0]) + (c.y - p.pos[1]) * (c.y - p.pos[1]) + (c.z - p.pos[2]) * (c.z - p.pos[2]));
@@ -1159,27 +1198,21 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             clearTo(0, why);
             return false;
         }
-        if (g_cfg.climbFollow == 0 && held < 1500) return true;
-        if (climbing && g_cfg.climbFollow == 2) return true;
         clearTo(0, "climb done");
         return false;
     }
-    if (g_cfg.climbSync && m == anim::M_CLIMB && rm.prevMotion != anim::M_CLIMB && !onLadder) {
+    if (m == anim::M_CLIMB && rm.prevMotion != anim::M_CLIMB && !onLadder) {
         rm.prevMotion = m;
         if (!pedOrdersOk(rm.ped)) return false;
         bb(id, "climb");
-        if (g_cfg.climbFollow == 2) {
-            // At its player's take-off spot, facing the wall.
-            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
-            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0, 0, 0));
-        }
+        // At its player's take-off spot, facing the wall.
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0, 0, 0));
         ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
-        rm.climbGiven = g_cfg.climbFollow != 2;
-        if (rm.climbGiven) TASK::TASK_CLIMB(rm.ped, FALSE);
-        else TASK::TASK_STAND_STILL(rm.ped, 100);
+        rm.climbGiven = false;
+        TASK::TASK_STAND_STILL(rm.ped, 100);
         rm.climbTook = -1;
-        clearTo(3, g_cfg.climbFollow == 2 ? "climbs: placed at take-off, TASK_CLIMB next" :
-                   g_cfg.climbFollow == 1 ? "climbs: TASK_CLIMB, put at its pose while it climbs" : "climbs: TASK_CLIMB");
+        clearTo(3, "climbs: placed at take-off, TASK_CLIMB next");
         return true;
     }
     rm.prevMotion = m;
@@ -1203,7 +1236,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // 0xD1E1C64DF6DEA04F (PED, (ped, int, BOOL), no name in our tables) sets the same crouch (0xa00f00) and the flag,
     // and takes the flag off when it is given 0. So it goes with the task both times, and the head is watched after it.
     constexpr uint64_t kSetCrouch = 0xD1E1C64DF6DEA04Full;
-    if (g_cfg.duckSync && rm.crouchTask != 2) {
+    if (rm.crouchTask != 2) {
         const bool want = ducking && m <= anim::M_WALK && speed < 3.0f;
         if (want != rm.crouchTaskOn) {
             if (!pedOrdersOk(rm.ped)) return false;
@@ -1217,8 +1250,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             }
             if (!want) rm.crouchTaskCheckAt = 0;
             bb(id, want ? "crouch-task" : "crouch-task-end");
-            vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, want ? 1 : 0, FALSE);  // TASK_SET_CROUCH_MOVEMENT
-            vh::invoke<void>(kSetCrouch, rm.ped, want ? 1 : 0, FALSE);
+            gta::invoke<void>(0x19790927DA74AB5Dull, rm.ped, want ? 1 : 0, FALSE);  // TASK_SET_CROUCH_MOVEMENT
+            gta::invoke<void>(kSetCrouch, rm.ped, want ? 1 : 0, FALSE);
             rm.crouchTaskOn = want;
             rm.crouchHold.given(now);
             logf("duck: player %u (%s) %s: TASK_SET_CROUCH_MOVEMENT", id, rm.name.c_str(), want ? "crouches" : "stands up");
@@ -1241,8 +1274,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 } else {
                     rm.crouchTask = 2;
                     if (pedOrdersOk(rm.ped)) {  // taken back
-                        vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);
-                        vh::invoke<void>(kSetCrouch, rm.ped, 0, FALSE);
+                        gta::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);
+                        gta::invoke<void>(kSetCrouch, rm.ped, 0, FALSE);
                     }
                     rm.crouchTaskOn = false;
                     rm.crouchState = 0;
@@ -1250,13 +1283,13 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             }
         }
         if (rm.crouchTaskOn && rm.crouchKeep.due(rm.aimState.on, now) && pedOrdersOk(rm.ped))
-            vh::invoke<void>(kSetCrouch, rm.ped, 1, FALSE);
+            gta::invoke<void>(kSetCrouch, rm.ped, 1, FALSE);
         if (rm.crouchTask == 1 && rm.crouchTaskOn && rm.crouchHold.due(now) && pedOrdersOk(rm.ped)) {
             float head = 0;
             const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, head);
             if (rm.crouchHold.step(read, rm.crouchHeadBefore, head, now)) {
                 // Only the crouch itself: the task again would cut the aim or the walk it is in.
-                vh::invoke<void>(kSetCrouch, rm.ped, 1, FALSE);
+                gta::invoke<void>(kSetCrouch, rm.ped, 1, FALSE);
                 if (++rm.crouchAgain <= 20)
                     logf("duck: player %u (%s): its copy stood up while its player is crouched (head %.2f m over it, %.2f standing): crouched again (%d)",
                          id, rm.name.c_str(), head, rm.crouchHeadBefore, rm.crouchAgain);
@@ -1264,7 +1297,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         }
         if (rm.crouchTask != 2) return false;
     }
-    if (g_cfg.duckSync && rm.crouchWay < 2) {
+    if (rm.crouchWay < 2) {
         if (rm.stance == 2) {  // the old way had it (a stance before the check gave up on it)
             clearTo(0, "stands up (crouched motion from here)");
         }
@@ -1302,7 +1335,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             uint32_t give = st ? st : (moving ? 0xD827C3DBu : 0x9072A713u);  // up again: MotionState_Walk / _Idle
             if (st || rm.crouchState) {
                 bb(id, st ? "crouch-motion" : "crouch-end");
-                vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, give, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+                gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, give, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
             }
             if (!st && rm.crouchState) {
                 rm.crouchCheckAt = 0;
@@ -1362,7 +1395,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         }
         return true;
     }
-    if (g_cfg.duckSync && duckStill) {
+    if (duckStill) {
         if (!pedOrdersOk(rm.ped)) return false;
         bb(id, "duck");
         rm.duckHeadBefore = 0;
@@ -1411,6 +1444,7 @@ struct MeleeNow {
     uint64_t task = 0;  // the game's task that plays it
     bool reaction = false;
     bool runs = false;  // its animation runs, it does not wait for it any more
+    uint64_t bars = 0;  // the marks it can be forbidden by (docs/ENGINE-ADDRESSES.md); for the log only
 };
 // `give`: the set for a copy's task that found none.
 bool guardedMeleeMove(uintptr_t base, uint32_t id, MeleeNow& m, uint32_t give) {
@@ -1426,6 +1460,7 @@ bool guardedMeleeMove(uintptr_t base, uint32_t id, MeleeNow& m, uint32_t give) {
             m.task = task;
             m.move = *reinterpret_cast<const uint32_t*>(action + 0x10);
             m.reaction = (*reinterpret_cast<const uint8_t*>(action + 0x7D) & 1) != 0;
+            m.bars = *reinterpret_cast<const uint64_t*>(action + 0x60);
         }
         if (*reinterpret_cast<const uint64_t*>(task) != base + kMeleeTaskVt) return true;
         uint32_t* set = reinterpret_cast<uint32_t*>(task + 0x500);
@@ -1442,7 +1477,7 @@ bool guardedMeleeMove(uintptr_t base, uint32_t id, MeleeNow& m, uint32_t give) {
 
 MeleeNow meleeNow(Ped p, uint32_t give = 0) {
     MeleeNow m;
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (g_meleeMoves < 0) {
         g_meleeMoves = 0;
         if (!base) { logf("melee: moves: off (no game image)"); return m; }
@@ -1490,13 +1525,13 @@ bool guardedPutMove(Ped p, Entity target, uint32_t move) {
     a.target = target;
     a.move = move;
     __try {
-        vh::invoke<void>(kPutPedIntoMelee, &a);
+        gta::invoke<void>(kPutPedIntoMelee, &a);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedPlaysMove(Ped p, uint32_t move, bool& plays) {
     __try {
-        plays = vh::invoke<BOOL>(kIsPedPerformingMeleeAction, p, 0, static_cast<Hash>(move)) != 0;
+        plays = gta::invoke<BOOL>(kIsPedPerformingMeleeAction, p, 0, static_cast<Hash>(move)) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -1532,6 +1567,8 @@ bool guardedGrabbed(Ped me, bool& out);
 // A copy whose game went on by itself from a blow at us, cut the frame it did (meleeMoveFrame). If that was a grab, we are
 // held the next frame all the same (meleeUnheld).
 anim::GoesOn g_goesOn;
+anim::Pulls g_pulls;       // moves that take whoever they are at along
+anim::OurBlows g_ourBlows;  // what becomes of ours
 struct WentOn { uint64_t at = 0; uint32_t move = 0; uint64_t ms = 0; } g_wentOn;
 constexpr uint64_t kWentOnMs = 150;
 
@@ -1539,7 +1576,7 @@ void meleeWentOn(const Remote& rm, uint64_t now) {
     const uint64_t ms = rm.moveClipAt ? now - rm.moveClipAt : 0;
     if (rm.moveTarget != g_myId || (rm.movePlaying && ms < anim::kGrabTryMs)) return;
     bool held = true;
-    if (guardedGrabbed(PLAYER::PLAYER_PED_ID(), held) && !held) g_wentOn = {now, rm.movePlaying, ms};
+    if (guardedGrabbed(pedread::local_ped(), held) && !held) g_wentOn = {now, rm.movePlaying, ms};
 }
 
 // Every frame: nobody made that grab, so we are free at once, not after breaking free of it for a second. The next time that
@@ -1566,14 +1603,14 @@ void meleeUnheld(Ped me, uint64_t now) {
 Entity meleeTarget(uint16_t rival, bool& person) {
     person = false;
     if (!rival) return Entity{};
-    if (rival == g_myId) return PLAYER::PLAYER_PED_ID();
+    if (rival == g_myId) return pedread::local_ped();
     Entity target{};
     auto f = g_remotes.find(rival);
-    if (f != g_remotes.end() && (f->second.kind == ENTITY_PLAYER || (g_cfg.meleeNpc && f->second.kind == ENTITY_PED)) &&
+    if (f != g_remotes.end() && (f->second.kind == ENTITY_PLAYER || f->second.kind == ENTITY_PED) &&
         f->second.spawned) {
         target = f->second.ped;
         person = f->second.kind == ENTITY_PED;
-    } else if (g_cfg.meleeNpc && (target = npcsync::refOf(rival)).valid()) {
+    } else if ((target = npcsync::refOf(rival)).valid()) {
         person = true;
     }
     return target.valid() && ENTITY::DOES_ENTITY_EXIST(target) ? target : Entity{};
@@ -1604,6 +1641,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     const MeleeNow m = meleeNow(rm.ped, rm.moveClips);
     const uint32_t cur = m.move;
     rm.seen(cur, m.reaction);
+    if (cur != rm.moveWant && cur != rm.movePlaying) g_ourBlows.answered(id, cur, m.reaction, m.bars, now);
     if (anim::ownMove(cur, m.reaction, rm.moveWant, rm.movePlaying, rm.meleeTasked != 0) && pedOrdersOk(rm.ped)) {
         meleeWentOn(rm, now);
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
@@ -1642,7 +1680,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     }
     bool person = false;
     Entity target = meleeTarget(rm.moveTarget, person);
-    const bool rivalLies = target.valid() && PED::IS_PED_RAGDOLL(target);
+    const bool rivalLies = target.valid() && pedread::read(target, pedread::State::ragdoll);
     const anim::MoveDo todo =
         anim::moveStep(plays, cur, rm.moveAsks, now - rm.moveAt, now - rm.moveAskAt, pedOrdersOk(rm.ped), rivalLies);
     if (todo == anim::MoveDo::Plays) {
@@ -1659,7 +1697,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         return;
     }
     if (todo == anim::MoveDo::Wait) return;
-    if (rm.moveTarget == g_myId && !g_cfg.meleeAtUs && !meleeStrikesUs(rm, now)) {  // low health, or it just grabbed us
+    if (rm.moveTarget == g_myId && !meleeStrikesUs(rm, now)) {  // low health, or it just grabbed us
         rm.moveWant = 0;
         return;
     }
@@ -1673,12 +1711,13 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     if (target.valid() && (ENTITY::IS_ENTITY_DEAD(target) || anim::strikesAir(rm.moveAsks, rivalLies))) target = Entity{};
     // The person is shielded from the copy's blow (the real hits come as NPC_HURT and its owner's health).
     if (person) npcsync::shield(rm.moveTarget, now + 2500);
-    if (rm.moveTarget == g_myId && !g_cfg.meleeAtUs) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
+    if (rm.moveTarget == g_myId) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
     // A player fighting with fists: its copy's fists in hand first.
     if (!rm.moveAsks && arm::normalize(rm.melee.weapon) == 0 && arm::normalize(rm.weapon) == 0) guardedSetWeapon(rm.ped, arm::kUnarmed);
     // Turned before it begins, so that the move goes the way its player's did.
     const bool atUs = rm.moveTarget == g_myId && target.valid();
     ENTITY::SET_ENTITY_HEADING(rm.ped, anim::blowHeading(rm.drawnHeading, atUs, atUs ? headingTo(rm.ped, target) : 0.0f));
+    if (atUs && g_pulls.pulls(rm.moveWant)) target = Entity{};  // ours is not taken along
     ++rm.moveAsks;
     rm.moveAskAt = now;
     if (!guardedPutMove(rm.ped, target, rm.moveWant)) {
@@ -1707,7 +1746,7 @@ bool meleeSlide(Remote& rm, const Pose& p, float heading, uint64_t now) {
 
 bool guardedMelee(Ped me, bool& in, Entity& target) {
     __try {
-        in = PED::IS_PED_IN_MELEE_COMBAT(me) != FALSE;
+        in = pedread::read(me, pedread::State::in_melee) != FALSE;
         target = in ? PED::GET_MELEE_TARGET_FOR_PED(me) : Entity{};
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1717,21 +1756,40 @@ bool guardedMelee(Ped me, bool& in, Entity& target) {
 
 uint16_t netOfPed(Entity e) {
     if (!e.valid()) return 0;
-    if (e == PLAYER::PLAYER_PED_ID()) return g_myId >= 0 ? static_cast<uint16_t>(g_myId) : 0;
+    if (e == pedread::local_ped()) return g_myId >= 0 ? static_cast<uint16_t>(g_myId) : 0;
     for (auto& [n, rm] : g_remotes)
         if (rm.kind == ENTITY_PLAYER && rm.spawned && rm.ped == e && n != kMirrorId) return n;
-    // melee_npc=1: a shared person too (12-12 test: fights with people went out as "target none", and nobody else saw
+    // A shared person too (12-12 test: fights with people went out as "target none", and nobody else saw
     // the blows, only the person falling dead): a copy of another's, or one of ours.
-    if (g_cfg.meleeNpc) {
-        for (auto& [n, rm] : g_remotes)
-            if (rm.kind == ENTITY_PED && rm.spawned && rm.ped == e) return n;
-        if (uint16_t n = npcsync::netOf(e)) return n;
+    for (auto& [n, rm] : g_remotes)
+        if (rm.kind == ENTITY_PED && rm.spawned && rm.ped == e) return n;
+    return npcsync::netOf(e);
+}
+
+// Every frame: our blows' copies are watched, and each blow whose time is up gets its line.
+void ourBlowsFrame(Ped me, uint64_t now) {
+    for (const anim::OurBlow& b : g_ourBlows.open) {
+        const auto f = g_remotes.find(b.target);
+        if (f == g_remotes.end() || !f->second.spawned || !ENTITY::DOES_ENTITY_EXIST(f->second.ped)) continue;
+        const Vector3 a = ENTITY::GET_ENTITY_COORDS(me, FALSE), c = ENTITY::GET_ENTITY_COORDS(f->second.ped, FALSE);
+        g_ourBlows.nears(b.target, std::hypot(a.x - c.x, a.y - c.y));
     }
-    return 0;
+    anim::OurBlow b;
+    static int lines = 0;
+    while (g_ourBlows.over(now, b)) {
+        if (++lines > 80) continue;
+        char what[96] = "no answer";
+        if (b.answer)
+            std::snprintf(what, sizeof what, "its copy %s 0x%08X after %u ms (marks 0x%llX)", b.reacts ? "is struck," : "answers with",
+                          b.answer, static_cast<unsigned>(b.answerAt - b.at), (unsigned long long)b.bars);
+        logf("melee: our 0x%08X at player %u: %d damage; %s; %.2f m as it began, %.2f at the nearest, %.0f degrees off", b.move, b.target,
+             b.damage, what, b.from, b.nearest, b.off);
+    }
 }
 
 void meleeOurs(Ped me, uint64_t now) {
     if (g_melee.broken || g_myId < 0) return;
+    ourBlowsFrame(me, now);
     MeleeNow our = meleeNow(me);
     // Our reaction to a copy's blow is not told: everyone sees that blow, and our copy there reacts to it by itself. Told,
     // it played the same fall again a moment later.
@@ -1750,6 +1808,18 @@ void meleeOurs(Ped me, uint64_t now) {
     }
     in = in || starts;
     uint16_t target = in ? netOfPed(t) : 0;
+    if (starts && our.move && !our.reaction) {
+        for (auto& [id, rm] : g_remotes)
+            if (rm.kind == ENTITY_PLAYER && rm.movePlaying && rm.moveTarget == g_myId && now >= rm.movePlayAt &&
+                g_pulls.saw(rm.movePlaying, our.move, now - rm.movePlayAt))
+                logf("melee: move 0x%08X of a copy at us brings our 0x%08X on: played at the air from now on", rm.movePlaying, our.move);
+        const auto f = target ? g_remotes.find(target) : g_remotes.end();
+        if (f != g_remotes.end() && f->second.kind == ENTITY_PLAYER) {
+            const Vector3 a = ENTITY::GET_ENTITY_COORDS(me, FALSE), c = ENTITY::GET_ENTITY_COORDS(t, FALSE);
+            const float off = std::remainder(headingTo(me, t) - ENTITY::GET_ENTITY_HEADING(me), 6.2831853f) * 57.29578f;
+            g_ourBlows.begins(our.move, target, std::hypot(a.x - c.x, a.y - c.y), std::fabs(off), now);
+        }
+    }
     // A new move of ours (the hash changes from what we saw last; 0 between moves) goes out at once.
     uint32_t action = 0;
     using Say = anim::OurFight::Say;
@@ -1822,7 +1892,7 @@ bool guardedImmune(Ped me, bool immune) {
 }
 bool guardedGrabbed(Ped me, bool& out) {
     __try {
-        out = PED::GET_PED_IS_BEING_GRAPPLED(me) != 0;
+        out = pedread::read(me, pedread::State::being_grappled) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -1836,7 +1906,7 @@ struct MeleeProof { anim::BlowProof is; bool broken = false; Ped who{}; uint64_t
 
 bool guardedMeleeProof(Ped p, anim::BlowProof& is, bool newPed, bool want) {
     __try {
-        const int proofs = vh::invoke<int>(0x05EF7715930F2528ull, p);  // GET_ENTITY_PROOFS
+        const int proofs = gta::invoke<int>(0x05EF7715930F2528ull, p);  // GET_ENTITY_PROOFS
         const int to = is.step(newPed, want, (proofs & anim::kMeleeProof) != 0);
         if (to >= 0) ENTITY::SET_ENTITY_PROOFS(p, to ? proofs | anim::kMeleeProof : proofs & ~anim::kMeleeProof, FALSE);
         return true;
@@ -1862,7 +1932,7 @@ bool meleeProof(Ped me, uint64_t now) {
 bool meleeStrikesUs(Remote& rm, uint64_t now) {
     uint32_t move = rm.moveWant ? rm.moveWant : rm.movePlaying;
     if (!move || now < rm.meleeHoldUntil) return false;
-    const Ped me = PLAYER::PLAYER_PED_ID();
+    const Ped me = pedread::local_ped();
     g_meleeProof.until = now + anim::kMeleeProofMs;
     if (!anim::meleeAtUsSafe(meleeProof(me, now), ENTITY::GET_ENTITY_HEALTH(me))) return false;
     rm.strikeMove = move;
@@ -1973,7 +2043,7 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // A player's fight often ends with the blow still in the air (0.5-1 s each, 21-12): the copy's move goes on to its end.
     if (rm.movePlaying && !rm.moveWant) {
         const bool atUs = rm.moveTarget == g_myId;
-        return meleeSlide(rm, p, anim::blowHeading(p.heading, atUs, atUs ? headingTo(rm.ped, PLAYER::PLAYER_PED_ID()) : 0.0f), now);
+        return meleeSlide(rm, p, anim::blowHeading(p.heading, atUs, atUs ? headingTo(rm.ped, pedread::local_ped()) : 0.0f), now);
     }
     if (rm.moveWant && rm.moveAsks) return true;
     const bool stands = rm.follow.standing && !rm.moveWant && !rm.reactsAt && !rm.dead && !rm.aimState.on && !rm.reloadAt && !rm.throwAt;
@@ -2006,16 +2076,17 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // as NPC_HURT and its owner's health).
     if (person) npcsync::shield(rm.melee.target, now + 2500);
     if (!target.valid()) return false;
-    // melee_at_us=0 (default): a copy fighting us plays its player's moves; between them it faces us and goes on following
-    // its pose. Their real blows come as HURT. 1: for an older client the AI too, as between two copies.
-    if (rm.melee.target == g_myId && !g_cfg.meleeAtUs) {
+    // A copy fighting us plays its player's moves; between them it faces us and goes on following
+    // its pose. Their real blows come as HURT. Never the fighting AI, as
+    // between two copies: it grabbed a player and killed him for real (12-12).
+    if (rm.melee.target == g_myId) {
         if (rm.meleeTasked) meleeLetGo(rm);
         Vector3 a = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), b = ENTITY::GET_ENTITY_COORDS(target, FALSE);
         const float toUs = headingTo(rm.ped, target);
         if (std::hypot(b.x - a.x, b.y - a.y) < 4.0f && anim::facesUs(p.heading, toUs)) ENTITY::SET_ENTITY_HEADING(rm.ped, toUs);
         if (!rm.meleeFacedSaid) {
             rm.meleeFacedSaid = true;
-            logf("melee: player %u (%s) fights us: its copy faces us and plays only their moves (melee_at_us=0); its hits come as HURT",
+            logf("melee: player %u (%s) fights us: its copy faces us and plays only their moves; its hits come as HURT",
                  id, rm.name.c_str());
         }
         return false;
@@ -2083,7 +2154,7 @@ struct CtlVal { float v; uint32_t tag; };
 bool carFnsReady() {
     if (g_carFns >= 0) return g_carFns == 1;
     g_carFns = 0;
-    g_carBase = reinterpret_cast<uintptr_t>(getGameBase());
+    g_carBase = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_carBase) { logf("car controls: off (no game image)"); return false; }
     for (const GameFn& f : kCarFns)
         if (!headMatches(g_carBase, f)) {
@@ -2199,8 +2270,8 @@ void carControlsOurs(Ped me, uint64_t now) {
     static double next = 0;
     // 10 a second, or the server's vimp_controls_hz.
     if (!g_cfg.carControlsSend || g_myId < 0 || !syncrates::due(next, now, g_rates.everyMs(syncrates::kControls))) return;
-    if (!PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) return;
-    Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+    if (!pedread::read(me, pedread::State::in_any_vehicle)) return;
+    Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     if (!v.valid() || pedInSeat(v, -1) != me) return;
     uint16_t net = 0;
     for (auto& [l, mv] : g_myVehicles)
@@ -2238,9 +2309,14 @@ void carControlsOurs(Ped me, uint64_t now) {
     }
 }
 
-// A remote car's copy, every frame: its driver's controls while they are fresh (2 s).
+// A remote car's copy, every frame: its driver's controls while they are fresh (2 s). The store keeps what was written
+// last, so once they are old the throttle is let go of, once: a copy left backing up would keep its white lights on.
 void carControlsRemote(uint16_t id, Remote& rm, uint64_t now) {
-    if (!rm.controlsAt || now - rm.controlsAt > 2000 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    if (!rm.controlsAt || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    if (now - rm.controlsAt > 2000) {
+        if (rm.controls.throttle >= 0) return;
+        rm.controls.throttle = 0;
+    }
     static uint64_t lastLog = 0;
     bool log = now - lastLog >= 1000;
     if (!carFnsReady()) return;
@@ -2277,7 +2353,7 @@ struct JackTry { Vehicle veh; int seat = -3; uint64_t at = 0; } g_jack;
 // acted: seatStep waits (the game may still name the taken seat a frame or two), then asks for the new one.
 bool jackGuard(Ped me, uint64_t now) {
     static bool broken = false;
-    if (!g_cfg.jackGuard || broken || !me.valid()) return false;
+    if (broken || !me.valid()) return false;
     if (g_jack.at && now - g_jack.at < 600) return true;
     Vehicle v;
     int seat = -3;
@@ -2301,12 +2377,12 @@ bool jackGuard(Ped me, uint64_t now) {
         if (rm.kind == ENTITY_PLAYER && rm.spawned && rm.ped == in) who = n;
     if (!who) return false;  // a ped of the game's: the game's own way
     g_jack = JackTry{v, seat, now};
-    // jack_sync: the server is asked for the seat as a jack and the game pulls the copy out, as it does to anyone;
+    // The server is asked for the seat as a jack and the game pulls the copy out, as it does to anyone;
     // the player in it is told and gets out in their game. Refused (jacking off, an older server): seatStep sets
     // g_jackRefused and we go on below, the old way, on the next try.
     uint16_t jnet = netOfVehicle(v);
     bool refusedHere = g_jackRefused.veh == v && g_jackRefused.seat == seat && now < g_jackRefused.until;
-    if (g_cfg.jackSync && g_srvVehicles && jnet && !refusedHere) {
+    if (g_srvVehicles && jnet && !refusedHere) {
         g_seatAsk = SeatAsk{jnet, static_cast<int8_t>(seat), now, false, 0, true};
         g_jackHold = JackHold{jnet, static_cast<int8_t>(seat), who, now + 6000};
         std::vector<uint8_t> body{static_cast<uint8_t>(jnet & 0xFF), static_cast<uint8_t>(jnet >> 8),
@@ -2315,11 +2391,11 @@ bool jackGuard(Ped me, uint64_t now) {
         logf("jack: seat %d of vehicle %u is #%u's: we ask the server to take it (the game pulls them out)", seat, jnet, who);
         return true;
     }
-    int max = vh::invoke<int>(0xEA19D1F9563AA0E3ull, v);  // GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS
+    int max = gta::invoke<int>(0xEA19D1F9563AA0E3ull, v);  // GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS
     if (max < 0 || max > 15) max = 3;
     std::vector<bool> occupied(static_cast<size_t>(max + 1));
     for (int s = -1; s < max; ++s) {
-        BOOL free = vh::invoke<BOOL>(0x355B131B1FAD3E4Eull, v, s);  // IS_VEHICLE_SEAT_FREE
+        BOOL free = gta::invoke<BOOL>(0x355B131B1FAD3E4Eull, v, s);  // IS_VEHICLE_SEAT_FREE
         occupied[static_cast<size_t>(s + 1)] = !free || pedInSeat(v, s).valid();
     }
     int to = anim::firstFreeSeat(occupied);

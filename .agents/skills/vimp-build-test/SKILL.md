@@ -31,7 +31,7 @@ against a live server. A pull request runs both.
 
 ## C++ Client (`vimp.asi`) and Unit Tests
 
-The CMake build tree lives at `build\client` (configured against `C:\Projects\vicehook` and Opus).
+The CMake build tree lives at `build\client` (configured against Opus; it fetches MinHook).
 
 Compile `vimp.asi` and key C++ tests:
 

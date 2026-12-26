@@ -219,7 +219,7 @@ def generate(api: dict) -> dict[str, str]:
             lines.extend(declare[side][name])
         if side == "client":
             lines.extend(["--- Client runtime catalogue seed. Game-native names: ScriptHook VI NativeDB",
-                          "--- (CC BY 4.0, https://github.com/modpapi/scripthook-vi), via ViceHook.",
+                          "--- (CC BY 4.0, https://github.com/modpapi/scripthook-vi).",
                           "--- Adapted here to VI:MP Lua ABI and editor annotations.", ""])
             lines.extend(render_natives(set(declare[side]) | set(declare["shared"])))
         output[side] = "\n".join(lines).rstrip() + "\n"

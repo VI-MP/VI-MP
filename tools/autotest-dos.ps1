@@ -127,7 +127,7 @@ $runner = 'C:\Projects\VIctory-runs\larp-runtime'; $mods = "$runner\mods"
 $log2 = "vimp-dos-obs-$stamp.log"; $log1 = "vimp-dos-ruta-$stamp.log"
 $more2 = @{ VIMP_LOG = $log2; VIMP_OBSERVE = '1'; VIMP_MIRROR = '0'; VIMP_MOVE = $Move; VIMP_RECORD = '0' }
 # Larp 1 lighter than its profile (4K, frame generation): with two games open it ran too slow to run or jump.
-$more1 = @{ VIMP_LOG = $log1; VIMP_AUTOTEST = '1'; VIMP_MIRROR = '1'; VIMP_MOVE = $Move; VIMP_JUMP_MODE = '5'; LARP_RESOLUTION = $Res1; LARP_FRAME_RATE = $Fps1; LARP_FRAME_GENERATION = 'off' }
+$more1 = @{ VIMP_LOG = $log1; VIMP_AUTOTEST = '1'; VIMP_MIRROR = '1'; VIMP_MOVE = $Move; LARP_RESOLUTION = $Res1; LARP_FRAME_RATE = $Fps1; LARP_FRAME_GENERATION = 'off' }
 foreach ($kv in ($Extra -split ';')) { $i = $kv.IndexOf('='); if ($i -gt 0) { $more2[$kv.Substring(0, $i).Trim()] = $kv.Substring($i + 1).Trim() } }
 # Extra1: settings for Larp 1 (the route), e.g. VIMP_AUTOTEST_WEAPON=1
 foreach ($kv in ($Extra1 -split ';')) { $i = $kv.IndexOf('='); if ($i -gt 0) { $more1[$kv.Substring(0, $i).Trim()] = $kv.Substring($i + 1).Trim() } }

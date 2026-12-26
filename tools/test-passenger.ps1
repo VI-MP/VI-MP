@@ -16,7 +16,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\test-passenger.ps1 -Kit <folder> [-N 10] [-Paths park,line] [-Only base,warp]
 #
-# -Kit: a folder with vimp.exe, vimp-server.exe, vimp-bot.exe, vimp.asi, ViceHook.dll, vimp.ini.example, config.ini.
+# -Kit: a folder with vimp.exe, vimp-server.exe, vimp-bot.exe, vimp.asi, vimp.ini.example, config.ini.
 param(
     [Parameter(Mandatory = $true)][string]$Kit,
     [string]$Out = '',
@@ -44,6 +44,7 @@ $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 if (-not $Out) { $Out = "$Runs\pasajero\$Stamp" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Resp = "$Out\respaldo-mods"
+# ViceHook.dll: an older VI:MP's. It must not stay beside this vimp.asi, which has the host inside.
 $Files = 'vimp.asi', 'vimp.ini', 'ViceHook.dll'
 $Tag = "hilo pasajero $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
 
@@ -115,7 +116,7 @@ function Say($m) {
 function Games { @(Get-Process larp, vodka, victory, game_scarlett_master -ErrorAction SilentlyContinue) }
 function FreePort { $p = 7811; while ((Get-NetUDPEndpoint -LocalPort $p -ErrorAction SilentlyContinue) -and $p -lt 7830) { $p++ }; $p }
 
-foreach ($f in 'vimp.exe', 'vimp-server.exe', 'vimp-bot.exe', 'vimp.asi', 'ViceHook.dll', 'vimp.ini.example') {
+foreach ($f in 'vimp.exe', 'vimp-server.exe', 'vimp-bot.exe', 'vimp.asi', 'vimp.ini.example') {
     if (-not (Test-Path "$Kit\$f")) { throw "the kit has no $f ($Kit)" }
 }
 $server = $null; $gamePid = $null; $bot = $null; $tookLock = $false; $modsSwapped = $false
@@ -158,7 +159,7 @@ try {
     }
     $modsSwapped = $true
     Copy-Item -Force "$Kit\vimp.asi" "$Mods\vimp.asi"
-    Copy-Item -Force "$Kit\ViceHook.dll" "$Mods\ViceHook.dll"
+    Remove-Item -Force "$Mods\ViceHook.dll" -ErrorAction SilentlyContinue
     Copy-Item -Force "$Kit\vimp.ini.example" "$Mods\vimp.ini"
     if (Test-Path $benchFile) { Remove-Item -Force $benchFile }
     Say "mods: the kit's vimp.asi ($((Get-FileHash "$Kit\vimp.asi").Hash.Substring(0, 12))); backup in $Resp"

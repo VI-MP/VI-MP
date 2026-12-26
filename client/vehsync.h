@@ -1,8 +1,7 @@
 // A vehicle's look and state the same in every game: its preset (variant, paint and fitted parts), its doors, tyres,
 // windows and health, whether it burns out and its headlights go from whoever drives it to the others in
 // NODE_VEHSTATE (vehstate.h), and their copies apply what differs.
-// vimp.ini: veh_state=0 turns the whole node off; veh_look the preset, veh_parts the doors, tyres, windows and
-// health, veh_lights the headlights and high beams. Included by vimp.cpp inside its
+// Included by vimp.cpp inside its
 // namespace, after pendingguard.h; log lines start "veh state:", "veh look:", "veh paint:" and
 // "veh lights:".
 //
@@ -62,7 +61,7 @@ struct Known {
 };
 std::map<uint16_t, Known> g_known;
 // C12: windows and tyres others broke on their copies of our vehicles (KIND_VEH_HIT), broken on ours at the next step.
-struct HitIn { uint16_t net; uint8_t windows, tyres; };
+struct HitIn { uint16_t net; uint8_t windows, tyres, engine, tank; };
 std::vector<HitIn> g_hitsIn;
 // D2: doors others opened or shut on their copies of our vehicles (KIND_VEH_DOORS), moved on ours at the next step.
 struct DoorsIn { uint16_t net; uint8_t moved, open; };
@@ -97,19 +96,27 @@ struct Copy {
     uint64_t busyUntil = 0, saidAt = 0;
     Entity seats[4] = {};
     bool seatsRead = false, weIn = false;
-    bool wrecked = false;  // blown up here because its driver's blew up (veh_wreck)
+    bool wrecked = false;  // blown up here because its driver's blew up
+    vehstate::EngineWatch engine;  // D8
     bool horn = false, engineOn = false, sirenAudio = false, locked = false;  // horn: the copy's is sounding (ours)
     uint64_t sirenAt = 0;     // when the copy's siren was last set (at most every 1.5 s)
     uint64_t roofAt = 0;      // when the copy's roof was last moved (at most every 2 s)
     uint64_t fireAt = 0;      // when we last set the copy on fire (at most every 3 s)
+    uint64_t gearAt = 0;      // when its landing gear was last told to move (at most every 3 s)
+    bool gearRaised = false;  // K5: up because we raised it
+    vehstate::SearchlightWatch searchlight;  // K4
     bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;     // what its driver's were when last set here
     uint64_t indicatorsAt = 0;  // when the copy's indicators were last set
-    uint32_t radio = 0;
+    vehstate::RadioWatch radio;  // D9
+    uint16_t loose = 0;  // D11: the parts taken off it here as its owner's
+    uint8_t rolled = 0;  // D12: its windows that are only rolled down
     // C12: windows and tyres broken here that we told its owner of (KIND_VEH_HIT), and when we last looked.
     uint8_t toldWindows = 0, toldTyres = 0;
     uint64_t hitScanAt = 0;
+    vehstate::HurtWatch engineHurt, tankHurt;
+    uint64_t hurtLookAt = 0;
     vehstate::DoorWatch doors;  // D2: doors opened or shut here by us
     uint64_t doorsPutAt = 0;    // when its doors were last moved as its owner's: still swinging for a while
     // Windows smashed on it (SMASH_VEHICLE_WINDOW): looked at again at smashCheckAt, and removed if still there.
@@ -124,19 +131,11 @@ uint64_t g_lastStep = 0;
 bool on() {
     if (g_on >= 0) return g_on == 1;
     g_on = 0;
-    if (!g_cfg.vehState) {
-        logf("veh state: off: veh_state=0");
-        logf("veh look: off: veh_state=0");
-        logf("veh lights: off: veh_state=0");
-        g_look = g_lights = 0;
-        return false;
-    }
     g_on = 1;
-    logf("veh state: on (node %u; parts %d)", vehstate::NODE_VEHSTATE, (int)g_cfg.vehParts);
+    logf("veh state: on (node %u)", vehstate::NODE_VEHSTATE);
     g_look = 0;
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
-    if (!g_cfg.vehLook) logf("veh look: off: veh_look=0");
-    else if (!g_base) logf("veh look: off: no game image");
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
+    if (!g_base) logf("veh look: off: no game image");
     else if (!headMatches(g_base, kLookComp) || !headMatches(g_base, kObjectFromRef)) {
         const GameFn& f = !headMatches(g_base, kLookComp) ? kLookComp : kObjectFromRef;
         logf("veh look: off: the %s at +0x%X is not what the dump has (%s)", f.what, f.rva, headText(g_base, f.rva).c_str());
@@ -145,7 +144,7 @@ bool on() {
         logf("veh look: on (appearance lookup matches the dump)");
     }
     g_paint = 0;
-    if (!nativeExists(kGetPaintSlot) || !nativeExists(kFitModItem) || !nativeExists(kRemoveModItem))
+    if (!vimp::gamehost::has_native({kGetPaintSlot}) || !vimp::gamehost::has_native({kFitModItem}) || !vimp::gamehost::has_native({kRemoveModItem}))
         logf("veh paint: off: mod-slot natives not in this game");
     else if (!g_base || !headMatches(g_base, kLookComp) || !headMatches(g_base, kObjectFromRef))
         logf("veh paint: off: the mod component's lookup is not what the dump has");
@@ -154,8 +153,7 @@ bool on() {
         logf("veh paint: on (mod-slot natives found; Kerosene vehcustom path)");
     }
     g_lights = 0;
-    if (!g_cfg.vehLights) logf("veh lights: off: veh_lights=0");
-    else if (!g_base) logf("veh lights: off: no game image");
+    if (!g_base) logf("veh lights: off: no game image");
     else {
         const GameFn* wrong = nullptr;
         for (const GameFn* f : {&kStateStore, &kStateBool, &kObjectFromRef})
@@ -235,8 +233,8 @@ bool readIndicators(Vehicle v, uint8_t& flags) {
 
 bool putLights(Vehicle v, bool lights, bool high, bool setLights, bool setHigh) {
     __try {
-        if (setLights) vh::invoke<void>(0x6AD351829D60F5F1ull, v, lights ? 2 : 1);  // SET_VEHICLE_LIGHTS: on, off
-        if (setHigh) vh::invoke<void>(0x9408EC238C9C66B2ull, v, high ? TRUE : FALSE);  // SET_VEHICLE_FULLBEAM
+        if (setLights) gta::invoke<void>(0x6AD351829D60F5F1ull, v, lights ? 2 : 1);  // SET_VEHICLE_LIGHTS: on, off
+        if (setHigh) gta::invoke<void>(0x9408EC238C9C66B2ull, v, high ? TRUE : FALSE);  // SET_VEHICLE_FULLBEAM
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -245,7 +243,7 @@ bool putLights(Vehicle v, bool lights, bool high, bool setLights, bool setHigh) 
 
 bool applyPreset(Vehicle v, uint32_t preset) {
     __try {
-        vh::invoke<void>(kApplyPreset, v, preset);
+        gta::invoke<void>(kApplyPreset, v, preset);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -254,7 +252,7 @@ bool applyPreset(Vehicle v, uint32_t preset) {
 
 uint32_t paintSlot(Vehicle v, uint32_t slot) {
     __try {
-        return vehstate::paintItem(vh::invoke<uint32_t>(kGetPaintSlot, v, static_cast<uint64_t>(slot)), slot);
+        return vehstate::paintItem(gta::invoke<uint32_t>(kGetPaintSlot, v, static_cast<uint64_t>(slot)), slot);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -271,7 +269,7 @@ bool readPaint(Vehicle v, uint32_t& pri, uint32_t& sec) {
 
 bool fitMod(Vehicle v, uint32_t item) {
     __try {
-        vh::invoke<void>(kFitModItem, v, static_cast<uint64_t>(item), uint64_t(0));
+        gta::invoke<void>(kFitModItem, v, static_cast<uint64_t>(item), uint64_t(0));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -292,7 +290,7 @@ bool putPaint(Vehicle v, uint32_t slot, uint32_t item) {
     __try {
         const uint32_t cur = paintSlot(v, slot);
         if (!item || cur == item) return true;
-        if (cur) vh::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
+        if (cur) gta::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
         return fitMod(v, item);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -315,13 +313,33 @@ bool askParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere) {
             uint8_t bit = static_cast<uint8_t>(1 << i);
             // GET_VEHICLE_DOOR_ANGLE_RATIO: the same angle IS_VEHICLE_DOOR_FULLY_OPEN compares with 0.99 (game+0x4AAC040,
             // game+0x4AA78D0), 0 for a door the model lacks.
-            if (vehstate::doorOpen(vh::invoke<float>(0x098A5D55219FEBD4ull, v, i), (doorsWere & bit) != 0)) b[vehstate::kDoorsOpen] |= bit;
-            if (vh::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) b[vehstate::kDoorsBroken] |= bit;  // IS_VEHICLE_DOOR_BROKEN
-            if (vh::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) b[vehstate::kTyres] |= bit;  // IS_VEHICLE_TYRE_BURST
-            if (!vh::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) b[vehstate::kWindows] |= bit;      // IS_VEHICLE_WINDOW_INTACT
+            if (vehstate::doorOpen(gta::invoke<float>(0x098A5D55219FEBD4ull, v, i), (doorsWere & bit) != 0)) b[vehstate::kDoorsOpen] |= bit;
+            if (gta::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) b[vehstate::kDoorsBroken] |= bit;  // IS_VEHICLE_DOOR_BROKEN
+            if (gta::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) b[vehstate::kTyres] |= bit;  // IS_VEHICLE_TYRE_BURST
+            if (!gta::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) b[vehstate::kWindows] |= bit;      // IS_VEHICLE_WINDOW_INTACT
         }
-        b[vehstate::kBody] = vehstate::health(vh::invoke<float>(0x81CC3E91BDEEC47Aull, v));    // GET_VEHICLE_BODY_HEALTH
-        b[vehstate::kEngine] = vehstate::health(vh::invoke<float>(0xBC4DDF7E6F240053ull, v));  // GET_VEHICLE_ENGINE_HEALTH
+        b[vehstate::kBody] = vehstate::health(gta::invoke<float>(0x81CC3E91BDEEC47Aull, v));    // GET_VEHICLE_BODY_HEALTH
+        b[vehstate::kEngine] = vehstate::health(gta::invoke<float>(0xBC4DDF7E6F240053ull, v));  // GET_VEHICLE_ENGINE_HEALTH
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The windows of `gone`, just read, that are only rolled down (vehstate::rolledDown). A query that fails: broken, as before.
+uint8_t readRolled(Vehicle v, uint8_t gone, uint8_t wasGone, uint8_t wasRolled) {
+    if (!gone) return 0;
+    __try {
+        return vehstate::rolledDown(gone, wasGone, wasRolled, vimp::gamehost::vehicle_glass_whole({v.a, v.b}));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool rollWindows(Vehicle v, uint8_t mask, bool down) {
+    __try {
+        for (int i = 0; i < 6; ++i)
+            if (mask & (1 << i)) vimp::gamehost::roll_vehicle_window({v.a, v.b}, i, down);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -329,7 +347,7 @@ bool askParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere) {
 }
 
 bool readParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere = 0) {
-    if (!g_cfg.vehParts || g_partsBroken) return false;
+    if (g_partsBroken) return false;
     if (askParts(v, b, doorsWere)) return true;
     g_partsBroken = true;
     logf("veh state: parts off: a vehicle query failed (guarded)");
@@ -339,24 +357,24 @@ bool readParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere = 0)
 // What differs between `have` and `want` is put on `v`. Returns the calls made, -1 when one failed. `made`: the copy was
 // just made, so a door it lacks was lost before, elsewhere.
 // smash: a window broken now breaks (SMASH_VEHICLE_WINDOW, its glass falls) and is added to `smashed`; else it is
-// removed (REMOVE_VEHICLE_WINDOW), as on a copy just made.
+// removed (REMOVE_VEHICLE_WINDOW), as on a copy just made. rolled: the windows that are only down at its owner's.
 int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t (&want)[vehstate::kParts], bool made,
-             bool smash, uint8_t& smashed) {
+             bool smash, uint8_t rolled, uint8_t& smashed) {
     __try {
         uint8_t have[vehstate::kParts];
         std::memcpy(have, have0, sizeof have);
         int calls = 0;
         if (vehstate::needsRepair(have, want)) {
-            vh::invoke<void>(0x562E51A9867EED7Dull, v);  // SET_VEHICLE_FIXED
+            gta::invoke<void>(0x562E51A9867EED7Dull, v);  // SET_VEHICLE_FIXED
             ++calls;
             std::memcpy(have, vehstate::State{}.parts, sizeof have);
         }
         if (std::abs(want[vehstate::kBody] - have[vehstate::kBody]) >= 8) {
-            vh::invoke<void>(0x0D73985FAA33551Bull, v, want[vehstate::kBody] / 250.f);  // SET_VEHICLE_BODY_HEALTH
+            gta::invoke<void>(0x0D73985FAA33551Bull, v, want[vehstate::kBody] / 250.f);  // SET_VEHICLE_BODY_HEALTH
             ++calls;
         }
         if (std::abs(want[vehstate::kEngine] - have[vehstate::kEngine]) >= 8) {
-            vh::invoke<void>(0x74B9AB107423A466ull, v, want[vehstate::kEngine] / 250.f);  // SET_VEHICLE_ENGINE_HEALTH
+            gta::invoke<void>(0x74B9AB107423A466ull, v, want[vehstate::kEngine] / 250.f);  // SET_VEHICLE_ENGINE_HEALTH
             ++calls;
         }
         for (int i = 0; i < 6; ++i) {
@@ -367,26 +385,28 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
                 // vanishing from the copy instead of falling (synctest 19-12, detach lane). A copy just made lacks it
                 // from the start (TRUE): a fallen door stays on the ground, and one fell each time such a car's copy was
                 // made again, as it came near (synctest 21-12, a heap of doors by the detach lane).
-                vh::invoke<void>(0x5E39287F699930DFull, v, i, made ? TRUE : FALSE);  // SET_VEHICLE_DOOR_BROKEN
+                gta::invoke<void>(0x5E39287F699930DFull, v, i, made ? TRUE : FALSE);  // SET_VEHICLE_DOOR_BROKEN
                 ++calls;
             } else if (!broken && ((want[vehstate::kDoorsOpen] ^ have[vehstate::kDoorsOpen]) & bit)) {
-                if (want[vehstate::kDoorsOpen] & bit) vh::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
-                else vh::invoke<void>(0xE02F15F695C3DB46ull, v, i, FALSE);  // SET_VEHICLE_DOOR_SHUT
+                if (want[vehstate::kDoorsOpen] & bit) gta::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
+                else gta::invoke<void>(0xE02F15F695C3DB46ull, v, i, FALSE);  // SET_VEHICLE_DOOR_SHUT
                 ++calls;
             }
             if ((want[vehstate::kTyres] & bit) && !(have[vehstate::kTyres] & bit)) {
-                vh::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
+                gta::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
                 ++calls;
             }
             if ((want[vehstate::kWindows] & bit) && !(have[vehstate::kWindows] & bit)) {
-                if (smash) {
+                if (rolled & bit) {
+                    vimp::gamehost::roll_vehicle_window({v.a, v.b}, i, true);
+                } else if (smash) {
                     // SMASH_VEHICLE_WINDOW (natives batch 1: OpenRage "model-verified"; its handler, rva 0x04A95660,
                     // reads the vehicle and the window index as REMOVE_VEHICLE_WINDOW's does and calls the game's
                     // damage on that window's part).
-                    vh::invoke<void>(0x6E20D1C36CF323AEull, v, i);
+                    gta::invoke<void>(0x6E20D1C36CF323AEull, v, i);
                     smashed |= bit;
                 } else {
-                    vh::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
+                    gta::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
                 }
                 ++calls;
             }
@@ -402,7 +422,7 @@ bool windowsIntact(Vehicle v, uint8_t mask, uint8_t& intact) {
     __try {
         intact = 0;
         for (int i = 0; i < 6; ++i)
-            if ((mask & (1 << i)) && vh::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) intact |= static_cast<uint8_t>(1 << i);
+            if ((mask & (1 << i)) && gta::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) intact |= static_cast<uint8_t>(1 << i);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -412,7 +432,7 @@ bool windowsIntact(Vehicle v, uint8_t mask, uint8_t& intact) {
 bool removeWindows(Vehicle v, uint8_t mask) {
     __try {
         for (int i = 0; i < 6; ++i)
-            if (mask & (1 << i)) vh::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
+            if (mask & (1 << i)) gta::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -421,18 +441,22 @@ bool removeWindows(Vehicle v, uint8_t mask) {
 
 // Others' hits on our vehicle `v`: each window still intact is smashed, each tyre not burst is burst. The calls made
 // (0: all were broken already), -1 when one failed.
-int breakOurs(Vehicle v, uint8_t windows, uint8_t tyres) {
+int breakOurs(Vehicle v, uint8_t windows, uint8_t tyres, uint8_t engine, uint8_t tank) {
     __try {
         int calls = 0;
         for (int i = 0; i < 6; ++i) {
-            if ((windows & (1 << i)) && vh::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) {  // IS_VEHICLE_WINDOW_INTACT
-                vh::invoke<void>(0x6E20D1C36CF323AEull, v, i);  // SMASH_VEHICLE_WINDOW
+            if ((windows & (1 << i)) && gta::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) {  // IS_VEHICLE_WINDOW_INTACT
+                gta::invoke<void>(0x6E20D1C36CF323AEull, v, i);  // SMASH_VEHICLE_WINDOW
                 ++calls;
             }
-            if ((tyres & (1 << i)) && !vh::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) {  // IS_VEHICLE_TYRE_BURST
-                vh::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
+            if ((tyres & (1 << i)) && !gta::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) {  // IS_VEHICLE_TYRE_BURST
+                gta::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
                 ++calls;
             }
+        }
+        if (engine || tank) {
+            vimp::gamehost::hurt_vehicle({v.a, v.b}, engine / 250.f, tank / 250.f);
+            ++calls;
         }
         return calls;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -445,9 +469,9 @@ int moveDoors(Vehicle v, uint8_t moved, uint8_t open) {
     __try {
         int calls = 0;
         for (int i = 0; i < 6; ++i) {
-            if (!(moved & (1 << i)) || vh::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) continue;      // IS_VEHICLE_DOOR_BROKEN
-            if (open & (1 << i)) vh::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
-            else vh::invoke<void>(0xE02F15F695C3DB46ull, v, i, FALSE);                         // SET_VEHICLE_DOOR_SHUT
+            if (!(moved & (1 << i)) || gta::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) continue;      // IS_VEHICLE_DOOR_BROKEN
+            if (open & (1 << i)) gta::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
+            else gta::invoke<void>(0xE02F15F695C3DB46ull, v, i, FALSE);                         // SET_VEHICLE_DOOR_SHUT
             ++calls;
         }
         return calls;
@@ -459,14 +483,14 @@ int moveDoors(Vehicle v, uint8_t moved, uint8_t open) {
 // The doors of a copy near us that stands still, for DoorWatch. false: too far, moving, or a query failed.
 bool doorsNear(Ped me, Vehicle v, uint8_t was, uint8_t& open, uint8_t& broken) {
     __try {
-        Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE), p = ENTITY::GET_ENTITY_COORDS(v, FALSE);
+        Vector3 at = entity_view::coords(me, FALSE), p = entity_view::coords(v, FALSE);
         const float dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z;
         if (dx * dx + dy * dy + dz * dz > 10.f * 10.f) return false;  // the server's VEH_DOORS_REACH is a little more
         open = broken = 0;
         for (int i = 0; i < 6; ++i) {
             const uint8_t bit = static_cast<uint8_t>(1 << i);
-            if (vehstate::doorOpen(vh::invoke<float>(0x098A5D55219FEBD4ull, v, i), (was & bit) != 0)) open |= bit;
-            if (vh::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) broken |= bit;  // IS_VEHICLE_DOOR_BROKEN
+            if (vehstate::doorOpen(gta::invoke<float>(0x098A5D55219FEBD4ull, v, i), (was & bit) != 0)) open |= bit;
+            if (gta::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) broken |= bit;  // IS_VEHICLE_DOOR_BROKEN
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -476,7 +500,7 @@ bool doorsNear(Ped me, Vehicle v, uint8_t was, uint8_t& open, uint8_t& broken) {
 
 bool askBurnout(Vehicle v, bool& on) {
     __try {
-        on = vh::invoke<BOOL>(0x03F9F3B7C0AFD657ull, v) != 0;  // IS_VEHICLE_IN_BURNOUT
+        on = gta::invoke<BOOL>(0x03F9F3B7C0AFD657ull, v) != 0;  // IS_VEHICLE_IN_BURNOUT
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -523,7 +547,7 @@ bool isWreck(Vehicle v, bool& dead) {
 bool blowUp(Vehicle v, bool quiet) {
     __try {
         ENTITY::SET_ENTITY_INVINCIBLE(v, FALSE);
-        vh::invoke<void>(0x13A896288A231261ull, v, quiet ? FALSE : TRUE, quiet ? TRUE : FALSE, Entity{});  // EXPLODE_VEHICLE
+        gta::invoke<void>(0x13A896288A231261ull, v, quiet ? FALSE : TRUE, quiet ? TRUE : FALSE, Entity{});  // EXPLODE_VEHICLE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -532,7 +556,7 @@ bool g_polishBroken = false;
 uint64_t g_polishLogAt = 0;
 uint32_t g_polishApplied = 0, g_polishErrors = 0;
 
-// The horn, the convertible roof and the dirt (D6, D15, D17). ViceHook's list has these natives unnamed; their names
+// The horn, the convertible roof and the dirt (D6, D15, D17). the NativeDB's list has these natives unnamed; their names
 // are rage.tools' (https://rage.tools, the same Xbox Series 1.0.2.1 build), and each was read in the exe before use:
 // - _IS_PED_PRESSING_HORN (ped): the ped's player pressed control 0xC5 in the last 250 ms (game+0x4BE7370).
 // - _PLAY_VEHICLE_HORN_FOR_DURATION (vehicle, ms): stops the horn, then sounds it for ms, or until stopped for -1
@@ -545,7 +569,7 @@ uint32_t g_polishApplied = 0, g_polishErrors = 0;
 constexpr uint64_t kPressingHorn = 0x379EC409C764E2E7ull, kHornFor = 0x73018455AC002583ull, kStopHorn = 0xF11E7CCD193A47CCull;
 constexpr uint64_t kRoofState = 0xB0FD0B996326BA85ull, kLowerRoof = 0x2B04D92D74EB602Dull, kRaiseRoof = 0x7B979FB614C5499Eull;
 constexpr uint64_t kGetDirt = 0x08DEC77710F86AAAull, kSetDirt = 0x116EA2F58A73CB9Full;
-// A burning vehicle (D14). IS_ENTITY_ON_FIRE, START_ENTITY_FIRE and STOP_ENTITY_FIRE are named in ViceHook's list.
+// A burning vehicle (D14). IS_ENTITY_ON_FIRE, START_ENTITY_FIRE and STOP_ENTITY_FIRE are named in the NativeDB's list.
 // START_ENTITY_FIRE is RDR2's (entity, intensity, bone index, fire flags): its handler fills the game's fire request
 // with the entity, the bone at +0x18 (the game's own caller puts -1 there: none), the intensity at +0x24 and the flags
 // at +0x34 (game+0x3C231A0). STOP_ENTITY_FIRE (entity, bool, bool) passes both on to the fire's stop (game+0x3C226A0);
@@ -557,45 +581,65 @@ bool roofDown(int state) { return state == 1 || state == 2; }
 // with none costs its dirt and not the rest.
 bool readDirt(Vehicle v, float& dirt) {
     __try {
-        dirt = vh::invoke<float>(kGetDirt, v);
+        dirt = gta::invoke<float>(kGetDirt, v);
         return dirt >= 0.f && dirt <= 1.f;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 int g_roofSeen = -1;  // the last roof state read on our vehicle, logged when it changes
 uint64_t g_hornSaidAt = 0;
-// enter_lock_door (passenger.h) locks a car's driver's door here for a moment while we get in by G; the car's lock
+// passenger.h locks a car's driver's door here for a moment while we get in by G; the car's lock
 // status reads 11 meanwhile. That lock is ours alone: a car we own is not sent as locked for it (the lock status it
 // had before is), or every copy of it was locked with SET_VEHICLE_DOORS_LOCKED 2 and stayed so.
 Vehicle g_doorLockHere;
 int g_doorLockWas = 1;
 
-// S6/S7/S8 guarded native helpers (hashes verified against ViceHook sdk/inc/natives.h).
-bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
+// GET_IS_VEHICLE_ENGINE_RUNNING (vehicle): bit 2 of the engine's flags at +0x10 (game+0x4AB1900), the bit that
+// SET_VEHICLE_ENGINE_ON FALSE clears (game+0x5883D30).
+constexpr uint64_t kEngineRuns = 0xD33613CFE552CF8Aull;
+constexpr uint64_t kSetEngine = 0x3465D18749B305EBull;  // SET_VEHICLE_ENGINE_ON (vehicle, on, at once, not started again by itself)
+
+// The landing gear (K5). GET_LANDING_GEAR_STATE (vehicle; game+0x4AB1680) and CONTROL_LANDING_GEAR (vehicle, order;
+// game+0x4AB9EB0). In the exe order 1 and 3 give the gear the command that its states 1 and 3 come from, 0 and 2 the
+// other one, 2 and 3 at once; state 0 is also what a vehicle with no gear reads.
+constexpr uint64_t kGearState = 0xE0A329F24C24000Full, kGearOrder = 0xEA900015AEBAFFA7ull;
+
+// Whether the copy of a vehicle being made has its engine on (vehstate::engineAtStart).
+bool engineWanted(uint16_t net) {
+    auto k = g_known.find(net);
+    return vehstate::engineAtStart(k != g_known.end() && k->second.any, k == g_known.end() ? vehstate::State{} : k->second.st);
+}
+
+// S6/S7/S8 guarded native helpers (hashes verified against client/host/natives.h).
+bool readPolish(Vehicle v, Ped me, vehstate::State& st, bool say = true) {
     if (g_polishBroken) return false;
     __try {
-        if (pedInSeat(v, -1) == me && vh::invoke<BOOL>(kPressingHorn, me)) {
+        if (pedInSeat(v, -1) == me && gta::invoke<BOOL>(kPressingHorn, me)) {
             st.flags2 |= vehstate::kHorn;
             if (nowMs() - g_hornSaidAt >= 5000) logf("veh polish: ours: horn pressed");
             g_hornSaidAt = nowMs();
         }
         float dirt = 0.f;
         if (readDirt(v, dirt)) st.dirt = static_cast<uint8_t>(dirt * vehstate::kDirtSteps + 0.5f);
-        int roof = vh::invoke<int>(kRoofState, v);
-        if (roof != g_roofSeen) {
+        int roof = gta::invoke<int>(kRoofState, v);
+        if (say && roof != g_roofSeen) {
             if (g_roofSeen >= 0 || roof) logf("veh polish: ours: convertible roof state %d (was %d)", roof, g_roofSeen);
             g_roofSeen = roof;
         }
         st.flags3 = roofDown(roof) ? vehstate::kRoofDown : 0;
-        if (vh::invoke<BOOL>(kOnFireNow, v)) st.flags3 |= vehstate::kOnFire;
+        if (gta::invoke<BOOL>(kOnFireNow, v)) st.flags3 |= vehstate::kOnFire;
         st.flags2 |= vehstate::kBodyKnown;
-        if (vh::invoke<BOOL>(0x2BD8340A7E0612F6ull, v)) st.flags |= vehstate::kSiren;        // IS_VEHICLE_SIREN_ON
-        if (vh::invoke<BOOL>(0xC32047AEEAF9E21Bull, v)) st.flags2 |= vehstate::kSirenAudio;  // IS_VEHICLE_SIREN_AUDIO_ON
-        if (vh::invoke<float>(0xBC4DDF7E6F240053ull, v) > 0.05f && PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE))
-            st.flags2 |= vehstate::kEngineOn;
-        int lockSt = v == g_doorLockHere ? g_doorLockWas : vh::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
+        if (gta::invoke<BOOL>(0x2BD8340A7E0612F6ull, v)) st.flags |= vehstate::kSiren;        // IS_VEHICLE_SIREN_ON
+        if (gta::invoke<BOOL>(0xC32047AEEAF9E21Bull, v)) st.flags2 |= vehstate::kSirenAudio;  // IS_VEHICLE_SIREN_AUDIO_ON
+        // Until 0.3.9 this said only that we sat in it and that its engine was not wrecked.
+        if (gta::invoke<BOOL>(kEngineRuns, v)) st.flags2 |= vehstate::kEngineOn;
+        st.flags3 |= vehstate::kEngineKnown;
+        if (vehstate::gearUp(gta::invoke<int>(kGearState, v))) st.flags3 |= vehstate::kGearUp;
+        if (vimp::gamehost::vehicle_searchlight({v.a, v.b})) st.flags3 |= vehstate::kSearchlight;
+        st.loose = vimp::gamehost::vehicle_parts_off({v.a, v.b}, vehstate::kLooseBones, vehstate::kLooseCount);
+        int lockSt = v == g_doorLockHere ? g_doorLockWas : gta::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
-        if (PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE)) {
-            int idx = vh::invoke<int>(0x3F95236C1750883Bull);  // GET_PLAYER_RADIO_STATION_INDEX
+        if (pedread::in_vehicle(me, v)) {
+            int idx = gta::invoke<int>(0x3F95236C1750883Bull);  // GET_PLAYER_RADIO_STATION_INDEX
             if (idx >= 0 && idx < 255) {
                 st.radioStation = static_cast<uint32_t>(idx + 1);
                 st.flags2 |= vehstate::kRadioKnown;
@@ -625,12 +669,12 @@ constexpr uint64_t kSetSirenMode = 0x23E82748BCEE97B8ull;
 void applySirenState(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     bool lights = (st.flags & vehstate::kSiren) != 0;
     bool sound = lights && (st.flags2 & vehstate::kSirenAudio) != 0;
-    bool on = vh::invoke<BOOL>(0x2BD8340A7E0612F6ull, c.v) != 0;                    // IS_VEHICLE_SIREN_ON
-    bool heard = on && vh::invoke<BOOL>(0xC32047AEEAF9E21Bull, c.v) != 0;           // IS_VEHICLE_SIREN_AUDIO_ON
+    bool on = gta::invoke<BOOL>(0x2BD8340A7E0612F6ull, c.v) != 0;                    // IS_VEHICLE_SIREN_ON
+    bool heard = on && gta::invoke<BOOL>(0xC32047AEEAF9E21Bull, c.v) != 0;           // IS_VEHICLE_SIREN_AUDIO_ON
     if ((on == lights && heard == sound) || now - c.sirenAt < 1500) return;
     c.sirenAt = now;
-    vh::invoke<void>(0xA8F21F3C1960BF50ull, c.v, lights && !sound ? TRUE : FALSE);  // SET_VEHICLE_HAS_MUTED_SIRENS
-    if (on != lights) vh::invoke<void>(kSetSirenMode, c.v, lights ? 1 : 0, 0, 0);
+    gta::invoke<void>(0xA8F21F3C1960BF50ull, c.v, lights && !sound ? TRUE : FALSE);  // SET_VEHICLE_HAS_MUTED_SIRENS
+    if (on != lights) gta::invoke<void>(kSetSirenMode, c.v, lights ? 1 : 0, 0, 0);
     ++g_polishApplied;
     static int lines = 0;
     if (lines < 40) {
@@ -642,7 +686,7 @@ void applySirenState(Copy& c, uint16_t net, const vehstate::State& st, uint64_t 
 
 bool stopHorn(Vehicle v) {
     __try {
-        vh::invoke<void>(kStopHorn, v);
+        gta::invoke<void>(kStopHorn, v);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -653,31 +697,56 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     float want = static_cast<float>(st.dirt) / vehstate::kDirtSteps;
     float have = 0.f;
     if (readDirt(c.v, have) && !(have >= want - 0.5f / vehstate::kDirtSteps && have <= want + 0.5f / vehstate::kDirtSteps)) {
-        vh::invoke<void>(kSetDirt, c.v, want);
+        gta::invoke<void>(kSetDirt, c.v, want);
         ++g_polishApplied;
     }
     // On fire as its driver's: lit here when it is not burning, put out when its driver's is out and the fire is ours.
     bool burn = (st.flags3 & vehstate::kOnFire) != 0;
-    bool burning = vh::invoke<BOOL>(kOnFireNow, c.v) != FALSE;
+    bool burning = gta::invoke<BOOL>(kOnFireNow, c.v) != FALSE;
     if (burn && !burning && now - c.fireAt >= 3000) {
         c.fireAt = now;
         c.fireLit = true;
-        vh::invoke<void>(kStartFire, c.v, kFireIntensity, -1, 0);
+        gta::invoke<void>(kStartFire, c.v, kFireIntensity, -1, 0);
         ++g_polishApplied;
         logf("veh polish: copy of vehicle %u: on fire as its driver's", net);
     } else if (!burn && burning && c.fireLit) {
         c.fireLit = false;
-        vh::invoke<void>(kStopFire, c.v, FALSE, FALSE);
+        gta::invoke<void>(kStopFire, c.v, FALSE, FALSE);
         ++g_polishApplied;
         logf("veh polish: copy of vehicle %u: fire out as its driver's", net);
     }
     if (!burn && !burning) c.fireLit = false;
+    const bool gearUp = (st.flags3 & vehstate::kGearUp) != 0;
+    if ((gearUp || c.gearRaised) && now - c.gearAt >= 3000) {
+        const int order = vehstate::gearOrder(gearUp, gta::invoke<int>(kGearState, c.v), c.gearRaised, now - c.since < 5000);
+        if (order >= 0) {
+            c.gearAt = now;
+            gta::invoke<void>(kGearOrder, c.v, order);
+            ++g_polishApplied;
+            static int lines = 0;
+            if (lines < 20) {
+                ++lines;
+                logf("veh polish: copy of vehicle %u: landing gear %s%s", net, gearUp ? "up" : "down", order == 3 ? " at once" : "");
+            }
+        }
+        c.gearRaised = gearUp;
+    }
+    const bool light = (st.flags3 & vehstate::kSearchlight) != 0;
+    if ((light || c.searchlight.lit) && c.searchlight.set(light, vimp::gamehost::vehicle_searchlight({c.v.a, c.v.b}), now)) {
+        vimp::gamehost::set_vehicle_searchlight({c.v.a, c.v.b}, light);
+        ++g_polishApplied;
+        static int lines = 0;
+        if (lines < 20) {
+            ++lines;
+            logf("veh polish: copy of vehicle %u: searchlight %s as its pilot's (try %d)", net, light ? "on" : "off", c.searchlight.watch.tries);
+        }
+    }
     bool down = (st.flags3 & vehstate::kRoofDown) != 0;
-    int roof = vh::invoke<int>(kRoofState, c.v);
+    int roof = gta::invoke<int>(kRoofState, c.v);
     if (down == roofDown(roof) || now - c.roofAt < 2000) return;
     c.roofAt = now;
     BOOL atOnce = now - c.since < 5000 ? TRUE : FALSE;  // a copy just made has it as its driver's at once
-    vh::invoke<void>(down ? kLowerRoof : kRaiseRoof, c.v, atOnce);
+    gta::invoke<void>(down ? kLowerRoof : kRaiseRoof, c.v, atOnce);
     ++g_polishApplied;
     static int lines = 0;
     if (lines < 20) {
@@ -697,12 +766,12 @@ void applyIndicators(Copy& c, uint16_t net, uint8_t want, uint64_t now) {
     if (!readIndicators(c.v, have)) have = want && now - c.indicatorsAt >= 3000 ? uint8_t(0) : c.indicators;  // not readable: set again
     if (have == want || (want == c.indicators && now - c.indicatorsAt < 500)) return;
     if (want == both) {
-        vh::invoke<void>(kSetHazards, c.v, TRUE);
+        gta::invoke<void>(kSetHazards, c.v, TRUE);
     } else {
-        if (have == both) vh::invoke<void>(kSetHazards, c.v, FALSE);
-        if (want != vehstate::kIndicatorLeft) vh::invoke<void>(kSetIndicator, c.v, TRUE, FALSE);
-        if (want != vehstate::kIndicatorRight) vh::invoke<void>(kSetIndicator, c.v, FALSE, FALSE);
-        if (want) vh::invoke<void>(kSetIndicator, c.v, want == vehstate::kIndicatorLeft ? TRUE : FALSE, TRUE);
+        if (have == both) gta::invoke<void>(kSetHazards, c.v, FALSE);
+        if (want != vehstate::kIndicatorLeft) gta::invoke<void>(kSetIndicator, c.v, TRUE, FALSE);
+        if (want != vehstate::kIndicatorRight) gta::invoke<void>(kSetIndicator, c.v, FALSE, FALSE);
+        if (want) gta::invoke<void>(kSetIndicator, c.v, want == vehstate::kIndicatorLeft ? TRUE : FALSE, TRUE);
     }
     if (want != c.indicators) {
         ++g_polishApplied;
@@ -716,42 +785,66 @@ void applyIndicators(Copy& c, uint16_t net, uint8_t want, uint64_t now) {
     c.indicatorsAt = now;
 }
 
-void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now, bool body) {
+// The copy's engine as its owner's. Copies are made with it on, and a car whose owner had left it was then heard running
+// for as long as it stood there: its owner's game never said that it was off.
+void applyEngine(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
+    const bool want = (st.flags2 & vehstate::kEngineOn) != 0;
+    if (!(st.flags2 & vehstate::kBodyKnown) || !(st.flags3 & vehstate::kEngineKnown)) {  // an older game's
+        if (want == c.engineOn) return;
+    } else {
+        const bool runs = gta::invoke<BOOL>(kEngineRuns, c.v) != FALSE;
+        if (!c.engine.set(want, runs, now < c.busyUntil || pedInSeat(c.v, -1) == me, now)) return;
+        static int lines = 0;
+        if (lines < 40) {
+            ++lines;
+            logf("veh polish: copy of vehicle %u: engine %s as its owner's (try %d)%s", net, want ? "on" : "off", c.engine.tries,
+                 lines == 40 ? " (last engine line)" : "");
+        }
+    }
+    gta::invoke<void>(kSetEngine, c.v, want ? TRUE : FALSE, TRUE, FALSE);
+    c.engineOn = want;
+    ++g_polishApplied;
+}
+
+void applyPolish(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint64_t now, bool body) {
     if (g_polishBroken || now - c.since < 1500) return;
     __try {
         // The horn sounds on the copy while its driver presses it. SET_HORN_ENABLED, used before, only allows a horn
         // and sounds none (and turning it off left the copy with no horn at all).
         bool wantHorn = (st.flags2 & vehstate::kHorn) != 0;
         if (wantHorn != c.horn) {
-            if (wantHorn) vh::invoke<void>(kHornFor, c.v, -1);
-            else vh::invoke<void>(kStopHorn, c.v);
+            if (wantHorn) gta::invoke<void>(kHornFor, c.v, -1);
+            else gta::invoke<void>(kStopHorn, c.v);
             c.horn = wantHorn;
             ++g_polishApplied;
         }
         if (body) applyBody(c, net, st, now);
         applyIndicators(c, net, st.flags & (vehstate::kIndicatorLeft | vehstate::kIndicatorRight), now);
-        bool wantEngine = (st.flags2 & vehstate::kEngineOn) != 0;
-        if (wantEngine != c.engineOn) {
-            vh::invoke<void>(0x3465D18749B305EBull, c.v, wantEngine ? TRUE : FALSE, TRUE, FALSE);  // SET_VEHICLE_ENGINE_ON
-            c.engineOn = wantEngine;
-            ++g_polishApplied;
-        }
+        applyEngine(me, c, net, st, now);
         bool wantAud = (st.flags2 & vehstate::kSirenAudio) != 0;
         if (wantAud != c.sirenAudio) {
-            vh::invoke<void>(0x4691430DE010F97Cull, c.v, wantAud ? TRUE : FALSE);  // SET_SIREN_WITH_NO_DRIVER
+            gta::invoke<void>(0x4691430DE010F97Cull, c.v, wantAud ? TRUE : FALSE);  // SET_SIREN_WITH_NO_DRIVER
             c.sirenAudio = wantAud;
             ++g_polishApplied;
         }
         applySirenState(c, net, st, now);
         bool wantLock = (st.flags2 & vehstate::kDoorsLocked) != 0;
         if (wantLock != c.locked) {
-            vh::invoke<void>(0xF8A2AA2669087595ull, c.v, wantLock ? 2 : 1);  // SET_VEHICLE_DOORS_LOCKED
+            gta::invoke<void>(0xF8A2AA2669087595ull, c.v, wantLock ? 2 : 1);  // SET_VEHICLE_DOORS_LOCKED
             c.locked = wantLock;
             ++g_polishApplied;
         }
-        if ((st.flags2 & vehstate::kRadioKnown) && st.radioStation != c.radio) {
-            c.radio = st.radioStation;
+        if (c.radio.set((st.flags2 & vehstate::kRadioKnown) ? st.radioStation : 0, now)) {
+            const vimp::gamehost::EntityRef car{c.v.a, c.v.b};
+            const uint32_t plays = c.radio.plays;
+            const bool on = plays && vimp::gamehost::play_vehicle_radio(car, static_cast<int>(std::min(plays, 255u)) - 1);
+            if (!on) vimp::gamehost::release_vehicle_radio(car);
             ++g_polishApplied;
+            static int lines = 0;
+            if (lines < 40) {
+                ++lines;
+                logf("veh polish: copy of vehicle %u: radio %s (station %u)", net, on ? "on as its driver's" : plays ? "not put on" : "off", plays);
+            }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_polishBroken = true;
@@ -800,9 +893,21 @@ void send(uint16_t net, Known& k, const vehstate::State& st) {
 // goes to its owner (KIND_VEH_HIT, through the server), whose game breaks it on the car itself (SMASH_VEHICLE_WINDOW,
 // SET_VEHICLE_TYRE_BURST) and tells everyone in its VEHSTATE, as a window it broke itself.
 
+// A vehicle our game moves: ours, or a car of the street we share (trafficsync.h).
+struct Held { Vehicle veh; };
+std::optional<Held> held(uint16_t net) {
+    for (auto& [l, mv] : g_myVehicles)
+        if (mv.net == net && ENTITY::DOES_ENTITY_EXIST(mv.veh)) return Held{mv.veh};
+    std::vector<std::pair<uint16_t, Vehicle>> street;
+    trafficsync::shared(street);
+    for (const auto& [n, v] : street)
+        if (n == net && ENTITY::DOES_ENTITY_EXIST(v)) return Held{v};
+    return std::nullopt;
+}
+
 // A KIND_VEH_HIT for one of our vehicles (from the network, broken at the next step). At most 64 waiting.
-void onHit(uint16_t net, uint8_t windows, uint8_t tyres) {
-    if (g_hitsIn.size() < 64) g_hitsIn.push_back({net, windows, tyres});
+void onHit(uint16_t net, uint8_t windows, uint8_t tyres, uint8_t engine, uint8_t tank) {
+    if (g_hitsIn.size() < 64) g_hitsIn.push_back({net, windows, tyres, engine, tank});
 }
 
 void takeHits(uint64_t now) {
@@ -814,22 +919,20 @@ void takeHits(uint64_t now) {
             g_hitsIn.push_back(h);
             continue;
         }
-        const MyVehicle* mine = nullptr;
-        for (auto& [l, mv] : g_myVehicles)
-            if (mv.net == h.net && ENTITY::DOES_ENTITY_EXIST(mv.veh)) mine = &mv;
+        const std::optional<Held> mine = held(h.net);
         if (!mine) {
             logf("veh hits: vehicle %u: windows 0x%02X tyres 0x%02X broken by another player, but it is not one of ours here",
                  h.net, h.windows, h.tyres);
             continue;
         }
-        int calls = breakOurs(mine->veh, h.windows & vehstate::kHitMask, h.tyres & vehstate::kHitMask);
+        int calls = breakOurs(mine->veh, h.windows & vehstate::kHitMask, h.tyres & vehstate::kHitMask, h.engine, h.tank);
         if (calls < 0) {
             logf("veh hits: vehicle %u: breaking them failed (guarded)", h.net);
             continue;
         }
         g_known[h.net].hitAt = now;
-        logf("veh hits: ours (vehicle %u): windows 0x%02X tyres 0x%02X broken by another player (%d calls)", h.net, h.windows,
-             h.tyres, calls);
+        logf("veh hits: ours (vehicle %u): windows 0x%02X tyres 0x%02X broken, engine -%u/250 tank -%u/250 by another player (%d calls)",
+             h.net, h.windows, h.tyres, h.engine, h.tank, calls);
     }
 }
 
@@ -846,9 +949,7 @@ void takeDoors(uint64_t now) {
     std::vector<DoorsIn> in;
     in.swap(g_doorsIn);
     for (const DoorsIn& d : in) {
-        const MyVehicle* mine = nullptr;
-        for (auto& [l, mv] : g_myVehicles)
-            if (mv.net == d.net && ENTITY::DOES_ENTITY_EXIST(mv.veh)) mine = &mv;
+        const std::optional<Held> mine = held(d.net);
         if (!mine) continue;
         const int calls = moveDoors(mine->veh, d.moved & vehstate::kHitMask, d.open);
         g_known[d.net].hitAt = now;  // read and sent wherever we are, as a hit
@@ -874,11 +975,34 @@ void reportDoors(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uin
     logf("veh doors: vehicle %u: we moved doors 0x%02X on our copy, open 0x%02X: its owner is told", net, tell, now6);
 }
 
+// What the copy's engine and tank lost by us since the last look (vehstate::HurtWatch). False: a query failed.
+bool lookHurt(Ped me, Copy& c) {
+    __try {
+        const vimp::gamehost::EntityRef v{c.v.a, c.v.b};
+        const bool byUs = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(c.v, me, TRUE, TRUE) != FALSE;
+        c.engineHurt.look(vehstate::health(vimp::gamehost::vehicle_engine_health(v)), byUs);
+        c.tankHurt.look(vehstate::health(vimp::gamehost::vehicle_tank_health(v)), byUs);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool g_hurtBroken = false;
+
 // Within 3 s of our last shot, every 300 ms, each copy within 150 m (the server's VEH_HIT_REACH) is read: what broke
 // on it that we did not put there and its owner does not say goes to its owner, once.
 void reportHits(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uint64_t now) {
-    if (!g_srvVehHits || !c.haveRead || !g_lastShotSent || now - g_lastShotSent > 3000 || now - c.hitScanAt < 300) return;
-    if (now - c.since < 1500 || now < c.partsAfter) return;
+    if (!g_srvVehHits || !c.haveRead || now - c.since < 1500 || now < c.partsAfter) return;
+    const bool shooting = g_lastShotSent && now - g_lastShotSent <= 3000;
+    // Its health is known before the first shot: looked at once a second while we do not shoot.
+    if (!g_hurtBroken && now - c.hurtLookAt >= (shooting ? 300u : 1000u)) {
+        c.hurtLookAt = now;
+        if (!lookHurt(me, c)) {
+            g_hurtBroken = true;
+            logf("veh hits: engine and tank off: a vehicle query failed (guarded)");
+        }
+    }
+    if (!shooting || now - c.hitScanAt < 300) return;
     c.hitScanAt = now;
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE), p = ENTITY::GET_ENTITY_COORDS(c.v, FALSE);
     float dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z;
@@ -889,11 +1013,14 @@ void reportHits(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uint
                                            want.parts[vehstate::kWindows], c.toldWindows);
     const uint8_t t = vehstate::brokenHere(real[vehstate::kTyres], c.have.parts[vehstate::kTyres], want.parts[vehstate::kTyres],
                                            c.toldTyres);
-    if (!w && !t) return;
+    const bool blast = boom::g_oursAt && now - boom::g_oursAt < vehstate::kBlastMs;
+    const uint8_t engine = c.engineHurt.tell(blast), tank = c.tankHurt.tell(blast);
+    if (!w && !t && !engine && !tank) return;
     c.toldWindows |= w;
     c.toldTyres |= t;
-    sendBlob(KIND_VEH_HIT, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8), w, t});
-    logf("veh hits: vehicle %u: we broke windows 0x%02X tyres 0x%02X on our copy: its owner is told", net, w, t);
+    sendBlob(KIND_VEH_HIT, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8), w, t, engine, tank});
+    logf("veh hits: vehicle %u: we broke windows 0x%02X tyres 0x%02X, engine -%u/250 tank -%u/250 on our copy: its owner is told", net,
+         w, t, engine, tank);
 }
 
 void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now);
@@ -920,7 +1047,7 @@ void ours(Ped me, uint64_t now) {
         float dx = c.x - at.x, dy = c.y - at.y, dz = c.z - at.z;
         auto hk = g_known.find(mv.net);
         bool hit = hk != g_known.end() && hk->second.hitAt && now - hk->second.hitAt < 3000;  // sent wherever we are
-        if (dx * dx + dy * dy + dz * dz > 30.f * 30.f && !hit && !PED::IS_PED_IN_VEHICLE(me, mv.veh, FALSE, FALSE, FALSE)) continue;
+        if (dx * dx + dy * dy + dz * dz > 30.f * 30.f && !hit && !pedread::in_vehicle(me, mv.veh)) continue;
         Known& k = g_known[mv.net];
         const bool fitting = tuningsync::blocked(mv.net, now);
         const bool restoring = fitting || deformationsync::restoring(mv.net);
@@ -934,7 +1061,10 @@ void ours(Ped me, uint64_t now) {
         // A car handed to us keeps the preset it came with: our copy of it may not have taken it.
         if (!restoring && readPreset(mv.veh, preset) && preset && !(mv.handed && st.preset)) st.preset = preset;
         uint8_t parts[vehstate::kParts];
-        if (!restoring && readParts(mv.veh, parts, st.parts[vehstate::kDoorsOpen])) std::memcpy(st.parts, parts, sizeof st.parts);
+        if (!restoring && readParts(mv.veh, parts, st.parts[vehstate::kDoorsOpen])) {
+            st.rolled = readRolled(mv.veh, parts[vehstate::kWindows], st.parts[vehstate::kWindows], st.rolled);
+            std::memcpy(st.parts, parts, sizeof st.parts);
+        }
         bool burning = false;
         askBurnout(mv.veh, burning);
         st.flags = burning ? vehstate::kBurnout : 0;
@@ -953,14 +1083,15 @@ void ours(Ped me, uint64_t now) {
         st.flags2 = 0;
         st.radioStation = 0;
         bool dead = false;
-        if (!restoring && g_cfg.vehWreck && !g_wreckBroken && isWreck(mv.veh, dead) && dead) st.flags2 |= vehstate::kWrecked;
+        if (!restoring && !g_wreckBroken && isWreck(mv.veh, dead) && dead) st.flags2 |= vehstate::kWrecked;
         readPolish(mv.veh, me, st);
         if (restoring) {
             // Keep the last known body while still reporting lights, horn and locks.
             constexpr uint8_t body = vehstate::kWrecked | vehstate::kBodyKnown;
             st.flags2 = static_cast<uint8_t>((st.flags2 & ~body) | (k.st.flags2 & body));
             st.dirt = k.st.dirt;
-            st.flags3 = k.st.flags3;
+            st.loose = k.st.loose;
+            st.flags3 = static_cast<uint8_t>((k.st.flags3 & ~vehstate::kEngineKnown) | (st.flags3 & vehstate::kEngineKnown));
         }
         if (!(k.read == mv.veh)) {
             k.read = mv.veh;
@@ -975,6 +1106,75 @@ void ours(Ped me, uint64_t now) {
             logf("veh state: ours (vehicle %u) sent: %s", mv.net, partsText(st).c_str());
         }
         send(mv.net, k, changed ? st : k.st);
+    }
+}
+
+// The cars of the street our game shares (trafficsync.h). Only their model and poses went out: in the others' games each
+// had a colour of its own and stayed dark and whole, whatever hit it. Now they are read as our vehicles are, a few at
+// each step, and what changed is sent in the same node, which the copies already take.
+constexpr size_t kStreetALook = 4;  // four times a second: 28 cars, the most one game shares, in under 2 s
+bool g_streetOff = false;
+uint16_t g_streetLast = 0;
+uint32_t g_streetSent = 0;
+
+void readStreet(Vehicle v, Ped me, vehstate::State& st) {
+    uint32_t preset = 0;
+    if (g_look == 1 && readPreset(v, preset) && preset) st.preset = preset;
+    uint8_t parts[vehstate::kParts];
+    if (readParts(v, parts, st.parts[vehstate::kDoorsOpen])) std::memcpy(st.parts, parts, sizeof st.parts);
+    st.flags = 0;
+    bool lit = false, high = false;
+    if (readLights(v, lit, high))
+        st.flags |= vehstate::kLightsKnown | (lit ? vehstate::kLights : 0) | (high ? vehstate::kHighBeams : 0);
+    uint8_t indicators = 0;
+    if (readIndicators(v, indicators)) st.flags |= indicators;
+    uint32_t pri = 0, sec = 0;
+    if (g_paint == 1 && readPaint(v, pri, sec)) {
+        st.paintPri = pri;
+        st.paintSec = sec;
+    }
+    st.flags2 = 0;
+    st.radioStation = 0;
+    bool dead = false;
+    if (!g_wreckBroken && isWreck(v, dead) && dead) st.flags2 |= vehstate::kWrecked;
+    readPolish(v, me, st, false);
+    // The game locks some of its cars its own way: said, no one could take their copies.
+    st.flags2 &= static_cast<uint8_t>(~vehstate::kDoorsLocked);
+}
+
+void street(Ped me, uint64_t now) {
+    if (g_streetOff) return;
+    std::vector<std::pair<uint16_t, Vehicle>> cars;
+    trafficsync::shared(cars);
+    if (cars.empty()) return;
+    std::vector<uint16_t> nets;
+    for (const auto& c : cars) nets.push_back(c.first);
+    nets = vehstate::turns(std::move(nets), g_streetLast, kStreetALook);
+    // One that others just hit is looked at each time: they wait to see it.
+    for (const auto& c : cars) {
+        auto k = g_known.find(c.first);
+        if (k != g_known.end() && k->second.hitAt && now - k->second.hitAt < 3000 &&
+            std::find(nets.begin(), nets.end(), c.first) == nets.end())
+            nets.push_back(c.first);
+    }
+    for (const auto& [net, v] : cars) {
+        if (std::find(nets.begin(), nets.end(), net) == nets.end() || !ENTITY::DOES_ENTITY_EXIST(v)) continue;
+        if (tuningsync::blocked(net, now) || deformationsync::restoring(net)) continue;
+        Known& k = g_known[net];
+        vehstate::State st = k.st;
+        // What fails on a car of the street turns this off, never the same for the players' cars.
+        const auto was = std::make_tuple(g_look, g_lights, g_paint, g_partsBroken, g_polishBroken, g_wreckBroken);
+        readStreet(v, me, st);
+        if (was != std::make_tuple(g_look, g_lights, g_paint, g_partsBroken, g_polishBroken, g_wreckBroken)) {
+            std::tie(g_look, g_lights, g_paint, g_partsBroken, g_polishBroken, g_wreckBroken) = was;
+            g_streetOff = true;
+            logf("veh state: the street's cars off: reading vehicle %u failed (guarded)", net);
+            return;
+        }
+        if (k.any && !vehstate::differs(st, k.st)) continue;
+        if (g_streetSent++ < 5 || g_streetSent % 100 == 0)
+            logf("veh state: the street's vehicle %u sent: %s, preset 0x%08X (%u so far)", net, partsText(st).c_str(), st.preset, g_streetSent);
+        send(net, k, st);
     }
 }
 
@@ -1083,7 +1283,7 @@ void watchBoarding(Ped me, uint64_t now) {
     if (!guardedEntering(me, ourTry, seat)) ourTry = Vehicle{};
     for (auto& [net, c] : g_copies) {
         if (!ENTITY::DOES_ENTITY_EXIST(c.v)) continue;
-        bool weIn = PED::IS_PED_IN_VEHICLE(me, c.v, FALSE, FALSE, FALSE) != FALSE;
+        bool weIn = pedread::in_vehicle(me, c.v) != FALSE;
         bool moved = c.seatsRead && weIn != c.weIn;
         c.weIn = weIn;
         for (int s = -1; s < 3; ++s) {
@@ -1096,13 +1296,43 @@ void watchBoarding(Ped me, uint64_t now) {
     }
 }
 
+// D11: the bumpers, wings, mirrors and other parts its owner's lost come off the copy too. They fall, as a door does, but
+// on a copy just made they are gone from the start.
+void looseUp(uint16_t net, Copy& c, uint16_t want) {
+    const uint16_t todo = static_cast<uint16_t>(want & ~c.loose);
+    c.loose |= want;
+    if (!todo || g_polishBroken) return;
+    int off = 0;
+    __try {
+        for (int i = 0; i < vehstate::kLooseCount; ++i)
+            if (todo & 1 << i) off += vimp::gamehost::break_vehicle_part({c.v.a, c.v.b}, vehstate::kLooseBones[i], !c.partsSettled) ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_polishBroken = true;
+        ++g_polishErrors;
+        logf("veh polish: off: taking a part off a copy failed (guarded)");
+        return;
+    }
+    static int lines = 0;
+    if (lines < 40) {
+        ++lines;
+        logf("veh polish: copy of vehicle %u: parts 0x%04X off as its owner's (%d taken off here%s)", net, todo, off,
+             c.partsSettled ? "" : ", made so");
+    }
+}
+
 // The parts and the burnout on a copy: only what differs from what we last put on it.
-void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t now) {
+void repairAndBreak(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uint64_t now) {
     if (now - c.since < 1500 || now < c.partsAfter) return;
-    if (g_cfg.vehParts && !g_partsBroken) {
+    if (!g_partsBroken) {
         if (!c.haveRead) {
             if (!readParts(c.v, c.have.parts)) return;
             c.haveRead = true;
+            c.rolled = readRolled(c.v, c.have.parts[vehstate::kWindows], 0, 0);
+            c.loose = 0;  // looked at again, each on the vehicle itself
+        }
+        if (now >= c.busyUntil && vehstate::looseRepair(c.loose, want)) {
+            c.have.parts[vehstate::kBody] = 0;  // so that it is repaired below, however little else was broken
+            c.loose = 0;
         }
         // C12: what we told its owner of and it now says is broken was broken here already: nothing to put on.
         for (auto [k, told] : {std::pair<int, uint8_t*>{vehstate::kWindows, &c.toldWindows}, {vehstate::kTyres, &c.toldTyres}}) {
@@ -1121,6 +1351,12 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
             }
             c.smashCheck = 0;
         }
+        // Rolled up again: only that, no repair.
+        if (const uint8_t up = static_cast<uint8_t>(c.rolled & ~want.parts[vehstate::kWindows])) {
+            c.rolled &= static_cast<uint8_t>(~up);
+            c.have.parts[vehstate::kWindows] &= static_cast<uint8_t>(~up);
+            if (rollWindows(c.v, up, false)) logf("veh state: vehicle %u: windows 0x%02X rolled up", net, up);
+        }
         uint8_t to[vehstate::kParts];
         std::memcpy(to, want.parts, sizeof to);
         bool busy = now < c.busyUntil;
@@ -1132,7 +1368,9 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
             const bool repaired = vehstate::needsRepair(c.have.parts, to);
             uint8_t smashed = 0;
             const bool smash = vehstate::smashLive(now - c.since) && !g_noSmash.count(modelOf(c.v));
-            int calls = putParts(c.v, c.have.parts, to, !c.partsSettled, smash, smashed);
+            const bool engineSet = repaired || std::abs(to[vehstate::kEngine] - c.have.parts[vehstate::kEngine]) >= 8;
+            if (engineSet && g_srvVehHits && !g_hurtBroken) lookHurt(me, c);  // what we shot off it since the last look
+            int calls = putParts(c.v, c.have.parts, to, !c.partsSettled, smash, want.rolled, smashed);
             if (calls < 0) {
                 g_partsBroken = true;
                 logf("veh state: parts off: a vehicle setter failed (guarded)");
@@ -1142,7 +1380,13 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
                 c.smashCheck |= smashed;
                 c.smashCheckAt = now + 1000;
             }
+            const uint8_t down = want.rolled & to[vehstate::kWindows] & (repaired ? 0xFF : ~c.have.parts[vehstate::kWindows]);
+            c.rolled = static_cast<uint8_t>((repaired ? 0 : c.rolled) | down);
+            if (down) logf("veh state: vehicle %u: windows 0x%02X rolled down", net, down);
+            if (engineSet) c.engineHurt.put(to[vehstate::kEngine]);
+            if (repaired) c.tankHurt.put(250);
             if (repaired) {
+                c.loose = 0;
                 tuningsync::invalidate(net, now);
                 deformationsync::invalidate(net, now);
                 c.toldWindows = c.toldTyres = 0;  // whole again
@@ -1155,6 +1399,7 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
                      busy ? " (doors left: someone gets in or out)" : "", c.partsSettled ? "" : " (made so)");
             }
         }
+        looseUp(net, c, want.loose);
         c.partsSettled = true;
     }
 }
@@ -1235,6 +1480,14 @@ void copies(Ped me, uint64_t now) {
         if (ENTITY::DOES_ENTITY_EXIST(c.v)) stopHorn(c.v);
         c.horn = false;
     }
+    // Its radio is the game's again: whoever drives it tunes it.
+    for (auto& [net, c] : g_copies) {
+        if (!c.radio.plays) continue;
+        auto f = g_remotes.find(net);
+        if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
+        c.radio = {};
+        if (!g_polishBroken && ENTITY::DOES_ENTITY_EXIST(c.v)) vimp::gamehost::release_vehicle_radio({c.v.a, c.v.b});
+    }
     // Nor does it stay locked because its last driver's was. 12-17 test of 0.3.5-beta.3: a player jacked our car, got
     // out, and we could never get back in. His game sent it locked (its driver's door locked for a moment by G, see
     // g_doorLockHere), our copy was locked to match, and the server gave us the wheel back while it was: ours from then
@@ -1245,7 +1498,7 @@ void copies(Ped me, uint64_t now) {
         if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
         c.locked = false;
         if (!ENTITY::DOES_ENTITY_EXIST(c.v)) continue;
-        vh::invoke<void>(0xF8A2AA2669087595ull, c.v, 1);  // SET_VEHICLE_DOORS_LOCKED, 1: unlocked
+        gta::invoke<void>(0xF8A2AA2669087595ull, c.v, 1);  // SET_VEHICLE_DOORS_LOCKED, 1: unlocked
         logf("veh polish: vehicle %u is no longer a copy: unlocked (it was locked as its last driver's)", net);
     }
     watchBoarding(me, now);
@@ -1261,7 +1514,7 @@ void copies(Ped me, uint64_t now) {
         if (tuningsync::blocked(net, now) || deformationsync::restoring(net)) {
             if (!c.wrecked) {
                 lightUp(net, c, st.flags, now);
-                applyPolish(c, net, st, now, false);
+                applyPolish(me, c, net, st, now, false);
             }
             continue;
         }
@@ -1271,7 +1524,7 @@ void copies(Ped me, uint64_t now) {
             applySiren(c.v);
             c.sirenParts = true;
         }
-        bool wreck = (st.flags2 & vehstate::kWrecked) && g_cfg.vehWreck && !g_wreckBroken;
+        bool wreck = (st.flags2 & vehstate::kWrecked) && !g_wreckBroken;
         if (wreck && !c.wrecked && now - c.since >= 1500) {
             c.wrecked = true;
             bool quiet = now - c.since < 3000;  // the copy was made of a wreck
@@ -1286,11 +1539,11 @@ void copies(Ped me, uint64_t now) {
         }
         if (!wreck) c.wrecked = false;
         if (c.wrecked) continue;  // a wreck is left as it is
-        repairAndBreak(net, c, k->second.st, now);
+        repairAndBreak(me, net, c, k->second.st, now);
         reportHits(me, net, c, k->second.st, now);
         reportDoors(me, net, c, k->second.st, now);
         lightUp(net, c, k->second.st.flags, now);
-        applyPolish(c, net, k->second.st, now, true);
+        applyPolish(me, c, net, k->second.st, now, true);
     }
     if (now - g_polishLogAt >= 60000) {
         if (g_polishLogAt && (g_polishApplied || g_polishErrors))
@@ -1306,6 +1559,7 @@ void step(Ped me, uint64_t now) {
     if (now - g_lastStep < 250) return;
     g_lastStep = now;
     ours(me, now);
+    street(me, now);
     copies(me, now);
 }
 

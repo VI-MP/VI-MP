@@ -79,7 +79,7 @@ fn site() -> (String, mpsc::Receiver<String>) {
 
 #[test]
 fn a_dui_has_its_page_messages_callbacks_and_mouse() {
-    let mut h = Helper::start("dui", &["--no-dui-pictures", "--fake-media"]);
+    let mut h = Helper::start("dui", &["--no-dui-pictures", "--fake-media", "--own-network"]); // `site` is on this PC
     h.next(FROM_HELLO);
     h.send(TO_FILE, &["tv", "index.html", PAGE]);
     h.send(TO_DUI_OPEN, &["1", "nui://tv/index.html", "400", "300"]);

@@ -3,6 +3,7 @@
 #include "wire.h"
 #include "tuning_replica.h"
 #include "tuning_pace.h"
+#include "gamehost/runtime.h"
 #include <cstdio>
 
 using namespace wire;
@@ -61,8 +62,19 @@ void invalidate(uint16_t net, uint64_t) { if (net == kNet) ++game.dents; }
 }
 
 int kObjectFromRef = 1;
-void* getGameBase() { return &game; }
-uint32_t getGameVersion() { return 1794606036u; }
+} // namespace
+
+namespace vimp::host {
+void* gameBase() { return &game; }
+} // namespace vimp::host
+namespace vimp::gamehost {
+const RuntimeInfo& runtime_info() noexcept {
+    static constexpr RuntimeInfo mock{+[]() -> std::uint32_t { return 1794606036u; }};
+    return mock;
+}
+} // namespace vimp::gamehost
+
+namespace {
 bool headMatches(uintptr_t, int signature) { return signature != 0; }
 uint16_t sharedVehicleNet(Vehicle v, bool& shared) { shared = v == kCar; return shared ? kNet : 0; }
 

@@ -1,6 +1,6 @@
 # In-game test of the VI:MP interface: opens a Larp profile (RT, no DLSS, no frame generation) against a server of its
 # own on port 7799 with three showcase bots (health, weapon, aiming and chat lines), brings the camera behind the player,
-# types a chat line with T and takes screenshots with the ViceHook overlay. Honours the JUEGO-EN-USO.txt lock and puts
+# types a chat line with T and takes screenshots with the overlay. Honours the JUEGO-EN-USO.txt lock and puts
 # back the vimp.asi that was in mods.
 #
 # -Scene settings instead opens the settings menu (F2), changes the debug panel there, then changes vimp.ini through the
@@ -43,7 +43,7 @@ public static class U {
     keybd_event(vk, sc, 0x0008, UIntPtr.Zero); System.Threading.Thread.Sleep(120);
     keybd_event(vk, sc, 0x0008 | 0x0002, UIntPtr.Zero);
   }
-  // By virtual key (what the ViceHook keyboard handler and GetAsyncKeyState read), with the scan code too.
+  // By virtual key (what the client's keyboard handler and GetAsyncKeyState read), with the scan code too.
   public static void TapVk(byte vk) {
     byte sc = (byte)MapVirtualKey(vk, 0);
     keybd_event(vk, sc, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(70);

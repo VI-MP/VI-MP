@@ -1,16 +1,16 @@
 //! The game layers ("builds") VI:MP can start the game with, and what differs between them.
 //!
-//! Every layer here runs the same game (Xbox Series 1.0.2.1, `game_scarlett_master.exe`), and ViceHook finds
+//! Every layer here runs the same game (Xbox Series 1.0.2.1, `game_scarlett_master.exe`), and the client finds
 //! it under each one (by its PDB name, or a `<layer>-image-*` module), so vimp.asi is the same everywhere. What
 //! differs is the program, the prefix of its variables, where it loads mods from and where it keeps its files:
 //!
 //! | family  | program (in the folder)        | variables  | mods                                              |
 //! |---------|--------------------------------|------------|---------------------------------------------------|
 //! | larp    | `bin\larp.exe`                 | `LARP_*`   | `<folder>\mods` (larp loads it; an older larp     |
-//! |         |                                |            | without its own loader gets ViceHook's loader)    |
-//! | victory | `victory.exe`, `bin\`, `target\release\` | `VICTORY_*` | none of its own: ViceHook's loader beside the program, `mods` by it |
+//! |         |                                |            | without its own loader gets VI:MP's loader)    |
+//! | victory | `victory.exe`, `bin\`, `target\release\` | `VICTORY_*` | none of its own: VI:MP's loader beside the program, `mods` by it |
 //! | suspect | `victory-suspect.exe` | `SUSPECT_*` | native loader, `mods` beside the engine |
-//! | bogdy   | `victory-amd.exe`, `bogdy.exe` | `BOGDY_*`  | `<folder>\mods` (loads its own; else ViceHook's loader) |
+//! | bogdy   | `victory-amd.exe`, `bogdy.exe` | `BOGDY_*`  | `<folder>\mods` (loads its own; else VI:MP's loader) |
 //! | darner  | `bin\darner.exe`               | `DARNER_*` | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` |
 //! | custom  | a command line (`runtime_command`) | -      | `runtime_mods`                                    |
 //!
@@ -157,9 +157,9 @@ pub struct Runtime {
     pub root: PathBuf,
     /// The program (custom: the first word of the command).
     pub exe: PathBuf,
-    /// Where ViceHook.dll, vimp.asi and vimp.ini go.
+    /// Where vimp.asi and vimp.ini go.
     pub mods: PathBuf,
-    /// ViceHook's loader (`xinput1_4.dll`) goes beside the program: the layer has no mods loader of its own.
+    /// VI:MP's loader (`xinput1_4.dll`) goes beside the program: the layer has no mods loader of its own.
     pub loader: bool,
     /// For custom: the whole command line, `{game}` for the game exe.
     pub command: Option<String>,
@@ -369,7 +369,7 @@ pub fn scan(first: Option<&Path>, known: &[PathBuf], dirs: &[PathBuf]) -> Vec<Ru
     found
 }
 
-/// Whether `file` holds `needle` (ASCII or UTF-16): how we tell a larp with its own mods loader, and ViceHook's
+/// Whether `file` holds `needle` (ASCII or UTF-16): how we tell a larp with its own mods loader, and VI:MP's
 /// loader from another xinput1_4.dll.
 pub fn file_has(file: &Path, needle: &str) -> bool {
     std::fs::read(file).is_ok_and(|bytes| bytes_have(&bytes, needle))
@@ -393,12 +393,12 @@ impl Runtime {
         }
         let (family, root, exe) = detect(path, want)?;
         let exe_dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-        // A mods folder by the program: the one above bin\ or target\release\ (where larp's loader and ViceHook's
+        // A mods folder by the program: the one above bin\ or target\release\ (where larp's loader and VI:MP's
         // look first), else beside it.
         let by_exe = if root != exe_dir { exe_dir.parent().map(|p| p.join("mods")).unwrap_or_else(|| exe_dir.join("mods")) } else { exe_dir.join("mods") };
         let (mods, loader) = match family {
             // larp 1.3 and its forks load <root>\mods themselves (LARP_NO_MODS turns that off); an older one
-            // needs ViceHook's loader, which loads the same folder.
+            // needs VI:MP's loader, which loads the same folder.
             // VODKA loads only the `mods` beside vodka.exe, also where its program is in target\release\ (built
             // from source, as AmericasLauncher's sources\vodka): target\mods was never loaded, so the game played as
             // without VI:MP, a new game with its prologue.
@@ -414,7 +414,7 @@ impl Runtime {
             // The engine checks its own mods folder even under versions/<tag> or bin/.
             Family::Suspect => (exe_dir.join("mods"), false),
             Family::Victory => (by_exe, true),
-            // VIctory Bogdy loads <exe_dir>\mods itself (BOGDY_NO_MODS turns it off, and it leaves .asi files to ViceHook.dll).
+            // VIctory Bogdy loads <exe_dir>\mods itself (BOGDY_NO_MODS turns it off, and it leaves .asi files to a ViceHook.dll when one is there).
             Family::Bogdy => (by_exe, !file_has(&exe, "BOGDY_NO_MODS")),
             Family::Custom => unreachable!(),
         };
@@ -1318,7 +1318,7 @@ mod tests {
         assert!(!rt.loader, "larp with its own loader");
         assert_eq!(rt.var("UPSCALER").as_deref(), Some("LARP_UPSCALER"));
 
-        // An older larp, without the loader: ViceHook's goes in bin\.
+        // An older larp, without the loader: VI:MP's goes in bin\.
         std::fs::write(larp.join("bin").join("larp.exe"), b"old").unwrap();
         assert!(Runtime::open(&larp, None, None, None).unwrap().loader);
 

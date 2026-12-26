@@ -174,6 +174,9 @@ struct Pose {
     // ped, or from an older client.
     bool hasSpin = false;
     float spin[3] = {0, 0, 0};
+    // Not sent: the Z angle SET_ENTITY_ROTATION takes, worked out by poseAt for a vehicle that is well tilted (interp::yawOf).
+    bool hasYaw = false;
+    float yaw = 0;
 };
 
 // What a reliable message carries (proto/src/lib.rs, Item). Only the fields of its kind are used.

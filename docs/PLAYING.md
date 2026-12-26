@@ -36,8 +36,8 @@ VI:MP is not code-signed yet, so Windows SmartScreen may say "Windows protected 
 
 1. Open VI:MP. The first time, a quick setup asks which build you play with (larp, VIctory or Darner), its folder,
    the game exe if the build does not know it, and your player name. Later: Settings > Run quick setup.
-2. The window puts `ViceHook.dll` and `vimp.asi` into the layer's `mods\` folder (and `vimp.ini` the first time),
-   and does it again before each Connect when they are missing or another version. The footer shows their state. If
+2. The window puts `vimp.asi` into the layer's `mods\` folder (and `vimp.ini` the first time),
+   and does it again before each Connect when it is missing or another version. The footer shows its state. If
    it cannot (an open game holds an older copy, for example), it says why before the game starts.
 3. Pick a server in the list (public servers, the ones you added, the ones on this PC and on your local network,
    with players and ping), or type `IP:port` in "Direct connect". If it is locked, type its password.
@@ -51,13 +51,13 @@ opens). An address that only works on your PC or your local network has no invit
 
 The client stays in the layer's `mods` after that (install once). Next time you can open the game the way you
 always do (VODKA's launcher, AmericasLauncher, larp): VI:MP loads offline, says "Offline · F2 servers" bottom left,
-and changes nothing in your game. Once the world is up the F2 menu opens on its Servers page by itself: your saved
-servers and the public ones, with players and ping. Press Enter twice on one and the game restarts on that server,
+and changes nothing in your game. Once the world is up the launcher opens in the game by itself (F2): your saved
+servers and the public ones, with players and ping. Press Connect twice on one and the game restarts on that server,
 in freeroam, as Connect does (your story save is not played on). If the launcher exits before the switch, the
 current game stays open. A server-switch close request is not a crash or proof that the next game reached the
 server: see `vimp-switch.log` beside `vimp.asi` for the launcher's next steps. For a direct Connect from the launcher,
-use the `vimp-play-<profile>.log` from that attempt instead. Esc closes the menu and you keep playing your story.
-A server with a password is joined from the VI:MP window. `vimp remove` (or uninstalling VI:MP) takes the client out.
+use the `vimp-play-<profile>.log` from that attempt instead. Esc closes it and you keep playing your story.
+`vimp remove` (or uninstalling VI:MP) takes the client out.
 If another mod's `ViceHook.dll` or another multiplayer's client is in `mods`, VI:MP is there only while its own game
 runs, as before, and puts theirs back after.
 
@@ -68,7 +68,8 @@ runs, as before, and puts theirs back after.
 | `Enter` | Text chat (Enter sends, Esc closes). `/help` lists the chat commands: yours and the server's |
 | `N` | Hold to talk (or "Open microphone" in F2) |
 | `G` | Get in a car as a passenger |
-| `F2` | The VI:MP menu: Servers (Enter twice restarts the game on one), Settings (interface, chat, voice; saved at once), Debug. Tab switches pages. When a server's page asks for your microphone or webcam, it opens on the answer |
+| `F2` | The launcher, inside the game: servers (Connect twice restarts the game on one), resources, news and settings. Esc or `F2` closes it. Updating VI:MP and running your own server are done in the launcher's window |
+| `Shift` + `F2` | The quick menu: Servers (Enter twice restarts the game on one), Settings (interface, chat, voice; saved at once), Debug. Tab switches pages. When a server's page asks for your microphone or webcam, it opens on the answer |
 | `Esc` | The game's pause menu, with two entries after Settings, each asking first: Disconnect (on a server: leaves it and stays in the game) and Quit Game, in the game's language. Not there with modsdk's loader, which has its own entry there |
 | `F3` | Show or hide the player list |
 | `F8` | The console ([CONSOLE.md](CONSOLE.md)) |
@@ -87,7 +88,8 @@ a data folder of its own (`<larp>\vimp\<name>\data`, or `%LOCALAPPDATA%\ViMP\<la
 Darner and a layer built from its source), cleared of saves before each start, so your story save is never
 touched. `--save` starts from your own save instead (past the prologue the map opens, but the story's texts and
 objectives come with it). In freeroam the story's missions and the side characters' jobs are off the map, the
-minimap and the pause map's Story list; shops, races, robberies and the other activities stay.
+minimap and the pause map's Story list; shops, races, robberies and the other activities stay. The prologue stays ended
+after a death too: you stay where the game, or the server, brought you back.
 The world has only players by default. The server decides in its `server.cfg`: `vimp_npc_dense` and `vimp_traffic_dense`
 (0 to 100) bring the game's own people and traffic, and with `vimp_worldsync` on they are the same for every player.
 
@@ -136,9 +138,12 @@ vimp play 203.0.113.10:7788 --password P
 `vimp play` copies the client into `<larp>\mods` when it changed, then starts larp with the
 server, your name and freeroam. Graphics and controls are larp's own (its F10 menu and settings.ini): VI:MP does
 not set them. Intro movies are always skipped (the game's own `-skipToIIS`). The client stays in `mods`
-after (larp or VODKA opened on their own load it offline: F2 lists the servers). Only when another mod's
-`ViceHook.dll` or another multiplayer's client (AmericasM's `americasm.asi`, which cannot share a game with VI:MP) is
-there, a small `vimp mods-guard` takes VI:MP out again when the game closes and puts theirs back. `vimp.ini`, your
+after (larp or VODKA opened on their own load it offline: F2 lists the servers). VI:MP plays
+alone: any other mod, trainer or folder in `mods` waits in `mods.vimp-saved`, beside it, while the game runs, and a
+small `vimp mods-guard` puts it back when the game closes (after a crash, the launcher does the next time it opens).
+What the server allows stays in `mods` (docs/HOSTING.md, "Modified games").
+With other mods there the client leaves `mods` after the game too, so a game opened without VI:MP has only yours. If
+you update a mod while you play, the new one stays and the old one is kept in `mods.vimp-saved`. `vimp.ini`, your
 in-game settings, stays. `vimp play --after-pid N` first waits for that process to close (what F2 > Servers uses).
 Freeroam ends the prologue and puts you at the server's spawn point. `--save` starts freeroam from your save,
 `--story` plays your save as it is. A launcher can call it with `--wait` and its own `LARP_*` variables, which are
@@ -162,7 +167,7 @@ in Explorer: send that file to whoever helps you (Discord, a GitHub issue). It h
 - `vimp-launcher.log`: what the launcher did, one line each: every Connect, every line `vimp play` said, when the
   game's process was seen and when it closed, every notice. It starts over past 1 MB (the previous one is kept as
   `vimp-launcher.old.log`).
-- `mods-guard.log` and `mods-installed.txt`: whether the guard saw the game and when it took the client out.
+- `mods-guard.log` and `mods-installed.txt`: whether the guard saw the game, what is set aside and when it was put back.
 - The newest `vimp-play-<profile>.log` files from the game folder (what the build printed while starting the game),
   and the newest `.log` files from the build's `mods` folder (`vimp.log`, `vimp-switch.log`...) with `vimp.ini`. No
   `vimp.log` there means the game never loaded the client.

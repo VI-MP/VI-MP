@@ -1,14 +1,14 @@
 # The tests of a pull request: the crates that build on Linux, the client's tests that need no game (plain C++),
 # and the launcher's own tests on Windows (how it finds each game layer: larp, VODKA, VIctory...).
 # It publishes nothing and reads no secret. A release still runs every test itself (release.yml).
-# It also runs on a push to develop: only those runs save the caches (Rust's built dependencies, the ViceHook SDK),
+# It also runs on a push to develop: only those runs save the caches (Rust's built dependencies),
 # because a pull request can read the caches of its base branch but not those of another pull request. A pull request
 # only reads them, so dozens of pull requests do not push each other's caches out of the repository's 10 GB.
 name: Tests
 
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop, main, feat/cef-nui-backend]
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -111,6 +111,26 @@ jobs:
           cat out.txt
           grep -q 'VI:MP server' out.txt && grep -q 'started admin' out.txt
 
+      - name: F8 console and toolbar
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread client/concore_test.cpp -o "$RUNNER_TEMP/f8-test"
+          "$RUNNER_TEMP/f8-test"
+
+      - name: NUI preview pixels and trace report
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -pedantic -O2 \
+            experiments/nui-cef/bgra.cpp experiments/nui-cef/bgra_test.cpp -o "$RUNNER_TEMP/nui-bgra-test"
+          "$RUNNER_TEMP/nui-bgra-test"
+          python3 -B -m unittest discover -s tools/nui-profile -v
+
+      # The other portable gamehost tests run in "The client's tests" above; this one links the linked backend's table.
+      - name: GameHost contract and boundary (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/gamehost_contract_test" client/gamehost_contract_test.cpp client/gamehost/host.cpp
+          "$RUNNER_TEMP/gamehost_contract_test"
+          python3 tools/check_gamehost_boundary.py --self-test
+          python3 tools/check_gamehost_boundary.py
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -120,6 +140,9 @@ jobs:
 
       - name: The page of presentCard's cards, in Chrome
         run: node --test tools/test-joincard-page.mjs
+
+      - name: The lists and the drag and drop of resource pages, in Chrome
+        run: node --test tools/test-nui-widgets.mjs
 
       - name: Local NUI preview (offline)
         run: |
@@ -174,9 +197,6 @@ jobs:
           shared-key: tests-windows
           save-if: ${{ github.event_name == 'push' }}
 
-      - name: ViceHook patch reuse (offline)
-        run: ./tools/test-vicehook-patches.ps1
-
       - name: cargo test
         run: cargo test --release --locked -p vimp -p vimp-proto
 
@@ -187,9 +207,6 @@ jobs:
     name: player sync client (Windows, no game)
     runs-on: windows-latest
     timeout-minutes: 40
-    env:
-      VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
-      VICEHOOK_COMMIT: ca2620d665cec897908921f0de695bd77e7951a2
     defaults:
       run:
         shell: pwsh
@@ -202,7 +219,7 @@ jobs:
         id: scope
         run: |
           $paths = @(
-            'client/', 'proto/', 'dotnet/', 'third_party/cfxlua/', 'third_party/vicehook-patches/',
+            'client/', 'proto/', 'dotnet/', 'third_party/cfxlua/',
             'server/src/script.rs', 'server/src/prelude.lua', 'server/src/prelude_compat.lua',
             'server/src/prelude_runtimes.lua', 'server/src/js_api.js', 'server/src/js_host.js',
             'tools/fetch-opus.ps1', 'tools/fetch-v8.ps1', '.github/workflows/test.yml', '.github/workflows/release.yml'
@@ -227,19 +244,6 @@ jobs:
         if: steps.scope.outputs.changed == 'true'
         run: ./tools/fetch-opus.ps1
 
-      # The built SDK is the same until the pinned commit or a patch changes: what the client needs from it (sdk/inc
-      # and build/Release) is kept in the cache, saved by the runs on develop.
-      - name: Restore the ViceHook SDK
-        id: vicehook-cache
-        if: steps.scope.outputs.changed == 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ${{ runner.temp }}/vicehook/sdk
-            ${{ runner.temp }}/vicehook/build/Release
-            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
-          key: vicehook-tests-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
-
       # Match the release build, so the optional scripting runtimes cannot break a release unnoticed.
       - name: Set up the .NET SDK
         if: steps.scope.outputs.changed == 'true'
@@ -260,54 +264,21 @@ jobs:
             throw 'The server C# host was not built'
           }
 
-      - name: Build the pinned ViceHook SDK
-        if: steps.scope.outputs.changed == 'true'
-        run: |
-          $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
-          "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
-          if ('${{ steps.vicehook-cache.outputs.cache-hit }}' -eq 'true') {
-            Write-Host 'ViceHook SDK restored from the cache'
-            exit 0
-          }
-          git -c init.defaultBranch=main init -q $vh
-          git -C $vh config core.autocrlf false
-          git -C $vh fetch -q --depth 1 $env:VICEHOOK_REPO $env:VICEHOOK_COMMIT
-          if ($LASTEXITCODE) { throw 'ViceHook fetch failed' }
-          git -C $vh checkout -q FETCH_HEAD
-          if ($LASTEXITCODE) { throw 'ViceHook checkout failed' }
-          Get-ChildItem third_party/vicehook-patches/*.patch | Sort-Object Name | ForEach-Object {
-            git -C $vh apply --whitespace=nowarn $_.FullName
-            if ($LASTEXITCODE) { throw "ViceHook patch $($_.Name) failed" }
-          }
-          cmake -S $vh -B "$vh/build" -A x64
-          if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
-          cmake --build "$vh/build" --config Release --parallel --target ViceHook overlaytest nativelocktest
-          if ($LASTEXITCODE) { throw 'ViceHook build failed' }
-          & "$vh/build/Release/nativelocktest.exe"
-          if ($LASTEXITCODE) { throw 'ViceHook nativelocktest failed' }
-
-      - name: Save the ViceHook SDK
-        if: steps.scope.outputs.changed == 'true' && github.event_name == 'push' && steps.vicehook-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ runner.temp }}/vicehook/sdk
-            ${{ runner.temp }}/vicehook/build/Release
-            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
-          key: ${{ steps.vicehook-cache.outputs.cache-primary-key }}
-
       - name: Compile the client with JavaScript and C# and run portable sync tests
         if: steps.scope.outputs.changed == 'true'
         env:
           CL: /MP
         run: |
-          cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
+          cmake -S client -B build/client -A x64 -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'blast_test', 'burst_test', 'combat_test', 'crashlog_test', 'deformation_test', 'drivetrain_test', 'emote_test', 'freeroam_handoff_test', 'fuel_test', 'gameevents_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'indoors_test', 'interp_test', 'jitter_test', 'joincard_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'moved_test', 'nui_media_test', 'nui_profile_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'propshare_test', 'rawkeys_test', 'ride_test', 'scriptpeds_test', 'signtext_test', 'standin_test', 'stun_test', 'syscursor_test', 'tow_test', 'trains_test', 'tuningsync_test', 'voice_local_test')
+          $tests = @('aim_test', 'alarm_test', 'blast_test', 'burst_test', 'combat_test', 'conbind_test', 'concore_test', 'crashlog_test', 'deformation_test', 'doors_test', 'drivetrain_test', 'effects_test', 'emote_test', 'freeroam_handoff_test', 'fuel_test', 'gameevents_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'indoors_test', 'interp_test', 'jitter_test', 'joincard_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'heldby_test', 'importhook_test', 'mouseblock_test', 'moved_test', 'nui_device_diag_test', 'nui_media_test', 'nui_profile_test', 'nui_surface_test', 'nui_surface_generation_test', 'onecopy_test', 'platesync_test', 'playerorder_test', 'profiler_test', 'propshare_test', 'rawkeys_test', 'ride_test', 'scriptpeds_test', 'signtext_test', 'standin_test', 'stun_test', 'syscursor_test', 'tow_test', 'trains_test', 'tuningsync_test', 'unseen_test', 'voice_local_test')
           # Both targets build the same C# client project after linking; keep those builds separate.
-          cmake --build build/client --config Release --parallel --target vimp
+          cmake --build build/client --config Release --parallel --target vimp vimp_loader vimp_compat
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
-          cmake --build build/client --config Release --parallel --target scripts_test map_preview @tests
+          $tests += @('gamehost_camera_adapter_test', 'gamehost_contract_test', 'gamehost_gamepad_test', 'gamehost_ped_test', 'gamehost_presentation_test', 'gamehost_runtime_test', 'gamehost_adapter_test')
+          # The host without a game: giving a lock back after a fault; the console, the name table and the tracer.
+          $tests += @('host_nativelock_test', 'host_selftest')
+          cmake --build build/client --config Release --parallel --target scripts_test host_overlay_test map_preview ui_preview sysperf_test @tests
           if ($LASTEXITCODE) { throw 'VI:MP tests build failed' }
           # The client's C# assembly is built by vimp's CMake post-build step, as in release.yml.
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll -PathType Leaf)) {
@@ -320,6 +291,10 @@ jobs:
             & "build/client/Release/${test}.exe"
             if ($LASTEXITCODE) { throw "$test failed" }
           }
+          & "build/client/Release/host_overlay_test.exe" design/screenshots/icon-small.png "$env:RUNNER_TEMP/overlay.png"
+          if ($LASTEXITCODE) { throw 'Overlay test failed' }
+          & ./tools/test_ui_preview.ps1 -Exe "build/client/Release/ui_preview.exe"
+          if ($LASTEXITCODE) { throw 'HUD preview test failed' }
           python tools/test_map_preview.py "build/client/Release/map_preview.exe"
           if ($LASTEXITCODE) { throw 'Authored map preview test failed' }
           & "build/client/Release/scripts_test.exe" --language-test
@@ -353,6 +328,15 @@ jobs:
           & "build/client/Release/scripts_test.exe" --game-event-test
           if ($LASTEXITCODE) { throw "Client gameEventTriggered test failed" }
 
+      # To try a pull request's client in the game before it is merged. Not a release, and gone after 3 days.
+      - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.changed == 'true' && github.event_name == 'pull_request'
+        with:
+          name: vimp-asi-untested
+          path: build/client/Release/vimp.asi
+          if-no-files-found: error
+          retention-days: 3
+
       # A resource's C# that tries to read files, reach the network, start programs... must get nowhere. .NET is copied
       # out of Program Files to where a player has it: a folder of their own.
       - name: Client C# cannot get out of its box
@@ -383,3 +367,13 @@ jobs:
           if ($LASTEXITCODE) { throw 'Page texture tests build failed' }
           & "build/client/Release/page_texture_test.exe"
           if ($LASTEXITCODE) { throw 'page_texture_test failed' }
+
+      - name: Resource pages in a program that stands in for the game (Direct3D 12, mouse and keys)
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          cmake --build build/client --config Release --parallel --target nui_surface_test nui_game_test
+          if ($LASTEXITCODE) { throw 'In-game page tests build failed' }
+          & "build/client/Release/nui_surface_test.exe"
+          if ($LASTEXITCODE) { throw 'nui_surface_test failed' }
+          & "build/client/Release/nui_game_test.exe"
+          if ($LASTEXITCODE) { throw 'nui_game_test failed' }

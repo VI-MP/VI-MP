@@ -195,6 +195,8 @@ pub const NODE_TRAFFIC: u8 = 16;
 pub const NODE_WANTED: u8 = 17;
 /// S26: Aircraft state: u8 rotor_pct (0..255), u8 gear_state, u8 flags.
 pub const NODE_AIRCRAFT: u8 = 18;
+/// AIRCRAFT flags: a plane or a helicopter.
+pub const AIRCRAFT_FLIES: u8 = 1;
 /// S27: Vehicle deformation / detached panels: u32 detached_mask, u8 deform_count, deform_count × (i8 x, i8 y, i8 z, u8 mag).
 pub const NODE_VEH_DAMAGE: u8 = 19;
 /// S28: Ped held prop & hair/overlay: u32 prop_model, u16 bone, u8 flags, u32 hair_hash.
@@ -247,15 +249,151 @@ pub fn read_fuel(b: &[u8]) -> Option<f32> {
 /// any node; an older client ignores it.
 pub const NODE_EMOTE: u8 = 32;
 
+/// On a player, about itself: a script hid it or made it see-through (`unseen`; client/unseen.h). The server passes it on as any
+/// node and leaves a hidden player out of the far map blips; an older client ignores it. (33 is HELD.)
+pub const NODE_UNSEEN: u8 = 34;
+
+/// NODE_UNSEEN: `u8` flags (bit 0: hidden), `u8` how opaque (255: whole).
+pub fn unseen(hidden: bool, alpha: u8) -> Vec<u8> {
+    vec![u8::from(hidden), alpha]
+}
+
+pub fn read_unseen(b: &[u8]) -> Option<(bool, u8)> {
+    Some((b.first()? & 1 != 0, *b.get(1)?))
+}
+
+/// On a player, about itself: a script attached it to someone or something (`held_by`; client/heldby.h). The server passes
+/// it on as any node; an older client ignores it.
+pub const NODE_HELD: u8 = 33;
+
+/// NODE_HELD: `u16` what holds the player (0: nothing, and nothing more), `i32` the bone, `f32` offset x, y, z, `f32`
+/// rotation x, y, z, `u8` the four booleans, `u8` the order: the arguments of ATTACH_ENTITY_TO_ENTITY.
+pub fn held_by(h: Option<&blob::Held>) -> Vec<u8> {
+    let Some(h) = h else { return vec![0, 0] };
+    let mut v = h.net.to_le_bytes().to_vec();
+    v.extend_from_slice(&h.bone.to_le_bytes());
+    for c in h.off.iter().chain(&h.rot) {
+        v.extend_from_slice(&c.to_le_bytes());
+    }
+    v.extend_from_slice(&[h.bits, h.order]);
+    v
+}
+
+/// None: not a HELD node; Some(None): nothing holds it.
+pub fn read_held_by(b: &[u8]) -> Option<Option<blob::Held>> {
+    let net = u16::from_le_bytes(b.get(..2)?.try_into().ok()?);
+    if net == 0 {
+        return Some(None);
+    }
+    let f = |i: usize| Some(f32::from_le_bytes(b.get(6 + i * 4..10 + i * 4)?.try_into().ok()?)).filter(|c: &f32| c.is_finite());
+    let held = blob::Held {
+        net,
+        bone: i32::from_le_bytes(b.get(2..6)?.try_into().ok()?),
+        off: [f(0)?, f(1)?, f(2)?],
+        rot: [f(3)?, f(4)?, f(5)?],
+        bits: *b.get(30)?,
+        order: *b.get(31)?,
+    };
+    Some(Some(held))
+}
+
 /// NODE_EMOTE: `u32` the dictionary, `u32` the clip, `u32` when it began (the server's clock, ms), `u32` how long (ms; 0:
 /// until stopped). None: empty.
 pub fn emote(e: Option<(u32, u32, u32, u32)>) -> Vec<u8> {
     e.map_or_else(Vec::new, |(d, c, at, ms)| [d, c, at, ms].iter().flat_map(|v| v.to_le_bytes()).collect())
 }
 
+/// How an animation plays, after the 16 bytes of `emote` (a client older than this sends and reads only those): what its
+/// flags are, 1 repeated, 2 its last frame kept, 16 only the upper body (none: once), hundredths of a second it blends in
+/// and out, and how long one run of the clip is (ms; 0: not known).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmoteHow {
+    pub flags: u8,
+    pub blend_in: u8,
+    pub blend_out: u8,
+    pub len: u32,
+}
+
+pub fn emote_how(e: (u32, u32, u32, u32), how: EmoteHow) -> Vec<u8> {
+    let mut b = emote(Some(e));
+    b.extend([how.flags, how.blend_in, how.blend_out]);
+    b.extend(how.len.to_le_bytes());
+    b
+}
+
+pub fn read_emote_how(b: &[u8]) -> Option<EmoteHow> {
+    read_emote(b)?;
+    let len = u32::from_le_bytes(b.get(19..23)?.try_into().ok()?);
+    Some(EmoteHow { flags: b[16], blend_in: b[17], blend_out: b[18], len })
+}
+
 pub fn read_emote(b: &[u8]) -> Option<(u32, u32, u32, u32)> {
     let v = |i: usize| Some(u32::from_le_bytes(b.get(i * 4..i * 4 + 4)?.try_into().ok()?));
     Some((v(0)?, v(1)?, v(2)?, v(3)?)).filter(|e| e.0 != 0 && e.1 != 0)
+}
+
+/// The looped particle effects a player's scripts have going for everyone (client/effects.h): for each, `u8` its number,
+/// then an `Effect`. An older client ignores the node; the server passes it on as any.
+pub const NODE_EFFECTS: u8 = 35;
+/// On a player, from its owner: a particle effect that plays once (`Effect::write`). An older client ignores the kind; an
+/// older server passes it on as any event.
+pub const EVENT_EFFECT: u8 = 12;
+pub const EFFECT_SIZE: usize = 41;
+
+/// A particle effect a script starts: `u32` the asset, `u32` the effect's name (hashes), `u16` what it is on (a net id, 0:
+/// a place in the world), `i16` the bone (-1: none), `f32` x3 where (or the offset), `f32` x3 the turn in radians, `f32` the
+/// scale, `u8` the axes turned over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effect {
+    pub asset: u32,
+    pub name: u32,
+    pub on: u16,
+    pub bone: i16,
+    pub at: [f32; 3],
+    pub turn: [f32; 3],
+    pub scale: f32,
+    pub axes: u8,
+}
+
+impl Effect {
+    pub fn write(&self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(EFFECT_SIZE);
+        b.extend(self.asset.to_le_bytes());
+        b.extend(self.name.to_le_bytes());
+        b.extend(self.on.to_le_bytes());
+        b.extend(self.bone.to_le_bytes());
+        for v in self.at.iter().chain(&self.turn).chain([&self.scale]) {
+            b.extend(v.to_le_bytes());
+        }
+        b.push(self.axes);
+        b
+    }
+
+    /// None: not one, or one no game can be asked for.
+    pub fn read(b: &[u8]) -> Option<Self> {
+        let u = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
+        let f = |i: usize| u(i).map(f32::from_bits).filter(|v| v.is_finite());
+        let e = Self {
+            asset: u(0)?,
+            name: u(4)?,
+            on: u16::from_le_bytes(b.get(8..10)?.try_into().ok()?),
+            bone: i16::from_le_bytes(b.get(10..12)?.try_into().ok()?),
+            at: [f(12)?, f(16)?, f(20)?],
+            turn: [f(24)?, f(28)?, f(32)?],
+            scale: f(36)?,
+            axes: *b.get(40)?,
+        };
+        (e.asset != 0 && e.name != 0 && e.bone >= -1 && e.scale > 0.0).then_some(e)
+    }
+}
+
+/// NODE_EFFECTS: each one's number and what it is.
+pub fn effects(all: &[(u8, Effect)]) -> Vec<u8> {
+    all.iter().flat_map(|(n, e)| std::iter::once(*n).chain(e.write())).collect()
+}
+
+pub fn read_effects(b: &[u8]) -> Vec<(u8, Effect)> {
+    b.chunks_exact(1 + EFFECT_SIZE).filter_map(|c| Some((c[0], Effect::read(&c[1..])?))).collect()
 }
 
 /// How a NODE_TOW holds what it tows: a trailer's hitch, or a tow truck's hook.
@@ -342,6 +480,10 @@ mod ride_tests {
         let e = (0x0102_0304, 5, 6, 0x0100);
         assert_eq!(emote(Some(e)), [4, 3, 2, 1, 5, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0]);
         assert_eq!((read_emote(&emote(Some(e))), read_emote(&emote(None)), read_emote(&[1; 15])), (Some(e), None, None));
+        let how = EmoteHow { flags: 1, blend_in: 25, blend_out: 25, len: 0 };
+        let b = emote_how(e, how);
+        assert_eq!(b, [4, 3, 2, 1, 5, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0, 1, 25, 25, 0, 0, 0, 0]);
+        assert_eq!((read_emote(&b), read_emote_how(&b), read_emote_how(&b[..22])), (Some(e), Some(how), None));
     }
 
     /// The bytes client/fuel_test.cpp checks too.
@@ -351,12 +493,29 @@ mod ride_tests {
         assert_eq!((read_fuel(&[0xFF, 0xFF]), read_fuel(&[1])), (Some(1.0), None));
     }
 
+    /// The bytes client/unseen_test.cpp checks too.
+    #[test]
+    fn unseen_bytes() {
+        assert_eq!((unseen(true, 128), read_unseen(&[1, 128, 9]), read_unseen(&[1])), (vec![1, 128], Some((true, 128)), None));
+    }
+
     /// The bytes client/ride_test.cpp checks too.
+    #[test]
+    fn held_bytes() {
+        let h = blob::Held { net: 0x0102, bone: -1, off: [0.27, 0.15, 0.63], rot: [0.0, 0.0, 180.0], bits: 9, order: 2 };
+        let b = held_by(Some(&h));
+        assert_eq!((b.len(), &b[..6], &b[28..]), (32, &[2, 1, 0xFF, 0xFF, 0xFF, 0xFF][..], &[0x34, 0x43, 9, 2][..]));
+        assert_eq!((read_held_by(&b), read_held_by(&b[..31]), read_held_by(&held_by(None)), read_held_by(&[])), (Some(Some(h)), None, Some(None), None));
+        assert_eq!(read_held_by(&held_by(Some(&blob::Held { off: [f32::NAN, 0.0, 0.0], ..h }))), None);
+    }
+
     #[test]
     fn ride_bytes() {
         let b = ride(0x0102, [0.0, 1.0, 0.0], -2.0);
         assert_eq!((b.len(), &b[..2], &b[8..10], b[17]), (18, &[2, 1][..], &[0x80, 0x3F][..], 0xC0));
         assert_eq!(read_ride(&b), Some((0x0102, [0.0, 1.0, 0.0], -2.0)));
+        assert_eq!((speech(0x2E90C5D5), read_speech(&[0xD5, 0xC5, 0x90, 0x2E, 9])), (vec![0xD5, 0xC5, 0x90, 0x2E], Some(0x2E90C5D5)));
+        assert_eq!((read_speech(&[1, 2, 3]), read_speech(&[0; 4])), (None, None));
         assert_eq!((read_ride(&b[..17]), ride(0, [1.0; 3], 1.0).len(), read_ride(&[0, 0])), (None, 2, Some((0, [0.0; 3], 0.0))));
     }
 }
@@ -382,6 +541,20 @@ pub const EVENT_RELOAD: u8 = 8;
 pub const EVENT_PROJECTILE: u8 = 9;
 /// A player was put somewhere else (a script, a respawn, a loading screen): f32 x, y, z, where (client/blend.h).
 pub const EVENT_TELEPORT: u8 = 10;
+/// A line a player's ped or a shared person says (W11, N11): u32 the joaat of its context (`speech`). Its copies say one
+/// of the same context in their own voice. An older client plays it as nothing.
+pub const EVENT_SPEECH: u8 = 11;
+
+/// EVENT_SPEECH's data.
+pub fn speech(context: u32) -> Vec<u8> {
+    context.to_le_bytes().to_vec()
+}
+
+/// The context of an EVENT_SPEECH; None: not a line.
+pub fn read_speech(b: &[u8]) -> Option<u32> {
+    let c = u32::from_le_bytes(b.get(..4)?.try_into().ok()?);
+    (c != 0).then_some(c)
+}
 
 // MOTION node: one exclusive state (the pose flags stay as they were).
 pub const MOTION_IDLE: u8 = 0;
@@ -721,16 +894,19 @@ fn pack_snapshot(b: &[u8]) -> Option<Vec<u8>> {
     let mut prev = &[0u8; QUANT_PREFIX][..];
     for _ in 0..b[7] {
         let row = r.take(QUANT_PREFIX)?;
-        let at = out.len();
-        out.extend_from_slice(&[0; 4]);
+        // Compact into one bounded row. Equal bytes leave the cursor in place,
+        // so the next byte overwrites them and only changes reach the packet.
+        let mut delta = [0u8; 4 + QUANT_PREFIX];
+        let mut end = 4;
         let mut changed = 0u32;
-        for (i, &byte) in row.iter().enumerate() {
-            if byte != prev[i] {
-                changed |= 1 << i;
-                out.push(byte);
-            }
+        for i in 0..QUANT_PREFIX {
+            let different = row[i] != prev[i];
+            delta[end] = row[i];
+            end += different as usize;
+            changed |= (different as u32) << i;
         }
-        out[at..at + 4].copy_from_slice(&changed.to_le_bytes());
+        delta[..4].copy_from_slice(&changed.to_le_bytes());
+        out.extend_from_slice(&delta[..end]);
         out.extend_from_slice(r.take(quant_tail(row[6])?)?);
         prev = row;
     }
@@ -1915,15 +2091,24 @@ pub fn read_motion_time(d: &[u8]) -> Option<u32> {
     d.get(5..9).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-/// CONTROLS node: steering -1..1 (left negative, as the game reads it), throttle, brake, handbrake 0..1.
+/// CONTROLS node: steering -1..1 (left negative, as the game reads it), throttle -1..1 (under 0: backing up, in a fifth
+/// byte that is there only then; an older reader sees no throttle), brake, handbrake 0..1.
 pub fn controls(steer: f32, throttle: f32, brake: f32, handbrake: f32) -> Vec<u8> {
     let u = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    vec![(steer.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8, u(throttle), u(brake), u(handbrake)]
+    let mut v = vec![(steer.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8, u(throttle), u(brake), u(handbrake)];
+    if u(-throttle) > 0 {
+        v.push(u(-throttle));
+    }
+    v
 }
 
 pub fn read_controls(d: &[u8]) -> Option<[f32; 4]> {
     let b = d.get(0..4)?;
-    Some([b[0] as i8 as f32 / 127.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0, b[3] as f32 / 255.0])
+    let throttle = match d.get(4) {
+        Some(&back) if back > 0 => -(back as f32) / 255.0,
+        _ => b[1] as f32 / 255.0,
+    };
+    Some([b[0] as i8 as f32 / 127.0, throttle, b[2] as f32 / 255.0, b[3] as f32 / 255.0])
 }
 
 /// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is, and
@@ -1951,7 +2136,7 @@ pub fn read_melee(d: &[u8]) -> Option<(u8, u16, u64, [f32; 3], u32)> {
     Some((phase, target, weapon, [f(0), f(1), f(2)], action))
 }
 
-/// S5: NODE_ACTIVITY data: `u8 kind` (0 none, 1 scenario, 2 phone, 3 converse), `u32 scenario_hash`, `u16 target_net`, `u8 flags`.
+/// S5: NODE_ACTIVITY data: `u8 kind` (0 none, 1 scenario, 2 phone, 3 converse, 4 hands up), `u32 scenario_hash`, `u16 target_net`, `u8 flags`.
 /// For an on-foot player phone, flags encodes its observed state + 1; zero is unspecified.
 pub fn activity(kind: u8, scenario_hash: u32, target_net: u16, flags: u8) -> Vec<u8> {
     let mut v = Vec::with_capacity(8);
@@ -2017,6 +2202,14 @@ pub fn wanted(stars: u8, score: u32, last_seen: [f32; 3], flags: u8) -> Vec<u8> 
     }
     v.push(flags);
     v
+}
+
+/// NODE_WANTED flags: the stars are what the player's own game shows (after 0.3.9; before, they were a guess).
+pub const WANTED_READ: u8 = 1 << 0;
+
+/// The wanted stars a player's game shows; 0 when an older game only guessed them.
+pub fn wanted_stars(d: &[u8]) -> u8 {
+    read_wanted(d).filter(|w| w.3 & WANTED_READ != 0).map_or(0, |w| w.0)
 }
 
 pub fn read_wanted(d: &[u8]) -> Option<(u8, u32, [f32; 3], u8)> {
@@ -2640,6 +2833,13 @@ impl ClockSync {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_stars_read_from_the_game_count() {
+        assert_eq!(wanted_stars(&wanted(3, 900, [1.0, 2.0, 3.0], WANTED_READ)), 3);
+        assert_eq!(wanted_stars(&wanted(3, 900, [1.0, 2.0, 3.0], 0)), 0, "an older game's guess");
+        assert_eq!(wanted_stars(&[3]), 0);
+    }
+
     #[test]
     fn versions_order_releases_above_their_betas() {
         use std::cmp::Ordering::*;
@@ -3337,6 +3537,10 @@ mod tests {
         let r = read_controls(&c).unwrap();
         assert!((r[0] + 1.0).abs() < 0.01 && (r[1] - 0.5).abs() < 0.01 && r[2] == 1.0 && r[3] == 0.0);
         assert_eq!(controls(3.0, 2.0, -1.0, 0.0)[0], 127);
+        let back = controls(0.0, -1.0, 0.0, 0.0);
+        assert_eq!(back, vec![0, 0, 0, 0, 255]);
+        assert_eq!(read_controls(&back), Some([0.0, -1.0, 0.0, 0.0]));
+        assert_eq!(read_controls(&back[..4]), Some([0.0; 4]), "an older game's four bytes");
         let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0);
         assert_eq!(e.len(), 23);
         assert_eq!(e.len(), 23, "no move: the old 23 bytes");
@@ -3464,6 +3668,29 @@ mod tests {
             bad[index] = value;
             assert!(unpack_snapshot(&bad).is_none());
         }
+    }
+
+    #[test]
+    fn packed_deltas_match_sparse_and_dense_prefixes() {
+        let mut raw = vec![MAGIC[0], MAGIC[1], SNAPSHOT_QUANT, 1, 0, 0, 0, 4, 0];
+        let mut expected = raw.clone();
+        expected[2] = SNAPSHOT_PACKED;
+        let mut prev = [0u8; QUANT_PREFIX];
+        for fill in [0, 255, 255, 0] {
+            let mut row = [fill; QUANT_PREFIX];
+            row[6] = Q_POS | Q_HEADING | Q_VEL | Q_FLAGS;
+            raw.extend_from_slice(&row);
+            let mut mask = 0u32;
+            for i in 0..QUANT_PREFIX {
+                if row[i] != prev[i] { mask |= 1 << i; }
+            }
+            expected.extend_from_slice(&mask.to_le_bytes());
+            for i in 0..QUANT_PREFIX {
+                if row[i] != prev[i] { expected.push(row[i]); }
+            }
+            prev = row;
+        }
+        assert_eq!(pack_snapshot(&raw), Some(expected));
     }
 
     #[test]

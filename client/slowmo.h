@@ -196,7 +196,7 @@ void say(const char* fmt, ...) {
 void step(Ped me, uint64_t now) {
     if (!ENTITY::DOES_ENTITY_EXIST(me)) return;
     if (!g.mem) {
-        auto* base = static_cast<uint8_t*>(getGameBase());
+        auto* base = static_cast<uint8_t*>(vimp::host::gameBase());
         g.mem = base && std::memcmp(base + kSetScale, kSetScaleBytes, sizeof kSetScaleBytes) == 0 ? 1 : -1;
         if (g.mem == 1) {
             g.scales = reinterpret_cast<float*>(base + kScales);
@@ -205,7 +205,7 @@ void step(Ped me, uint64_t now) {
         say("block_slowmo on: special abilities disabled%s", g.mem == 1 ? ", the world's speed held at 1" : " (another build: the time scales are not read)");
     }
     if (!g.cinMem) {
-        auto* base = static_cast<uint8_t*>(getGameBase());
+        auto* base = static_cast<uint8_t*>(vimp::host::gameBase());
         bool ok = base && std::memcmp(base + kGetCinDir, kGetCinDirBytes, sizeof kGetCinDirBytes) == 0 &&
                   std::memcmp(base + kCtxUpdate, kCtxUpdateBytes, sizeof kCtxUpdateBytes) == 0;
         g.cinMem = ok ? 1 : -1;

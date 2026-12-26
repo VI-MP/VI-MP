@@ -1,5 +1,6 @@
 // Identity for work yielding across game frames. No engine or wire dependencies.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <array>
 #include <cstddef>
@@ -76,6 +77,13 @@ inline float leadDist2(const float me[3], const float myVel[3], const float at[3
         sum += d * d;
     }
     return sum;
+}
+
+// While the game makes no more cars (it stops at some number of copies, 63 to 96 on 24 Dec 2026), whether the farthest car
+// copy goes for one still to be made: only for one a good deal nearer, or two at much the same distance would take turns.
+constexpr float kNearerM = 30.0f;
+inline bool givesWay(float farthest2, float wanting2) {
+    return std::sqrt(farthest2) > std::sqrt(wanting2) + kNearerM;
 }
 
 // Copies are made kSlots at a time (the game takes 0.1 to 0.3 s for each); the last free slot is a player's.

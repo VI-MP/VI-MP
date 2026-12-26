@@ -44,47 +44,47 @@ void fault(const char* what) {
 // Whether the vehicle at this pool pointer is a car of a train.
 bool isTrainAt(uintptr_t p) {
     uint32_t v = 0;
-    if (!p || getGameVersion() != 1794606036u || !readU32(p + kTypeAt, v)) return false;
+    if (!p || ::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u || !readU32(p + kTypeAt, v)) return false;
     return (v & 0xFF) >= 12 && (v & 0xFF) <= 14;
 }
 bool isTrain(const Entity& e) { return isTrainAt(resolveEntity(&e)); }
 
 bool firstOf(Entity car, Entity& first) {
     __try {
-        first = vh::invoke<Entity>(kFirst, car);
+        first = gta::invoke<Entity>(kFirst, car);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return fault("GET_TRAIN_CAR"), false; }
 }
 bool setSpeed(Entity car, float speed) {
     __try {
-        vh::invoke<void>(kSpeed, car, speed);
+        gta::invoke<void>(kSpeed, car, speed);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return fault("SET_TRAIN_SPEED"), false; }
 }
 bool put(Entity car, const Vector3& at, float heading) {
     __try {
-        vh::invoke<void>(kPut, car, at, heading);
+        gta::invoke<void>(kPut, car, at, heading);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return fault("SET_MISSION_TRAIN_COORDS"), false; }
 }
 bool stations(Entity car, bool stop) {
     __try {
-        vh::invoke<void>(kStations, car, stop ? TRUE : FALSE);
+        gta::invoke<void>(kStations, car, stop ? TRUE : FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return fault("SET_TRAIN_STOPS_FOR_STATIONS"), false; }
 }
 void random(bool on) {
     if (g.random == on) return;
     g.random = on;
-    vh::invoke<void>(kRandom, on ? TRUE : FALSE);
+    gta::invoke<void>(kRandom, on ? TRUE : FALSE);
 }
 
 // The trains our game has.
 void scan(Ped me) {
     for (Mine& m : g.mine) m.whole = m.seen, m.seen = m.held = false, m.cars = 0, m.tail = 0;
     const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
-    const bool inside = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != 0;
-    const Entity ride = inside ? vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE) : Entity{};  // GET_VEHICLE_PED_IS_USING
+    const bool inside = pedread::read(me, pedread::State::in_any_vehicle) != 0;
+    const Entity ride = inside ? gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE) : Entity{};  // GET_VEHICLE_PED_IS_USING
     for (uintptr_t p : poolEntries(2, 8192)) {
         if (!isTrainAt(p)) continue;
         Entity car, first;

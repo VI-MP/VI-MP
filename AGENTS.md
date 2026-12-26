@@ -45,7 +45,7 @@ branch, so a merge there is live for players within minutes.
 
 | Folder | What it is |
 |---|---|
-| `client/` | `vimp.asi`, the in-game client: a ViceHook plugin in C++ (MSVC). Windows only |
+| `client/` | `vimp.asi`, the in-game client in C++ (MSVC), with VI:MP's own host for the game in `client/host/`. Windows only |
 | `server/` | `vimp-server` (Rust): players, culling, snapshots, the Lua / JS / C# hosts |
 | `proto/` | The wire protocol (Rust). `client/wire.h` is the same protocol in C++: they change together |
 | `cli/` | `vimp.exe` (Rust): the launcher window, the `vimp` command line, the updater. Windows only |

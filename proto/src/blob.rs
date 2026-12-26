@@ -323,6 +323,8 @@ pub const CRIME_ROBBERY_END: u8 = 3;
 pub const CRIME_REGISTER_LOOTED: u8 = 4;
 pub const CRIME_SAFE_CRACKED: u8 = 5;
 pub const CRIME_ALARM: u8 = 6;
+/// A CRIME_ALARM's `loc_hash` is the car's net id with this over it.
+pub const ALARM_TAG: u32 = 0xA1A0_0000;
 
 /// Encodes `KIND_CRIME_EVENT`: `u8 kind`, `u32 loc_hash`, `f32 x, y, z`, `u8 state`, `u16 actor_net`.
 pub fn crime_event(kind: u8, loc_hash: u32, pos: [f32; 3], state: u8, actor_net: u16) -> Vec<u8> {
@@ -365,6 +367,8 @@ pub const OBJ_FRAG: u8 = 1 << 2;
 pub const OBJECTS_TRUE_BROKEN: u8 = 1 << 0;
 /// `HELLO_OBJECTS`, both ways (the server's answer had no flags before this): it knows KIND_OBJ_MOVED.
 pub const OBJECTS_MOVES: u8 = 1 << 1;
+/// `HELLO_OBJECTS`, both ways: it knows KIND_DOOR.
+pub const OBJECTS_DOORS: u8 = 1 << 2;
 
 /// Encodes `KIND_OBJ_STATE`: `u32 model`, `f32 x, y, z`, `u8 state`, `u8 frag_idx`, `u16 flags`.
 pub fn obj_state(model: u32, pos: [f32; 3], state: u8, frag_idx: u8, flags: u16) -> Vec<u8> {
@@ -550,6 +554,66 @@ pub fn read_obj_moved(b: &[u8]) -> Option<ObjMoved> {
     let v = |i: usize| [f(i), f(i + 4), f(i + 8)];
     let m = ObjMoved { model: u32::from_le_bytes([b[0], b[1], b[2], b[3]]), home: v(4), rest: b[16] & 1 != 0, pos: v(17), rot: v(29) };
     (m.model != 0 && m.home.iter().chain(&m.pos).chain(&m.rot).all(|c| c.is_finite())).then_some(m)
+}
+
+/// W7, both ways (`door`), only between a client and a server that both said OBJECTS_DOORS: a door of the map that a
+/// player moved is this far open. Empty, from the server: shut them all (the player changed routing bucket); the open
+/// ones of the new one follow.
+pub const KIND_DOOR: u8 = 88;
+
+/// A door of a house, a shop or a gate, as the player who moved it has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Door {
+    /// The game's own name for it, made from its place on the map: the same in every game.
+    pub id: u64,
+    pub pos: [f32; 3],
+    /// It stands there; otherwise it is moving.
+    pub rest: bool,
+    /// -1 to 1; 0 is shut.
+    pub ratio: f32,
+}
+
+impl Door {
+    pub fn shut(&self) -> bool {
+        self.ratio.abs() < 0.02
+    }
+}
+
+/// KIND_DOOR: `u64 id`, `f32 x, y, z`, `u8` 1 at rest, `f32 ratio`.
+pub fn door(d: &Door) -> Vec<u8> {
+    let mut v = Vec::with_capacity(25);
+    v.extend_from_slice(&d.id.to_le_bytes());
+    d.pos.iter().for_each(|c| v.extend_from_slice(&c.to_le_bytes()));
+    v.push(d.rest as u8);
+    v.extend_from_slice(&d.ratio.to_le_bytes());
+    v
+}
+
+pub fn read_door(b: &[u8]) -> Option<Door> {
+    if b.len() < 25 {
+        return None;
+    }
+    let f = |i: usize| f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let d = Door { id: u64::from_le_bytes(b[..8].try_into().ok()?), pos: [f(8), f(12), f(16)], rest: b[20] & 1 != 0, ratio: f(21) };
+    (d.id != 0 && d.pos.iter().all(|c| c.is_finite()) && d.ratio.abs() <= 1.0).then_some(d)
+}
+
+#[cfg(test)]
+mod door_tests {
+    use super::*;
+
+    /// The bytes client/doors_test.cpp checks too.
+    #[test]
+    fn door_bytes() {
+        let d = Door { id: 0x0102_0304_0506_0708, pos: [0.0, -2.0, 0.0], rest: true, ratio: 0.5 };
+        let b = door(&d);
+        assert_eq!((b.len(), b[0], b[7], b[20], b[24]), (25, 8, 1, 1, 0x3f));
+        assert_eq!(read_door(&b), Some(d));
+        assert_eq!(read_door(&b[..24]), None);
+        for bad in [Door { ratio: f32::NAN, ..d }, Door { ratio: -1.5, ..d }, Door { id: 0, ..d }, Door { pos: [f32::INFINITY, 0.0, 0.0], ..d }] {
+            assert_eq!(read_door(&door(&bad)), None);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -817,6 +881,8 @@ pub const OWNER_PARKED: u8 = 5;
 pub const OWNER_AREA: u8 = 6;
 /// A player pushed it (KIND_PUSH) while no one drove it: their game moves it now.
 pub const OWNER_PUSHED: u8 = 7;
+/// The server kept it and a player aims at it from afar: their game has it before the shot.
+pub const OWNER_AIMED: u8 = 8;
 
 /// KIND_SEAT results: the seat's state (to everyone who sees the vehicle), or a refusal (to the asker).
 pub const SEAT_OK: u8 = 0;
@@ -1188,7 +1254,8 @@ pub fn read_push(b: &[u8]) -> Option<u16> {
 }
 
 /// KIND_VEH_HIT: u16 the vehicle's net id, u8 the windows broken (bit = window index 0..7, as VEHSTATE's), u8 the
-/// tyres burst (bit = wheel index 0..7). Longer data is read as far as it is known.
+/// tyres burst (bit = wheel index 0..7), then, when the shots hurt them, u8 the health the engine lost and u8 the petrol
+/// tank's (250 all of it, as VEHSTATE's). An older side does not read those two. Longer data is read as far as it is known.
 pub fn veh_hit(net: u16, windows: u8, tyres: u8) -> Vec<u8> {
     let mut v = net.to_le_bytes().to_vec();
     v.push(windows);
@@ -1196,14 +1263,37 @@ pub fn veh_hit(net: u16, windows: u8, tyres: u8) -> Vec<u8> {
     v
 }
 
-/// None: too short, or nothing broken.
-pub fn read_veh_hit(b: &[u8]) -> Option<(u16, u8, u8)> {
-    let h: &[u8; 4] = b.get(..4)?.try_into().ok()?;
-    let (windows, tyres) = (h[2], h[3]);
-    if windows == 0 && tyres == 0 {
-        return None;
+/// What a KIND_VEH_HIT says of a vehicle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VehHit {
+    pub windows: u8,
+    pub tyres: u8,
+    /// Health lost, 250 all of it.
+    pub engine: u8,
+    pub tank: u8,
+}
+
+impl VehHit {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
-    Some((u16::from_le_bytes([h[0], h[1]]), windows, tyres))
+}
+
+/// KIND_VEH_HIT with the health lost, which is left out when there is none.
+pub fn veh_hurt(net: u16, hit: &VehHit) -> Vec<u8> {
+    let mut v = veh_hit(net, hit.windows, hit.tyres);
+    if hit.engine != 0 || hit.tank != 0 {
+        v.extend([hit.engine, hit.tank]);
+    }
+    v
+}
+
+/// None: too short, or nothing broken nor hurt.
+pub fn read_veh_hit(b: &[u8]) -> Option<(u16, VehHit)> {
+    let h: &[u8; 4] = b.get(..4)?.try_into().ok()?;
+    let lost = |i: usize| b.get(i).map_or(0, |x| *x.min(&250));
+    let hit = VehHit { windows: h[2], tyres: h[3], engine: lost(4), tank: lost(5) };
+    (!hit.is_empty()).then_some((u16::from_le_bytes([h[0], h[1]]), hit))
 }
 
 /// KIND_VEH_DOORS: u16 the vehicle's net id, u8 the doors moved (bit = door index 0..5, as VEHSTATE's: 4 the hood, 5 the
@@ -1660,12 +1750,18 @@ mod tests {
     #[test]
     fn veh_hit_round_trip() {
         use super::*;
-        assert_eq!(read_veh_hit(&veh_hit(0x1234, 0b101, 0b10)), Some((0x1234, 0b101, 0b10)));
+        assert_eq!(read_veh_hit(&veh_hit(0x1234, 0b101, 0b10)), Some((0x1234, VehHit { windows: 0b101, tyres: 0b10, ..VehHit::default() })));
         assert_eq!(read_veh_hit(&veh_hit(7, 0, 0)), None, "nothing broken");
         assert_eq!(read_veh_hit(&[7, 0, 1]), None, "cut short");
-        let mut more = veh_hit(7, 1, 0);
+        let shot = VehHit { engine: 40, tank: 3, ..VehHit::default() };
+        assert_eq!(veh_hurt(7, &shot), [7, 0, 0, 0, 40, 3]);
+        assert_eq!(read_veh_hit(&veh_hurt(7, &shot)), Some((7, shot)));
+        let glass = VehHit { windows: 1, ..VehHit::default() };
+        assert_eq!(veh_hurt(7, &glass), veh_hit(7, 1, 0), "nothing hurt: as before");
+        assert_eq!(read_veh_hit(&[7, 0, 0, 0, 255]), Some((7, VehHit { engine: 250, ..VehHit::default() })));
+        let mut more = veh_hurt(7, &shot);
         more.push(0xFF);
-        assert_eq!(read_veh_hit(&more), Some((7, 1, 0)), "later bytes are not read");
+        assert_eq!(read_veh_hit(&more), Some((7, shot)), "later bytes are not read");
         assert!(KIND_HELLO_VEH_HITS > KIND_DEFORMATION && KIND_VEH_HIT > KIND_HELLO_VEH_HITS);
     }
 

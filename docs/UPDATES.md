@@ -54,7 +54,7 @@ this one or not, and VI:MP restarts on it.
   says no `minClient` (`off`, or older than this) is joined as always.
 - Releases older than 0.2.2 (`OLDEST_PICK` in `cli/src/update.rs`) cannot be picked: they have no updater,
   so VI:MP could not come back from them.
-- The game's client (vimp.asi, ViceHook.dll in the layer's mods) follows on the next Connect, as after any
+- The game's client (vimp.asi in the layer's mods) follows on the next Connect, as after any
   update: a file that differs from the one beside vimp.exe is replaced, older or newer.
 
 ## Branches
@@ -76,28 +76,31 @@ feature branches ──> develop ──(beta pre-release v0.2.3-beta.N)──> t
 A push to `main` or `develop` that changes `version` in `cli/Cargo.toml` to one with no tag yet (or that changes
 `release.yml` while the version has no tag, to retry one that did not come out, or
 pushing a tag `v<version>` by hand) runs `.github/workflows/release.yml` on GitHub: it builds everything on Windows
-(`vimp.exe`, `vimp-server.exe`, `vimp-bot.exe`, `vimp.asi`, and ViceHook from `ACDevkit/vicehook` at a
-pinned commit with `third_party/vicehook-patches` applied), runs the Rust tests, packs the zip with
+(`vimp.exe`, `vimp-server.exe`, `vimp-bot.exe`, `vimp.asi` and its loader), runs the Rust tests, packs the zip with
 `tools/package-release.ps1`, makes the tag `v<version>` on that commit and publishes the release with
 the zip attached. A job of its own builds `vimp-server` on Linux (x64 and arm64, on Ubuntu 22.04) and packs it with
 `tools/package-server.sh`; the release carries those archives too ([below](#what-a-release-needs)). A tag with a `-` suffix
 becomes a pre-release; one without becomes a normal release marked latest. The tag must match
 `version` in `cli/Cargo.toml`. Release notes come from `docs/releases/<tag>.md` if that file exists
 (write it before tagging), otherwise GitHub writes them from the commits; the SHA-256 list is added
-at the end. To change the ViceHook commit, edit `VICEHOOK_COMMIT` in the workflow.
+at the end.
 
-The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
-`tools\package-release.ps1 -Version 0.2.3 -ViceHook <ViceHook folder>` (the zip lands in `dist\`).
+The same zip can be built by hand: `tools\build.cmd`, then
+`tools\package-release.ps1 -Version 0.2.3 -NuiCef <Chromium folder>` (the zip lands in `dist\`).
 
 ## What a release needs
 
 - One asset named `*-windows-x64.zip`, with `vimp.exe` at its root or inside one folder (as
   `VI-MP-v0.2.3-windows-x64/`), and `SHA256SUMS.txt` beside it (the workflow uploads both).
-- On exact `-beta.N` releases, an experimental `VI-MP-Launcher-v<version>-macos-universal-preview.zip`
-  may be added a few minutes after the release, with its SHA-256 in the notes (GitHub may have no Mac free: the beta
-  comes out without it, and re-running the failed job adds it). It bundles the own-source NUI helpers, is ad-hoc signed and not notarized.
-  Apple silicon gets experimental Play with a separate compatible VODKA and Windows client; Intel is browse-only.
-  It never matches the Windows updater suffix and does not replace the Windows asset. Stable is unchanged.
+- The experimental macOS launcher, `VI-MP-Launcher-v<version>-macos-universal-preview.zip`, on beta and stable releases.
+  `.github/workflows/release-macos.yml` builds it from the tag and adds it some minutes after the release, with its
+  SHA-256 in the notes. GitHub may have no Mac free, so `release.yml` tries three times (Apple silicon, Intel, Apple
+  silicon), about 15 minutes each. If the release still has no Mac app, use **Re-run failed jobs**, or start
+  **Release macOS app** by hand in the Actions tab with the tag (GitHub shows that button once the file is in `main`).
+  A try that found no Mac leaves the run marked as failed, even when the next one added the app.
+  It bundles the own-source NUI helpers, is ad-hoc signed and not notarized.
+  Apple silicon gets experimental Play with a separate VODKA or WinMac and the Windows client; Intel is browse-only.
+  It never matches the Windows updater suffix and does not replace the Windows asset.
 - The installer `VI-MP-Setup-v<version>-windows-x64.exe` (docs/INSTALLER.md) is for new players
   (vimp.app/download hands it out). The updater never takes it: it does not end in `.zip`.
 - The server alone, for people who host without the launcher ([HOSTING.md](HOSTING.md#1-start-a-server)):
@@ -105,6 +108,8 @@ The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
   `VI-MP-server-v<version>-linux-arm64.tar.gz`, each with its line in `SHA256SUMS.txt`. No updater takes them: the
   Windows one does not end in `-windows-x64.zip`, which is the asset the updater looks for first (and the release
   always has it, so its fallback to any `.zip` is never used). Keep it that way when naming a new asset.
+- Chromium for resource pages, `VI-MP-chromium-<CEF version>-x64.zip` ([below](#chromium-for-resource-pages)). It does
+  not end in `-windows-x64.zip` either.
 - Before installing, `vimp.exe` checks the zip's SHA-256 (worked out in `cli/src/update.rs`, no other program)
   against GitHub's digest of the asset and the zip's line in `SHA256SUMS.txt`. Both must agree when both are
   there; a release with neither is refused, and so is a file that does not match (it is deleted).
@@ -118,6 +123,26 @@ The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
 - Updates replace the files beside `vimp.exe`. Never replaced: `config.ini`, `vimp.ini`, and any file
   already in the `server` folder (`server.cfg`, resources).
 - A `vimp.exe` built in the repo (`target\release`) does not update itself.
+
+## Chromium for resource pages
+
+Servers' pages are shown with Chromium (CEF, [NUI-CEF.md](NUI-CEF.md)): about 190 MB zipped and 430 MB on disk, which
+change only when `experiments/nui-cef/cef-pinned.cmake` moves to another CEF. So it is not in the main zip nor in the
+installer, and updates stay small:
+
+- The main zip has `nui-cef\` with VI:MP's own two DLLs and `chromium.txt`: the CEF version they were built for, and
+  the name, size and SHA-256 of the Chromium zip. `tools/package-release.ps1` writes it.
+- When the window opens and that version is not in place, the launcher downloads the zip from its own version's release
+  in the background (`cli/src/chromium.rs`), checks size and SHA-256, unzips it into `nui-cef\` and writes
+  `chromium-installed.txt` last. A cut download goes on from where it stopped, at the next start too. Playing does not
+  wait for it.
+- The client uses Chromium only when both files name the same version (`client/nui.cpp`, `preferredHelper`). Until then,
+  or if the download fails, pages use WebView2.
+- `auto_update=off` downloads nothing, Chromium included, and neither does `vimp play` by itself: the window does.
+- Every release must carry the Chromium zip, also when its version did not change: new players get it from there.
+
+To test it without GitHub, set `VIMP_CHROMIUM_URL` to a `file:///` address together with `VIMP_UPDATE_URL`. The ignored
+test `chromium_live` installs it into a copy of a packed folder.
 
 ## Files that are not on GitHub
 

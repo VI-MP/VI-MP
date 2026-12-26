@@ -4,11 +4,13 @@
 // Our poses are sent by the pass that runs inside the game. When the game stops (loading, the window lost, a stall) the
 // pass stops with it: players' logs of 0.3.8 hold stops of 5 to 125 s. The ping goes from a thread of its own, so the
 // server keeps us, but the others get no pose, and after 5 s without one they take our copy away. So that thread also
-// says our last poses again, standing still, until the pass runs: our own and those of the vehicles we send.
+// says our last poses again, standing still, until the pass runs: our own and those of the vehicles, the people and the
+// traffic we send.
 //
 // Only while the pass itself stands. When it runs and sends no pose (no ped yet, we left the server), none is said.
 #pragma once
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <mutex>
 
@@ -18,6 +20,8 @@ namespace standin {
 
 constexpr uint64_t kStoodMs = 1500;  // the pass has not run for this long: it stands (the others wait 5000)
 constexpr uint64_t kFreshMs = 1000;  // a pose older than this when the pass last ran was no longer being sent
+constexpr uint64_t kCrowdFreshMs = 2500;  // of a person or a traffic car, which are sent less often
+constexpr size_t kPruneAt = 256;         // so many kept: those not sent for a while are let go
 constexpr uint8_t kGait = 3;         // walking, running or sprinting, in the pose's flags
 
 struct Kept {
@@ -26,6 +30,7 @@ struct Kept {
     uint64_t sentAt = 0;  // and ours
     bool hasEpoch = false;
     uint16_t epoch = 0;  // a vehicle's
+    uint64_t fresh = kFreshMs;
 };
 
 // What one stop came to, for the log.
@@ -52,6 +57,8 @@ public:
     void sent(uint16_t net, const Kept& k) {
         std::lock_guard<std::mutex> hold(lock_);
         kept_[net] = k;
+        if (kept_.size() <= kPruneAt) return;
+        for (auto it = kept_.begin(); it != kept_.end();) it = it->second.sentAt + kCrowdFreshMs < k.sentAt ? kept_.erase(it) : std::next(it);
     }
 
     // We left the server.
@@ -67,7 +74,7 @@ public:
         std::lock_guard<std::mutex> hold(lock_);
         if (!lastPass_ || now < lastPass_ + kStoodMs) return;
         for (const auto& [net, k] : kept_) {
-            if (lastPass_ > k.sentAt + kFreshMs) continue;
+            if (lastPass_ > k.sentAt + k.fresh) continue;
             Kept still = k;
             still.t = k.t + static_cast<uint32_t>(now - k.sentAt);
             for (float& v : still.pose.vel) v = 0;

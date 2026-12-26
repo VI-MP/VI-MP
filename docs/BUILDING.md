@@ -25,17 +25,11 @@ needs Windows, and anything that changes what players see needs a run in the gam
 ## What you need
 
 - Rust (cargo) and Visual Studio 2022 Build Tools with CMake (MSVC).
-- ViceHook from the `larp-support` branch of [ACDevkit/vicehook](https://github.com/ACDevkit/vicehook) (MIT).
-  The pinned [overlay fix](https://github.com/ACDevkit/vicehook/commit/ca2620d665cec897908921f0de695bd77e7951a2) creates the overlay without a window owner, so painting it does not couple its input queue to the game thread. The VI:MP patch for background drawing still applies.
-  `tools\fetch-vicehook.ps1` gets it the way a release does (the commit `release.yml` pins, with
-  `third_party\vicehook-patches` applied) and builds it in `vicehook` beside this repo (or `-Dest <folder>`).
-  Rebuild `ViceHook.dll` to include patch 0005. After a player model change and a teleport, the elected script
-  can call `PLAYER_PED_ID` less often than once per frame. Its `IS_THREAD_EXIT_REQUESTED` check can also drive
-  ticks on that same script. Both paths share the frame guard and only `PLAYER_PED_ID` can elect a script.
-  To check this in game, compare `Wait(0)` iterations with the change in `GetFrameCount()` before and after the
-  teleport. The number of iterations should stay close to the number of frames and never exceed it.
-  Reusing a checkout verifies both the Git revision and patch state. If a patch conflicts with local changes,
-  the build stops without resetting or replacing that checkout.
+- What joins `vimp.asi` to the game is part of the client, in [`client/host`](../client/host/host.h): nothing to
+  download. The client's CMake fetches MinHook 1.3.3, which it uses to hook the game.
+  To check in the game that the scripts tick on every frame, also after a player model change and a teleport, compare
+  `Wait(0)` iterations with the change in `GetFrameCount()`: close to the number of frames, never more.
+- The in-game client uses the internal [GameHost API](GAMEHOST.md) for host-specific services.
 - libopus for the voice chat: `tools\fetch-opus.ps1`.
 - The example server, a submodule (`server-data`, from [VI-MP/server-data](https://github.com/VI-MP/server-data)):
   clone with `--recurse-submodules`, or run `git submodule update --init` once. The server's tests and
@@ -57,22 +51,21 @@ needs Windows, and anything that changes what players see needs a run in the gam
 ## Build and install
 
 ```
-powershell -ExecutionPolicy Bypass -File tools\fetch-vicehook.ps1 -Dest C:\vicehook
 powershell -ExecutionPolicy Bypass -File tools\fetch-opus.ps1
-tools\build.cmd C:\vicehook
-tools\install.cmd C:\larp C:\vicehook
+tools\build.cmd
+tools\install.cmd C:\larp
 ```
 
 ```text
-  tools\build.cmd <ViceHook folder>
+  tools\build.cmd
      |
      +-- cargo build --release ........ target\release\vimp.exe, vimp-server.exe, vimp-bot.exe
      +-- cargo test --release
-     +-- cmake client\ (x64) .......... build\client\Release\vimp.asi
+     +-- cmake client\ (x64) .......... build\client\Release\vimp.asi (and loader\xinput1_4.dll)
 ```
 
-`install.cmd` copies `ViceHook.dll`, `vimp.asi` and `vimp.ini` into `<larp>\mods\`. To take VI:MP out, delete those
-three files. A `vimp.exe` built from the repo does the same by itself when its window opens
+`install.cmd` copies `vimp.asi` and `vimp.ini` into `<larp>\mods\`. To take VI:MP out, delete those
+two files. A `vimp.exe` built from the repo does the same by itself when its window opens
 (`target\release\vimp.exe`: double click, or `vimp window` from a terminal).
 
 ## Tests
@@ -99,11 +92,12 @@ cargo test --release
   and the launcher's tests on Windows
   (`cargo test -p vimp`, how it finds each layer). The release workflow runs `cargo test` on Windows before it
   publishes. Nothing runs the game: say in the pull request what you tested there. The same tests run on each push to
-  `develop`, and only those runs save the CI caches (Rust's built dependencies, the ViceHook SDK): a pull request
+  `develop`, and only those runs save the CI caches (Rust's built dependencies): a pull request
   reads them from `develop` but never writes its own.
 - For changes to the client or its script runtimes, the Windows CI job builds JavaScript and C# support and runs
   portable client tests. It checks all changes in a push or pull request and builds the client and `scripts_test`
-  sequentially, since both build the same C# client project after linking.
+  sequentially, since both build the same C# client project after linking. GameHost source-boundary,
+  contract, controller, runtime and presentation checks also run without the game (see [GameHost](GAMEHOST.md)).
 - **A game layer (larp, VODKA, VIctory...) is tested in three places**, one row per build in each: how the launcher
   finds it (`cli/src/runtime.rs`, `finds_each_layout` and `names_each_build`), where the client places its files
   (`client/integrity_test.cpp`) and what the server makes of its report (`server/src/integrity.rs`, `BUILDS`). A
@@ -166,7 +160,10 @@ Releases are built by `.github/workflows/release.yml` when the version changes o
 git submodule update --init
 powershell -ExecutionPolicy Bypass -File tools\fetch-node.ps1
 powershell -ExecutionPolicy Bypass -File tools\fetch-dotnet.ps1
-powershell -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version <version> -ViceHook <ViceHook folder>
+cmake -S experiments/nui-cef -B build/nui-cef -A x64 -DVIMP_NUI_CEF_GAME=ON -DVIMP_NUI_BACKEND_DLL=<full path>\target\release\vimp_nui_backend.dll
+cmake --build build/nui-cef --config Release
+cmake --install build/nui-cef --config Release --prefix <Chromium folder>
+powershell -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version <version> -NuiCef <Chromium folder>
 ```
 
 The installer is built from that folder with Inno Setup ([INSTALLER.md](INSTALLER.md)).
@@ -175,7 +172,7 @@ The installer is built from that folder with Inno Setup ([INSTALLER.md](INSTALLE
 
 ```text
 VI-MP/
-|-- client/         vimp.asi, the in-game client (C++, a ViceHook plugin), vimp.ini.example
+|-- client/         vimp.asi, the in-game client (C++; host/ joins it to the game), vimp.ini.example
 |-- server/         vimp-server, the dedicated server (Rust; Lua resources through mlua)
 |-- proto/          the wire protocol both sides share
 |-- cli/            vimp.exe: the launcher window and the `vimp` command line
@@ -183,13 +180,13 @@ VI-MP/
 |-- bot/            vimp-bot, test players
 |-- packaging/      what the release zip adds: server.cfg.example, README-RELEASE.txt
 |-- examples/       other ways to run the server (Pterodactyl)
-|-- tools/          build, install, fetch ViceHook, libopus and V8, package a release, test scripts
+|-- tools/          build, install, fetch libopus and V8, package a release, test scripts
 |-- server-data/    the example server and its default resources (submodule: VI-MP/server-data)
 |-- testdata/       test configs and recordings
 |-- docs/           hosting, protocol, resources, FiveM compatibility, UI, voice, security, updates, releases
 |-- design/         identity sources and screenshots
 |-- assets/fonts/   Barlow, Barlow Condensed, Mr Dafoe
-`-- third_party/    CfxLua, mlua-sys, ViceHook patches, licences
+`-- third_party/    CfxLua, mlua-sys, licences
 ```
 
 The website, the public server list and the resource hub are separate repositories:

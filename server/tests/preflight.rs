@@ -442,7 +442,8 @@ fn doctor_reports_unshipped_client_includes_and_bounds_lua_scan() {
         "resources/a/env.js",
         "throw new Error('DO_NOT_PRINT');",
     );
-    write(root, "resources/b/fxmanifest.lua", "files {'local.lua'}");
+    // b has the file but never sends it to clients, so a may not send it either.
+    write(root, "resources/b/fxmanifest.lua", "version '1'");
     write(root, "resources/b/local.lua", "error('DO_NOT_PRINT')");
     let t = check(
         &lua,
@@ -457,7 +458,7 @@ fn doctor_reports_unshipped_client_includes_and_bounds_lua_scan() {
         1,
     );
     let d: Table = t.get("resource_doctor").unwrap();
-    assert_eq!(codes(&t), ["client_shared_script_not_packaged"]);
+    assert_eq!(codes(&t), ["client_shared_script_not_published"]);
     assert_eq!(d.get::<usize>("scanned_script_sides").unwrap(), 0);
     assert_eq!(d.get::<usize>("skipped_script_sides").unwrap(), 4);
 }

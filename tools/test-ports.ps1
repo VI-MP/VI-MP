@@ -1,6 +1,6 @@
 # tools\test-ports.ps1: starts each game build ("port") installed on this PC through `vimp play`, sees that its
 # program runs and that the client is loaded in it, and closes it at once. The game is not played: it is closed as
-# soon as ViceHook says vimp.asi is loaded (a few seconds after the program starts), or after -Seconds.
+# soon as vimp.asi says it is loaded (a few seconds after the program starts), or after -Seconds.
 #
 #   tools\test-ports.ps1 C:\Larp C:\Vodka\vodka-win64
 #   tools\test-ports.ps1 C:\Larp -Server 203.0.113.10:7788 -Vimp "C:\Program Files\VI-MP\vimp.exe"
@@ -47,18 +47,18 @@ foreach ($folder in $Folders) {
     if ($said -match 'started .+ \(pid (\d+)\)') {
         $layer = [int]$Matches[1]
         $row.Started = $true
-        # ViceHook writes its log beside itself as it loads the plugins.
-        $log = Join-Path $mods 'ViceHook.log'
+        # The client writes this log beside itself as it starts.
+        $log = Join-Path $mods 'vimp-host.log'
         $until = (Get-Date).AddSeconds($Seconds)
         while ((Get-Date) -lt $until -and (Get-Process -Id $layer -ErrorAction SilentlyContinue)) {
-            if ((Test-Path $log) -and (Get-Item $log).LastWriteTime -ge $began -and (Select-String -Path $log -Pattern 'plugin vimp\.asi loaded' -Quiet)) {
+            if ((Test-Path $log) -and (Get-Item $log).LastWriteTime -ge $began -and (Select-String -Path $log -Pattern 'game image at' -Quiet)) {
                 $row.Client = $true
                 break
             }
             Start-Sleep -Milliseconds 500
         }
         if (-not $row.Client) {
-            $row.Note = if (Get-Process -Id $layer -ErrorAction SilentlyContinue) { "ViceHook did not load vimp.asi in $Seconds s ($log)" } else { 'its program ended before the client loaded' }
+            $row.Note = if (Get-Process -Id $layer -ErrorAction SilentlyContinue) { "vimp.asi was not loaded in $Seconds s ($log)" } else { 'its program ended before the client loaded' }
         }
         # Close it, with whatever it started.
         & taskkill.exe /PID $layer /T /F 2>&1 | Out-Null

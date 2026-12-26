@@ -1,12 +1,12 @@
 // How far behind the shared clock remote entities are drawn, and the clock they are drawn on: pure decisions, no game
-// calls, so jitter_test.exe can check them without the game. vimp.cpp feeds them (vimp.ini adaptive_delay=, delay_ms=,
-// delay_max_ms=).
+// calls, so jitter_test.exe can check them without the game. vimp.cpp feeds them (vimp_delay_ms,
+// vimp_delay_max_ms).
 //
 //   - Lateness : how late the newest pose of a sender comes (the shared clock when it arrived minus its time). It is
 //                its way to the server, the wait for the server's tick (up to 50 ms) and the way to us.
 //   - target   : the delay that sender needs so that the pose after the moment we draw is (nearly) always here: its
-//                lateness (90th percentile of the last ~3 s) plus one pose interval and a margin, never under delay_ms
-//                (a LAN plays exactly as before) nor over delay_max_ms. With delay_ms=120 a player with a 60 ms ping
+//                lateness (90th percentile of the last ~3 s) plus one pose interval and a margin, never under minMs
+//                (a LAN plays exactly as before) nor over maxMs. With minMs 120 a player with a 60 ms ping
 //                and another with 80 ms (one way 30 + 40, the tick 0-50) ran past their newest pose often: it was
 //                carried forward by its velocity, then pulled back when the next one came (the copy shook).
 //   - Delay    : one remote's delay, moved toward its sender's target a little each frame: up at 0.15 ms a ms (the
@@ -25,15 +25,15 @@
 namespace jitter {
 
 struct Params {
-    int minMs = 120;          // delay_ms
-    int maxMs = 400;          // delay_max_ms
+    int minMs = 120;          // vimp_delay_ms
+    int maxMs = 400;          // vimp_delay_max_ms
     int intervalMs = 50;      // the senders' pose interval (20 Hz)
     int marginMs = 10;
     float pct = 0.9f;         // of the last `window` latenesses
     size_t window = 60;       // ~3 s of poses at 20 Hz
     float riseRate = 0.15f;   // ms of delay per ms while it goes up
     float fallRate = 0.03f;   // and while it comes down
-    int stallMs = 150;        // delay_stall_ms: see ownStall (0: every pose counts, as before)
+    int stallMs = 150;        // see ownStall (0: every pose counts, as before)
 };
 
 // Our own pass came `passGapMs` after the one before (the game stood still: loading, a hitch). What it reads waited for
@@ -78,7 +78,7 @@ public:
         return cachedValue;
     }
 
-    // The delay this sender needs (ms). No poses yet: delay_ms.
+    // The delay this sender needs (ms). No poses yet: minMs.
     int target(const Params& k) const {
         const int32_t lateness = pct(k.pct);
         if (lateness == INT32_MIN) return k.minMs;
@@ -90,8 +90,8 @@ public:
 // A sender's pose interval: the median of the last 15 gaps between its poses as they come (only a pose newer than all
 // before it counts). 50 ms for a player at 20 Hz, 100 for a person shared at npc_rate 10. One lost pose makes one gap
 // of 100, which the median does not follow.
-//   add() also tells when poses were lost (the sync: log). With adaptive_delay off a person shared at 10 Hz drawn with
-//   a player's delay_ms ran past its newest pose half the time (carried forward by its velocity, then pulled back when
+//   add() also tells when poses were lost (the sync: log). With no delay of its own yet a person shared at 10 Hz drawn with
+//   a player's fixed delay ran past its newest pose half the time (carried forward by its velocity, then pulled back when
 //   the next came: it shook); extraMs() is the delay it needs on top (the adaptive delay uses senderInterval instead).
 struct Interval {
     static constexpr int kKept = 15;

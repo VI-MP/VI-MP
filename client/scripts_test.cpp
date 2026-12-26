@@ -18,7 +18,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "main.h"
+#include "host/host.h"
 #include "native_prompts.h"
 #include "nui.h"
 #include "blip_legend.h"
@@ -34,7 +34,7 @@
 
 using namespace wire;
 
-// ---- native stubs (what ViceHook.dll gives in the game) ----
+// ---- native stubs (what the host gives in the game) ----
 namespace {
 uint64_t g_nativeId = 0;
 uint64_t g_cells[16];
@@ -53,15 +53,15 @@ uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (
 std::vector<uint64_t> g_modelArgs;    // IS_MODEL_A_VEHICLE sees one hash cell per call
 }  // namespace
 
-VH_API void nativeInit(uint64_t id) {
+void vimp::host::beginNative(uint64_t id) {
     g_nativeId = id;
     g_pushedN = 0;
     ++g_nativeCalls;
 }
-VH_API void nativePush64(uint64_t v) {
+void vimp::host::pushCell(uint64_t v) {
     if (g_pushedN < 16) g_pushed[g_pushedN++] = v;
 }
-VH_API uint64_t* nativeCall() {
+uint64_t* vimp::host::runNative() {
     memset(g_cells, 0, sizeof g_cells);
     if (g_nativeId == 0x6471F11FF69D8A77ull) {  // PLAYER_PED_ID
         g_cells[0] = 0x1111;
@@ -97,9 +97,18 @@ VH_API uint64_t* nativeCall() {
         float fraction;
         memcpy(&fraction, &g_pushed[2], sizeof fraction);
         g_fuelLevel = 60.0f * fraction;
+    } else if (g_nativeId == 0x2FAB58182347222Aull && g_pushedN == 3 && g_pushed[1] && g_pushed[2]) {
+        const float low[4] = {-1.0f, -2.0f, -0.5f, 0}, high[4] = {1.0f, 2.0f, 1.5f, 0};
+        memcpy(reinterpret_cast<void*>(g_pushed[1]), low, sizeof low);
+        memcpy(reinterpret_cast<void*>(g_pushed[2]), high, sizeof high);
     } else if (g_nativeId == 0xD77EC09603574DC0ull && g_pushedN) {  // GET_WATER_HEIGHT: writes, whatever it was given
         const float height = 1.5f;
         memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 1]), &height, sizeof height);
+        g_cells[0] = 1;
+    } else if (g_nativeId == 0x9CE61954D5D63565ull && g_pushedN >= 2 && !(g_pushed[g_pushedN - 1] & 15)) {
+        // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD: the game faults on a normal that is not 16-byte aligned; no ground here.
+        const float height = 5.5f;
+        memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 2]), &height, sizeof height);
         g_cells[0] = 1;
     } else if (g_nativeId == 0x465FE2ABC5781BB4ull) {  // GET_CURRENT_PED_WEAPON(ped, out, int, bool): writes, whatever it was given
         const uint32_t pistol = 0x362C337E;
@@ -133,9 +142,10 @@ VH_API uint64_t* nativeCall() {
     }
     return g_cells;
 }
-VH_API BOOL nativeExists(uint64_t) { return TRUE; }
-// SetGameKeyboardBlocked asks ViceHook to block the game's keys each frame; nothing to block here.
-VH_API void blockGameInput(uint32_t) {}
+BOOL vimp::host::hasNative(uint64_t) { return TRUE; }
+// SetGameKeyboardBlocked asks the host to block the game's keys each frame; nothing to block here.
+void vimp::host::blockInput(uint32_t) {}
+BOOL vimp::host::readPads(PadState*) { return FALSE; }
 
 namespace {
 
@@ -655,6 +665,8 @@ int sessionTest() {
         end
         local found, height = Citizen.InvokeNative(0xD77EC09603574DC0, at)
         assert(found == true and height == 1.5)
+        local ground, z = GetGroundZFor_3dCoord(1.0, 2.0, 30.0)
+        assert(ground == true and z == 5.5)
         -- FiveM's call, VI's with a pointer, and VI's with something else in the pointer's place.
         local me = PlayerPedId()
         for _, given in ipairs({{me, true}, {me, Citizen.PointerValueInt(), 0, true}, {me, 0, 0, true}, {me, 5, 0, true}}) do
@@ -664,6 +676,10 @@ int sessionTest() {
         local armed, weapon = Citizen.InvokeNative(0x465FE2ABC5781BB4, me, true)
         assert(armed == true and weapon == 0x362C337E)
         assert(GetCurrentPedWeapon(me) == false)  -- the bool as it was given: none is false
+        for _, given in ipairs({{1}, {1, Citizen.PointerValueVector(), Citizen.PointerValueVector()}}) do
+            local low, high = GetModelDimensions(table.unpack(given))
+            assert(low.y == -2.0 and high.z == 1.5)
+        end
         -- A native that needs pointers and got none: it must not write to 0, 1 or 7 (this would close the test).
         local one, two = GetVehicleColours(me, Citizen.PointerValueInt(), Citizen.PointerValueInt())
         assert(one == 11 and two == 22)
@@ -703,7 +719,7 @@ int voiceApiTest() {
         assert(not MumbleDoesChannelExist('x') and MumbleCreateChannel(5) == nil)
         -- The raw keys answer booleans, and false for a key out of range (the test's keyboard is not read for them).
         assert(type(IsRawKeyDown(0x45)) == 'boolean' and type(IsDisabledRawKeyUp(0x45)) == 'boolean')
-        -- The test host has no ViceHook or foreground game window.
+        -- The test host has no pad or foreground game window.
         assert(type(GetGamepadAxes) == 'function' and GetGamepadAxes() == nil and GetGamepadButtons() == nil)
         assert(not IsRawKeyDown(0) and not IsRawKeyUp(256) and not DisableRawKeyThisFrame(999) and not IsRawKeyPressed('E'))
         RegisterCommand('removevoice', function()
@@ -897,6 +913,9 @@ int settingTest() {
         assert(not pcall(RegisterVimpSetting, "a", "Label", "number", false))
         assert(not pcall(RegisterVimpSetting, "a", "Label", "boolean", 1))
         assert(not pcall(GetVimpSetting, "missing"))
+        -- kept from resources: the call does nothing and the script goes on
+        assert(StatIdSetInt(1, 2) == false and QueueSavegameOperation(0) == false and ViCrashNowInt(1) == nil)
+        assert(Citizen.InvokeNative(0x25B9A814D864F969, 0) == false)
         assert(not pcall(SetResourceKvp, "__vimp_setting:show", "1"))
         assert(not pcall(GetResourceKvpString, "__vimp_setting:show"))
         RegisterVimpSetting("show", "Show panel", "boolean", false)
@@ -1200,7 +1219,8 @@ int vehicleJobsTest() {
 
 int g_pedAsks = 0, g_pedAnims = 0, g_pedDeletes = 0, g_pedTicks = 0;
 bool g_pedFar = false;
-std::string g_pedStops;
+std::string g_pedStops, g_effectStops;
+std::vector<scripts::Env::EffectAsk> g_effects;
 
 // CreatePed and what a shop's clerk needs, the game answered by stubs: ticket n is made as ped 0x5000 + n on the third
 // look, and ticket 3 is refused.
@@ -1234,12 +1254,23 @@ int pedTest() {
     };
     env.pedTakesOrders = [](Entity e) { return e.b != 7 || !g_pedFar; };
     env.takesHealth = env.pedTakesOrders;
-    env.playPedAnim = [](Entity e, uint32_t dict, uint32_t clip, int ms) -> const char* {
+    static std::vector<std::array<int, 2>> looks;
+    env.looked = [](Entity e, int visible, int alpha) {
+        if (!e.valid()) ++g_errors;
+        looks.push_back({visible, alpha});
+    };
+    env.playPedAnim = [](Entity e, const scriptpeds::Anim& a) -> const char* {
         if (e.b != 7) return "not a ped CreatePed made";
-        if (!dict || !clip || ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
+        if (!a.dict || !a.clip || a.ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
         ++g_pedAnims;
         return nullptr;
     };
+    env.startEffect = [](const std::string&, const scripts::Env::EffectAsk& a, const char** why) -> int {
+        g_effects.push_back(a);
+        *why = a.attached && a.on.b != 7 ? "the entity is gone" : nullptr;
+        return *why ? 0 : a.looped ? 4321 : 1;
+    };
+    env.effectsResourceStopped = [](const std::string& res) { g_effectStops += res + ";"; };
     scripts::init(env, ".");
     startTestResource("no_thread", R"lua(
         local function isVehicle(key) return Citizen.InvokeNative(0xD21824F5CAB09D98, key) end
@@ -1248,6 +1279,10 @@ int pedTest() {
         assert(math.type(model) == 'integer' and model == 0xffffffff12345678)
         assert(GetEntityModel(ped) == model)
         IsModelAVehicle(model)       -- return-to-argument round-trip, not just a literal
+        SetEntityVisible(ped, false, false)
+        SetEntityAlpha(ped, 120, false)
+        ResetEntityAlpha(ped)
+        SetEntityVisible(ped, true, 0)
         isVehicle(0xffffffff7fffffff) -- just below signed int32
         isVehicle(-2147483648)       -- legacy signed JOAAT
         isVehicle(-1)                -- legacy signed JOAAT
@@ -1267,6 +1302,10 @@ int pedTest() {
         assert(not ok and err:find('outside a thread'))
     )lua");
     if (g_pedAsks) ++g_errors;
+    if (looks != std::vector<std::array<int, 2>>{{0, -1}, {-1, 120}, {-1, 255}, {1, -1}}) {
+        std::printf("FAIL: hiding or fading an entity was not told\n");
+        ++g_errors;
+    }
     if (g_modelArgs != std::vector<uint64_t>{0xFFFFFFFF12345678ull, 0xFFFFFFFF7FFFFFFFull, 0x80000000ull,
             0xFFFFFFFFull, 0xFFFFFFFFull, 0x100000000ull, 0x8000000000000000ull, 0xFFFFFFFF80000000ull,
             0xFFFFFFFFFFFFFFFFull}) {
@@ -1294,6 +1333,16 @@ int pedTest() {
             local ok, why = TaskPlayAnim(PlayerPedId(), 'dict', 'clip', 8.0, -8.0, -1, 1)
             assert(ok == false and why == 'not a ped CreatePed made')
             assert(TaskPlayAnim(clerk, nil, 'clip') == false)
+            local none, no = StartParticleFxLoopedAtCoord('smoke', 1.0, 2.0, 3.0, 0.0, 0.0, 180.0, 2.0, false, true, false, false)
+            assert(none == 0 and no:find('UseParticleFxAsset'))
+            UseParticleFxAsset('core')
+            assert(StartParticleFxLoopedAtCoord('smoke', 1.0, 2.0, 3.0, 0.0, 0.0, 180.0, 2.0, false, true, false, false) == 4321)
+            assert(StartParticleFxNonLoopedAtCoord('smoke', vector3(1.0, 2.0, 3.0), vector3(0.0, 0.0, 0.0), 1.0) == false)
+            UseParticleFxAsset('core')
+            assert(StartNetworkedParticleFxNonLoopedOnEntityBone('smoke', clerk, vector3(1.0, 2.0, 3.0), 0.0, 90.0, 0.0, 12, 1.5, true) == true)
+            UseParticleFxAssetNextCall('core')
+            ok, why = StartNetworkedParticleFxLoopedOnEntity('smoke', PlayerPedId(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, false, false, false)
+            assert(ok == 0 and why == 'the entity is gone')
             ClearPedTasks(clerk)
             DeletePed(other)
             DeletePed(other)  -- gone already: nothing
@@ -1313,6 +1362,15 @@ int pedTest() {
     expect(g_pedAsks == 3, "three peds asked for");
     expect(g_tasks == 1 && g_taskPed[0] == 0x5001 && g_taskPed[1] == 7, "hands up went to the clerk");
     expect(g_pedAnims == 2, "two animations played");
+    expect(g_effects.size() == 3, "an effect needs its asset named, each time");
+    if (g_effects.size() == 3) {
+        const auto &world = g_effects[0], &bone = g_effects[1], &own = g_effects[2];
+        expect(world.asset && world.name && world.asset != world.name && own.name == world.name && world.looped && !world.shared && !world.attached, "a looped effect of this game only");
+        expect(world.at[2] == 3 && std::fabs(world.turn[2] - 3.14159265f) < 1e-5f && world.scale == 2 && world.axes == 2, "where, its turn in radians, its scale and axes");
+        expect(bone.shared && !bone.looped && bone.attached && bone.on.b == 7 && bone.bone == 12, "one that plays once on a bone, for everyone");
+        expect(bone.at[0] == 1 && std::fabs(bone.turn[1] - 1.5707963f) < 1e-5f && bone.scale == 1.5f && bone.axes == 1, "its offset and turn");
+        expect(own.shared && own.looped && own.attached && own.bone == -1, "a looped one on an entity, for everyone");
+    }
     expect(g_pedDeletes == 1 && g_deletes == 0, "a ped is deleted once, as a ped");
     g_pedFar = true;
     scripts::command("far");
@@ -1326,6 +1384,7 @@ int pedTest() {
     expect(g_tasks == 2, "and again once it can");
     scripts::onBlob(5, std::vector<uint8_t>{'s', 'h', 'o', 'p'});
     expect(g_pedStops == "shop;", "its peds go when the resource stops");
+    expect(g_effectStops == g_pedStops, "and its effects");
     scripts::reset();
     expect(g_pedStops == "shop;no_thread;", "and when the player leaves");
     std::printf(g_errors ? "ped test failed: %d\n" : "ped test passed\n", g_errors);
@@ -1772,8 +1831,11 @@ int tuningTest() {
     env.getDrivetrain = [](Entity v, drivetrain::Readings& out) -> const char* {
         if (!v.valid()) return "invalid vehicle";
         out.gear = -1, out.next = 1, out.hasReverse = true, out.ratios = {3.5f, 2.f}, out.temperature = 90.f, out.maxRpm = 6500.f;
-        out.rpm = 3250.f, out.clutch = 1.f;
+        out.rpm = 3250.f, out.clutch = 1.f, out.watched = true, out.wheelRpm = 1500.f;
         return nullptr;
+    };
+    env.setClutch = [](Entity v, float value) -> const char* {
+        return !v.valid() ? "invalid vehicle" : value == 0.25f ? nullptr : "the clutch goes from 0 to 1";
     };
     env.getTuning = [](Entity, tuning::Snapshot& out) { return tuning::snapshot(shop, out); };
     env.restoreTuning = [](Entity, const tuning::Equipment& saved) {
@@ -1807,6 +1869,12 @@ int tuningTest() {
             for _, bad in ipairs({ 0, 'x', 1.5, {} }) do
                 assert(GetVehicleCurrentGear(bad) == 0 and GetVehicleCurrentRpm(bad) == 0 and GetVehicleGearRatio(bad, 1) == 0)
             end
+            assert(SetVehicleClutch(car, 0.25) == true)
+            local set, whyNot = SetVehicleClutch(car, 2)
+            assert(set == false and whyNot == 'the clutch goes from 0 to 1')
+            assert(select(2, SetVehicleClutch(0, 0.25)) == 'invalid vehicle')
+            assert(not pcall(SetVehicleClutch, car, 'x') and not pcall(SetVehicleClutch, car))
+            assert(d.wheelRpm == 1500 and d.slipping == false)
             local t = assert(GetVehicleTuning(car))
             assert(t.linkedOnly[1] == 99)
             assert(t.model == '0xFEDCBA9876543210' and t.kit == max and t.preset == 1)

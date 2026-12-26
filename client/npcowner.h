@@ -4,7 +4,7 @@
 // Each game makes its own people around its player, and on the same save two games make much the same ones. Shared
 // as they were, each game showed its own people and the other's copies of theirs: everyone twice (22 people within
 // 150 m became 42 when a second player came near, 2026-12-16). So one game makes the people of a place: of the players
-// who share people, the one with the lowest id whose keep range (npc_radius + kMargin, how far a game keeps sharing
+// who share people, the one with the lowest id whose keep range (npcsync's kShareRadius + kMargin, how far a game keeps sharing
 // its people) reaches the place. Every other game there removes its own people from it, shares none of them, and
 // shows that player's copies instead: also a game whose own range does not reach the place (its people further off
 // are its own, not shared, and would stand beside the copies). A place only we reach is ours, and the game fills it
@@ -19,7 +19,7 @@
 
 namespace npcowner {
 
-constexpr float kMargin = 20.0f;      // npcsync keeps sharing a person up to npc_radius + 20 m from its player
+constexpr float kMargin = 20.0f;      // npcsync keeps sharing a person up to its kShareRadius + 20 m from its player
 constexpr uint64_t kForgetMs = 10000;
 
 struct Sharer {

@@ -15,7 +15,7 @@ use crate::update::{dev_build, sha256_file};
 pub const MANIFEST: &str = "client.sha256";
 
 /// Relative paths inside the install folder (forward slashes, as in the zip).
-pub const TRACKED: &[&str] = &["vimp.asi", "ViceHook.dll", "loader/xinput1_4.dll", "vimp_stream.dll"];
+pub const TRACKED: &[&str] = &["vimp.asi", "loader/xinput1_4.dll", "vimp_stream.dll"];
 
 pub fn manifest_path(dir: &Path) -> PathBuf {
     dir.join(MANIFEST)
@@ -77,7 +77,6 @@ fn load(dir: &Path) -> Result<BTreeMap<String, String>, String> {
 pub fn tracked_key(file_name: &str) -> Option<&'static str> {
     match file_name {
         "vimp.asi" => Some("vimp.asi"),
-        "ViceHook.dll" => Some("ViceHook.dll"),
         "xinput1_4.dll" => Some("loader/xinput1_4.dll"),
         "vimp_stream.dll" => Some("vimp_stream.dll"),
         _ => None,
@@ -184,11 +183,12 @@ mod tests {
     fn manifest_round_trips() {
         let d = tmp("rt");
         std::fs::write(d.join("vimp.asi"), b"asi").unwrap();
-        std::fs::write(d.join("ViceHook.dll"), b"vh").unwrap();
+        // The one for older launchers: this one does not install it, so it is not on its list.
+        std::fs::write(d.join("ViceHook.dll"), b"compat").unwrap();
         std::fs::write(d.join("loader").join("xinput1_4.dll"), b"ldr").unwrap();
         write_digest(&d).unwrap();
         let m = load(&d).unwrap();
-        assert_eq!(m.len(), 3);
+        assert_eq!(m.len(), 2);
         verify_source(&d, "vimp.asi", &d.join("vimp.asi")).unwrap();
         std::fs::write(d.join("vimp.asi"), b"tampered").unwrap();
         assert!(verify_source(&d, "vimp.asi", &d.join("vimp.asi")).unwrap_err().contains("does not match"));

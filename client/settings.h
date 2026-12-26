@@ -1,6 +1,11 @@
 // settings.h: the in-game settings menu, and settings that change while playing.
 //
-// menu_key (F2 by default; Esc is the game's own menu) opens it: up and down choose a row, left and right
+// menu_key (F2 by default; Esc is the game's own menu) opens the launcher's page in the game (launcherpage.h), which has
+// these settings and the servers. This menu is Shift + menu_key: the resources' own settings, who may use the microphone
+// and the webcam, and the debug switches are only here. It is also what menu_key opens when the page cannot run, and
+// when a page of a resource asks for the microphone or the webcam.
+//
+// Up and down choose a row, left and right
 // (or Enter) change it, Esc or menu_key close it. A pad works too: the D-pad, A and B. A change shows at
 // once and is written to vimp.ini.
 //
@@ -10,9 +15,10 @@
 // A Servers page (lobby.h) lists the saved and public servers: Enter twice on one restarts the game on it. Offline,
 // the menu opens there by itself once the world is up.
 //
-// A second page (Tab, Page Up/Down, or the pad's shoulder buttons) holds the test and debug switches: the sync,
-// combat, weapon, vehicle, outfit and connection keys of vimp.ini that take effect while playing. A few that only
-// count when the game starts are there too, marked "restart": changing one only writes vimp.ini.
+// A second page (Tab, Page Up/Down, or the pad's shoulder buttons) holds test and debug settings of vimp.ini that take
+// effect while playing. A few that only count when the game starts are there too, marked "restart": changing one only
+// writes vimp.ini. What decides how the players see or hurt each other is not a setting of a player's: it is always
+// on, or the server's to say.
 //
 // vimp.ini is also watched: when another program changes it (the launcher's Settings, or an editor), the
 // rows' keys that changed are applied while playing.
@@ -231,7 +237,7 @@ void keyRows(std::vector<Opt>& o) {
     o.push_back(keyOpt("chat_key", "Open the chat", "Enter, or a letter if you prefer.", &ui::g_chatKey, {"Enter", "T", "Y", "U"}));
     o.push_back(keyOpt("players_key", "Player list", "Shows and hides the list of players.", &ui::s.listKey, {"F3", "F1", "F12", "P"}));
     o.push_back(keyOpt("voice_key", "Push to talk", "Held to talk, when Talk is push to talk.", &g_cfg.voiceKey, {"N", "CAPSLOCK", "LALT", "B", "Z"}));
-    o.push_back(keyOpt("menu_key", "This menu", "Opens and closes these settings.", &g_menuKey, {"F2", "F1", "F12"}));
+    o.push_back(keyOpt("menu_key", "VI:MP in the game", "Opens the launcher here; with Shift, this menu.", &g_menuKey, {"F2", "F1", "F12"}));
     o.push_back(keyOpt("debug_key", "Debug panel", "Shows and hides the debug panel, when it is on.", &g_cfg.debugKey, {"F11", "F12", "F1"}));
     o.push_back(keyOpt("scoreboard_key", "Scoreboard", "Held to show the scoreboard.", &g_cfg.scoreboardKey, {"F4", "F1", "F12", "none"}));
     o.push_back(keyOpt("map_key", "Minimap", "Brings the game's minimap up for a few seconds.", &g_cfg.mapKey, {"DOWN", "UP", "LEFT", "RIGHT", "none"}));
@@ -253,11 +259,14 @@ void keyRows(std::vector<Opt>& o) {
 kit::MenuRow mediaRow(const nui_media::Row& m) {
     kit::MenuRow r;
     r.group = "Resource: " + m.resource;
-    r.label = m.kind == nui_media::Kind::Mic ? "Microphone" : "Webcam";
+    const bool net = m.kind == nui_media::Kind::Net;
+    r.label = net ? "Local network" : m.kind == nui_media::Kind::Mic ? "Microphone" : "Webcam";
     r.value = m.waiting ? "Asks now" : m.answer == nui_media::Answer::Allow ? "Allowed" : m.answer == nui_media::Answer::Block ? "Blocked" : "Ask";
     r.hint = m.waiting ? "Right allows it, left blocks it. Kept for this server and resource."
              : m.live  ? "In use now. Left takes it back: the page stops, or is loaded again."
+             : net     ? "The programs on this PC and the devices at home, for this resource on this server."
                        : "For this resource on this server. The screen can never be recorded.";
+    if (net && m.waiting) r.hint = "Right allows it, left blocks it. It is the programs on this PC and the devices at home: some voice programs need it.";
     r.plain = true;
     return r;
 }
@@ -265,73 +274,18 @@ kit::MenuRow mediaRow(const nui_media::Row& m) {
 // The debug and tests page. Each row's key is read by vimp.cpp once at start into g_cfg, and used where it counts:
 // changing g_cfg here is enough, unless `apply` says what else to do.
 void debugRows(std::vector<Opt>& o) {
-    const char* P = "Players and world";
-    o.push_back(dtoggle("world_sync", P, "Server's clock and weather", "The time and weather the server says, the same for everyone.",
-                        &g_cfg.worldSync, [] { if (g_cfg.worldSync) wsync::hello(); }));
-    o.push_back(dtoggle("explosion_sync", P, "Explosions", "Explosions in your game are shown in the others' games, and theirs in yours.",
-                        &g_cfg.explosionSync));
-    o.push_back(dtoggle("adaptive_delay", P, "Adaptive delay", "Each player shown as far behind as their poses need.", &g_cfg.adaptiveDelay));
-
-    const char* C = "Combat";
-    o.push_back(modes("damage_by_me", C, "Damage by me", "Which drops of a copy's health are ours.",
-                      &g_cfg.damageByMe, {{"0", "0: as before"}, {"1", "1: record or shot"}, {"2", "2: record only"}}));
-    o.push_back(dtoggle("damage_sync", C, "Damage sync", "Health a copy loses to us goes to its player.", &g_cfg.damageSync));
-    o.push_back(dtoggle("melee_blame", C, "Melee blame", "A copy in reach that loses health while you fight: your blow.", &g_cfg.meleeBlame));
-    o.push_back(modes("melee_react", C, "Melee react", "A blow taken is felt: a cry and a small push.", &g_cfg.meleeReact,
-                      {{"1", "On"}, {"0", "Off"}}));
-    o.back().toggle = true;
-    o.push_back(modes("hurt_apply", C, "Hurt apply", "1: hits on us use the game's damage. 0: health set directly.", &g_cfg.hurtApply,
-                      {{"1", "1: game damage"}, {"0", "0: set health"}}));
-    o.push_back(dtoggle("copy_hit_guard", C, "Copy hit guard", "Health a copy's own blows or car take from you is given back.",
-                        &g_cfg.copyHitGuard));
-    o.push_back(dtoggle("shot_sync", C, "Shot sync", "Other players' shots fire a harmless bullet from their copy.", &g_cfg.shotSync));
-    o.push_back(dtoggle("shot_vehicle", C, "Drive-by shots", "Shots from a car are shown too.", &g_cfg.shotVehicle));
-    o.push_back(dtoggle("aim_sync", C, "Aim sync", "A copy raises its weapon while its player aims.", &g_cfg.aimSync));
-    o.push_back(dtoggle("death_sync", C, "Death sync", "A player's death kills their copy here.", &g_cfg.deathSync));
-
     const char* W = "Weapons";
     o.push_back(keyRow("weapon_drop_key", W, "Drop key", "Lets the weapon in hand go.", &g_cfg.weaponDropKey));
     o.push_back(keyRow("weapon_pickup_key", W, "Pick up key", "Picks up a weapon on the ground near you.", &g_cfg.weaponPickupKey));
-    o.push_back(dtoggle("body_weapons", W, "Weapons on the body", "Carried weapons show on the copy's back and hips.", &g_cfg.bodyWeapons));
     o.push_back(keyRow("point_key", W, "Point key", "Held to point where the camera looks.", &g_cfg.pointKey));
 
     const char* V = "Vehicles";
     o.push_back(keyRow("passenger_key", V, "Passenger key", "Gets you into the nearest car's free passenger seat.", &g_cfg.passengerKey));
-    o.push_back(dtoggle("veh_wreck", V, "Wrecks", "A car that blows up in its driver's game blows up in yours.", &g_cfg.vehWreck));
-    o.push_back(dtoggle("car_park", V, "Parked cars stay", "A car you leave behind stays in everyone's game.", &g_cfg.carPark));
     o.push_back(modes("car_copies_max", V, "Car copies at most", "The most cars of other players made at once; the farthest wait.", &g_cfg.carCopiesMax,
                       {{"16", "16"}, {"32", "32"}, {"64", "64"}, {"96", "96"}, {"128", "128"}, {"256", "256"}}));
-    o.push_back(dtoggle("veh_parts", V, "Vehicle damage", "Doors, tyres, windows, body and engine health.", &g_cfg.vehParts));
-
-    const char* O = "Outfits";
-    o.push_back(modes("outfit_mode", O, "Outfit mode", "How copies are dressed; changing it dresses them again.", &g_cfg.outfitMode,
-                      {{"0", "0: pool"}, {"1", "1: MetaPed"}, {"2", "2: pool, then MetaPed"}}, [] { osync::modeChanged(); }));
-    o.push_back(restartRow("outfit_sync", O, "Outfit sync", "What you wear is sent; copies are dressed.", "1", {{"1", "On"}, {"0", "Off"}}, true));
-    o.push_back(restartRow("outfit_body", O, "Outfit body", "A copy's own body goes in first.", "1",
-                           {{"0", "0"}, {"1", "1"}, {"2", "2"}}));
-    o.push_back(restartRow("outfit_allow", O, "Outfit allowed bodies", "Items' bodies put on the game's allowed list.", "1",
-                           {{"1", "On"}, {"0", "Off"}}, true));
-
-    const char* N = "Connection";
-    {
-        Opt a = number("conn_lost_after", N, "Connection lost after", "Silence from the server before the box shows.",
-                       nullptr, numbers({0, 2, 3, 5, 10, 20, 30}, secondsLabel));
-        a.get = [] { return num(static_cast<float>(g_cfg.connLostAfterMs / 1000)); };
-        a.set = [](const std::string& v) { g_cfg.connLostAfterMs = std::clamp(std::atoi(v.c_str()), 0, 60) * 1000; };
-        a.page = 1;
-        o.push_back(a);
-        Opt c = number("conn_lost_countdown", N, "Countdown", "How long the box counts down before we disconnect.",
-                       nullptr, numbers({5, 10, 15, 30, 60, 120}, secondsLabel));
-        c.get = [] { return num(static_cast<float>(g_cfg.connLostSeconds)); };
-        c.set = [](const std::string& v) { g_cfg.connLostSeconds = std::clamp(std::atoi(v.c_str()), 1, 300); };
-        c.page = 1;
-        o.push_back(c);
-    }
 
     const char* L = "Logs";
     o.push_back(restartRow("prompt_debug", L, "Prompt log", "In vimp.log, why each resource prompt is drawn or not.", "0",
-                           {{"1", "On"}, {"0", "Off"}}, true));
-    o.push_back(restartRow("freeroam", L, "Freeroam", "No police, the server's spawn point (vimp play sets it).", "0",
                            {{"1", "On"}, {"0", "Off"}}, true));
 }
 
@@ -670,7 +624,35 @@ void openMenu(int page) {
     if (page == kServers && (!lobby::g_readAt || GetTickCount64() - lobby::g_readAt > 60000)) lobby::refresh();
 }
 
-void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
+// The launcher's page, or this menu when it cannot be shown.
+void openLauncher(uint64_t now) {
+    if (launcherpage::open(lobby::hostExe(), lobby::g_on ? std::string() : g_cfg.server, g_menuKey, now, [](const char* s) { logf("%s", s); })) {
+        if (launcherpage::state() == launcherpage::State::Opening) ui::notice("VI:MP", "Opening...", kit::kAqua);
+    } else {
+        openMenu(lobby::g_on ? kServers : 0);
+    }
+}
+
+// Every frame. Whether the page is open: the menu is not, and the game and the scripts get no input.
+bool launcherFrame(uint64_t now) {
+    const launcherpage::Step s = launcherpage::step(now);
+    if (!s.failed.empty()) openMenu(lobby::g_on ? kServers : 0);
+    if (s.join) lobby::joinFromPage(*s.join);
+    if (s.closed) {
+        // As close(): the game sees neither the end of the key that closed it nor that of a click.
+        const auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+        g_closingKey = down(VK_ESCAPE) ? VK_ESCAPE : down(g_menuKey) ? static_cast<DWORD>(g_menuKey) : 0;
+        g_holdFrames = 10;
+    }
+    if (launcherpage::state() != launcherpage::State::Open) return false;
+    ui::g_menuOpen = true;
+    vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
+    return true;
+}
+
+void onKey(const vimp::gamehost::input::KeyEvent& event) {
+    const auto key = event.key;
+    const bool wasDown = event.wasDown, isUp = event.isUp;
     // In-game pages: a page holding the keyboard gets the keys, not us (the page window in front
     // used to keep them from the game's window).
     if (!isUp && nui::keyboardTaken()) return;
@@ -680,8 +662,11 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     }
     if (g_closingKey) return;
     if (!g_open) {
-        // Offline (lobby.h) it opens on the servers; in a server, on the settings as before.
-        if (static_cast<int>(key) == g_menuKey && !wasDown && !ui::g_typing && !ui::g_consoleOpen) openMenu(lobby::g_on ? kServers : 0);
+        if (static_cast<int>(key) != g_menuKey || wasDown || ui::g_typing || ui::g_consoleOpen) return;
+        const uint64_t now = GetTickCount64();
+        if (launcherpage::state() != launcherpage::State::Closed) launcherpage::close();  // pressed again before it came
+        else if ((GetKeyState(VK_SHIFT) & 0x8000) || nui::media().asking(now).id) openMenu(lobby::g_on ? kServers : 0);
+        else openLauncher(now);
         return;
     }
     int n = g_page == kServers ? static_cast<int>(serverRows().size()) + 1 : static_cast<int>(rows(g_page).size());
@@ -708,7 +693,9 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
 }
 
 std::string wanted(const nui_media::Asking& a) {
-    return a.mic && a.cam ? "your microphone and webcam" : a.mic ? "your microphone" : "your webcam";
+    const std::string net = "your local network";
+    if (!a.mic && !a.cam) return net;
+    return (a.mic && a.cam ? "your microphone and webcam" : a.mic ? "your microphone" : "your webcam") + (a.net ? ", and " + net : "");
 }
 
 // The sign of what is in use, always; the question while a page asks and the menu is closed. A page that holds the
@@ -731,7 +718,7 @@ void mediaFrame() {
     if (a.id != asked) logf("nui: [%s] asks for %s (%s answers)", a.resource.c_str(), wanted(a).c_str(), keyName(g_menuKey).c_str());
     asked = a.id;
     const bool down = (GetAsyncKeyState(g_menuKey) & 0x8000) != 0;
-    if (down && !wasDown && !g_open && !g_closingKey && ((nui::keyboardTaken() && gameInFront()) || nui::helperFocused()) && !ui::g_typing && !ui::g_consoleOpen)
+    if (down && !wasDown && !g_open && !g_closingKey && launcherpage::state() == launcherpage::State::Closed && ((nui::keyboardTaken() && gameInFront()) || nui::helperFocused()) && !ui::g_typing && !ui::g_consoleOpen)
         openMenu(0);
     wasDown = down;
     if (!g_open || !g_forAsk) kit::mediaAsk({a.resource, wanted(a), keyName(g_menuKey), a.left});
@@ -740,7 +727,7 @@ void mediaFrame() {
 void load() {
     if (int vk = keyByName(iniString("menu_key", "F2"))) g_menuKey = vk;
     readAll();
-    keyboardHandlerRegister(onKey);
+    vimp::gamehost::input::Active::subscribe<onKey>();
     logf("settings: menu on %s, %zu rows, watching %s", keyName(g_menuKey).c_str(), opts().size(), iniPath().c_str());
 }
 
@@ -758,18 +745,19 @@ void frame(uint64_t now) {
         }
     if (lobby::g_wantMenu) {
         lobby::g_wantMenu = false;
-        if (!g_open && !ui::g_typing && !ui::g_consoleOpen) openMenu(kServers);
+        if (!g_open && !ui::g_typing && !ui::g_consoleOpen) openLauncher(now);
     }
+    if (launcherFrame(now)) return;
     if (!g_open) {
         if (g_closingKey || g_holdFrames > 0) {
-            blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+            vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
             // Missed the release (the window lost focus): let go once the key is up.
             if (g_closingKey && !(GetAsyncKeyState(static_cast<int>(g_closingKey)) & 0x8000) && g_closingKey < 0xC0) { g_closingKey = 0; g_holdFrames = 10; }
             if (!g_closingKey && --g_holdFrames <= 0) ui::g_menuOpen = false;
         }
         return;
     }
-    blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+    vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
     kit::MenuView v;
     v.keyName = keyName(g_menuKey);
     v.title = kPageTitle[g_page];

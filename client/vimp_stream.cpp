@@ -2,7 +2,7 @@
 // in its own archives, as FiveM's stream/ does. The launcher downloads them before the game starts and says where they
 // are (VIMP_STREAM_DIR, cli/src/streamcache.rs); new models (.ztyp) are only read while the game starts, so this is a
 // DLL of the game layer's mods folder (larp and its forks load those before the game's first file), not part of
-// vimp.asi, which ViceHook loads later.
+// vimp.asi, whose code first runs in a later frame.
 //
 // The work is VISE's vise-vfs Layer 2 (third_party/vise_vfs, MIT, letilav0/VISE): an inline hook on
 // strPackfileManager::RegisterStreamingFile of game build 1.0.2.1, checked byte for byte before it is written. Any
@@ -98,7 +98,22 @@ void watcher() {
     }
 }
 
+// The client itself, when the layer has not loaded it: every layer that loads this DLL from its mods is known to load
+// DLLs, not every one .asi files too. The same file loaded twice is one module, so this changes nothing on the rest.
+void loadClient() {
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&loadClient), &self))
+        return;
+    wchar_t path[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(self, path, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    const std::filesystem::path asi = std::filesystem::path(path).parent_path() / L"vimp.asi";
+    LoadLibraryExW(asi.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+
 void start() {
+    loadClient();
     const std::wstring dir = envW(L"VIMP_STREAM_DIR");
     if (dir.empty()) return;
     const std::filesystem::path root(dir);
@@ -196,7 +211,7 @@ extern "C" __declspec(dllexport) int vimp_stream_add(const char* dir, char* out,
         int added = 0, changed = 0, removed = 0;
         std::string addedNames, rejoinNames;
         std::vector<std::string> seen;
-        for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
             const auto rel = it->path().filename();
             std::string stem, ext;

@@ -32,6 +32,8 @@ mod tow;
 mod trains;
 #[path = "scenarios/moved.rs"]
 mod moved;
+#[path = "scenarios/doors.rs"]
+mod doors;
 #[path = "scenarios/snapshot_budget.rs"]
 mod snapshot_budget;
 #[path = "scenarios/fight.rs"]
@@ -688,6 +690,34 @@ fn events_arrive_once_in_order_and_on_time_with_30_percent_loss() {
     }
 }
 
+/// W11: the lines a player says reach who sees them, once each; what is no line does not, nor more than a game says.
+#[test]
+fn the_lines_a_player_says_reach_the_others() {
+    let mut w = World::new(Conditions::bad(0.20), 3);
+    let (a, b) = (w.add("Ana"), w.add("Beto"));
+    w.run(3000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(1.0));
+    });
+    assert!(w.cl[b].remotes.contains_key(&w.id(a)));
+    let (ida, l) = (w.id(a), w.local(a));
+    for c in 1..=3 {
+        w.cl[a].event(ida, vimp_proto::EVENT_SPEECH, vimp_proto::speech(c), l);
+    }
+    w.cl[a].event(ida, vimp_proto::EVENT_SPEECH, vec![1, 2], l);
+    w.cl[a].event(ida, vimp_proto::EVENT_SPEECH, vimp_proto::speech(0), l);
+    w.run(6000, |w| w.walk(a, at(0.0)));
+    let lines = |w: &World| -> Vec<u32> { w.cl[b].events.iter().filter_map(|e| vimp_proto::read_speech(&e.3)).collect() };
+    assert_eq!(lines(&w), [1, 2, 3]);
+    let l = w.local(a);
+    for c in 100..200 {
+        w.cl[a].event(ida, vimp_proto::EVENT_SPEECH, vimp_proto::speech(c), l);
+    }
+    w.run(9000, |w| w.walk(a, at(0.0)));
+    let more = lines(&w).len() - 3;
+    assert!((20..=45).contains(&more), "{more} of 100 lines at once passed on");
+}
+
 #[test]
 fn range_decides_who_is_known() {
     let mut w = World::new(Conditions::bad(0.10), 9);
@@ -704,6 +734,53 @@ fn range_decides_who_is_known() {
     assert_eq!(w.cl[b].remotes[&ida].nodes[&NODE_IDENTITY].1, b"Ana".to_vec());
     w.run(3000, walk_both(5000.0));
     assert!(!w.cl[b].remotes.contains_key(&ida), "4 km apart");
+}
+
+/// A jet that its pilot's game says flies is seen, with its pilot, from farther than a car; once no one flies it, from
+/// as far as a car. An older pilot's game says nothing: as before.
+#[test]
+fn an_aircraft_with_a_pilot_is_seen_from_farther() {
+    for grid_min in [1, usize::MAX] {
+        for says in [true, false] {
+            let mut w = World::with(Config::default(), Conditions::PERFECT, 91);
+            w.core.grid_min = grid_min;
+            let (a, b) = (w.add("Ana"), w.add("Beto"));
+            w.run(1000, |w| w.walk(a, at(0.0)));
+            w.cl[a].claim(1, ENTITY_VEHICLE);
+            w.run(1000, |w| w.walk(a, at(0.0)));
+            let (ana, beto, jet) = (w.id(a), w.id(b), w.cl[a].mine[&1]);
+            if says {
+                w.cl[a].set_node(jet, vimp_proto::NODE_AIRCRAFT, vec![0, 0, vimp_proto::AIRCRAFT_FLIES]);
+            }
+            w.cl[a].set_node(ana, vimp_proto::NODE_VEHICLE, vimp_proto::vehicle(jet, -1));
+            let fly = |w: &mut World, x: f32, seen: bool| {
+                w.run(800, |w| {
+                    w.walk(a, at(x));
+                    w.walk(b, at(0.0));
+                    if w.now % 50 == 0 {
+                        let l = w.local(a);
+                        w.cl[a].send_vehicle_move(jet, at(x), l);
+                    }
+                });
+                let r = &w.cl[b].remotes;
+                assert_eq!((r.contains_key(&ana), r.contains_key(&jet)), (seen, seen), "{x} m, says {says}, grid {grid_min}");
+                assert!(seen || x < 400.0 || !w.cl[a].remotes.contains_key(&beto));
+            };
+            fly(&mut w, 100.0, true);
+            fly(&mut w, 400.0, says);
+            fly(&mut w, 1450.0, says);
+            fly(&mut w, 1600.0, false);
+            fly(&mut w, 1200.0, says);
+            // Its missile goes off 900 m ahead of it, by Beto.
+            let l = w.local(a);
+            w.cl[a].event(ana, vimp_proto::EVENT_EXPLOSION, vimp_proto::explosion([300.0, 0.0, 0.0], 38, 0), l);
+            fly(&mut w, 1200.0, says);
+            assert_eq!(w.cl[b].events.iter().any(|e| e.2 == vimp_proto::EVENT_EXPLOSION), says);
+            w.cl[a].set_node(ana, vimp_proto::NODE_VEHICLE, vimp_proto::vehicle(0, -1));
+            fly(&mut w, 1200.0, false);
+            fly(&mut w, 200.0, true);
+        }
+    }
 }
 
 #[test]
@@ -922,6 +999,13 @@ fn global_blips_are_gated_and_follow_far_players_life_and_disconnects() {
     w.run(1100, walk);
     assert!(latest(&w.cl[a]).is_some_and(|players| players.iter().any(|(id, _)| *id == idb)),
         "respawn returns the fresh position");
+
+    for hidden in [true, false] {
+        w.cl[b].set_node(idb, vimp_proto::NODE_UNSEEN, vimp_proto::unseen(hidden, 255));
+        w.run(1100, walk);
+        assert!(latest(&w.cl[a]).is_some_and(|players| players.iter().any(|(id, _)| *id == idb) != hidden),
+            "a player a script hid is on nobody's map");
+    }
 
     let bye = w.cl[b].bye();
     w.net.send(w.now, b + 1, SERVER, bye);
@@ -1419,6 +1503,11 @@ fn motion_controls_and_melee_reach_the_others() {
         });
         let got = read_controls(&w.cl[b].remotes[&car].nodes[&NODE_CONTROLS].1).unwrap();
         assert!((got[0] + 0.5).abs() < 0.01 && got[1] == 1.0, "seed {seed}: {got:?}");
+        // It backs up: a longer node, kept and passed on like the others.
+        w.cl[a].set_node(car, NODE_CONTROLS, controls(0.0, -1.0, 0.0, 0.0));
+        w.run(3000, |w| w.walk(a, at(0.0)));
+        let got = read_controls(&w.cl[b].remotes[&car].nodes[&NODE_CONTROLS].1).unwrap();
+        assert_eq!(got[1], -1.0, "seed {seed}: {got:?}");
         let c = w.add("Ceci");
         w.run(4000, |w| {
             w.walk(a, at(0.0));
@@ -2544,6 +2633,66 @@ mod handover {
         }
     }
 
+    /// A car the server keeps is a copy in every game, which nothing hurts. B, too far to be given it for being near,
+    /// aims at it: it is B's, so B's shot or rocket does to it what the game does to any car. Not when B aims past it,
+    /// does not aim, or is beyond OWNER_REACH; and someone else's car stays theirs.
+    #[test]
+    fn a_kept_car_aimed_at_from_afar_goes_to_who_aims() {
+        // The WEAPON node of a player at `from` that looks at `to`: 60 m along that line, as the client sends it.
+        let aim = |from: [f32; 3], to: [f32; 3], aiming: bool| {
+            let d: [f32; 3] = std::array::from_fn(|k| to[k] - from[k]);
+            let n = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let mut b = vimp_proto::weapon(0x1234, aiming);
+            if aiming {
+                (0..3).for_each(|k| b.extend((from[k] + d[k] / n * 60.0).to_le_bytes()));
+            }
+            b
+        };
+        for (seed, loss) in [(61, 0.0), (62, 0.10)] {
+            let away = [0.0, 400.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &away);
+            let (a, b) = (ids[0], ids[1]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+            w.run(1000, |w| tick(w, &ids, &away, car, 1.0, &[]));
+            // B, 100 m away, aims at it while it is A's: still A's.
+            let near = [0.0, 101.0];
+            let me = |x: f32| [x, 0.0, 0.6];
+            let on = [1.0, 0.0, 0.0];
+            w.run(1500, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)), "{:?}", w.core.log);
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, false));
+            // A leaves it behind with no one near: the server's. B comes to 100 m of it: still the server's.
+            w.run(1500, |w| tick(w, &ids, &away, car, 1.0, &[]));
+            let far = [-400.0, 400.0];
+            w.run(1500, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            w.cl[a].send_blob(blob::KIND_PARK, &blob::park(car));
+            w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "{:?}", w.core.log);
+            let beyond = [-400.0, 171.0];
+            w.run(1500, |w| tick(w, &ids, &beyond, car, 1.0, &[]));
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(171.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &beyond, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "170 m away: {:?}", w.core.log);
+            let near = [-400.0, 101.0];
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), [1.0, 12.0, 0.0], true));
+            w.run(4000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "12 m to its side: {:?}", w.core.log);
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), [201.0, 0.0, 0.6], true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "its back to it: {:?}", w.core.log);
+            // Aims at it: B's, and B's game moves it.
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 3.0, &[a]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "{:?}", w.core.log);
+            assert!(w.cl[b].driving.contains_key(&car));
+            w.run(5000, |w| tick(w, &ids, &near, car, 3.0, &[a]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "it stays B's: {:?}", w.core.log);
+        }
+    }
+
     /// X2: B drives at A's parked car. Its PUSH, sent 0.6 s before the crash (farther than PUSH_REACH), makes the car
     /// B's before they touch. Standing still that far away, or driving away from it, it does not.
     #[test]
@@ -2650,6 +2799,34 @@ mod handover {
         w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
         assert!(hits(&w, a).is_empty());
         assert!(w.cl[a].blobs.iter().all(|(k, _)| *k != blob::KIND_HELLO_VEH_HITS));
+    }
+
+    /// B shoots the engine and the tank of A's car on its copy: A is told what they lost while the PvP rule lets B hurt
+    /// A. With PvP off only the glass goes, and a hit with nothing else in it does not.
+    #[test]
+    fn an_engine_shot_on_a_copy_reaches_the_cars_owner_when_pvp_allows_it() {
+        use blob::VehHit;
+        let shot = VehHit { engine: 40, tank: 12, ..VehHit::default() };
+        let both = VehHit { windows: 1, ..shot };
+        for (rule, seed) in [(vimp_server::pvp::Rule::On, 44), (vimp_server::pvp::Rule::Off, 45)] {
+            let xs = [0.0, 20.0];
+            let (mut w, ids, car) = setup(Conditions::bad(0.05), seed, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            w.core.pvp.rule = rule;
+            for i in [a, b] {
+                w.cl[i].send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+            }
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hurt(car, &shot));
+            w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hurt(car, &both));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            let got: Vec<_> = w.cl[a].blobs.iter().filter(|(k, _)| *k == blob::KIND_VEH_HIT).map(|(_, b)| blob::read_veh_hit(b)).collect();
+            let want = match rule {
+                vimp_server::pvp::Rule::Off => vec![Some((car, VehHit { windows: 1, ..VehHit::default() }))],
+                _ => vec![Some((car, shot)), Some((car, both))],
+            };
+            assert_eq!(got, want, "{:?}", w.core.log);
+        }
     }
 
     /// B opens the trunk of A's car (KIND_VEH_DOORS): A, its owner, is told; not from far off, not A itself, and not an
@@ -2930,6 +3107,51 @@ mod handover {
         assert!(w.cl[a].jacked.is_empty());
         assert_eq!(w.core.seat_holder(car, -1), Some(ida));
         assert_eq!(w.core.seat_holder(car, 0), Some(w.id(b)));
+    }
+
+    /// The one at the wheel dies there. Its body may have fallen out in the other's game, so it asks for a seat it sees
+    /// free (`way` 0), pulls the body out (1), or is in it already and only its VEHICLE node says so (2).
+    #[test]
+    fn a_dead_player_does_not_hold_its_seat() {
+        for (way, jacking) in [(0, true), (1, true), (2, true), (0, false), (1, false), (2, false)] {
+            let xs = [0.0, 4.0, 6.0];
+            let (mut w, ids, car) = setup(Conditions::PERFECT, 10, &xs);
+            w.core.cfg.jacking = jacking;
+            let (a, b, c) = (ids[0], ids[1], ids[2]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            let ask = |w: &mut World| {
+                match way {
+                    0 => w.cl[b].request_seat(car, -1, true),
+                    1 => w.cl[b].request_seat_jack(car, -1),
+                    _ => w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1)),
+                }
+                w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            };
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(200, false));
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            // Alive, it keeps its seat (a jack aside).
+            if way != 1 {
+                ask(&mut w);
+                assert_eq!(w.core.seat_holder(car, -1), Some(ida), "way {way}: {:?}", w.core.log);
+                w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(0, 0));
+            }
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(0, true));
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(w.core.seat_holder(car, -1), Some(ida), "dead, it still sits there until someone wants the seat");
+            ask(&mut w);
+            assert_eq!(w.core.seat_holder(car, -1), Some(idb), "way {way}, jacking {jacking}: {:?}", w.core.log);
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "the new driver drives it");
+            assert_eq!(w.cl[a].jacked, vec![(car, -1, idb)], "the dead one's game is told");
+            assert_eq!(w.cl[c].seats.get(&(car, -1)), Some(&idb), "and so is everyone else's");
+            // It is revived where it lay, its game still naming the seat: the new driver keeps it.
+            w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1));
+            w.run(8000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(200, false));
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(car, -1));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(w.core.seat_holder(car, -1), Some(idb), "way {way}: {:?}", w.core.log);
+        }
     }
 
     #[test]
@@ -3624,7 +3846,7 @@ fn deferrals_keep_players_waiting_until_the_scripts_decide() {
             deferrals.defer()
             Wait(0)
             deferrals.update('Hello ' .. GetPlayerName(src) .. ', ' .. GetPlayerIdentifiers(src)[1] .. ', ' .. #GetPlayers() .. ' in')
-            Wait(60)
+            Wait(name == 'Ana' and 200 or 60)
             if name == 'Slow' or name == 'Held' or name == 'Banned' then return end
             if name == 'Eve' then deferrals.done('You are not on the list.') return end
             if name == 'Carla' then deferrals.presentCard({ type = 'AdaptiveCard', body = { { type = 'TextBlock', text = 'Rules' } } }) Wait(60) end
@@ -3645,7 +3867,7 @@ fn deferrals_keep_players_waiting_until_the_scripts_decide() {
     let run = |w: &mut World, rt: &mut Runtime, log: &mut Vec<String>, ms: u64| {
         for _ in 0..ms / 10 {
             // The scripts' Wait is by the real clock.
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::sleep(std::time::Duration::from_millis(2));
             w.frame();
             pump(w, rt, log);
         }
@@ -3658,20 +3880,25 @@ fn deferrals_keep_players_waiting_until_the_scripts_decide() {
     };
 
     let (ana, eve, rude, slow) = (knock(&mut w, "Ana"), knock(&mut w, "Eve"), knock(&mut w, "Rude"), knock(&mut w, "Slow"));
-    // Look as soon as Ana's screen shows the text, inside the script's Wait(60): that Wait is by the real clock, and on
-    // a slow machine (a CI runner) 20 frames of `run` can take longer than it.
+    // Look as soon as Ana's screen shows the text, inside the script's Wait(200): that Wait is by the real clock, and on
+    // a slow machine (a CI runner) 20 frames of `run` can take longer than a short one.
     for _ in 0..20 {
         run(&mut w, &mut rt, &mut log, 10);
-        if w.cl[ana].connecting.as_deref().is_some_and(|t| t.contains("Hello")) && w.cl[rude].refused.is_some() {
+        if w.cl[ana].connecting.as_deref().is_some_and(|t| t.contains("Hello")) {
             break;
         }
     }
     assert_eq!(w.cl[ana].connecting.as_deref(), Some("allow: Hello Ana, vimp:Ana, 0 in"));
     assert!(w.cl[ana].id.is_none() && w.cl[ana].refused.is_none());
-    assert_eq!(w.cl[rude].refused.as_deref(), Some("rude name"));
     assert!(w.core.player_names().is_empty());
 
-    run(&mut w, &mut rt, &mut log, 800);
+    for _ in 0..200 {
+        run(&mut w, &mut rt, &mut log, 10);
+        if w.cl[ana].id.is_some() && w.cl[eve].refused.is_some() && w.cl[rude].refused.is_some() {
+            break;
+        }
+    }
+    assert_eq!(w.cl[rude].refused.as_deref(), Some("rude name"));
     assert!(w.cl[ana].id.is_some(), "allowed: welcomed");
     assert_eq!(w.cl[eve].refused.as_deref(), Some("You are not on the list."));
     assert!(w.cl[slow].id.is_none() && w.cl[slow].refused.is_none());
@@ -5397,6 +5624,141 @@ fn traffic_and_crime_sync_end_to_end() {
     assert!(w.cl[b].blobs.iter().any(|(k, _)| *k == blob::KIND_CRIME_EVENT));
 }
 
+/// T1, C12: the look of a car of the street A's game shares (its VEHSTATE) reaches B, and C who comes later; a window B
+/// breaks on its copy is told to A, whose game moves the car.
+#[test]
+fn a_street_cars_look_reaches_everyone_and_its_hits_its_owner() {
+    use vimp_proto::{blob, ENTITY_VEHICLE, NODE_TRAFFIC, NODE_VEHSTATE};
+    for (seed, loss) in [(47, 0.0), (48, 0.10)] {
+        let mut w = World::new(Conditions::bad(loss), seed);
+        w.core.cfg.worldsync = true;
+        let (a, b) = (w.add("Ana"), w.add("Bea"));
+        let around = |w: &mut World, ms: u64| {
+            w.run(ms, |w| {
+                for i in 0..w.cl.len() {
+                    w.walk(i, at(5.0 * i as f32));
+                }
+                if let Some(&car) = w.cl[a].mine.get(&0x5000) {
+                    if w.now % 50 == 0 {
+                        let l = w.local(a);
+                        w.cl[a].send_vehicle_move(car, at(2.0), l);
+                    }
+                }
+            })
+        };
+        around(&mut w, 1000);
+        for i in [a, b] {
+            w.cl[i].hello_vehicles();
+            w.cl[i].send_blob(blob::KIND_HELLO_TRAFFIC, &[]);
+            w.cl[i].send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+        }
+        around(&mut w, 1000);
+        w.cl[a].claim(0x5000, ENTITY_VEHICLE);
+        around(&mut w, 1000);
+        let car = w.cl[a].mine[&0x5000];
+        let look = vec![0, 0, 0, 0b10, 200, 250, 0x02, 9, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0];
+        w.cl[a].set_node(car, NODE_TRAFFIC, vec![1, 0, 0]);
+        w.cl[a].set_node(car, NODE_VEHSTATE, look.clone());
+        around(&mut w, 1000);
+        let seen = |w: &World, i: usize| w.cl[i].remotes.get(&car).and_then(|r| r.nodes.get(&NODE_VEHSTATE)).map(|n| n.1.clone());
+        assert_eq!(seen(&w, b).as_ref(), Some(&look), "{:?}", w.core.log);
+        let c = w.add("Caro");
+        around(&mut w, 1500);
+        assert_eq!(seen(&w, c).as_ref(), Some(&look), "who comes later");
+        w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b100, 0));
+        around(&mut w, 1000);
+        assert!(w.cl[a].blobs.contains(&(blob::KIND_VEH_HIT, blob::veh_hit(car, 0b100, 0))), "{:?}", w.core.log);
+    }
+}
+
+/// N9: the shots of a person A's game shares reach B, at a player's rate at most, and not one nobody could fire.
+#[test]
+fn a_shared_persons_shots_reach_the_others_within_limits() {
+    use vimp_proto::{blob, shot, ENTITY_PED, ENTITY_VEHICLE, EVENT_SHOOT};
+    let mut w = World::new(Conditions::PERFECT, 49);
+    w.core.cfg.worldsync = true;
+    let (a, b) = (w.add("Ana"), w.add("Bea"));
+    let around = |w: &mut World, ms: u64| {
+        w.run(ms, |w| {
+            w.walk(a, at(0.0));
+            w.walk(b, at(5.0));
+            if w.now % 100 == 0 {
+                let l = w.local(a);
+                for net in w.cl[a].mine.values().copied().collect::<Vec<_>>() {
+                    w.cl[a].send_move(net, at(2.0), l);
+                }
+            }
+        })
+    };
+    around(&mut w, 1000);
+    for i in [a, b] {
+        w.cl[i].send_blob(blob::KIND_HELLO_NPCS, &[]);
+    }
+    around(&mut w, 1000);
+    w.cl[a].claim(0x1000, ENTITY_PED);
+    w.cl[a].claim(1, ENTITY_VEHICLE);
+    around(&mut w, 1000);
+    let (person, car) = (w.cl[a].mine[&0x1000], w.cl[a].mine[&1]);
+    let fire = |w: &mut World, net: u16, to: [f32; 3]| {
+        let l = w.local(a);
+        w.cl[a].event(net, EVENT_SHOOT, shot(to), l);
+        around(w, 200);
+    };
+    let seen = |w: &World, net: u16| w.cl[b].events.iter().filter(|e| e.0 == net && e.2 == EVENT_SHOOT).count();
+    fire(&mut w, person, [30.0, 0.0, 1.0]);
+    assert_eq!(seen(&w, person), 1);
+    fire(&mut w, person, [f32::NAN, 0.0, 0.0]);
+    fire(&mut w, person, [9000.0, 0.0, 0.0]);
+    fire(&mut w, car, [30.0, 0.0, 1.0]);
+    assert_eq!((seen(&w, person), seen(&w, car)), (1, 0), "not a point, too far, and a car fires nothing");
+    for _ in 0..200 {
+        let l = w.local(a);
+        w.cl[a].event(person, EVENT_SHOOT, shot([30.0, 0.0, 1.0]), l);
+    }
+    around(&mut w, 2000);
+    let n = seen(&w, person);
+    assert!((30..=80).contains(&n), "{n} of 200 at once");
+}
+
+/// D16: who joins hears a car's alarm that has just begun, not one that ended, began long ago or was a car's that is gone.
+#[test]
+fn a_car_alarm_is_told_to_who_joins_only_while_it_sounds() {
+    use vimp_proto::{blob, ENTITY_VEHICLE};
+    let mut w = World::new(Conditions::PERFECT, 46);
+    let a = w.add("Ana");
+    w.cl[a].claim(1, ENTITY_VEHICLE);
+    w.run(800, |w| w.walk(a, at(0.0)));
+    w.cl[a].send_blob(blob::KIND_HELLO_CRIME, &[]);
+    w.run(400, |w| w.walk(a, at(0.0)));
+    let car = w.cl[a].mine[&1];
+    let loc = blob::ALARM_TAG | u32::from(car);
+    let alarm = |w: &mut World, state: u8| {
+        w.cl[a].send_blob(blob::KIND_CRIME_EVENT, &blob::crime_event(blob::CRIME_ALARM, loc, [1.0, 0.0, 0.0], state, 0));
+        w.run(300, |w| w.walk(a, at(0.0)));
+    };
+    // What a player who joins now is told about alarms.
+    let joiner = |w: &mut World, name: &str| {
+        let b = w.add(name);
+        w.run(600, |w| w.walk(a, at(0.0)));
+        w.cl[b].send_blob(blob::KIND_HELLO_CRIME, &[]);
+        w.run(600, |w| w.walk(a, at(0.0)));
+        let all = w.cl[b].blobs.iter().filter(|(k, _)| *k == blob::KIND_CRIME_EVENT).filter_map(|(_, b)| blob::read_crime_event(b));
+        all.map(|e| (e.0, e.1, e.3)).collect::<Vec<_>>()
+    };
+    alarm(&mut w, 1);
+    assert_eq!(joiner(&mut w, "Bea"), vec![(blob::CRIME_ALARM, loc, 1)]);
+    w.run(30_000, |w| w.walk(a, at(0.0)));
+    assert_eq!(joiner(&mut w, "Caro"), vec![], "it began long ago");
+    alarm(&mut w, 0);
+    alarm(&mut w, 1);
+    alarm(&mut w, 0);
+    assert_eq!(joiner(&mut w, "Dani"), vec![], "it ended");
+    alarm(&mut w, 1);
+    w.cl[a].release(1);
+    w.run(500, |w| w.walk(a, at(0.0)));
+    assert_eq!(joiner(&mut w, "Eva"), vec![], "the car is gone");
+}
+
 /// S32: 1-hour simulated soak test verifying bounded server counters and queues with all new subsystems active.
 #[test]
 fn soak_one_hour_keeps_counters_bounded() {
@@ -5715,14 +6077,17 @@ impl Remote {
     }
 }
 
-/// What the server did about a game it does not take. For now it puts nobody out (`integrity::PUTS_OUT`): the
-/// player stays and the log says what would be refused. When it puts players out again, the text they read.
+/// A server with vimp_allow_mods: it names in its log the players it would put out.
+fn allowing_mods() -> Config {
+    let mut cfg = Config::default();
+    cfg.integrity.allow_mods = true;
+    cfg
+}
+
+/// What a server that allows mods says of a game it does not take: the player stays and the log
+/// says what would be refused.
 fn not_taken(r: &Remote) -> Option<String> {
-    if vimp_server::integrity::PUTS_OUT {
-        assert!(r.cl.refused.is_none() || r.core.player_names().is_empty());
-        return r.cl.refused.clone();
-    }
-    assert!(r.cl.refused.is_none(), "nobody is put out for now: {:?}", r.cl.refused);
+    assert!(r.cl.refused.is_none(), "nobody is put out for a mod where mods are allowed: {:?}", r.cl.refused);
     assert_eq!(r.core.player_names().len(), 1, "the player stays");
     r.core.log.iter().rev().find(|l| l.contains("integrity: Ana") && l.contains("would be refused")).cloned()
 }
@@ -5740,9 +6105,9 @@ fn game_files(extra: &[(u8, u8, &str)]) -> Vec<vimp_proto::blob::IntegrityFile> 
 }
 
 #[test]
-fn a_clean_game_stays_and_one_with_a_trainer_is_put_out() {
+fn a_clean_game_is_ok_and_one_with_a_trainer_is_named_in_the_log_where_mods_are_allowed() {
     use vimp_proto::blob::{FILE_LOADED, PLACE_MODS};
-    let mut r = Remote::new(Config::default(), [203, 0, 113, 5]);
+    let mut r = Remote::new(allowing_mods(), [203, 0, 113, 5]);
     r.report(&game_files(&[]));
     assert!(r.cl.refused.is_none(), "not judged before its release is known");
     r.release(1);
@@ -5753,7 +6118,7 @@ fn a_clean_game_stays_and_one_with_a_trainer_is_put_out() {
     r.run(vimp_server::integrity::REPORT_MS + 5_000);
     assert!(r.core.take_integrity_wants().is_empty());
     assert_eq!(r.core.player_names().len(), 1);
-    // A trainer is dropped into mods and loaded while playing: the next report puts the player out.
+    // A trainer is dropped into mods and loaded while playing: the next report names it.
     r.cl.send_blob(vimp_proto::blob::KIND_INTEGRITY, &vimp_proto::blob::integrity(&game_files(&[(PLACE_MODS, FILE_LOADED, "trainer.asi")])));
     r.run(300);
     let said = not_taken(&r).expect("not taken");
@@ -5779,12 +6144,12 @@ fn a_game_on_larp_or_vodka_stays_with_the_client_of_0_3_3_and_with_one_that_know
 
     // A client that says INTEGRITY_LAYER places them in the layer's folders, and bytes after its caps are not read.
     let new = game_files(&[(PLACE_GAME, FILE_LOADED, image), (PLACE_GAME, FILE_LOADED, "amd_fidelityfx_upscaler_dx12.dll"), (PLACE_GAME, FILE_LOADED | FILE_SIGNED, "d3d12core.dll")]);
-    let mut r = Remote::new(Config::default(), [203, 0, 113, 5]);
+    let mut r = Remote::new(allowing_mods(), [203, 0, 113, 5]);
     r.report_as(&[INTEGRITY_LAYER, 0], &new);
     r.release(1);
     assert!(r.cl.refused.is_none(), "{:?}", r.cl.refused);
     assert!(r.core.log.iter().any(|l| l.contains(" ok: ") && !l.contains("not judged")), "{:?}", r.core.log);
-    // From such a client an unsigned DLL from elsewhere is one: put out.
+    // From such a client an unsigned DLL from elsewhere is one.
     let mut injected = new.clone();
     injected.extend(game_files(&[(PLACE_OTHER, FILE_LOADED, "inject.dll")]).into_iter().skip(4));
     r.cl.send_blob(vimp_proto::blob::KIND_INTEGRITY, &vimp_proto::blob::integrity(&injected));
@@ -5792,15 +6157,67 @@ fn a_game_on_larp_or_vodka_stays_with_the_client_of_0_3_3_and_with_one_that_know
     assert!(not_taken(&r).is_some_and(|s| s.contains("inject.dll")), "{:?}", r.core.log);
 }
 
+/// The default: players with mods are put out.
 #[test]
-fn a_changed_client_is_put_out_unless_server_cfg_allows_it() {
+fn a_server_puts_out_a_trainer_a_changed_client_and_a_silent_game() {
+    use vimp_proto::blob::{FILE_LOADED, PLACE_MODS};
+    let late = vimp_server::integrity::REPORT_MS;
+    let out = |r: &Remote, why: &str| {
+        assert!(r.cl.refused.as_ref().is_some_and(|t| t.contains(why)), "{why}: {:?} {:?}", r.cl.refused, r.core.log);
+        assert!(r.core.player_names().is_empty());
+    };
+    // A clean game stays, until a trainer is loaded in the middle of the session.
     let mut r = Remote::new(Config::default(), [203, 0, 113, 5]);
+    r.report(&game_files(&[]));
+    r.release(1);
+    r.run(late + 5_000);
+    assert!(r.cl.refused.is_none() && r.core.player_names().len() == 1, "{:?}", r.cl.refused);
+    r.cl.send_blob(vimp_proto::blob::KIND_INTEGRITY, &vimp_proto::blob::integrity(&game_files(&[(PLACE_MODS, FILE_LOADED, "trainer.asi")])));
+    r.run(300);
+    out(&r, "mods\\trainer.asi");
+    // A vimp.asi that is not the release's.
+    let mut r = Remote::new(Config::default(), [203, 0, 113, 5]);
+    r.report(&game_files(&[]));
+    r.release(2);
+    out(&r, "vimp.asi");
+    // No report; the server's own machine is not put out for it.
+    let mut r = Remote::new(Config::default(), [203, 0, 113, 5]);
+    r.run(late + 5_000);
+    out(&r, "no report");
+    let mut r = Remote::new(Config::default(), [127, 0, 0, 1]);
+    r.run(late + 5_000);
+    assert!(r.cl.refused.is_none() && r.core.log.iter().any(|l| l.contains("own machine")), "{:?}", r.core.log);
+}
+
+/// While the release cannot be looked up the client's own files go unchecked, and they are checked once it can.
+#[test]
+fn a_game_let_in_while_its_release_was_unknown_is_judged_again() {
+    use vimp_server::integrity::{hex, parse_sums, Official, UNKNOWN_MS};
+    let mut r = Remote::new(Config::default(), [203, 0, 113, 5]);
+    r.report(&game_files(&[]));
+    for _ in 0..2 {
+        let wants = r.core.take_integrity_wants();
+        assert_eq!(wants.len(), 1, "asked, and asked again later");
+        r.core.set_official(&wants[0], Official::Unknown("no network".into()));
+        r.run(UNKNOWN_MS + 1_000);
+        assert!(r.cl.refused.is_none(), "{:?}", r.cl.refused);
+    }
+    assert_eq!(r.core.log.iter().filter(|l| l.contains("could not be looked up: ")).count(), 1, "said once: {:?}", r.core.log);
+    let wants = r.core.take_integrity_wants();
+    r.core.set_official(&wants[0], parse_sums(&format!("{}  vimp.asi\n", hex(&[2; 32]))).unwrap());
+    r.run(300);
+    assert!(r.cl.refused.as_ref().is_some_and(|t| t.contains("vimp.asi")), "{:?}", r.core.log);
+}
+
+#[test]
+fn a_changed_client_is_not_taken_unless_server_cfg_allows_it() {
+    let mut r = Remote::new(allowing_mods(), [203, 0, 113, 5]);
     r.report(&game_files(&[]));
     r.release(2); // the release's files have another hash than this game's
     assert!(not_taken(&r).is_some_and(|s| s.contains("vimp.asi")), "{:?}", r.core.log);
 
     let (allowed, _) = vimp_server::integrity::parse_rules("vimp.asi ViceHook.dll xinput1_4.dll");
-    let mut cfg = Config::default();
+    let mut cfg = allowing_mods();
     cfg.integrity.allowed = allowed;
     let mut r = Remote::new(cfg, [203, 0, 113, 5]);
     r.report(&game_files(&[]));
@@ -5809,19 +6226,19 @@ fn a_changed_client_is_put_out_unless_server_cfg_allows_it() {
 }
 
 #[test]
-fn a_game_that_never_reports_is_put_out_but_not_on_the_server_s_own_machine() {
-    let mut r = Remote::new(Config::default(), [203, 0, 113, 5]);
+fn a_game_that_never_reports_is_named_in_the_log_where_mods_are_allowed() {
+    let mut r = Remote::new(allowing_mods(), [203, 0, 113, 5]);
     r.run(vimp_server::integrity::REPORT_MS - 5_000);
     assert!(r.cl.refused.is_none());
     r.run(10_000);
     assert!(not_taken(&r).is_some_and(|s| s.contains("no report")), "{:?}", r.core.log);
 
-    let mut r = Remote::new(Config::default(), [127, 0, 0, 1]);
+    let mut r = Remote::new(allowing_mods(), [127, 0, 0, 1]);
     r.run(vimp_server::integrity::REPORT_MS + 10_000);
     assert!(r.cl.refused.is_none());
     assert!(r.core.log.iter().any(|l| l.contains("would be refused")), "{:?}", r.core.log);
     // A report that cannot be read is a refusal too.
-    let mut r = Remote::new(Config::default(), [203, 0, 113, 5]);
+    let mut r = Remote::new(allowing_mods(), [203, 0, 113, 5]);
     r.cl.send_blob(vimp_proto::blob::KIND_HELLO_INTEGRITY, &[]);
     r.run(200);
     r.cl.send_blob(vimp_proto::blob::KIND_INTEGRITY, &[9, 9, 9]);
@@ -6103,4 +6520,129 @@ fn record_from_the_chat_is_of_who_typed_it_and_ends_when_they_leave() {
     let list = run(&mut w.core, &words("record list"), "console");
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(list, vec![format!("in {}: ______x.vrec, beto.vrec", dir.display())]);
+}
+
+/// Particle effects of a player's scripts (W3): one that plays once reaches who sees it, once, and no more a second than the
+/// rate; nonsense reaches nobody. The looped ones are told to who joins later too, and end.
+#[test]
+fn particle_effects_of_a_script_reach_the_others() {
+    use vimp_proto::{effects, read_effects, Effect, EVENT_EFFECT, NODE_EFFECTS};
+    let smoke = |name: u32| Effect { asset: 7, name, on: 0, bone: -1, at: [3.0, 0.0, 1.0], turn: [0.0, 0.0, 1.5], scale: 2.0, axes: 1 };
+    let mut w = World::new(Conditions::bad(0.10), 14);
+    let (a, b) = (w.add("Owner"), w.add("Watcher"));
+    let walk = |w: &mut World, all: &[usize]| all.iter().for_each(|&i| w.walk(i, at(i as f32)));
+    w.run(2_000, |w| walk(w, &[a, b]));
+    let ida = w.id(a);
+    let once = |w: &mut World, data: Vec<u8>| {
+        let l = w.local(a);
+        w.cl[a].event(ida, EVENT_EFFECT, data, l);
+    };
+    let got = |w: &World| w.cl[b].events.iter().filter(|e| e.2 == EVENT_EFFECT).filter_map(|e| Effect::read(&e.3)).collect::<Vec<_>>();
+    once(&mut w, smoke(1).write());
+    once(&mut w, Effect { scale: f32::NAN, ..smoke(2) }.write());
+    once(&mut w, smoke(3).write()[..40].to_vec());
+    w.run(1_500, |w| walk(w, &[a, b]));
+    assert_eq!(got(&w), vec![smoke(1)]);
+    (0..200).for_each(|i| once(&mut w, smoke(100 + i).write()));
+    w.run(4_000, |w| walk(w, &[a, b]));
+    assert!((40..=130).contains(&got(&w).len()), "200 at once: {} passed", got(&w).len());
+
+    let going = vec![(1, smoke(8)), (2, Effect { on: ida, bone: 12, ..smoke(9) })];
+    w.cl[a].set_node(ida, NODE_EFFECTS, effects(&going));
+    w.run(1_500, |w| walk(w, &[a, b]));
+    let late = w.add("Late");
+    w.run(3_000, |w| walk(w, &[a, b, late]));
+    let says = |w: &World, who: usize| w.cl[who].remotes[&ida].nodes.get(&NODE_EFFECTS).map(|n| read_effects(&n.1));
+    assert_eq!((says(&w, b), says(&w, late)), (Some(going.clone()), Some(going)));
+    w.cl[a].set_node(ida, NODE_EFFECTS, effects(&[]));
+    w.run(1_500, |w| walk(w, &[a, b, late]));
+    assert_eq!((says(&w, b), says(&w, late)), (Some(vec![]), Some(vec![])));
+}
+
+/// A player a script hid (L15): the others hear it, who joins later too, and when it shows again, over a bad network.
+#[test]
+fn a_hidden_player_is_hidden_for_everyone() {
+    use vimp_proto::{read_unseen, unseen, NODE_UNSEEN};
+    let mut w = World::new(Conditions::bad(0.10), 12);
+    let (a, b) = (w.add("Admin"), w.add("Watcher"));
+    let walk = |w: &mut World, all: &[usize]| all.iter().for_each(|&i| w.walk(i, at(i as f32)));
+    w.run(2_000, |w| walk(w, &[a, b]));
+    let ida = w.id(a);
+    w.cl[a].set_node(ida, NODE_UNSEEN, unseen(true, 128));
+    w.run(1_500, |w| walk(w, &[a, b]));
+    let late = w.add("Late");
+    w.run(3_000, |w| walk(w, &[a, b, late]));
+    let says = |w: &World, who: usize| w.cl[who].remotes[&ida].nodes.get(&NODE_UNSEEN).and_then(|n| read_unseen(&n.1));
+    assert_eq!((says(&w, b), says(&w, late)), (Some((true, 128)), Some((true, 128))));
+    w.cl[a].set_node(ida, NODE_UNSEEN, unseen(false, 255));
+    w.run(1_500, |w| walk(w, &[a, b, late]));
+    assert_eq!((says(&w, b), says(&w, late)), (Some((false, 255)), Some((false, 255))));
+}
+
+/// A vehicle its owner's script hid (L15): the others hear it, who joins later too, and when it is in view again; nobody but
+/// its owner says it.
+#[test]
+fn a_hidden_vehicle_is_hidden_for_everyone() {
+    use vimp_proto::{read_unseen, unseen, ENTITY_VEHICLE, NODE_UNSEEN};
+    let mut w = World::new(Conditions::bad(0.10), 13);
+    let (a, b) = (w.add("Owner"), w.add("Watcher"));
+    let around = |w: &mut World, ms: u64| {
+        w.run(ms, |w| {
+            for i in 0..w.cl.len() {
+                w.walk(i, at(5.0 * i as f32));
+            }
+            if let Some(&car) = w.cl[a].mine.get(&1) {
+                if w.now % 50 == 0 {
+                    let l = w.local(a);
+                    w.cl[a].send_vehicle_move(car, at(2.0), l);
+                }
+            }
+        })
+    };
+    around(&mut w, 1_000);
+    w.cl[a].claim(1, ENTITY_VEHICLE);
+    around(&mut w, 1_500);
+    let car = w.cl[a].mine[&1];
+    w.cl[a].set_node(car, NODE_UNSEEN, unseen(true, 255));
+    around(&mut w, 1_500);
+    let late = w.add("Late");
+    around(&mut w, 2_000);
+    let says = |w: &World, who: usize| w.cl[who].remotes[&car].nodes.get(&NODE_UNSEEN).and_then(|n| read_unseen(&n.1));
+    assert_eq!((says(&w, b), says(&w, late)), (Some((true, 255)), Some((true, 255))));
+    w.cl[b].set_node(car, NODE_UNSEEN, unseen(false, 255));
+    around(&mut w, 1_500);
+    assert_eq!(says(&w, late), Some((true, 255)), "not from who does not own it");
+    w.cl[a].set_node(car, NODE_UNSEEN, unseen(false, 255));
+    around(&mut w, 1_500);
+    assert_eq!((says(&w, b), says(&w, late)), (Some((false, 255)), Some((false, 255))));
+}
+
+/// A player a script attached to another (I4): the others hear what holds it and how, who joins later too, and that it is
+/// let go, over a bad network.
+#[test]
+fn what_holds_a_player_reaches_everyone() {
+    use vimp_proto::{blob::Held, held_by, read_held_by, NODE_HELD};
+    let mut w = World::new(Conditions::bad(0.10), 11);
+    let (a, b, c) = (w.add("Carrier"), w.add("Carried"), w.add("Watcher"));
+    let walk = |w: &mut World, all: &[usize]| all.iter().for_each(|&i| w.walk(i, at(i as f32)));
+    w.run(2_000, |w| walk(w, &[a, b, c]));
+    let (ida, idb) = (w.id(a), w.id(b));
+    let how = Held { net: ida, bone: 0, off: [0.25, 0.1, 0.6], rot: [0.0, 0.0, 180.0], bits: 9, order: 2 };
+    w.cl[b].set_node(idb, NODE_HELD, held_by(Some(&how)));
+    w.run(1_500, |w| walk(w, &[a, b, c]));
+    let late = w.add("Late");
+    w.run(3_000, |w| walk(w, &[a, b, c, late]));
+    let says = |w: &World, who: usize| w.cl[who].remotes[&idb].nodes.get(&NODE_HELD).and_then(|n| read_held_by(&n.1));
+    for who in [a, c, late] {
+        assert_eq!(says(&w, who), Some(Some(how)));
+    }
+    w.cl[b].set_node(idb, NODE_HELD, held_by(None));
+    w.run(1_500, |w| walk(w, &[a, b, c, late]));
+    for who in [a, c, late] {
+        assert_eq!(says(&w, who), Some(None));
+    }
+    // No one says it of another player.
+    w.cl[c].set_node(idb, NODE_HELD, held_by(Some(&how)));
+    w.run(1_500, |w| walk(w, &[a, b, c, late]));
+    assert_eq!(says(&w, late), Some(None));
 }

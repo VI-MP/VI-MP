@@ -1,7 +1,7 @@
 // nui_frame.h: in-game resource pages drawn INTO the game's own picture (always on, falls back by itself),
 // the parts with no Direct3D in them, and the running part's functions (nui_frame.cpp).
 //
-// Why a hook of our own: neither ViceHook nor the game has a way to draw a picture inside the game's frame. ViceHook's
+// Why a hook of our own: neither the host nor the game has a way to draw a picture inside the game's frame. The host's
 // drawRect / drawText / drawImage are its own layered Direct2D window over the game (its src/overlay.cpp says so: "GTA
 // VI's scripts have no drawing natives"), GTA VI's natives have no DRAW_SPRITE and no runtime texture dictionary
 // (client/natives_fivem.inc), and the game's Scaleform movies (docs/ENGINE-ADDRESSES.md) show a movie, not a picture that changes. So
@@ -12,6 +12,10 @@
 // over the back buffer with premultiplied alpha. The picture then is part of the game's frame: exclusive fullscreen,
 // recordings and OBS's Game Capture see the pages.
 //
+// The interface (F8, the HUD, the chat: all that the plugins draw with ViceHook's drawRect / drawText / drawImage) goes
+// the same way: ViceHook paints it and hands its picture over (overlaySink, third_party/vicehook-patches), and it is
+// drawn over the pages. While this cannot draw, or with a ViceHook without that, its window shows it as before.
+//
 // Every failure (the game is not Direct3D 12, no Present seen, no queue found, a format we do not draw on, the device
 // removed, an exception) turns this off for the session with one line in vimp.log, and nui_surface.cpp shows the
 // pages in its layered window instead; if that fails too, the window mode (nui.cpp). See Fallback below.
@@ -21,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 #include "frame_format.h"
 
 #include "nui_surface.h"
@@ -60,6 +65,56 @@ inline Upload uploadFor(const nuisurf::Rect& r, uint32_t stride) {
 inline void copyRows(const uint8_t* slot, uint32_t stride, uint8_t* dst, const Upload& u) {
     const uint8_t* s = slot + u.srcOffset;
     for (uint32_t y = 0; y < u.h; ++y) std::memcpy(dst + static_cast<size_t>(y) * u.pitch, s + static_cast<size_t>(y) * stride, u.rowBytes);
+}
+
+// ---- the interface's picture: which parts changed --------------------------------------------------------------
+// What changes in it is small and far apart (a clock in one corner, the chat in another), so one rectangle around
+// everything would be most of the screen at each frame. The change is kept per band of 64 rows instead.
+struct Bands {
+    static constexpr int kRows = 64, kCols = 64;
+    struct Span { int l = 0, r = 0; };
+    std::vector<Span> spans;
+    int w = 0, h = 0;
+
+    void reset(int width, int height, bool all) {
+        w = width;
+        h = height;
+        spans.assign(static_cast<size_t>((h + kRows - 1) / kRows), all ? Span{0, w} : Span{});
+    }
+    void add(int y, int l, int r) {
+        Span& s = spans[static_cast<size_t>(y / kRows)];
+        s = s.l == s.r ? Span{l, r} : Span{std::min(s.l, l), std::max(s.r, r)};
+    }
+    // The changed rectangles; equal bands one under the other are one. Empties it.
+    void take(std::vector<nuisurf::Rect>& out) {
+        out.clear();
+        for (size_t i = 0; i < spans.size(); ++i) {
+            const Span s = spans[i];
+            spans[i] = Span{};
+            if (s.l == s.r) continue;
+            const int top = static_cast<int>(i) * kRows, bottom = std::min(h, top + kRows);
+            if (!out.empty() && out.back().bottom == top && out.back().left == s.l && out.back().right == s.r) out.back().bottom = bottom;
+            else out.push_back(nuisurf::Rect{s.l, top, s.r, bottom});
+        }
+    }
+};
+
+// Copies what differs inside `d` from `src` to `dst` (both w x h BGRA, rows without a gap) and marks it.
+inline void copyChanged(uint8_t* dst, const uint8_t* src, const nuisurf::Rect& d, Bands& bands) {
+    const size_t stride = static_cast<size_t>(bands.w) * 4;
+    const int x0 = std::max(0, d.left) / Bands::kCols * Bands::kCols, x1 = std::min<int>(bands.w, d.right);
+    for (int y = std::max<int>(0, d.top); y < std::min<int>(bands.h, d.bottom); ++y) {
+        int l = 0, r = 0;
+        for (int x = x0; x < x1; x += Bands::kCols) {
+            const int n = std::min(Bands::kCols, bands.w - x);
+            const size_t at = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4;
+            if (std::memcmp(dst + at, src + at, static_cast<size_t>(n) * 4) == 0) continue;
+            std::memcpy(dst + at, src + at, static_cast<size_t>(n) * 4);
+            if (l == r) l = x;
+            r = x + n;
+        }
+        if (l != r) bands.add(y, l, r);
+    }
 }
 
 // ---- premultiplied colour -------------------------------------------------------------------------------------
@@ -240,7 +295,7 @@ bool install(std::string& why);
 bool active();
 // The last Present (GetTickCount64) at which the drawing was ready, whether a page was shown or not (0: never).
 uint64_t lastReady();
-// Frames drawn with a page on them.
+// Frames drawn with a page or the interface on them.
 uint32_t draws();
 
 // Local, opt-in capture from the script/F8 thread. profileJson() is called after stopProfile().
@@ -254,6 +309,8 @@ std::string gpuDiagnosticCommand(const std::string& action);
 // Stops drawing and puts the vtables back, then hands over the triple buffer's reader slot it held for picture
 // generation `gen` (0: none). On the pages' thread.
 void disable(uint32_t& gen, uint32_t& front);
+// Takes the interface's picture from ViceHook from now on (after install). False: this ViceHook keeps it in its window.
+bool takeOverlay();
 // vimp.asi is being unloaded (DllMain): the vtables are put back, nothing is released.
 void stop();
 

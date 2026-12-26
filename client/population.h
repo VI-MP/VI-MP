@@ -42,7 +42,7 @@ struct State {
     int beforePeds = 0, beforeVehs = 0;  // within 150 m just before a clear, for "cleared: N fewer"
     bool oneSecLogged = true;
     bool roadsOff = false;
-    uint64_t joinedAt = 0;  // when a server let us in (roadsMayGo)
+    uint64_t joinedAt = 0, joined = 0;  // when a server let us in, and the session it was (roadsMayGo)
     bool ownTraffic = false;
     int howSaid = 0;  // people and traffic: none, our own or shared, as last logged
 } g;
@@ -118,22 +118,23 @@ void count(Ped me, const char* when) {
     logf("population: %d people, %d vehicles within 150 m (pools %d, %d) (%s)", peds, vehs, pedsAll, vehsAll, when);
 }
 
-// VI's own switches for traffic; guarded (verified in ViceHook sdk/inc/natives.h).
+// VI's own switches for traffic; guarded (verified in client/host/natives.h).
 bool guardedRoads(bool disable) {
     __try {
-        vh::invoke<void>(0x577DA37A39233D5Cull, disable ? TRUE : FALSE, disable ? TRUE : FALSE);  // DISABLE_AMBIENT_ROAD_POPULATION
+        gta::invoke<void>(0x577DA37A39233D5Cull, disable ? TRUE : FALSE, disable ? TRUE : FALSE);  // DISABLE_AMBIENT_ROAD_POPULATION
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 // DISABLE_AMBIENT_ROAD_POPULATION is not called until the server has had time to say whether there is traffic: a server
-// with it had the roads turned off and on again at every start, and what the game does with that is not known.
+// with it had the roads turned off and on again at every start, and the game parked no more cars after that: 119 around us
+// before a server's restart, 0 to 2 after it (25 Dec 2026). By session: joining again can take less than a frame.
 constexpr uint64_t kRoadsWaitMs = 15000;
 bool roadsMayGo(uint64_t now) {
-    if (g_myId < 0) {
-        g.joinedAt = 0;
-        return false;
+    if (g_myId < 0) return false;
+    if (g.joined != g_session) {
+        g.joined = g_session;
+        g.joinedAt = now;
     }
-    if (!g.joinedAt) g.joinedAt = now;
     return now - g.joinedAt >= kRoadsWaitMs;
 }
 bool guardedRoadsOff() { return guardedRoads(true); }
@@ -148,13 +149,13 @@ struct Empty {
 
 bool guardedPopSphere(int& id) {
     __try {
-        id = vh::invoke<int>(kInsertPopSphere, Vector3{}, 30000.0f, 0.0f, 0.0f, FALSE, FALSE);
+        id = gta::invoke<int>(kInsertPopSphere, Vector3{}, 30000.0f, 0.0f, 0.0f, FALSE, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedRemovePopSphere(int id) {
     __try {
-        vh::invoke<void>(kRemovePopSphere, id, FALSE);
+        gta::invoke<void>(kRemovePopSphere, id, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -163,21 +164,42 @@ bool guardedGenerators(bool on) {
     lo.x = lo.y = -30000.0f, lo.z = -2000.0f;
     hi.x = hi.y = 30000.0f, hi.z = 5000.0f;
     __try {
-        vh::invoke<void>(kGeneratorsInArea, lo, hi, on ? TRUE : FALSE, FALSE);
+        gta::invoke<void>(kGeneratorsInArea, lo, hi, on ? TRUE : FALSE, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Another player's game fills the street around us with cars (npcowner::yieldsAround), for kTheirsMs: then ours makes none
+// by every means of a server without traffic. The densities alone left it making them: some 180 cars of its own in the
+// pool, and their drivers deleted 1,000 a minute (24 Dec 2026).
+constexpr uint64_t kTheirsMs = 3000;
+struct Theirs {
+    bool on = false;
+    uint64_t since = 0;
+} g_theirs;
+bool carsTheirs() { return g_theirs.on; }
+void theirsStep(uint64_t now) {
+    const bool is = trafficsync::yieldsAround();
+    if (is == g_theirs.on) {
+        g_theirs.since = now;
+        return;
+    }
+    if (now - g_theirs.since < kTheirsMs) return;
+    g_theirs.on = is;
+    g_theirs.since = now;
+    logf("population: the cars around us are %s", is ? "another player's game's: ours makes none" : "ours to make again");
+}
+
 // Whether our game makes people and cars, to share or of its own.
 bool people() { return npcsync::makes() || npcsync::local(); }
-bool driving() { return trafficsync::local() || (trafficsync::makes() && trafficsync::drivenActive()); }
-bool parking() { return trafficsync::local() || (trafficsync::makes() && trafficsync::parkedActive()); }
+bool driving() { return trafficsync::local() || (trafficsync::makes() && trafficsync::drivenActive() && !carsTheirs()); }
+bool parking() { return trafficsync::local() || (trafficsync::makes() && trafficsync::parkedActive() && !carsTheirs()); }
 
 // Once the world is up, and again with every clear (the generators; the sphere stays).
 void emptyWorld() {
     if (g_empty.sphere < 0 && !g_empty.sphereBroken && !people() && !driving() && !parking()) {
         int id = -1;
-        if (!nativeExists(kInsertPopSphere)) {
+        if (!vimp::gamehost::has_native({kInsertPopSphere})) {
             g_empty.sphereBroken = true;
             logf("population: _INSERT_POP_MULTIPLIER_SPHERE is not in this game: no population sphere");
         } else if (!guardedPopSphere(id)) {
@@ -198,11 +220,11 @@ void emptyWorld() {
     }
     if (!g_empty.generatorsBroken) {
         if (parking()) {
-            if (g_empty.said && nativeExists(kGeneratorsInArea) && guardedGenerators(true)) {
+            if (g_empty.said && vimp::gamehost::has_native({kGeneratorsInArea}) && guardedGenerators(true)) {
                 g_empty.said = false;
                 logf("population: parked cars are made: vehicle generators re-enabled");
             }
-        } else if (!nativeExists(kGeneratorsInArea)) {
+        } else if (!vimp::gamehost::has_native({kGeneratorsInArea})) {
             g_empty.generatorsBroken = true;
             logf("population: SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA is not in this game: parked cars stay");
         } else if (!guardedGenerators(false)) {
@@ -217,15 +239,15 @@ void emptyWorld() {
 
 bool guardedVehicleRange() {
     __try {
-        vh::invoke<void>(0xFA3FF61B2CBDA50Cull, 0.0f);  // SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME
+        gta::invoke<void>(0xFA3FF61B2CBDA50Cull, 0.0f);  // SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void clearAround(Ped me) {
     // The car we sit in is ours to keep.
-    if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
-        Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+    if (pedread::read(me, pedread::State::in_any_vehicle)) {
+        Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         if (v.valid()) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     }
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
@@ -239,31 +261,32 @@ void clearAround(Ped me) {
 // The boats, police cars and trains the game sends out by itself: only in a traffic of our own (shared, the trains are
 // trainsync.h's, and nobody shares the others).
 void randoms(bool on) {
-    vh::invoke<void>(0x817D5675EEA93911ull, on ? TRUE : FALSE);  // SET_RANDOM_TRAINS
-    vh::invoke<void>(0xB1C924780BB2BB92ull, on ? TRUE : FALSE);  // SET_RANDOM_BOATS
-    vh::invoke<void>(0xFDB2AC92EFD1974Dull, on ? TRUE : FALSE);  // SET_CREATE_RANDOM_COPS
+    gta::invoke<void>(0x817D5675EEA93911ull, on ? TRUE : FALSE);  // SET_RANDOM_TRAINS
+    gta::invoke<void>(0xB1C924780BB2BB92ull, on ? TRUE : FALSE);  // SET_RANDOM_BOATS
+    gta::invoke<void>(0xFDB2AC92EFD1974Dull, on ? TRUE : FALSE);  // SET_CREATE_RANDOM_COPS
 }
 
 // Every frame, from tick().
 void step(Ped me, uint64_t now) {
+    const bool wasTheirs = carsTheirs();
+    theirsStep(now);
+    if (carsTheirs() && !wasTheirs && !g_empty.generatorsBroken && vimp::gamehost::has_native({kGeneratorsInArea}) && guardedGenerators(false))
+        g_empty.said = true;  // back on below, with parking()
     // None where another player's game fills the street around us: its copies are there (npcowner::yieldsAround).
     const float d = people() && !npcsync::yieldsAround() ? g_cfg.npcDensity : 0.0f;
     PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
     PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
-    vh::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME (rage.tools)
+    gta::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME (rage.tools)
     // People or traffic made: no population sphere (world_sweep and densities handle the rest).
     if ((people() || driving() || parking()) && g_empty.sphere >= 0) {
-        bool ok = nativeExists(kRemovePopSphere) && guardedRemovePopSphere(g_empty.sphere);
+        bool ok = vimp::gamehost::has_native({kRemovePopSphere}) && guardedRemovePopSphere(g_empty.sphere);
         logf("population: people or traffic made: the population sphere %d %s", g_empty.sphere, ok ? "removed" : "could not be removed");
         g_empty.sphere = -1;
     }
     const bool driven = driving(), parked = parking();
-    const bool theirs = trafficsync::yieldsAround();
-    const float vd = driven && !theirs ? g_cfg.trafficDensity : 0.0f, pd = parked && !theirs ? g_cfg.trafficDensity : 0.0f;
-    VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
-    VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
-    VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(pd);
-    if (parked && g_empty.said && !g_empty.generatorsBroken && nativeExists(kGeneratorsInArea) &&
+    const float vd = driven ? g_cfg.trafficDensity : 0.0f, pd = parked ? g_cfg.trafficDensity : 0.0f;
+    vimp::gamehost::set_vehicle_density_this_frame(vd, vd, pd);
+    if (parked && g_empty.said && !g_empty.generatorsBroken && vimp::gamehost::has_native({kGeneratorsInArea}) &&
         guardedGenerators(true)) {
         g_empty.said = false;
         logf("population: parked cars are made: vehicle generators re-enabled");
@@ -279,7 +302,8 @@ void step(Ped me, uint64_t now) {
             rangeOk = false;
             logf("population: SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME failed (guarded); not called again");
         }
-        if (!g.roadsOff && roadsMayGo(now)) {
+        // Not under another player's street: when they go ours parks cars again (see roadsMayGo).
+        if (!g.roadsOff && !carsTheirs() && roadsMayGo(now)) {
             g.roadsOff = true;
             logf("population: DISABLE_AMBIENT_ROAD_POPULATION %s", guardedRoadsOff() ? "called" : "failed (guarded)");
         }
@@ -299,10 +323,10 @@ void step(Ped me, uint64_t now) {
         static const char* const kHow[] = {"none", "of our own", "shared"};
         g.howSaid = how;
         logf("population: people %s (%g of 100), traffic %s (%g of 100)", kHow[how % 3], people() ? g_cfg.npcDensity * 100.0f : 0.0f,
-             kHow[how / 3], driven || parked ? g_cfg.trafficDensity * 100.0f : 0.0f);
+             kHow[how / 3], own || trafficsync::makes() ? g_cfg.trafficDensity * 100.0f : 0.0f);
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (!up) {
         g.upSince = 0;
         return;

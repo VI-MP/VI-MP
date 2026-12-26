@@ -161,7 +161,7 @@ bool takeLeave() { return g_leave.exchange(false); }
 
 // On the script thread: the game's language, which can change in its settings.
 void readLanguage() {
-    const uint32_t l = vh::invoke<uint32_t>(0x397CA033246E825Aull);  // GET_CURRENT_LANGUAGE
+    const uint32_t l = gta::invoke<uint32_t>(0x397CA033246E825Aull);  // GET_CURRENT_LANGUAGE
     if (g_language.exchange(l) == l) return;
     const std::string_view locale = pausemenu_lang::localeOf(l);
     logf("pause menu: the game's language is %.*s (0x%08X): entries in %s", static_cast<int>(locale.size()),
@@ -202,7 +202,8 @@ void start() {
     pausemenu::Hooks h;
     h.pages = pages;
     h.event = event;
-    if (pausemenu::start(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
+    if (pausemenu::start(reinterpret_cast<uintptr_t>(vimp::host::gameBase()),
+                         ::vimp::gamehost::runtime_info().game_build_stamp(), [](const char* line) { logf("%s", line); },
                          std::move(h)) &&
         kShowList && !lobby::g_readAt)
         lobby::refresh();

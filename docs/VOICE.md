@@ -77,7 +77,7 @@ Switch back to PTT and speak. Compare `voice=0`: neither capture nor playback.
 
 ### Settings (F2, and the launcher)
 
-The F2 menu's *Microphone and speakers* rows:
+The *Microphone and speakers* rows of the Shift + F2 menu (the launcher's Settings, which F2 opens in the game, has them too):
 - choose the microphone and the speakers from Windows' list (read again each time the menu opens);
 - show the microphone's level live (the tick is where `open` mode starts talking);
 - *Hear yourself*: your microphone in your headphones, only for you, off when the menu closes;

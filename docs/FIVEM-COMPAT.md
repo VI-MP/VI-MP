@@ -393,13 +393,14 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
 | `server_only`, `lua54`, `game`, `fx_version`, `this_is_a_map` | Accept without complaining. `game 'gta5'` must not prevent loading |
-| `@resource/file.lua` in `shared_script` | This is how ox_lib is loaded. The server runs it (from 0.2.9-beta.2; before, it was not found); it is dropped on the client side today: it has to be sent |
+| `@resource/file.lua` in `shared_script` | This is how ox_lib is loaded. The server runs it (from 0.2.9-beta.2; before, it was not found). The client gets it when the other resource sends that file to players itself ([SERVER-API.md](SERVER-API.md)) |
 | Cached, verified download | Pending |
 
 **Needs research.**
 
 - `data_file` and the `stream/` folder: in FiveM they load models, maps, `handling.meta` and `vehicles.meta`. In
-  GTA VI the formats are different and there are no tools. Added cars and maps stay out until that base exists.
+  GTA VI the formats are different. A car converted to the game's own formats can be added
+  ([MAPS.md](MAPS.md#vehicles-with-a-model-of-their-own)); `data_file` still loads nothing.
 - `loadscreen`: depends on NUI.
 - FiveM's system resources (`sessionmanager`, `spawnmanager`, `mapmanager`, `chat`, `hardcap`, `baseevents`) come
   from `cfx-server-data`. Their licence has to be checked. Several resources require them as a dependency
@@ -499,8 +500,8 @@ the server and a distance filter. Cars are in progress.
   the server uses the vehicle network id. A server assignment takes priority over owner changes.
   Vehicle mods (`SetVehicleMod`, `ToggleVehicleMod`...) are numbered per type and model in GTA V. GTA VI has items in
   slots instead, by hash: `GetVehicleTuning` and `SetVehicleTuningPart` and, on the server, `SetVehicleTuningParts`.
-  `GetIsVehicleEngineRunning` neither: `kEngineOn` only says that the owner sits in a vehicle whose engine is not
-  wrecked.
+  `GetIsVehicleEngineRunning` is not offered yet: games up to 0.3.9 only say with `kEngineOn` that the owner sits in a
+  vehicle whose engine is not wrecked; later ones say whether it runs (`kEngineKnown`).
   Server resources can also enumerate the same ped and vehicle snapshots with
   `GetGamePool('CPed')` and `GetGamePool('CVehicle')`. This does not enumerate local game entities
   or provide client-side pool access.
@@ -584,7 +585,7 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 
 ## Proposed order
 
-1. `@resource/file` on the client (manifest as real Lua and hot stop of resources: done).
+1. `@resource/file` on the client: done (manifest as real Lua and hot stop of resources too).
 2. `playerConnecting` with deferrals: done (`docs/RESOURCES.md`).
 3. The server's entity registry, network identifiers and routing buckets.
 4. CfxLua with native vectors: done.

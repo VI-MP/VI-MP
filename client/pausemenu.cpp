@@ -44,7 +44,7 @@ bool g_hooked = false;  // this copy made the two hooks
 uint8_t* g_base = nullptr;
 
 // ---- the hub: one per game, whatever copy of vimp.asi hooked -------------------------------------------------------
-// ViceHook reloads its plugins once the world is up, and the copy it unloads may stay in memory (seen 2026-12-18: two
+// A loader may load vimp.asi again, and the copy it unloads may stay in memory (seen 2026-12-18 with ViceHook: two
 // vimp.asi in the game, the first never let go). Its hooks then stay too. So the hooks only call through a small
 // table the whole game shares, found by a named mapping of this process, and the newest copy puts its own two
 // functions there: the menu is always the live copy's. Only raw bytes cross it (each copy has its own heap).
@@ -249,13 +249,13 @@ bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks) {
         return false;
     }
     if (!made && hub->owner) {
-        // A copy before us hooked and stays in memory (ViceHook's reload): its hooks now call us.
+        // A copy before us hooked and stays in memory (a loader's reload): its hooks now call us.
         hub->owner = selfModule();
         hub->decode = ourDecode;
         hub->build = ourBuild;
         g_hub = hub;
         g_on = true;
-        say("pause menu: on: taken over from the vimp.asi loaded before (still in memory after ViceHook's reload)");
+        say("pause menu: on: taken over from the vimp.asi loaded before (still in memory)");
         return true;
     }
     g_hub = hub;

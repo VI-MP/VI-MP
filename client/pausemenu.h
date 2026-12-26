@@ -34,10 +34,10 @@ struct Hooks {
     std::function<void(const pm::Event&)> event;   // an entry of the last pages built was selected or stepped
 };
 
-// gameBase: the game's module; build: getGameVersion(). False (and logged) when it stays off.
+// gameBase: the game's module; build: its build stamp. False (and logged) when it stays off.
 bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks);
 bool on();
-// The game's functions back as they were: before vimp.asi goes while the game goes on (ViceHook's reload).
+// The game's functions back as they were: before vimp.asi goes while the game goes on.
 void stop();
 
 }  // namespace pausemenu

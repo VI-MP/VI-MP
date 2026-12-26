@@ -61,6 +61,8 @@ int main() {
 
     const float me[3] = {0, 0, 0}, still[3] = {0, 0, 0}, fast[3] = {27.8f, 0, 0}, away[3] = {-27.8f, 0, 0};
     const float ahead[3] = {80, 0, 0}, behind[3] = {-40, 0, 0}, beside[3] = {0, 5, 0};
+    check(givesWay(150.0f * 150.0f, 100.0f * 100.0f), "the game's cars are full: a far copy goes for a nearer car");
+    check(!givesWay(110.0f * 110.0f, 100.0f * 100.0f) && !givesWay(50.0f * 50.0f, 100.0f * 100.0f), "not for one as far, or farther");
     check(leadDist2(me, still, behind, still) < leadDist2(me, still, ahead, still), "standing: the nearest first");
     check(leadDist2(me, fast, ahead, still) < leadDist2(me, fast, behind, still), "at 100 km/h: what is ahead first");
     check(leadDist2(me, fast, beside, fast) == 25.0f, "a car driving with us is as near as it looks");

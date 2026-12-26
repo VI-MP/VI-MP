@@ -161,8 +161,8 @@ function GetCurrentServerEndpoint() end
 ---@return string #'dui_' and the number.
 function GetDuiHandle(dui) end
 
---- Reads the two controller sticks from ViceHook in the range -1 to 1.
---- Returns nil when the game lacks focus, no controller is connected or ViceHook lacks pad support. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients.
+--- Reads the two controller sticks in the range -1 to 1.
+--- Returns nil when the game lacks focus or no controller is connected. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients.
 ---@return number|nil #Left stick horizontal axis, positive right.
 ---@return number|nil #Left stick vertical axis, positive up.
 ---@return number|nil #Right stick horizontal axis, positive right.
@@ -268,7 +268,7 @@ function GetVehicleCurrentRpm(vehicle) end
 --- Reads a vehicle's engine and gearbox.
 --- Read-only, build 1.0.2.1. turbo is the level of its sound, not a pressure.
 ---@param vehicle integer #Local vehicle handle.
----@return table|nil #gear, nextGear (-1 reverse), gears, hasReverse, ratios, finalDrive, clutch, rpm, idleRpm, maxRpm, load, temperature, electric, turbo; nil on failure.
+---@return table|nil #gear, nextGear (-1 reverse), gears, hasReverse, ratios, finalDrive, clutch, slipping, wheelRpm, rpm, idleRpm, maxRpm, load, temperature, electric, turbo; nil on failure.
 ---@return string|nil #Reason if the read failed.
 function GetVehicleDrivetrain(vehicle) end
 
@@ -653,7 +653,7 @@ function RebuildPlayerOutfit() end
 function RegisterClientCallback(name, fn) end
 
 --- Binds a keyboard key to a client command registered with RegisterCommand().
---- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
+--- Avoid F5-F10 (game layer / VODKA), and OEM_3/` (the native console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
 ---@param description string #Human-readable key description.
 ---@param defaultMapper string #Input mapper ('keyboard'; pad and mouse not yet supported).
@@ -928,6 +928,14 @@ function SetPlayerOutfitRefs(snapshot) end
 ---@param state? string #Optional second line, up to 128 characters. Omit to clear the previous state.
 function SetRichPresence(text, state) end
 
+--- Holds a vehicle's clutch open or slipping.
+--- It lapses after 250 ms: call it every frame. One vehicle at a time, build 1.0.2.1; nothing is sent to other players.
+---@param vehicle integer #Local vehicle handle.
+---@param clutch number #0.0 open to 1.0 engaged; 1.0 gives it back to the game.
+---@return boolean #True if the clutch is held, or given back.
+---@return string|nil #Reason if it failed.
+function SetVehicleClutch(vehicle, clutch) end
+
 --- Sets a locally controlled tank to a fraction of its capacity.
 --- Local fuel only (build 1.0.2.1); no network synchronization or persistence.
 ---@param vehicle integer #Local vehicle handle.
@@ -1014,6 +1022,222 @@ function SetVimpPhonePose(state) end
 --- With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.
 function ShutdownLoadingScreenNui() end
 
+--- Starts a looped particle effect at a place, for everyone near.
+--- Name the asset with UseParticleFxAsset before each start. It goes on until StopParticleFxLooped or RemoveParticleFx, or until the resource stops. The players near this one see it too, at most 8 at once.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param x number #X in meters.
+---@param y number #Y in meters.
+---@param z number #Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return integer #Its handle, 0 when it did not start.
+---@return string|nil #Why it did not start.
+function StartNetworkedParticleFxLoopedAtCoord(effect, x, y, z, rotX, rotY, rotZ, scale, flipX, flipY, flipZ) end
+
+--- Starts a looped particle effect on an entity, for everyone near.
+--- Name the asset with UseParticleFxAsset before each start. It goes on until StopParticleFxLooped or RemoveParticleFx, or until the resource stops. The players near this one see it too, at most 8 at once. The entity must be a player or a shared car or person.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param entity VimpEntityHandle #What it is on.
+---@param offX number #Offset X in meters.
+---@param offY number #Offset Y in meters.
+---@param offZ number #Offset Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return integer #Its handle, 0 when it did not start.
+---@return string|nil #Why it did not start.
+function StartNetworkedParticleFxLoopedOnEntity(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, scale, flipX, flipY, flipZ) end
+
+--- Starts a looped particle effect on a bone of an entity, for everyone near.
+--- Name the asset with UseParticleFxAsset before each start. It goes on until StopParticleFxLooped or RemoveParticleFx, or until the resource stops. The players near this one see it too, at most 8 at once. The entity must be a player or a shared car or person.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param entity VimpEntityHandle #What it is on.
+---@param offX number #Offset X in meters.
+---@param offY number #Offset Y in meters.
+---@param offZ number #Offset Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param boneIndex integer #The bone's index; -1 for none.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return integer #Its handle, 0 when it did not start.
+---@return string|nil #Why it did not start.
+function StartNetworkedParticleFxLoopedOnEntityBone(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, boneIndex, scale, flipX, flipY, flipZ) end
+
+--- Plays a particle effect once at a place, for everyone near.
+--- Name the asset with UseParticleFxAsset before each start. The players near this one see it too, at most 20 a second.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param x number #X in meters.
+---@param y number #Y in meters.
+---@param z number #Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return boolean #True once the game was asked for it.
+---@return string|nil #Why it did not start.
+function StartNetworkedParticleFxNonLoopedAtCoord(effect, x, y, z, rotX, rotY, rotZ, scale, flipX, flipY, flipZ) end
+
+--- Plays a particle effect once on an entity, for everyone near.
+--- Name the asset with UseParticleFxAsset before each start. The players near this one see it too, at most 20 a second. The entity must be a player or a shared car or person.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param entity VimpEntityHandle #What it is on.
+---@param offX number #Offset X in meters.
+---@param offY number #Offset Y in meters.
+---@param offZ number #Offset Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return boolean #True once the game was asked for it.
+---@return string|nil #Why it did not start.
+function StartNetworkedParticleFxNonLoopedOnEntity(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, scale, flipX, flipY, flipZ) end
+
+--- Plays a particle effect once on a bone of an entity, for everyone near.
+--- Name the asset with UseParticleFxAsset before each start. The players near this one see it too, at most 20 a second. The entity must be a player or a shared car or person.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param entity VimpEntityHandle #What it is on.
+---@param offX number #Offset X in meters.
+---@param offY number #Offset Y in meters.
+---@param offZ number #Offset Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param boneIndex integer #The bone's index; -1 for none.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return boolean #True once the game was asked for it.
+---@return string|nil #Why it did not start.
+function StartNetworkedParticleFxNonLoopedOnEntityBone(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, boneIndex, scale, flipX, flipY, flipZ) end
+
+--- Starts a looped particle effect at a place, in this game only.
+--- Name the asset with UseParticleFxAsset before each start. It goes on until StopParticleFxLooped or RemoveParticleFx, or until the resource stops.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param x number #X in meters.
+---@param y number #Y in meters.
+---@param z number #Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return integer #Its handle, 0 when it did not start.
+---@return string|nil #Why it did not start.
+function StartParticleFxLoopedAtCoord(effect, x, y, z, rotX, rotY, rotZ, scale, flipX, flipY, flipZ) end
+
+--- Starts a looped particle effect on an entity, in this game only.
+--- Name the asset with UseParticleFxAsset before each start. It goes on until StopParticleFxLooped or RemoveParticleFx, or until the resource stops.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param entity VimpEntityHandle #What it is on.
+---@param offX number #Offset X in meters.
+---@param offY number #Offset Y in meters.
+---@param offZ number #Offset Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return integer #Its handle, 0 when it did not start.
+---@return string|nil #Why it did not start.
+function StartParticleFxLoopedOnEntity(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, scale, flipX, flipY, flipZ) end
+
+--- Starts a looped particle effect on a bone of an entity, in this game only.
+--- Name the asset with UseParticleFxAsset before each start. It goes on until StopParticleFxLooped or RemoveParticleFx, or until the resource stops.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param entity VimpEntityHandle #What it is on.
+---@param offX number #Offset X in meters.
+---@param offY number #Offset Y in meters.
+---@param offZ number #Offset Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param boneIndex integer #The bone's index; -1 for none.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return integer #Its handle, 0 when it did not start.
+---@return string|nil #Why it did not start.
+function StartParticleFxLoopedOnEntityBone(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, boneIndex, scale, flipX, flipY, flipZ) end
+
+--- Plays a particle effect once at a place, in this game only.
+--- Name the asset with UseParticleFxAsset before each start.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param x number #X in meters.
+---@param y number #Y in meters.
+---@param z number #Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return boolean #True once the game was asked for it.
+---@return string|nil #Why it did not start.
+function StartParticleFxNonLoopedAtCoord(effect, x, y, z, rotX, rotY, rotZ, scale, flipX, flipY, flipZ) end
+
+--- Plays a particle effect once on an entity, in this game only.
+--- Name the asset with UseParticleFxAsset before each start.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param entity VimpEntityHandle #What it is on.
+---@param offX number #Offset X in meters.
+---@param offY number #Offset Y in meters.
+---@param offZ number #Offset Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return boolean #True once the game was asked for it.
+---@return string|nil #Why it did not start.
+function StartParticleFxNonLoopedOnEntity(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, scale, flipX, flipY, flipZ) end
+
+--- Plays a particle effect once on a bone of an entity, in this game only.
+--- Name the asset with UseParticleFxAsset before each start.
+---@param effect string|integer #The effect's name in the asset, or its hash.
+---@param entity VimpEntityHandle #What it is on.
+---@param offX number #Offset X in meters.
+---@param offY number #Offset Y in meters.
+---@param offZ number #Offset Z in meters.
+---@param rotX number #Turn around X in degrees.
+---@param rotY number #Turn around Y in degrees.
+---@param rotZ number #Turn around Z in degrees.
+---@param boneIndex integer #The bone's index; -1 for none.
+---@param scale number #Above 0, at most 100.
+---@param flipX boolean #Turns the X axis over.
+---@param flipY boolean #Turns the Y axis over.
+---@param flipZ boolean #Turns the Z axis over.
+---@return boolean #True once the game was asked for it.
+---@return string|nil #Why it did not start.
+function StartParticleFxNonLoopedOnEntityBone(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, boneIndex, scale, flipX, flipY, flipZ) end
+
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.
 ---@param eventName string #Server event name.
@@ -1061,13 +1285,23 @@ function TriggerServerEventInternal(eventName, payload, len) end
 ---@param name string #Callback type to remove.
 function UnregisterRawNuiCallback(name) end
 
+--- Names the asset the next particle effect comes from.
+--- Load it first with RequestNamedPtfxAsset and wait for HasNamedPtfxAssetLoaded. Name it again before each start.
+---@param asset string|integer #The asset's name or its hash.
+function UseParticleFxAsset(asset) end
+
+--- Names the asset the next particle effect comes from.
+--- Load it first with RequestNamedPtfxAsset and wait for HasNamedPtfxAssetLoaded. Name it again before each start.
+---@param asset string|integer #The asset's name or its hash.
+function UseParticleFxAssetNextCall(asset) end
+
 --- Whether the server's loading screen page still covers the game.
 --- VI:MP's own. FiveM's GetIsLoadingScreenActive() is the game's native.
 ---@return boolean #Whether the server's loading screen still shows.
 function VimpIsLoadingScreenShown() end
 
 --- Client runtime catalogue seed. Game-native names: ScriptHook VI NativeDB
---- (CC BY 4.0, https://github.com/modpapi/scripthook-vi), via ViceHook.
+--- (CC BY 4.0, https://github.com/modpapi/scripthook-vi).
 --- Adapted here to VI:MP Lua ABI and editor annotations.
 
 --- Client native from the runtime catalogue (corroborated).

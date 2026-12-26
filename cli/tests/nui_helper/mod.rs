@@ -1,4 +1,5 @@
-//! The game's side of a real `vimp nui` (WebView2): the socket vimp.asi has with it (client/nui.cpp).
+//! The game's side of a real `vimp nui` (WebView2, or CEF with VIMP_TEST_NUI_EXE): the socket vimp.asi has with it
+//! (client/nui.cpp).
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -26,7 +27,9 @@ impl Helper {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let data = std::env::temp_dir().join(format!("vimp-nui-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&data).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_vimp"))
+        // VIMP_TEST_NUI_EXE: another helper with the same arguments, such as the CEF one (nui-cef\vimp_nui_game.exe).
+        let exe = std::env::var_os("VIMP_TEST_NUI_EXE").filter(|v| !v.is_empty()).unwrap_or_else(|| env!("CARGO_BIN_EXE_vimp").into());
+        let mut child = Command::new(exe)
             .args(["nui", "--port", &listener.local_addr().unwrap().port().to_string()])
             .args(["--pid", &std::process::id().to_string(), "--surface"])
             .args(args)
@@ -62,12 +65,17 @@ impl Helper {
 
     /// The next frame of `kind`; the others wait their turn. All are printed, so a failure shows them.
     pub fn next(&mut self, kind: u8) -> Vec<String> {
-        if let Some(at) = self.waiting.iter().position(|(k, _)| *k == kind) {
-            return self.waiting.remove(at).1;
+        self.next_of(&[kind]).1
+    }
+
+    /// The next frame of any of `kinds`, with its kind.
+    pub fn next_of(&mut self, kinds: &[u8]) -> (u8, Vec<String>) {
+        if let Some(at) = self.waiting.iter().position(|(k, _)| kinds.contains(k)) {
+            return self.waiting.remove(at);
         }
         loop {
             let mut len = [0; 4];
-            self.game.read_exact(&mut len).unwrap_or_else(|e| panic!("no frame {kind} came: {e}"));
+            self.game.read_exact(&mut len).unwrap_or_else(|e| panic!("no frame {kinds:?} came: {e}"));
             let mut body = vec![0; u32::from_le_bytes(len) as usize];
             self.game.read_exact(&mut body).unwrap();
             let (mut p, mut fields) = (&body[1..], Vec::new());
@@ -77,8 +85,8 @@ impl Helper {
                 p = &p[4 + n..];
             }
             println!("{} {fields:?}", body[0]);
-            if body[0] == kind {
-                return fields;
+            if kinds.contains(&body[0]) {
+                return (body[0], fields);
             }
             self.waiting.push((body[0], fields));
         }

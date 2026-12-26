@@ -7,7 +7,7 @@ that is not listed here. (Still to be moved in: the addresses of `client/native_
 and `client/pendingguard.h`, which carry their own notes today.)
 
 - **Build:** Xbox Series `game_scarlett_master.exe` 1.0.2.1. PE timestamp `0x6AF783D4` (1794606036, the number in
-  ViceHook's `natives-1794606036.json`), `SizeOfImage` `0x0B06D000`, preferred base `0x140000000`.
+  `client/host/data/natives-1794606036.json`), `SizeOfImage` `0x0B06D000`, preferred base `0x140000000`.
 - **RVA:** every address below is relative to the image base of the running game (`GetModuleHandle(nullptr)`).
 - **Status column:** *source* = taken from the project named, not yet run by us; *seen* = VI:MP ran it in the game
   (say in which version).
@@ -106,7 +106,7 @@ This keeps body geometry separate from engine, tyre and component repairs.
 ## Vehicle drivetrain
 
 `client/drivetrainread.h` reads the engine and the gearbox for `GetVehicleDrivetrain`, holding the script lock like the
-car controls of `client/animsync.h`. It never writes. The components, offsets and the turbo's sound part come from
+car controls of `client/animsync.h`. Reading never writes; `SetVehicleClutch` does, as told below the table. The components, offsets and the turbo's sound part come from
 [Kerosene's drivetrain_car.cpp](https://github.com/ACDevkit/Kerosene/blob/b7c889337af42b31fd467815cd65faa8f42b17cd/src/drivetrain_car.cpp) (0.14.5). The signatures
 below were read from the local 1.0.2.1 image. A failed check of the first four turns the function off; of the others,
 only `turbo`.
@@ -119,6 +119,16 @@ only `turbo`.
 | 0x03CFD7A0 | The game's own read of an engine's +0x68. Never called: it confirms the offset. | seen, development build on 0.3.8 |
 | 0x0506C3D0 | Vehicle sound object by the same id; its parts through the virtual function at +0x160, as the game does at 0x0083D711. | seen, development build on 0.3.8 |
 | 0x04DD9C70 | A sound part by name, here joaat("turbo"). Accepted only with the vtable 0x0662EF90 and the sound object at +0x40; level at +0x68, as read at 0x00A9F3B5. | seen, development build on 0.3.8 |
+| 0x0519C615 | Jump to 0x0519C6A0, its only caller: whether the clutch slips, from the engine's and the wheels' speeds (rad/s). Hooked by `SetVehicleClutch`: MinHook cannot copy the start of 0x0519C6A0 (AVX). | seen, development build on 0.3.8 |
+| 0x0519DA80 | Lifts the throttle while the clutch is not at its target, in any gear but first and reverse. Hooked by `SetVehicleClutch`. | seen, development build on 0.3.8 |
+| 0x0519D741, 0x0519D8B9, 0x0519C6E9 | The game's own writes of the clutch's target +0x60, value +0x58 and slipping +0x6C. Never called: they confirm the offsets. | seen, development build on 0.3.8 |
+
+The clutch, in the gearbox data: how the engine drives the wheels +0x50 (1 and 2: through a clutch that slips; other values are
+refused), position +0x54, value +0x58, target +0x60, slipping +0x6C. Every physics step 0x0519D530 moves the position towards the
+target and works out the value, so a write from a script is gone before the next frame. `SetVehicleClutch` puts both back right
+after that, at 0x0519C615, and makes the target equal to the value only while 0x0519DA80 runs: without that the engine does not rev
+with the clutch open from second gear up. The gearbox's step and its states were first found with the notes of
+[Leonida Shiftworks](https://github.com/CarbonatedSnot/Leonida-Shiftworks) (MIT), then read in the local 1.0.2.1 image.
 
 ## References for the game's own entities
 
@@ -203,7 +213,7 @@ Source: [VIper](https://github.com/viper-community/viper) (GPL-3.0), `crates/vip
 | `MOVIE_DRAW_UNREGISTER` | `0x0102D8E0` | `void (component)` | `56 57 48 83 EC 28 48 89 CE 48 8D 0D 98 9D 4C 06 E8 4B 72 FD FE 8B 3D B1` |
 | `GFX_VALUE_RELEASE` | `0x00EAEC00` | `void (Value*, u64 data)`; drops the reference of a managed value read back | `56 57 48 83 EC 28 B8 8F 00 00 00 23 41 18 44 8D 40 F8 41 83 F8 03 0F 83` |
 | `LOCK_ENTER` | `0x00004B40` | `void (lock)`; recursive lock | `41 57 41 56 56 57 55 53 48 83 EC 28 8B 69 1C 48 8B 19 65 48 8B 04 25 58` |
-| `LOCK_LEAVE` | `0x04D9DAB0` | `void (lock)`; the lock: owner in the high half of its first word, depth at `+0x10`. Our ViceHook also uses this pair to give back the natives' own lock after one faults (`third_party/vicehook-patches/0004-*`; it finds that lock at start and logs it) | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF FF FF 44 8D 48 FF 48 89` |
+| `LOCK_LEAVE` | `0x04D9DAB0` | `void (lock)`; the lock: owner in the high half of its first word, depth at `+0x10`. The client's host also uses this pair to give back the natives' own lock after one faults (`client/host/native_lock.h`; it finds that lock at start and logs it) | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF FF FF 44 8D 48 FF 48 89` |
 | `MOVIE_MGR_READ` | `0x0059D4A0` | `MovieMgr* ()`; `mov rax, [rip+X]; ret`, X = `MOVIE_MGR` (only for the game's own movies) | `48 8B 05 01 D7 3F 09 C3` |
 | `MOVIE_VIEW_REQUEST` | `0x0059D4B0` | `View* (mgr, const ViewParams*)`; a view of one of the game's own movies (not needed for name tags) | `56 57 48 83 EC 38 48 89 D7 48 8D 54 24 28 49 89 F8 E8 7A 08 00 00 B9 00` |
 
@@ -311,7 +321,7 @@ projects and are taken from their GPL-3.0 sources; VI:MP is GPL-3.0-or-later. Co
 
 `GET_SCREEN_COORD_FROM_WORLD_COORD` (`0x3374F13934AF2850`, handler at game+`0x3C0C570`) answers in build
 1794606036: `BOOL (Vector3 world, float* x, float* y)`, the vector in two cells and one float in the low half
-of each out cell. Seen in the game on 2026-12-15 through ViceHook's console: a point 5 m in front of the camera
+of each out cell. Seen in the game on 2026-12-15 through the native console: a point 5 m in front of the camera
 gives `0.49997, 0.49931`; a point behind it gives false and `-1, -1`. `client/screenproj.h` uses it to place the
 name tags and keeps the calibrated camera reading as the fallback.
 
@@ -391,7 +401,7 @@ the feature disabled. No hook or recurring work is required.
 
 The Lua host tracks the first pointer argument to the removal natives
 `0xB8555AB50D3C3625` and `0xC1E34A625065B4E0` only when the game clears it.
-ViceHook lists the second native as unnamed. On 1.0.2.1 the first handler
+The NativeDB lists the second native as unnamed. On 1.0.2.1 the first handler
 at `0x44C2080` calls `0x5E53300` and the second at `0x44C2030` forwards
 to `0x44F1FF0`, which calls the same routine with its first argument.
 This was checked statically. The client never invokes those addresses directly.
@@ -625,10 +635,10 @@ Escape > Disconnect and Quit Game (`client/pausemenu_rows.h`; its VI:MP entry, s
 now: `kShowList`). The game rebuilds its pause menu from a layout
 document (`pause_menu/screens/root/pause_menu_main`, RBF0) each time it opens; we hand it that layout with our entry
 built in (`client/third_party/modsdk/pause_menu.cpp`), and take the events of our entries. Two inline hooks
-(MinHook, from the ViceHook build), after the build check and the first bytes below; either check failing, or `modsdk.dll` in the game (its
+(MinHook, the copy `client/host` uses), after the build check and the first bytes below; either check failing, or `modsdk.dll` in the game (its
 loader hooks the same two for its own Mods entry), leaves both unhooked with one `pause menu:` line in `vimp.log`.
 Removed again when `vimp.asi` unloads while the game goes on. The hooks call through a small table the game shares
-(a named mapping of the process): ViceHook's reload once the world is up can leave the first `vimp.asi` in memory with
+(a named mapping of the process): a loader that loads `vimp.asi` again can leave the first one in memory with
 its hooks, and the next copy then puts its own functions in that table instead of hooking again.
 
 Source: [modsdk](https://git.gtahub.st/jack/mod-sdk) (MIT), `game/gta6/mods_menu_hooks.cpp` and
@@ -722,6 +732,13 @@ An action's byte at `+0x7D` has bit 0 set when it is a reaction to a blow (1,549
 seen on copies that were only struck had it, 2 of the 114 our own ped was seen to play. VI:MP uses it to cut the blows a
 copy's game begins by itself and leave its reactions.
 
+An action's u64 at `+0x60` is believed to be the marks it can be forbidden by: the game's test of whether a ped may begin
+an action (`0x00FCB500`) refuses one that shares a bit with the ped's own, and those are the two sets of the ped's melee
+part (`0x04EDA700`) at `+0x610` and `+0x618` put together (`0x006D38C0`); the first is what
+`_SET_PED_MELEE_ACTION_DISABLE_FLAG` (`0x934298353F8068EE`) writes. Source: our disassembly of the dump; not seen in the
+running game, nor that what that test is given is the same object as the action above. VI:MP only reads it, and writes it in the log
+with each blow of ours that a copy answers.
+
 The set is chosen from what the ped was doing. On another player's copy the game finds one for the opening blows only:
 for most of the moves that follow it stays 0, the task waits a second and ends, and nothing is drawn although
 `IS_PED_PERFORMING_MELEE_ACTION` says the move plays. So the sender's own set travels with the move, and VI:MP writes it
@@ -778,6 +795,7 @@ bytes before the first call.
 | store `+0xFC` | A word of flags. `4`: in a burnout, what `IS_VEHICLE_IN_BURNOUT` reads. `2`: set by `0x7DC679BC88D6D0F1`, which the lists call `SET_VEHICLE_BURNOUT`; with it set the game **refuses** a burnout. |
 | store `+0xF9` | Bit 0: the controls written go to the car at its next step. Without it a copy's wait in a batch, up to about 0.8 s (`0x51D74F0` decides). The client sets it during a burnout only. |
 | control `0x6C30709D` | The gear, an int (tag 1). A copy stands in neutral (0), where the engine does not turn its wheels: the client writes 1 during a burnout, as the game does for its own drivers (`0x3D1F3E0`). |
+| `0x4EC17D0` | Sets a vehicle's lights each time it is updated (read in the exe, not watched in the game): with them allowed, the brake lights come on with the brake control over 0.1, or while `SET_VEHICLE_BRAKE_LIGHTS` asks for them (variable `0x6D5BC0DC`), and the variable `0x6AD8E078`, taken to be the reversing lights, with the throttle control under -0.01. Not called: a copy gets both from the pedals written into it. |
 | `0x515D910` | The wheels of a vehicle id. |
 | `0x519BFF0` | `(wheels, 0)`: how many of them touch the ground. |
 | `0x3D1F570` | `(store, seconds, steering -1..1, wheels on the ground)`: the burnout of a car. It marks the car as burning out, lets the steering swing its tail (which takes the engine's force from the wheels: at full lock they hardly spin) and ends by itself: throttle and brake pressed, no handbrake, upright, a wheel on the ground. The game calls it at the end of the driver's own controller (`0x381B130`), which does not run for a copy, so the client calls it there. |
@@ -859,7 +877,7 @@ text over the network, after a vehicle left and re-entered streaming range, and 
 | `0x03D3B2B0` | `kApply` | Refresh the drawable with the tagged owner and plate data. |
 
 On the script thread the client checks the timestamp, the first 16 bytes at each RVA and the availability of
-`GET_VEHICLE_PLATE_TYPE` (`0x326D86CE4371B078`, `Hash (Entity)` in ViceHook). The handle must name a live
+`GET_VEHICLE_PLATE_TYPE` (`0x326D86CE4371B078`, `Hash (Entity)` in the NativeDB). The handle must name a live
 vehicle and `vehicleObject` must resolve a vehicle id. Plate type 3 has no plate. A missing visual, plate
 or font (`data + 0x88`, metadata at `font + 0x10`) can mean the vehicle is still loading.
 

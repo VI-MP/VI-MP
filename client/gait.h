@@ -5,9 +5,9 @@
 // never said it), so its copy was given a run's pace (blend 2.5) and went 2-3.6 m/s, fell 2-4 m behind and was placed
 // ahead every few seconds: "it stops, then a cut, then it is somewhere else". And at that speed the copy's go-straight
 // order (8 m ahead, renewed past half way) was renewed every 1-1.5 s, each one restarting its stride.
-// - input_gait (1): the sprint button held (INPUT_SPRINT, the joaat of V's name, as INPUT_VEH_EXIT already is) while
+// - The sprint button held (INPUT_SPRINT, the joaat of V's name, as INPUT_VEH_EXIT already is) while
 //   going over kSprintHeldMps, or going over kSprintMps whatever the buttons say, is a sprint.
-// - run_horizon (1): a running copy's go-straight order looks kHorizonS of its speed ahead (at least 8 m) and is
+// - A running copy's go-straight order looks kHorizonS of its speed ahead (at least 8 m) and is
 //   renewed once less than kRenewPart of that is left, not at a fixed 4 m, or every 3 s.
 // - The pace held on a running copy is the one that goes at its player's speed (blendFor), a sprint included. Before
 //   (until 0.3.6-beta.5) a sprint's copy was always given blend 3, which goes 7.2 m/s, and anything over 4.8 m/s is a
@@ -30,20 +30,18 @@ constexpr float kHorizonS = 8.0f;
 constexpr float kMinHorizonM = 8.0f;
 constexpr float kRenewPart = 0.4f;
 
-// The gait to send: what the game said (0-3), raised by the speed and the sprint button (input_gait). Never lowered.
-inline uint8_t fromInput(uint8_t said, float speedMps, bool sprintHeld, bool inputGait) {
-    if (!inputGait || speedMps < 0.5f) return said;
+// The gait to send: what the game said (0-3), raised by the speed and the sprint button. Never lowered.
+inline uint8_t fromInput(uint8_t said, float speedMps, bool sprintHeld) {
+    if (speedMps < 0.5f) return said;
     uint8_t g = said;
     if (speedMps > kSprintMps || (sprintHeld && speedMps > kSprintHeldMps)) g = SPRINT;
     else if (speedMps > kRunMps && g < RUN) g = RUN;
     return g > said ? g : said;
 }
 
-// run_horizon: how far ahead a go-straight order looks at this speed, and how much of it may be left before a new one.
-inline float horizon(float speedMps, bool runHorizon) {
-    return runHorizon ? std::fmax(kMinHorizonM, kHorizonS * speedMps) : std::fmax(kMinHorizonM, 2.0f * speedMps);
-}
-inline float renewWhenLeft(float horizonM, bool runHorizon) { return runHorizon ? kRenewPart * horizonM : 4.0f; }
+// How far ahead a go-straight order looks at this speed, and how much of it may be left before a new one.
+inline float horizon(float speedMps) { return std::fmax(kMinHorizonM, kHorizonS * speedMps); }
+inline float renewWhenLeft(float horizonM) { return kRenewPart * horizonM; }
 
 // The move blend ratio that makes a copy go at a speed (m/s), as measured on 1.0.2.1 with the default model: a copy
 // under a go-straight order held at each ratio for 6 s on a flat runway (2026-12-20). It is steep between 1.7 and 2 and
@@ -100,7 +98,7 @@ constexpr float kCatchFromM = 0.6f, kWalkCatchFar = 1.5f;
 inline float catchPace(float mps, float behindM) {
     return mps + 0.6f * behindM + (mps > kRunMps ? 0.8f * std::fmax(0.0f, behindM - kCatchFromM) : 0.0f);
 }
-// The most a walk speeds up to catch up: walk_catchup, and half as fast again when it is well behind.
+// The most a walk speeds up to catch up: its catchup, and half as fast again when it is well behind.
 inline float walkCap(float mps, float behindM, float walkCatchup) {
     return mps * (behindM > kCatchFromM ? std::fmax(walkCatchup, kWalkCatchFar) : walkCatchup);
 }
@@ -216,7 +214,7 @@ inline bool runJumpDue(float riseM, uint64_t sinceMs) { return riseM > kRunJumpR
 // from here on, so that the take-off keeps its own rise.
 constexpr uint64_t kStandingJumpLiftMs = 80;
 inline bool standingJumpLifts(uint64_t sinceAnimMs) { return sinceAnimMs >= kStandingJumpLiftMs; }
-// A standing jump still in the air when jump_hold_ms ends is held until it lands or its player moves off, 1.4 s at
+// A standing jump still in the air when kJumpHoldMs ends is held until it lands or its player moves off, 1.4 s at
 // most: let go in the air it walked on, up to 0.8 m from its spot.
 constexpr uint64_t kStandingJumpMaxMs = 1400;
 inline bool standingJumpHeld(bool animated, bool landed, float senderMps, uint64_t sinceJumpMs) {

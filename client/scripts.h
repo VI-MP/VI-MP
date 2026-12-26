@@ -9,13 +9,14 @@
 #include <string>
 #include <vector>
 
-#include "types.h"
+#include "host/types.h"
 #include "bodyshape.h"
 #include "bonepreview.h"
 #include "concore.h"
 #include "drivetrain.h"
 #include "resource_draw.h"
 #include "resource_settings.h"
+#include "scriptpeds.h"
 #include "vehicle_tuning.h"
 
 namespace scripts {
@@ -73,6 +74,7 @@ struct Env {
     bool (*isIdleCamEnabled)() = nullptr;
     void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
     const char* (*getDrivetrain)(Entity, drivetrain::Readings&) = nullptr;  // null: read; otherwise why not
+    const char* (*setClutch)(Entity, float) = nullptr;                      // the same
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
     const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;
@@ -87,10 +89,25 @@ struct Env {
     // that stops (pedsResourceStopped, also when the player leaves the server). Heading in radians.
     int (*askPed)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
     void (*pedsResourceStopped)(const std::string& resource) = nullptr;
+    // What a server script tells our own player to do (playerorder.h): the event's arguments.
+    void (*playerOrder)(const std::string& args) = nullptr;
     // DeleteEntity of a ped CreatePed made: true when it was one (and is gone), false for any other entity.
     bool (*deletePed)(Entity ped) = nullptr;
     // TaskPlayAnim on such a ped: null when the game was asked to play it, otherwise why not.
-    const char* (*playPedAnim)(Entity ped, uint32_t dict, uint32_t clip, int durationMs) = nullptr;
+    const char* (*playPedAnim)(Entity ped, const scriptpeds::Anim& anim) = nullptr;
+    // StartParticleFx...: a particle effect at a place, or on an entity (at: the offset; bone: -1 none). turn in radians,
+    // axes: the bits turned over. shared: the other players see it too. The handle of a looped one, 1 for one that plays
+    // once; 0 and why not. The looped ones a resource started end with it.
+    struct EffectAsk {
+        uint32_t asset = 0, name = 0;
+        bool attached = false, looped = false, shared = false;
+        Entity on{};
+        int bone = -1;
+        float at[3] = {}, turn[3] = {}, scale = 1;
+        uint8_t axes = 0;
+    };
+    int (*startEffect)(const std::string& resource, const EffectAsk& ask, const char** why) = nullptr;
+    void (*effectsResourceStopped)(const std::string& resource) = nullptr;
     // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
     // away): its task natives would close the game.
     bool (*pedTakesOrders)(Entity ped) = nullptr;
@@ -112,6 +129,9 @@ struct Env {
     void (*attached)(const Attach& a) = nullptr;
     // A script puts a ped in a seat (SetPedIntoVehicle, TaskWarpPedIntoVehicle; -1 the wheel), told before the game does it.
     void (*seated)(Entity ped, Entity vehicle, int seat) = nullptr;
+    // A script showed or hid an entity (SetEntityVisible: `visible` 0 or 1, else -1) or made it see-through (SetEntityAlpha,
+    // ResetEntityAlpha: `alpha` 0 to 255, else -1), told once the game did it.
+    void (*looked)(Entity e, int visible, int alpha) = nullptr;
     // A resource's map file (its `map` entries in fxmanifest.lua, client/mapper.h): its props are placed by distance
     // until the resource stops. False, with `why`, when the file holds nothing to place.
     bool (*mapLoad)(const std::string& res, const std::string& path, const std::string& text, std::string* why) = nullptr;

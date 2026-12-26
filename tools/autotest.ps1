@@ -4,10 +4,9 @@
 # Takes screenshots, waits for "autotest: done", closes the game and leaves everything in runs\autotest\<date>.
 # Its own vimp-server on -Server (127.0.0.1:7799 by default, so a server someone else runs on 7788 is left alone).
 #
-#   powershell -ExecutionPolicy Bypass -File tools\autotest.ps1 [-Move lead] [-JumpMode 5] [-Minutes 12] [-Extra 'VIMP_X=1;...']
+#   powershell -ExecutionPolicy Bypass -File tools\autotest.ps1 [-Move lead] [-Minutes 12] [-Extra 'VIMP_X=1;...']
 param(
     [string]$Move = 'blend',
-    [string]$JumpMode = '5',
     [int]$Minutes = 12,
     [string]$Profile = 'Larp 1',
     [int]$ShotEverySec = 20,
@@ -99,7 +98,7 @@ if ($p.Controls -eq 'mnk' -and (Test-Path "$runner\controls.ini")) { $envs.LARP_
 foreach ($line in ("$($p.ExtraEnv)" -split "`n")) { $t = $line.Trim(); $i = $t.IndexOf('='); if ($i -gt 0 -and -not $t.StartsWith('#')) { $envs[$t.Substring(0, $i).Trim()] = $t.Substring($i + 1).Trim() } }
 $vlog = "vimp-autotest-$stamp.log"
 $envs.VIMP_SERVER = $Server; $envs.VIMP_NAME = $Profile; $envs.VIMP_LOG = $vlog
-$envs.VIMP_DEV = '1'; $envs.VIMP_AUTOTEST = '1'; $envs.VIMP_MOVE = $Move; $envs.VIMP_JUMP_MODE = $JumpMode; $envs.VIMP_MIRROR = '1'
+$envs.VIMP_DEV = '1'; $envs.VIMP_AUTOTEST = '1'; $envs.VIMP_MOVE = $Move; $envs.VIMP_MIRROR = '1'
 if ($Vista) {
     # Light, to capture fast; the top camera and the route in the 40 x 40 m square (vista=1 in vimp.asi).
     $envs.VIMP_VISTA = '1'; $envs.LARP_RESOLUTION = '1920x1080'; $envs.LARP_FRAME_RATE = '60'; $envs.LARP_FRAME_GENERATION = 'off'
@@ -113,7 +112,7 @@ $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.WorkingDirector
 foreach ($k in @($psi.EnvironmentVariables.Keys)) { if ($k -like 'LARP_*' -or $k -like 'VIMP_*') { $psi.EnvironmentVariables.Remove($k) } }
 foreach ($e in $envs.GetEnumerator()) { $psi.EnvironmentVariables[$e.Key] = "$($e.Value)" }
 $cmd = [System.Diagnostics.Process]::Start($psi)
-Note "Larp open ($Profile, move=$Move, jump_mode=$JumpMode, server $Server). Log: $mods\$vlog"
+Note "Larp open ($Profile, move=$Move, server $Server). Log: $mods\$vlog"
 
 function Game { Get-Process larp -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
 function Shot($name) {

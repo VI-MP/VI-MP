@@ -14,7 +14,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\test-bot-car.ps1 [-Kit <folder>] [-Path line|circle] [-Drive 30]
 #   powershell -ExecutionPolicy Bypass -File tools\test-bot-car.ps1 -NoGame [-SampleLog <a vimp-*.log>]
 #
-# -Kit: a folder with vimp.exe, vimp-server.exe, vimp-bot.exe, vimp.asi, ViceHook.dll, vimp.ini.example, config.ini.
+# -Kit: a folder with vimp.exe, vimp-server.exe, vimp-bot.exe, vimp.asi, vimp.ini.example, config.ini.
 # -Chat: the game runs with VIMP_DEV=1 and, after the bot, gets chat commands through mods\vimp-chat-<player>.txt
 #   (a vimp.asi that reads it: test/ronda3): car, car 2 (a model to load), clearworld peds, clearworld cars, tasks 10; then 30 s to see the
 #   game is still up. Checks: the model's load and the car's making with their times, clearworld's start and done
@@ -44,6 +44,7 @@ $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $Out = Join-Path $Kit "logs\test-bot-car-$Stamp"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Resp = "$Out\respaldo-mods"
+# ViceHook.dll: an older VI:MP's. It must not stay beside this vimp.asi, which has the host inside.
 $Files = 'vimp.asi', 'vimp.ini', 'ViceHook.dll'
 $Tag = "test-bot-car $Stamp"
 $results = New-Object System.Collections.Generic.List[string]
@@ -55,7 +56,7 @@ function Check($name, [bool]$ok, $detail) {
 function Games { @(Get-Process larp, vodka, victory -ErrorAction SilentlyContinue) }
 function FreePort { $p = 7811; while ((Get-NetUDPEndpoint -LocalPort $p -ErrorAction SilentlyContinue) -and $p -lt 7830) { $p++ }; $p }
 
-foreach ($f in 'vimp.exe', 'vimp-server.exe', 'vimp-bot.exe', 'vimp.asi', 'ViceHook.dll', 'vimp.ini.example') {
+foreach ($f in 'vimp.exe', 'vimp-server.exe', 'vimp-bot.exe', 'vimp.asi', 'vimp.ini.example') {
     if (-not (Test-Path "$Kit\$f")) { throw "the kit has no $f ($Kit)" }
 }
 $server = $null; $gamePid = $null; $tookLock = $false; $modsSwapped = $false; $fake = $null
@@ -98,9 +99,9 @@ try {
         }
         $modsSwapped = $true
         Copy-Item -Force "$Kit\vimp.asi" "$Mods\vimp.asi"
-        Copy-Item -Force "$Kit\ViceHook.dll" "$Mods\ViceHook.dll"
+        Remove-Item -Force "$Mods\ViceHook.dll" -ErrorAction SilentlyContinue
         Copy-Item -Force "$Kit\vimp.ini.example" "$Mods\vimp.ini"
-        Say "mods: the kit's vimp.asi ($((Get-FileHash "$Kit\vimp.asi").Hash.Substring(0, 12))), ViceHook.dll and vimp.ini; backup in $Resp"
+        Say "mods: the kit's vimp.asi ($((Get-FileHash "$Kit\vimp.asi").Hash.Substring(0, 12))) and vimp.ini; backup in $Resp"
     }
     # 3. The server.
     $port = FreePort

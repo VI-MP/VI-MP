@@ -1,5 +1,5 @@
 // MetaPed inventory dress for remote copies (Kerosene metaped.cpp, MIT, ACDevkit/Kerosene — adapted for VI:MP).
-// Used when outfit_mode=metaped or auto after a partial pool dress. Not a network module.
+// Used for our own ped (one piece, one item, a rebuild), not for copies. Not a network module.
 #pragma once
 
 namespace ometa {
@@ -51,7 +51,7 @@ using BuildFn = uint8_t(__fastcall*)(uint32_t, uint8_t, const Delegate*, const D
 bool ready() {
     if (g_on >= 0) return g_on == 1;
     g_on = 0;
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) {
         logf("outfit metaped: off: no game image");
         return false;
@@ -165,7 +165,7 @@ uint64_t resolvePed(Ped p) {
 
 // Local read only. Guard the MetaPed lookup separately from the dress functions.
 uintptr_t componentOwner(Ped me) {
-    if (getGameVersion() != 1794606036u || !ready()) return 0;
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u || !ready()) return 0;
     const auto ped = resolvePed(me);
     uint32_t ecs = 0;
     if (!ped || !readU32(ped + kEcsOff, ecs)) return 0;
@@ -269,16 +269,16 @@ int rebuildAt(uint64_t ped, Ped p, bool (*fill)(Ped, uint32_t), int* step) {
         const uint32_t idx = uint32_t((ped - base) / size) & 0x1FFFF;
         const uint32_t handle = (*reinterpret_cast<const uint32_t*>(flags + uint64_t(idx) * 4) & 0xFFFE0000u) | idx;
         *step = 1;
-        const uint32_t inv = vh::invoke<uint32_t>(kNewLook);
+        const uint32_t inv = gta::invoke<uint32_t>(kNewLook);
         if (!inv || (inv & 0xFFFF) == 0xFFFF) return 0;
         *step = 2;
         if (!fill(p, inv)) {
-            vh::invoke<void>(kFreeLook, inv);
+            gta::invoke<void>(kFreeLook, inv);
             return 0;
         }
         *step = 3;
         if (!reinterpret_cast<AttachFn>(g_base + kAttachRva)(ped, inv)) {
-            vh::invoke<void>(kFreeLook, inv);
+            gta::invoke<void>(kFreeLook, inv);
             return 0;
         }
         *step = 4;
@@ -298,7 +298,7 @@ int rebuildAt(uint64_t ped, Ped p, bool (*fill)(Ped, uint32_t), int* step) {
 // that outfit.
 const char* rebuildPed(Ped p, bool (*fill)(Ped, uint32_t)) {
     static const char* kStep[] = {"no ped slot", "no outfit free", "the game would not copy the ped", "outfit not tied to the ped", "build not started", "started"};
-    if (!ready() || !nativeExists(kNewLook) || !nativeExists(kFreeLook)) return "not available";
+    if (!ready() || !vimp::gamehost::has_native({kNewLook}) || !vimp::gamehost::has_native({kFreeLook})) return "not available";
     const uint64_t ped = p.valid() ? resolvePed(p) : 0;
     if (!ped) return "could not resolve ped";
     int step = 0;

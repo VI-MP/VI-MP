@@ -125,7 +125,7 @@ struct RateLog {
 bool on() {
     if (g_on >= 0) return g_on == 1;
     g_on = 0;
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) {
         logf("weapon: off: no game image");
         return false;
@@ -142,7 +142,7 @@ bool on() {
              headText(g_base, kRegistryRead).c_str());
         return false;
     }
-    g_hide = nativeExists(kHidePedWeapons) != FALSE;
+    g_hide = vimp::gamehost::has_native({kHidePedWeapons}) != FALSE;
     g_on = 1;
     logf("weapon: on (11 functions match the dump; a copy is given its player's weapon (%u rounds), draws it and puts "
          "it away; _HIDE_PED_WEAPONS %s)", arm::kAmmo, g_hide ? "found" : "not in this game: put away by SET_CURRENT_PED_WEAPON only");
@@ -465,7 +465,7 @@ constexpr uint32_t kRemoveReason = 0xE4DF46D5u;
 
 bool askRemove(Ped p, const uint32_t* guid) {
     __try {
-        vh::invoke<int>(kRemoveWeaponByGuid, p, reinterpret_cast<Any>(guid), kRemoveReason);
+        gta::invoke<int>(kRemoveWeaponByGuid, p, reinterpret_cast<Any>(guid), kRemoveReason);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -484,7 +484,7 @@ int removeWeaponItems(Ped p, uint64_t inv, uint32_t hash) {
     if (!walked && hash)
         if (uint64_t item = askFindItem(inv, hash)) items.push_back(item);
     if (items.empty()) return 0;
-    if (!nativeExists(kRemoveWeaponByGuid)) return -1;
+    if (!vimp::gamehost::has_native({kRemoveWeaponByGuid})) return -1;
     int asked = 0;
     for (uint64_t item : items) {
         alignas(16) uint32_t guid[16] = {};  // the GUID in its first 16 bytes; the native reads a script struct
@@ -591,7 +591,7 @@ void putAway(Ped p) {
     guardedSetWeapon(p, arm::kUnarmed);
     if (!g_hide) return;
     __try {
-        vh::invoke<void>(kHidePedWeapons, p, 2, TRUE);
+        gta::invoke<void>(kHidePedWeapons, p, 2, TRUE);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
@@ -606,7 +606,7 @@ void putAway(Ped p) {
 // SET_PED_INFINITE_AMMO (0x293DE5FCF74F740B) reaches the same game+0x1DB4130 for one kind of weapon.
 bool guardedEndlessAmmo(Ped p) {
     __try {
-        vh::invoke<void>(0xB97496400434A90Cull, p, TRUE);
+        gta::invoke<void>(0xB97496400434A90Cull, p, TRUE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

@@ -98,7 +98,7 @@ int main() {
         for (int i = 0; i < 60; ++i, t += 16) h.step(0.70f, true, t);
         h.step(0.50f, true, t, 0.15f);
         t += 200;
-        check(h.step(0.50f, true, t, 0.15f), "duck_drop_m sets how far below counts");
+        check(h.step(0.50f, true, t, 0.15f), "dropOn sets how far below counts");
     }
     {
         Head h;

@@ -64,7 +64,7 @@ The notes of every release are in [docs/releases/](docs/releases/). The latest v
 | `Enter` | Text chat |
 | `N` (hold) | Talk (or turn on *Open microphone* in F2) |
 | `G` | Get in a car as a passenger |
-| `F2` | Settings menu |
+| `F2` | The launcher inside the game: servers, settings (`Shift` + `F2`: the quick menu) |
 | `F3` | Player list |
 | `F8` | Console |
 
@@ -104,14 +104,14 @@ blips, admin...) live in [server-data](https://github.com/VI-MP/server-data).
                 v                                    | UDP 7788    v
  +-----------------------------+                     |    +----------------------+
  | GTA VI under larp           |<====================+    | masterlist.vimp.app  |
- |  mods\ViceHook.dll          |  poses, events,          | (the Public tab)     |
- |  mods\vimp.asi  (client/)   |  chat, voice             +----------------------+
+ |  mods\vimp.asi  (client/)   |  poses, events,          | (the Public tab)     |
+ |                             |  chat, voice             +----------------------+
  +-----------------------------+
 ```
 
 | Folder | What it is | Language |
 |---|---|---|
-| [`client/`](client/) | `vimp.asi`, the in-game client: a ViceHook plugin | C++ |
+| [`client/`](client/) | `vimp.asi`, the in-game client | C++ |
 | [`server/`](server/) | `vimp-server`, the dedicated server and its scripting hosts | Rust |
 | [`proto/`](proto/) | The wire protocol both sides share ([docs/PROTOCOL.md](docs/PROTOCOL.md)) | Rust |
 | [`cli/`](cli/) | `vimp.exe`: the launcher window, the `vimp` command line and the updater | Rust |
@@ -127,9 +127,8 @@ Quick start (Windows, with Rust, Visual Studio 2022 Build Tools and CMake):
 ```bat
 git clone --recurse-submodules https://github.com/VI-MP/VI-MP
 cd VI-MP
-powershell -ExecutionPolicy Bypass -File tools\fetch-vicehook.ps1 -Dest C:\vicehook
 powershell -ExecutionPolicy Bypass -File tools\fetch-opus.ps1
-tools\build.cmd C:\vicehook
+tools\build.cmd
 tools\test-bots.cmd
 ```
 

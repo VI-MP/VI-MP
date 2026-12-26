@@ -33,6 +33,7 @@ namespace CitizenFX.Core.Native
         public static int GetPlayerLastMsg(string playerSrc) => Get<int>("GetPlayerLastMsg", P(playerSrc));
         public static string GetPlayerGuid(string playerSrc) => Get<string>("GetPlayerGuid", P(playerSrc));
         public static int GetPlayerPed(string playerSrc) => Get<int>("GetPlayerPed", P(playerSrc));
+        public static int GetPlayerWantedLevel(string playerSrc) => Get<int>("GetPlayerWantedLevel", P(playerSrc));
         public static int GetPlayerRoutingBucket(string playerSrc) => Get<int>("GetPlayerRoutingBucket", P(playerSrc));
         public static void SetPlayerRoutingBucket(string playerSrc, int bucket) => Run("SetPlayerRoutingBucket", P(playerSrc), bucket);
         public static string GetPlayerFromStateBagName(string bagName) => Get<string>("GetPlayerFromStateBagName", bagName);
@@ -45,6 +46,15 @@ namespace CitizenFX.Core.Native
         public static bool DoesEntityExist(int entity) => Get<bool>("DoesEntityExist", entity);
         public static Vector3 GetEntityCoords(int entity) => Get<Vector3>("GetEntityCoords", entity);
         public static float GetEntityHeading(int entity) => Get<float>("GetEntityHeading", entity);
+        public static void SetEntityCoords(int entity, float xPos, float yPos, float zPos, bool alive, bool deadFlag, bool ragdollFlag, bool clearArea) => Run("SetEntityCoords", entity, xPos, yPos, zPos);
+        public static void SetEntityHeading(int entity, float heading) => Run("SetEntityHeading", entity, heading);
+        public static void FreezeEntityPosition(int entity, bool toggle) => Run("FreezeEntityPosition", entity, toggle);
+        public static void SetPlayerWantedLevel(string playerSrc, int wantedLevel, bool delayedResponse) => Run("SetPlayerWantedLevel", P(playerSrc), wantedLevel);
+        public static void ClearPlayerWantedLevel(string playerSrc) => Run("ClearPlayerWantedLevel", P(playerSrc));
+        public static void GiveWeaponToPed(int ped, uint weaponHash, int ammoCount, bool isHidden, bool bForceInHand) => Run("GiveWeaponToPed", ped, weaponHash, ammoCount);
+        public static void RemoveWeaponFromPed(int ped, uint weaponHash) => Run("RemoveWeaponFromPed", ped, weaponHash);
+        public static void RemoveAllPedWeapons(int ped, bool p1) => Run("RemoveAllPedWeapons", ped);
+        public static void SetPedArmour(int ped, int amount) => Run("SetPedArmour", ped, amount);
         // Hashes are an int here, as in FiveM's API: a resource built against it looks for that signature.
         public static int GetEntityModel(int entity) => Get<int>("GetEntityModel", entity);
         public static ulong GetEntityModelKey(int entity) => Get<ulong>("GetEntityModel", entity);

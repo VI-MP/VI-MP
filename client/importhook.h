@@ -2,7 +2,7 @@
 // importhook.h: whether an entry of a module's import table is one our filters (mouseblock.cpp, keyfilter in phone.h)
 // point at themselves.
 //
-// It is when it still holds user32's function. It also is when it holds the hook of an older vimp.asi: ViceHook loads a
+// It is when it still holds user32's function. It also is when it holds the hook of an older vimp.asi: the host loads a
 // fresh copy of each plugin when it reloads them, and the old copy stays in the process while a thread of its own
 // runs (the CRT's threads hold a reference to their module), so its DLL_PROCESS_DETACH never puts the imports back.
 // Its hooks then go on answering for state nobody updates: the mouse stayed the game's under a page or the F8 console

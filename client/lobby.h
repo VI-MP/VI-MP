@@ -14,6 +14,9 @@
 // the server's streamed files in place), so the player's story save is never played on by a server. The same works
 // while connected: another server is a restart away. Joining without a restart is a later step.
 //
+// F2 opens the launcher's own page in the game (launcherpage.h), whose Connect comes here too (joinFromPage). The
+// Servers page of the F2 menu is what there is when that page cannot run.
+//
 // Included by vimp.cpp inside its anonymous namespace, after ui.h (it uses logf, iniString, ui::, kit::).
 #pragma once
 
@@ -232,7 +235,7 @@ void finishSwitch(uint64_t now) {
 }
 
 // The server we are on now (not one we left: that one can be picked again).
-bool onServer(const serverlist::Server& s) { return !g_on && !g_lost.dropped && s.addr == g_cfg.server; }
+bool onServer(const serverlist::Server& s) { return !g_on && !g_lost.dropped && !g_lost.out && s.addr == g_cfg.server; }
 
 // Enter on a server row: once arms it, twice (within 5 s) starts the game on it (vimp.exe checks first).
 void press(const serverlist::Server& s, uint64_t now) {
@@ -254,6 +257,8 @@ void press(const serverlist::Server& s, uint64_t now) {
     join(s);
 }
 
+void start(const std::string& addr, const serverlist::PlayAs& as);
+
 // Starts the game on the server (once vimp.exe says it can); this one then closes. The game's pause menu
 // (pausemenu_rows.h) comes here on one select, from a thread of its own (no script runs under that menu offline):
 // it leaves out the rows that would only give a notice (this server, a password).
@@ -268,16 +273,26 @@ void join(const serverlist::Server& s) {
         return;
     }
     if (g_starting || g_quitAt) return;
-    std::wstring host = hostExe();
-    if (host.empty()) {
+    if (hostExe().empty()) {
         ui::notice("Servers", "vimp.exe was not found", kit::kDanger);
         return;
     }
+    start(s.addr, {});
+}
+
+// Connect on the launcher's page: with its profile, and the password typed there. What goes wrong is said on the page.
+void joinFromPage(const launcherpage::Join& j) {
+    if (g_starting || g_quitAt) return;
+    if (!g_on && !g_lost.dropped && j.addr == g_cfg.server) return launcherpage::joinFailed("You are on this server.");
+    if (hostExe().empty()) return launcherpage::joinFailed("vimp.exe was not found.");
+    start(j.addr, {widen(j.name), widen(j.password), j.known});
+}
+
+void start(const std::string& addr, const serverlist::PlayAs& as) {
     // This game closes only once vimp.exe says it can start the next one (`--dry-run`: the layer and the game are
     // found, the server's address is good); else the player stays here and reads why.
     g_starting = true;
-    std::wstring cmd = serverlist::playCommand(host, widen(s.addr), layerExe(), GetCurrentProcessId());
-    std::string addr = s.addr;
+    std::wstring cmd = serverlist::playCommand(hostExe(), widen(addr), layerExe(), GetCurrentProcessId(), as);
     std::thread([cmd, addr] {
         std::string out, why;
         int code = -1;
@@ -316,7 +331,8 @@ void step(bool worldUp, uint64_t now) {
     {
         std::lock_guard<std::mutex> lk(g_failMu);
         if (!g_fail.empty()) {
-            ui::notice("Servers", g_fail, kit::kDanger);
+            if (launcherpage::state() == launcherpage::State::Open) launcherpage::joinFailed(g_fail);
+            else ui::notice("Servers", g_fail, kit::kDanger);
             g_fail.clear();
         }
     }

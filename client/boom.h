@@ -1,4 +1,4 @@
-// Explosions between games (explosion_sync=1; docs/PROTOCOL.md, EVENT_EXPLOSION). Included by vimp.cpp, inside its
+// Explosions between games (docs/PROTOCOL.md, EVENT_EXPLOSION). Included by vimp.cpp, inside its
 // anonymous namespace, after pushEvent's declaration.
 //
 // Ours: each frame the game is asked whether an explosion is within kScanM of us (IS_EXPLOSION_IN_SPHERE, any type);
@@ -33,6 +33,7 @@ struct Seen {
 std::vector<Seen> g_seen;
 int g_broken = 0;  // a native failed (guarded): off until the next start
 uint64_t g_told = 0, g_shown = 0, g_saidAt = 0;
+uint64_t g_oursAt = 0;  // when an explosion of ours was last told
 uint64_t g_sumAt = 0, g_sumTold = 0, g_sumShown = 0, g_sumSkipped = 0;  // the minute's line
 uint64_t g_skipped = 0;  // seen here but made for someone else's (not told)
 
@@ -65,32 +66,33 @@ void theirs(float x, float y, float z, uint64_t now) {
 
 bool askSphere(int type, Vector3 at, float r, bool& yes) {
     __try {
-        yes = vh::invoke<BOOL>(0x27D3446F29D227B9ull, type, at, r) != FALSE;  // IS_EXPLOSION_IN_SPHERE
+        yes = gta::invoke<BOOL>(0x27D3446F29D227B9ull, type, at, r) != FALSE;  // IS_EXPLOSION_IN_SPHERE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool askArea(Vector3 lo, Vector3 hi, bool& yes) {
     __try {
-        yes = vh::invoke<BOOL>(0xEC5DA52C7C6E45BCull, -1, lo, hi) != FALSE;  // IS_EXPLOSION_IN_AREA
+        yes = gta::invoke<BOOL>(0xEC5DA52C7C6E45BCull, -1, lo, hi) != FALSE;  // IS_EXPLOSION_IN_AREA
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool addExplosion(Vector3 at, int type) {
     __try {
-        vh::invoke<void>(0x6256DACF8290A709ull, at, type, 1.0f, TRUE, FALSE, 1.0f);  // ADD_EXPLOSION
+        gta::invoke<void>(0x6256DACF8290A709ull, at, type, 1.0f, TRUE, FALSE, 1.0f);  // ADD_EXPLOSION
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 boomshield::Shield g_shield;
+moved::Causes g_causes;  // what moves loose objects: explosions and shots, ours and the others' (movedsync.h)
 blast::Blasts g_blasts;  // the others' explosions shown lately: which HURT is one's (combatsync.h)
 
 // The entity's explosion proof, on or off, its others left as they are. `was`: whether it had it.
 bool setProof(Entity e, bool on, bool& was) {
     __try {
-        const int proofs = vh::invoke<int>(0x05EF7715930F2528ull, e);  // GET_ENTITY_PROOFS
+        const int proofs = gta::invoke<int>(0x05EF7715930F2528ull, e);  // GET_ENTITY_PROOFS
         was = (proofs & boomshield::kExplosionProof) != 0;
         if (was != on) ENTITY::SET_ENTITY_PROOFS(e, proofs ^ boomshield::kExplosionProof, FALSE);
         return true;
@@ -118,7 +120,7 @@ void unshield(uint64_t now) {
         Entity e{};
         e.a = h.a, e.b = h.b;
         bool was = false;
-        if (ENTITY::DOES_ENTITY_EXIST(e)) setProof(e, false, was);
+        if (entity_view::exists(e)) setProof(e, false, was);
     }
 }
 
@@ -153,8 +155,8 @@ int typeAt(Vector3 at) {
 
 bool vehicleNear(Vector3 at) {
     for (auto& [local, mv] : g_myVehicles) {
-        if (!ENTITY::DOES_ENTITY_EXIST(mv.veh)) continue;
-        Vector3 c = ENTITY::GET_ENTITY_COORDS(mv.veh, FALSE);
+        if (!entity_view::exists(mv.veh)) continue;
+        Vector3 c = entity_view::coords(mv.veh, FALSE);
         float p[3] = {c.x, c.y, c.z}, q[3] = {at.x, at.y, at.z};
         if (dist2(p, q) < 6.f * 6.f) return true;
     }
@@ -169,10 +171,10 @@ void broken(const char* what) {
 // Every frame.
 void step(Ped me, uint64_t now) {
     unshield(now);  // also once off the server
-    if (!g_cfg.explosionSync || g_broken || g_myId < 0 || !me.valid()) return;
+    if (g_broken || g_myId < 0 || !me.valid()) return;
     summary(now);
     forget(now);
-    Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    Vector3 c = entity_view::coords(me, FALSE);
     bool any = false;
     if (!askSphere(-1, c, kScanM, any)) return broken("IS_EXPLOSION_IN_SPHERE");
     if (!any) return;
@@ -186,14 +188,17 @@ void step(Ped me, uint64_t now) {
         for (Seen& s : g_seen)
             if (dist2(s.p, p) < (s.theirs ? kTheirsM * kTheirsM : kSameM * kSameM)) same = &s;
         if (same) {
-            if (!same->theirs) same->t = now;  // the same one, still going
-            else if (!same->counted) {
+            // The same one, still going. Theirs too: a fire burns for longer than kTheirsMs, and forgotten while it burnt it
+            // was told as ours, shown there, forgotten there and told back: a new blast every 3 s for 35 s (24-12).
+            same->t = now;
+            if (same->theirs && !same->counted) {
                 same->counted = true;
                 ++g_skipped;
             }
             continue;
         }
         g_seen.push_back({now, {p[0], p[1], p[2]}, false});
+        g_causes.add(p, moved::kBlastM, moved::kBlastMs, true, now);
         int type = typeAt(at);
         uint8_t flags = vehicleNear(at) ? kVehicleBlew : 0;
         std::vector<uint8_t> d(17);
@@ -202,6 +207,7 @@ void step(Ped me, uint64_t now) {
         d[16] = flags;
         pushEvent(7, d, now);  // EVENT_EXPLOSION
         ++g_told;
+        g_oursAt = now;
         if (now - g_saidAt >= 2000) {
             g_saidAt = now;
             logf("explosions: ours at %.1f %.1f %.1f (type %d%s) told (%llu told, %llu shown so far)", p[0], p[1], p[2], type,
@@ -212,7 +218,7 @@ void step(Ped me, uint64_t now) {
 
 // Someone else's explosion (EVENT_EXPLOSION from the server): shown here at once.
 void play(uint16_t from, const std::vector<uint8_t>& d, uint64_t now) {
-    if (!g_cfg.explosionSync || g_broken || d.size() < 17) return;
+    if (g_broken || d.size() < 17) return;
     float p[3];
     int32_t type;
     std::memcpy(p, d.data(), 12);
@@ -224,6 +230,7 @@ void play(uint16_t from, const std::vector<uint8_t>& d, uint64_t now) {
     if (!shield(vec(p[0], p[1], p[2]), (d[16] & blast::kHarms) != 0, open, now)) return broken("SET_ENTITY_PROOFS");
     if (!addExplosion(vec(p[0], p[1], p[2]), type)) return broken("ADD_EXPLOSION");
     g_blasts.add(from, p, now);
+    g_causes.add(p, moved::kBlastM, moved::kBlastMs, false, now);
     ++g_shown;
     if (now - g_saidAt >= 2000) {
         g_saidAt = now;

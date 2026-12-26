@@ -229,6 +229,9 @@ int main() {
         const auto reacquire = weaponUpdate(true, true, 9, true, false, release.packed);
         check(reacquire.send && reacquire.packed == (9 | kWeaponAimBit), "weapon: a confirmed item may aim again");
     }
+    // The weapon comes down at once for a player who let it go and runs, not for one who aims, stands or just fired.
+    check(runsOff(false, 5.0f, kShotAimMs) && !runsOff(true, 5.0f, kShotAimMs) && !runsOff(false, 1.4f, kShotAimMs) && !runsOff(false, 5.0f, 0),
+          "linger: ends when its player runs off");
     // A standing copy's aim orders wait for its reload; a walking one's never.
     {
         check(reloadHolds(0, true, false), "reload: held at first");

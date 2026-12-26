@@ -164,8 +164,8 @@ void deaths() {
     check(o.killed && g.hp <= 0, "its player dies: the copy is killed here");
     check(!t.update(g, cfg, b, 0, true, 5000).respawn && !t.update(g, cfg, b, 0, true, 5000).killed, "and stays down while its player is dead");
     check(!t.update(g, cfg, b, 200, false, 6000).respawn, "its player alive again: not at once");
-    check(!t.update(g, cfg, b, 200, false, 6000 + cfg.respawnAfterDeathMs - 1).respawn, "nor before respawn_ms");
-    check(t.update(g, cfg, b, 200, false, 6000 + cfg.respawnAfterDeathMs).respawn, "but respawn_ms after its respawn: made again");
+    check(!t.update(g, cfg, b, 200, false, 6000 + cfg.respawnAfterDeathMs - 1).respawn, "nor before respawnAfterDeathMs");
+    check(t.update(g, cfg, b, 200, false, 6000 + cfg.respawnAfterDeathMs).respawn, "but that long after its respawn: made again");
     check(cfg.respawnAfterDeathMs < cfg.respawnMs, "a respawn comes back sooner than a copy that died here alone");
     // Dead here from something else (a car, an explosion) while its player lives: made again too.
     Stub h;
@@ -867,9 +867,21 @@ void toldToLie() {
     check(sum == 34, "and the next one too");
 }
 
+void peopleShoot() {
+    const float from[3] = {10, 20, 5}, near3[3] = {10, 50, 8}, away[3] = {10, 900, 5};
+    float at[3];
+    combat::personShotAt(from, 0.0f, near3, at);
+    check(at[0] == 10 && at[1] == 50 && std::fabs(at[2] - 8.3f) < 1e-4f, "a person shoots at whom they fight");
+    combat::personShotAt(from, 0.0f, nullptr, at);
+    check(std::fabs(at[0] - 10) < 1e-4f && std::fabs(at[1] - 60) < 1e-4f && at[2] == 5.5f, "with nobody named, the way they face");
+    combat::personShotAt(from, 0.0f, away, at);
+    check(std::fabs(at[1] - 60) < 1e-4f, "and with someone out of reach");
+}
+
 }  // namespace
 
 int main() {
+    peopleShoot();
     geometry();
     reportedAndFollowed();
     shotsBlame();

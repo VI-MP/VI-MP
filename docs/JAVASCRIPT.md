@@ -109,7 +109,7 @@ See [Game frame capture](CLIENT-API.md#game-frame-capture) for `TakeVimpScreensh
 
    ```
    tools\fetch-v8.ps1
-   cmake -S client -B build\client -A x64 -DVICEHOOK_DIR=C:\vicehook -DVIMP_JS=ON
+   cmake -S client -B build\client -A x64 -DVIMP_JS=ON
    cmake --build build\client --config Release
    ```
 

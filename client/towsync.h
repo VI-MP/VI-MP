@@ -38,15 +38,15 @@ void fault(const char* what) {
 bool trailerOf(Vehicle truck, Vehicle& trailer) {
     __try {
         Entity out{};
-        trailer = vh::invoke<BOOL>(kTrailerOf, truck, &out) ? out : Entity{};
+        trailer = gta::invoke<BOOL>(kTrailerOf, truck, &out) ? out : Entity{};
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 // The vehicle on a tow truck's hook; none: an invalid one.
 bool onHook(Vehicle truck, Vehicle& car) {
     __try {
-        car = vh::invoke<Entity>(kOnHook, truck);
-        if (car.valid() && (!ENTITY::DOES_ENTITY_EXIST(car) || !vh::invoke<BOOL>(0xA03313B33C26950Bull, car))) car = Entity{};  // IS_ENTITY_A_VEHICLE
+        car = gta::invoke<Entity>(kOnHook, truck);
+        if (car.valid() && (!ENTITY::DOES_ENTITY_EXIST(car) || !gta::invoke<BOOL>(0xA03313B33C26950Bull, car))) car = Entity{};  // IS_ENTITY_A_VEHICLE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -61,21 +61,21 @@ bool towedBy(Vehicle truck, Vehicle& what, uint8_t& how) {
 }
 bool hook(Vehicle truck, Vehicle trailer, uint8_t how) {
     __try {
-        if (how != tow::kTowHook) vh::invoke<void>(kHook, truck, trailer, tow::kHookM);
-        else if (vh::invoke<Entity>(kHookPart, truck, 0).valid()) vh::invoke<void>(kPutOnHook, truck, trailer);
+        if (how != tow::kTowHook) gta::invoke<void>(kHook, truck, trailer, tow::kHookM);
+        else if (gta::invoke<Entity>(kHookPart, truck, 0).valid()) gta::invoke<void>(kPutOnHook, truck, trailer);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return fault(how == tow::kTowHook ? "hooking a car on a tow truck" : "ATTACH_VEHICLE_TO_TRAILER"), false; }
 }
 bool unhook(Vehicle truck, Vehicle trailer, uint8_t how) {
     __try {
-        if (how == tow::kTowHook) vh::invoke<void>(kOffHook, truck, trailer);
-        else vh::invoke<void>(kUnhook, truck);
+        if (how == tow::kTowHook) gta::invoke<void>(kOffHook, truck, trailer);
+        else gta::invoke<void>(kUnhook, truck);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return fault(how == tow::kTowHook ? "DETACH_VEHICLE_FROM_TOW_TRUCK" : "DETACH_VEHICLE_FROM_TRAILER"), false; }
 }
 bool armUp(Vehicle truck) {
     __try {
-        vh::invoke<void>(kArm, truck, kArmUp);
+        gta::invoke<void>(kArm, truck, kArmUp);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return fault("SET_VEHICLE_TOW_TRUCK_ARM_POSITION"), false; }
 }
@@ -109,7 +109,7 @@ void ask(uint16_t net) {
 // The truck we drive.
 void ours(Ped me, uint64_t now) {
     Vehicle truck{};
-    if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) truck = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+    if (pedread::read(me, pedread::State::in_any_vehicle)) truck = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     MyVehicle* mt = truck.valid() && pedInSeat(truck, -1) == me ? oursBy(truck) : nullptr;
     if (!mt) return g_driver.left();
     tow::In in;
@@ -188,7 +188,7 @@ void step(Ped me, uint64_t now) {
         const Vehicle truck = vehicleFor(truckNet), trailer = vehicleFor(trailerNet);
         if (!truck.valid() || !trailer.valid() || !ENTITY::DOES_ENTITY_EXIST(truck) || !ENTITY::DOES_ENTITY_EXIST(trailer)) continue;
         if (mine && oursByNet(trailerNet)) continue;  // both ours: the game's own hitch
-        vh::invoke<void>(kNoHit, truck, trailer, TRUE);
+        gta::invoke<void>(kNoHit, truck, trailer, TRUE);
         Vehicle on{};
         if (!look || mine) continue;
         uint8_t how = tow::kTrailerHitch;

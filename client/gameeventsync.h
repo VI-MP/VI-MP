@@ -36,8 +36,8 @@ bool guardedLife(Ped p, int& health, bool& dead) {
 }
 bool guardedDeath(Ped p, Entity& by, uint32_t& weapon) {
     __try {
-        by = vh::invoke<Entity>(kSourceOfDeath, p);
-        weapon = static_cast<uint32_t>(vh::invoke<uint64_t>(kCauseOfDeath, p));
+        by = gta::invoke<Entity>(kSourceOfDeath, p);
+        weapon = static_cast<uint32_t>(gta::invoke<uint64_t>(kCauseOfDeath, p));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -50,7 +50,7 @@ bool guardedByMe(Ped p, Ped me, bool& yes) {
 bool guardedVehicle(Ped p, Vehicle& v) {
     __try {
         v = Vehicle{};
-        if (PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) v = vh::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE);  // GET_VEHICLE_PED_IS_USING
+        if (pedread::read(p, pedread::State::in_any_vehicle)) v = gta::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE);  // GET_VEHICLE_PED_IS_USING
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -99,7 +99,7 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     if (kind != KIND_DAMAGE) return false;
     Damage d;
     if (!scripts::gameEventsWanted() || !readDamage(b, d)) return true;
-    const Ped me = PLAYER::PLAYER_PED_ID();
+    const Ped me = pedread::local_ped();
     const Entity victim = pedOf(d.victim, me);
     if (!victim.valid() || static_cast<int>(d.victim) == g_myId) {  // our own losses we see ourselves
         ++g_told.noCopy;
@@ -220,7 +220,7 @@ void seatsStep(Ped me, uint64_t now) {
         ++g_told.seats;
         scripts::gameEvent("CEventNetworkPlayerEnteredVehicle", {player, scripts::handle(v)});
     };
-    look(static_cast<uint16_t>(g_myId), me, vh::invoke<int>(0x26A8372BB81C7A4Full));  // GET_PLAYER_INDEX
+    look(static_cast<uint16_t>(g_myId), me, gta::invoke<int>(0x26A8372BB81C7A4Full));  // GET_PLAYER_INDEX
     for (auto& [id, rm] : g_remotes) {
         if (id == kMirrorId || rm.kind != ENTITY_PLAYER) continue;
         if (rm.spawned && !rm.left && ENTITY::DOES_ENTITY_EXIST(rm.ped)) look(id, rm.ped, scripts::kRemotePlayer + id);

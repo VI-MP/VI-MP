@@ -101,7 +101,7 @@ struct State {
 };
 State g;
 
-uint8_t* base() { return static_cast<uint8_t*>(getGameBase()); }
+uint8_t* base() { return static_cast<uint8_t*>(vimp::host::gameBase()); }
 
 bool guardedSame(const uint8_t* at, const uint8_t* want, size_t n) {
     __try {
@@ -121,9 +121,9 @@ const char* badSite(const uint8_t* b) {
 void checkBuild() {
     if (g.checked) return;
     g.checked = true;
-    g.buildOk = getGameVersion() == kBuild;
+    g.buildOk = ::vimp::gamehost::runtime_info().game_build_stamp() == kBuild;
     if (!g.buildOk) {
-        logf("map: this game build (%u) is not 1.0.2.1: the M map and the map reveal stay off", getGameVersion());
+        logf("map: this game build (%u) is not 1.0.2.1: the M map and the map reveal stay off", ::vimp::gamehost::runtime_info().game_build_stamp());
         return;
     }
     if (const char* bad = badSite(base())) {
@@ -264,20 +264,20 @@ bool idAt(uint64_t table, uint32_t i, uint32_t& id) {
 
 bool shouldUpdate() {
     __try {
-        vh::invoke<void>(kShouldUpdate, 1, kMap);
+        gta::invoke<void>(kShouldUpdate, 1, kMap);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool reveal(uint32_t id) {
     __try {
-        vh::invoke<void>(kRevealVolume, id, kMap);
+        gta::invoke<void>(kRevealVolume, id, kMap);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void revealStep(Ped me, uint64_t now) {
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (!up) {
         g.upSince = 0;
         return;

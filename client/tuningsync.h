@@ -29,9 +29,9 @@ void reset() { state = {}; }
 
 void hello() {
     reset();
-    auto base = reinterpret_cast<uintptr_t>(getGameBase());
+    auto base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     using namespace vehicle_shop;
-    if (!base || getGameVersion() != 1794606036u || faulted ||
+    if (!base || ::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u || faulted ||
         !headMatches(base, kObjectFromRef) || !headMatches(base, vsync::kLookComp) ||
         !headMatches(base, kSlots) || !headMatches(base, kOptions) || !headMatches(base, kRead) ||
         !headMatches(base, kFree) || !headMatches(base, kEnter) || !headMatches(base, kLeave) ||
