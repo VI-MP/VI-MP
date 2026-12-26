@@ -12,7 +12,6 @@ constexpr uint8_t CRIME_ROBBERY_START = 1, CRIME_ROBBERY_PROGRESS = 2, CRIME_ROB
 constexpr uint8_t CRIME_REGISTER_LOOTED = 4, CRIME_SAFE_CRACKED = 5, CRIME_ALARM = 6;
 constexpr uint64_t kGetWantedScore = 0xB7E09B7422A029FEull;         // GET_WANTED_SCORE
 constexpr uint64_t kIsVehAlarmActive = 0xBADBA0A62170658Bull;       // IS_VEHICLE_ALARM_ACTIVATED
-constexpr uint64_t kSetVehAlarm = 0xAF1B44ADE11A2AB3ull;            // SET_VEHICLE_ALARM
 constexpr uint64_t kStartVehAlarm = 0x8CE5AE8F25EDCFF7ull;          // START_VEHICLE_ALARM (alarm.h)
 
 struct State {
@@ -62,10 +61,28 @@ inline bool guardedIsAlarm(Vehicle v, bool& on) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-inline bool guardedSetAlarm(Vehicle v, bool on) {
+// No native ends an alarm that sounds: SET_VEHICLE_ALARM(false) only says the car has none, and it sounds on for its 60 s.
+// START_VEHICLE_ALARM asks the game for a time (vehicle, ms, no end, u8 0), but not for a car whose alarm sounds; the
+// same with no time ends it.
+const GameFn kAskAlarm = {0x570DE40, {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x85, 0xC9, 0x74, 0x6C, 0x89}, "alarm time"};
+
+inline bool endAlarm(Vehicle v) {
+    if (!carFnsReady() || !headMatches(g_carBase, kAskAlarm) || !scriptLock()) return false;
+    bool done = false;
     __try {
-        if (on) gta::invoke<void>(kStartVehAlarm, v);
-        else gta::invoke<void>(kSetVehAlarm, v, FALSE);
+        if (const uintptr_t car = carFn<uintptr_t (*)(const void*)>(2)(&v)) {
+            reinterpret_cast<void (*)(uintptr_t, uint32_t, uint8_t, uint32_t)>(g_carBase + kAskAlarm.rva)(car, 0, 0, 0);
+            done = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    scriptUnlock();
+    return done;
+}
+
+inline bool guardedSetAlarm(Vehicle v, bool on) {
+    if (!on) return endAlarm(v);
+    __try {
+        gta::invoke<void>(kStartVehAlarm, v);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

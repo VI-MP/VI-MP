@@ -6,6 +6,7 @@
 // Read in the game's code (1.0.2.1): SET_VEHICLE_ALARM only says that a car has an alarm (one bit); it sounds nothing.
 // START_VEHICLE_ALARM sets that bit and sounds it for 60 s or more, unless it sounds already.
 // IS_VEHICLE_ALARM_ACTIVATED is whether that time is still running.
+// Neither ends one that sounds (crimesync.h, endAlarm).
 #pragma once
 #include <cstdint>
 #include <map>
