@@ -4429,7 +4429,7 @@
         }
       ],
       "summary": "Tells the next turn of the route on the map.",
-      "notes": "Read-only, build 1.0.2.1. The player's waypoint first, then a route to a blip. It goes on working while the game's own panel is held off.",
+      "notes": "Read-only, build 1.0.2.1. The player's waypoint first, then a route to a blip. Goes on working while the game's own panel is held off, but only for a route made while the panel was on.",
       "example": "local turn = GetGpsNextTurn()"
     },
     {

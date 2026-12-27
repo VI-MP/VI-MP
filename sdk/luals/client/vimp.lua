@@ -184,7 +184,7 @@ function GetDuiHandle(dui) end
 function GetGamepadAxes() end
 
 --- Tells the next turn of the route on the map.
---- Read-only, build 1.0.2.1. The player's waypoint first, then a route to a blip. It goes on working while the game's own panel is held off.
+--- Read-only, build 1.0.2.1. The player's waypoint first, then a route to a blip. Goes on working while the game's own panel is held off, but only for a route made while the panel was on.
 ---@return table|nil #turn ('turn', 'keep', 'uturn', 'straight' or 'arrive'), side ('left', 'right' or nil), label (for GetLabelText), distance and routeLength in metres, coords, onto (the road about 15 m past it), panel (the game's panel would show it now); nil on failure.
 ---@return string|nil #After nil: 'no route' or 'not available'.
 function GetGpsNextTurn() end

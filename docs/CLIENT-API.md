@@ -305,7 +305,10 @@ photos and avoid logging the data URI. For more details see [Security](SECURITY.
 `GetGpsNextTurn()` tells what the game's own panel of turns works from, for a navigation of your own: the player's waypoint
 first, then a route to a blip. It changes nothing. It returns `nil` and `no route` without one (also while the game is
 still working it out) or `not available` on another game build. Hold the game's panel off with
-`SetGameInterfaceOption('gps_next_turn', 'off')`; this goes on working.
+`SetGameInterfaceOption('gps_next_turn', 'off')` once there is a route: this goes on working for it. The game only makes
+its list of turns for a route it works out while the panel is on, so a route made (or made again, after a wrong turn) with
+the panel held off gives `no route`. Give the option back with `nil` and set the same waypoint again to get its turns, or
+hold the panel off only while `panel` is true.
 
 | Field | Type | Meaning |
 |---|---|---|
