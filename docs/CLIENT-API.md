@@ -330,6 +330,10 @@ The same data under FiveM's names, `0` when the vehicle cannot be read:
 | `GetVehicleEngineTemperature(vehicle)` | `temperature` |
 | `GetVehicleGearRatio(vehicle, gear)` | Ratio of a forward gear, without the final drive; `0.0` for any other |
 
+`SetVehicleEngineHealth(vehicle, health)` and `SetVehicleBodyHealth(vehicle, health)` take what `GetVehicleEngineHealth`
+and `GetVehicleBodyHealth` give, `0.0` to `1.0`. The game's own natives have another scale: an engine given `0.9` was left
+at `0.5`, and one given less than `0.8` burned at once. An engine below `0.0` still burns. A body cannot be set below `0.2`.
+
 `GetVehicleTurboPressure` is not offered: the game keeps the level of the turbo's sound, not a pressure.
 
 `SetVehicleClutch(vehicle, clutch)` holds the clutch of one vehicle, for a clutch pedal in a manual gearbox. With it open

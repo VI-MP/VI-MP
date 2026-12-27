@@ -1182,11 +1182,22 @@ bool givesOrder(const NativeDef* d) {
 
 constexpr uint64_t kAttachEntity = 0x54F86920946442C7ull;  // ATTACH_ENTITY_TO_ENTITY
 constexpr uint64_t kSetEntityHealth = 0x742054EA53D89812ull;  // SET_ENTITY_HEALTH
+constexpr uint64_t kSetEngineHealth = 0x74B9AB107423A466ull;  // SET_VEHICLE_ENGINE_HEALTH
+constexpr uint64_t kSetBodyHealth = 0x0D73985FAA33551Bull;    // SET_VEHICLE_BODY_HEALTH
 constexpr uint64_t kSetVisible = 0x37B27ED0E86B4B03ull;     // SET_ENTITY_VISIBLE
 constexpr uint64_t kSetAlpha = 0xE2618458F20896D4ull;       // SET_ENTITY_ALPHA
 constexpr uint64_t kResetAlpha = 0xB88626548BB4610Bull;     // RESET_ENTITY_ALPHA
 constexpr uint64_t kIntoVehicle = 0x61E3F9C208A4F29Dull;   // SET_PED_INTO_VEHICLE
 constexpr uint64_t kWarpIntoVehicle = 0xEE3A097B6582F6EBull;  // TASK_WARP_PED_INTO_VEHICLE
+
+// These two natives take another scale than their getters give (measured in the game on 1.0.2.1: an engine given 0.95, 0.9
+// and 0.8 reads 0.75, 0.5 and 0, and burns below that; a body given 0.5 and 0 reads 0.6 and 0.2). A script gives what it
+// wants to read back. Below 0 the engine is past broken: the car burns, as with a negative engine health in GTA V.
+float vehicleHealthToSet(uint64_t native, float wanted) {
+    if (native == kSetEngineHealth) return 0.8f + 0.2f * std::clamp(wanted, -4.f, 1.f);
+    if (native == kSetBodyHealth) return std::clamp((wanted - 0.2f) / 0.8f, 0.f, 1.f);
+    return wanted;
+}
 
 int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) {
     // Before anything is pushed or allocated, so the Lua error jumps over nothing.
@@ -1258,7 +1269,7 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             break;
         }
         case 'h': call.push(argHash(L, i++)); break;
-        case 'f': call.push_float(static_cast<float>(lua_tonumber(L, i++))); break;
+        case 'f': call.push_float(vehicleHealthToSet(d->id, static_cast<float>(lua_tonumber(L, i++)))); break;
         case 'b': {
             const bool on = lua_toboolean(L, i++) != 0;
             if (attaches && on) att.bits |= static_cast<uint8_t>(1 << attBools);

@@ -15,6 +15,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -50,6 +51,7 @@ int g_tasks = 0, g_deletes = 0;       // TASK_HANDS_UP and DELETE_ENTITY calls
 uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
 float g_fuelLevel = 15.0f;
 int g_fuelWrites = 0;
+std::vector<float> g_vehicleHealth;   // what SET_VEHICLE_ENGINE_HEALTH and SET_VEHICLE_BODY_HEALTH were given
 uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (its first half)
 std::vector<uint64_t> g_modelArgs;    // IS_MODEL_A_VEHICLE sees one hash cell per call
 }  // namespace
@@ -64,6 +66,11 @@ void vimp::host::pushCell(uint64_t v) {
 }
 uint64_t* vimp::host::runNative() {
     memset(g_cells, 0, sizeof g_cells);
+    if ((g_nativeId == 0x74B9AB107423A466ull || g_nativeId == 0x0D73985FAA33551Bull) && g_pushedN == 3) {
+        float given;
+        memcpy(&given, &g_pushed[2], sizeof given);
+        g_vehicleHealth.push_back(given);
+    }
     if (g_nativeId == 0x6471F11FF69D8A77ull) {  // PLAYER_PED_ID
         g_cells[0] = 0x1111;
         g_cells[1] = 0x2222;
@@ -2402,6 +2409,8 @@ int propTest() {
             IsEntityAttached(box)
             -- Both ways of putting a ped in a seat; reading a seat is neither.
             SetPedIntoVehicle(box, other, -1)
+            for _, health in ipairs({ 1.0, 0.5, 0.0, -1.0, 1000.0 }) do SetVehicleEngineHealth(other, health) end
+            for _, health in ipairs({ 1.0, 0.6, 0.2, 0.0 }) do SetVehicleBodyHealth(other, health) end
             TaskWarpPedIntoVehicle(box, other, 2)
             GetPedInVehicleSeat(other, -1)
         end)
@@ -2419,6 +2428,14 @@ int propTest() {
     if (g_scriptSeats.size() != 2 || g_scriptSeats[0].second != -1 || g_scriptSeats[1].second != 2 ||
         g_scriptSeats[0].first != std::pair<uint64_t, uint64_t>{0x6006, 0x6007} || g_scriptSeats[1].first != g_scriptSeats[0].first) {
         std::printf("FAIL: %zu peds seated by a script, or not with its arguments\n", g_scriptSeats.size());
+        ++g_errors;
+    }
+    // The scale those natives take (vehicleHealthToSet): the engine's 0 to 1 is 0.8 to 1 there, the body's 0.2 to 1 is 0 to 1.
+    const std::vector<float> health = {1.0f, 0.9f, 0.8f, 0.6f, 1.0f, 1.0f, 0.5f, 0.0f, 0.0f};
+    bool healthOk = g_vehicleHealth.size() == health.size();
+    for (size_t i = 0; healthOk && i < health.size(); ++i) healthOk = std::fabs(g_vehicleHealth[i] - health[i]) < 0.001f;
+    if (!healthOk) {
+        std::printf("FAIL: %zu healths of a vehicle set, or not in the game's scale\n", g_vehicleHealth.size());
         ++g_errors;
     }
     if (g_propAttaches.size() != 2 || !same(g_propAttaches[0], 57, 5, 2) || !same(g_propAttaches[1], -1, 10, 1)) {
