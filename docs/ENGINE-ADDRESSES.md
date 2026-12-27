@@ -1105,3 +1105,31 @@ signature mismatch or SEH fault leaves the cinematic contexts untouched.
 | Where | What it is | Status |
 |---|---|---|
 | byte at `entity + 0xFA` of a vehicle in the vehicle pool | What kind of vehicle it is: 12, 13 and 14 are the cars of a train. The handlers of `GET_TRAIN_CAR`, `SET_TRAIN_SPEED`, `SET_MISSION_TRAIN_COORDS` and `SET_TRAIN_STOPS_FOR_STATIONS` check it that way before they do anything. Only read, guarded, and only on build `1794606036` | source: read in the exe, build 1.0.2.1 |
+
+## Live minimap margin (client/minimap_offset.h)
+
+Seen on 1.0.2.1 with the beta.3 development client. The radar zoom handler led to the manager.
+Following the live HUD's named parents from UIMapViewRadar identified the container. Its handle
+also resolves from the manager. The client checks the build stamp, binding, handle back-reference,
+and the following five class and name pairs before changing a single float. No heap search is needed.
+
+| Where | Meaning |
+|---|---|
+| RVA `0x74FC260` | Pointer to the radar manager. At manager + `0x4E0` is the binding pointer. |
+| Binding − `0x40` | Object pointed to by the binding's first word. Its vtable is at RVA `0x61B6DF0`. Object + `0x30` points to the handle. |
+| Handle + `0x10` | Live panel pointer. Panel + `0x78` points back to that handle. |
+| UI node | Vtable at +0, parent pointer at +`0x70`, case-sensitive name hash at +`0x134`. |
+| Panel + `0x3C` | Bottom margin, float, normally −80 on the 2160-high canvas. |
+
+| Node, starting at the panel | Vtable RVA | Name hash |
+|---|---|---|
+| PAN_MinimapContainer | `0x6310470` | `0xAA6D871E` |
+| STACK_BottomLeftCorner | `0x631AD00` | `0x26269827` |
+| PAN_BottomLeftCorner | `0x6310470` | `0xA9066DF6` |
+| VB_BottomLeftCorner | `0x6312440` | `0xFE95B939` |
+| SFZ_ContentArea | `0x61A16D0` | `0x8A596BB3` |
+
+The script thread checks at most four times a second. An aligned compare-and-exchange replaces
+the stock margin or the last value written for the same panel. The game refreshes layout on its
+own schedule. An offset of 144 moved the frame up 96 pixels at 2560 × 1440. Releasing the request
+restored the original position. Neither the global safe zone nor the radar zoom was changed.

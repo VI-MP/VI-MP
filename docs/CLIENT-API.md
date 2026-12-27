@@ -754,6 +754,10 @@ it to see edits. Register the layout once per resource, then assign blips as you
 - `RemoveMapCategory(id)` removes a custom tab or group and its contents. The blips themselves remain.
   Stopping the resource releases its categories and hide requests.
 
+- `SetMinimapBottomOffset(units)` requests a bottom margin increase for the native minimap while the resource runs.
+  Accepts integers from 0 to 270 in the game's 2160-high canvas. At 1440p, 144 units lift the map by 96 pixels.
+  Zero releases this resource's request. The largest active request wins. Resource stop releases its request.
+  A true return indicates the request was recorded. On build 1.0.2.1 the client applies it when the live HUD is available and the game refreshes its layout.
 - `SetMapElementVisible(element, boolean)` hides or shows a part of the map's own screen that a server may not use:
   `"brief"` (the Brief page), `"progress"` (the Progress page) or `"cash"` (the money at the top right). With both
   pages hidden, the buttons that switch pages go too. `true` clears only your resource's request, and so does stopping
@@ -771,6 +775,7 @@ up to 128 rows, including headings. The client reserves up to 1,024 distinct cat
 | `invalid_parent` | The assignment needs a nonempty ID or an explicit nil. |
 | `invalid_label` | The label is invalid or the client could not allocate a text key. |
 | `group_depth` | Only a tab can contain a group. |
+| `invalid_offset` | Expected an integer from 0 to 270. |
 | `unknown_element` | `SetMapElementVisible` has no element by that name. |
 | `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
 | `map_storage` | The client could not store the change. |

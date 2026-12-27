@@ -97,7 +97,18 @@ static std::vector<uint8_t> file(const char* variable) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
+static void minimap() {
+    int a, b;
+    CHECK(setBottomOffset(&a, -1) && setBottomOffset(&a, 271));
+    CHECK(!setBottomOffset(&a, 144) && !setBottomOffset(&b, 72));
+    CHECK(bottomOffset() == 144);
+    release(&a);
+    CHECK(bottomOffset() == 72);
+    CHECK(!setBottomOffset(&b, 0) && bottomOffset() == 0);
+}
+
 int main() {
+    minimap();
     Node progress = object("PRE_Tab_Progress");
     progress.children.insert(progress.children.begin() + 1, rbf::make("BindingSet", {rbf::make("LinkRequests", {visibleFrom("_x")})}));
     Node label = object("PRE_TooltipLabel", {rbf::value_bool("Visible", false)});

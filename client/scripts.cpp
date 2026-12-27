@@ -2307,6 +2307,13 @@ int l_map_edit(lua_State* L) {
     return blipResult(L, map_categories::edit(r));
 }
 
+int l_minimap_offset(lua_State* L) {
+    if (!lua_isinteger(L, 1)) return blipResult(L, "invalid_offset");
+    auto value = lua_tointeger(L, 1);
+    if (value < 0 || value > 270) return blipResult(L, "invalid_offset");
+    return blipResult(L, map_layout::setBottomOffset(vmOf(L), static_cast<int>(value)));
+}
+
 int l_map_element(lua_State* L) {
     if (!lua_isboolean(L, 2)) return blipResult(L, "invalid_visibility");
     return blipResult(L, map_layout::setVisible(vmOf(L), mapString(L, 1), lua_toboolean(L, 2) != 0));
@@ -4340,6 +4347,9 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_map_element, 1);
     lua_setglobal(L, "SetMapElementVisible");
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_minimap_offset, 1);
+    lua_setglobal(L, "SetMinimapBottomOffset");
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_scale, 1);
     lua_setglobal(L, "SetBlipIconScale");

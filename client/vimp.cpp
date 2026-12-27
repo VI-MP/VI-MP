@@ -106,6 +106,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "concore.h"
 #include "native_prompts.h"
 #include "pausemenu.h"
+#include "map_layout.h"
 #include "pausemenu_lang.h"
 #include "native_blip_names.h"
 #include "native_interactions.h"
@@ -7749,6 +7750,7 @@ void closeGame(const char* who) {
     TerminateProcess(GetCurrentProcess(), 0);
 }
 #include "pausemenu_rows.h"
+#include "minimap_offset.h"
 
 // A car in front of us, with us at the wheel: only for the autotest (autotest_enter). The chat's /car is gone
 // (0.3.0): a server that wants players to make cars gives them a resource for it (vimp-trainer, or its own).
@@ -11181,6 +11183,7 @@ void tickBody() {
         syscursor::step(now);
         lobby::draw(pausekeep::menuUp() || nuisurf::launcherShown());
         pausemenu_rows::step(pausekeep::menuUp());
+        minimap_offset::frame(now);
         pausemenu_rows::frame(now);
         settings::frame(now);
         console::frame(now);
@@ -11739,6 +11742,7 @@ void tickBody() {
     // The settings menu (menu_key, F2) on top, and vimp.ini changes while playing (settings.h).
     g_step = "settings";
     pausemenu_rows::step(pausekeep::menuUp());
+    minimap_offset::frame(now);
     pausemenu_rows::frame(now);  // the VI:MP entry of the game's pause menu (pausemenu_rows.h)
     settings::frame(now);
     // The F8 console and resmon on top of everything (console.h).

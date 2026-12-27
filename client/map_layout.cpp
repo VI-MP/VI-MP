@@ -148,8 +148,26 @@ const char* setVisible(const void* owner, std::string_view element, bool visible
     return nullptr;
 }
 
+static std::map<const void*, int> offsets;
+
+const char* setBottomOffset(const void* owner, int offset) {
+    if (offset < 0 || offset > 270) return "invalid_offset";
+    std::lock_guard<std::mutex> hold(g_lock);
+    if (offset) offsets[owner] = offset;
+    else offsets.erase(owner);
+    return nullptr;
+}
+
+int bottomOffset() {
+    std::lock_guard<std::mutex> hold(g_lock);
+    int amount = 0;
+    for (const auto& entry : offsets) amount = std::max(amount, entry.second);
+    return amount;
+}
+
 void release(const void* owner) {
     std::lock_guard<std::mutex> hold(g_lock);
+    offsets.erase(owner);
     g_hidden.erase(owner);
 }
 

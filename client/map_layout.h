@@ -32,6 +32,8 @@ bool build(const uint8_t* data, size_t size, uint32_t hidden, std::vector<uint8_
 // What the resources asked for ("brief", "progress", "cash"), from the next time the map opens. Each owner's own: an
 // element is hidden while any of them hides it.
 const char* setVisible(const void* owner, std::string_view element, bool visible);
+const char* setBottomOffset(const void* owner, int offset);
+int bottomOffset();
 void release(const void* owner);
 uint32_t hidden();
 
