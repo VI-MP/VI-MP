@@ -754,10 +754,19 @@ it to see edits. Register the layout once per resource, then assign blips as you
 - `RemoveMapCategory(id)` removes a custom tab or group and its contents. The blips themselves remain.
   Stopping the resource releases its categories and hide requests.
 
-- `SetMinimapBottomOffset(units)` requests a bottom margin increase for the native minimap while the resource runs.
-  Accepts integers from 0 to 270 in the game's 2160-high canvas. At 1440p, 144 units lift the map by 96 pixels.
-  Zero releases this resource's request. The largest active request wins. Resource stop releases its request.
-  A true return indicates the request was recorded. On build 1.0.2.1 the client applies it when the live HUD is available and the game refreshes its layout.
+- `SetMinimapOffset(x, y)` moves the native minimap relative to its usual bottom-left position.
+  Positive X moves right and positive Y moves up. Use integer UI units on the 3840 × 2160 reference canvas.
+  X accepts -64 through 3168 and Y accepts -56 through 1760. For example, `SetMinimapOffset(3000, 1500)`
+  places the default frame near the upper right at 16:9. Leave clearance for other HUD elements.
+  Check different map sizes, safe zones and aspect ratios as the limits do not guarantee visibility.
+- `SetMinimapBottomOffset(units)` reserves space below the map (integer 0 through 270).
+  At 1440p, 144 lifts the map by 96 pixels, like `SetMinimapOffset(0, 144)`.
+  Each resource has one request shared by both functions. Calling `SetMinimapOffset(0, 0)` or
+  `SetMinimapBottomOffset(0)` releases it, as does stopping the resource. The latest active XY request
+  wins as a pair. Without an XY request, the largest active bottom offset wins.
+  A true return means the request was recorded. On build 1.0.2.1 the client updates the live HUD
+  when available. The game may take another layout pass to show the change. Check that the function
+  exists first if supporting older clients.
 - `SetMapElementVisible(element, boolean)` hides or shows a part of the map's own screen that a server may not use:
   `"brief"` (the Brief page), `"progress"` (the Progress page) or `"cash"` (the money at the top right). With both
   pages hidden, the buttons that switch pages go too. `true` clears only your resource's request, and so does stopping
@@ -775,7 +784,7 @@ up to 128 rows, including headings. The client reserves up to 1,024 distinct cat
 | `invalid_parent` | The assignment needs a nonempty ID or an explicit nil. |
 | `invalid_label` | The label is invalid or the client could not allocate a text key. |
 | `group_depth` | Only a tab can contain a group. |
-| `invalid_offset` | Expected an integer from 0 to 270. |
+| `invalid_offset` | Expected integer offsets within the ranges above. |
 | `unknown_element` | `SetMapElementVisible` has no element by that name. |
 | `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
 | `map_storage` | The client could not store the change. |

@@ -148,26 +148,52 @@ const char* setVisible(const void* owner, std::string_view element, bool visible
     return nullptr;
 }
 
-static std::map<const void*, int> offsets;
+namespace {
+struct Request {
+    const void* owner;
+    Offset offset;
+    bool bottomOnly;
+};
+std::vector<Request> requests;
 
-const char* setBottomOffset(const void* owner, int offset) {
-    if (offset < 0 || offset > 270) return "invalid_offset";
+void forget(const void* owner) {
+    auto it = std::find_if(requests.begin(), requests.end(), [owner](const Request& r) { return r.owner == owner; });
+    if (it != requests.end()) requests.erase(it);
+}
+
+void request(const void* owner, Offset offset, bool bottomOnly) {
     std::lock_guard<std::mutex> hold(g_lock);
-    if (offset) offsets[owner] = offset;
-    else offsets.erase(owner);
+    forget(owner);
+    if (offset.x || offset.y) requests.push_back({owner, offset, bottomOnly});
+}
+}  // namespace
+
+const char* setMinimapOffset(const void* owner, int64_t x, int64_t y) {
+    if (x < -64 || x > 3168 || y < -56 || y > 1760) return "invalid_offset";
+    request(owner, {static_cast<int>(x), static_cast<int>(y)}, false);
     return nullptr;
 }
 
-int bottomOffset() {
+const char* setBottomOffset(const void* owner, int64_t offset) {
+    if (offset < 0 || offset > 270) return "invalid_offset";
+    request(owner, {0, static_cast<int>(offset)}, true);
+    return nullptr;
+}
+
+Offset minimapOffset() {
     std::lock_guard<std::mutex> hold(g_lock);
-    int amount = 0;
-    for (const auto& entry : offsets) amount = std::max(amount, entry.second);
-    return amount;
+    // Keep each XY pair together. Fall back to the largest bottom clearance.
+    Offset result;
+    for (auto it = requests.rbegin(); it != requests.rend(); ++it) {
+        if (!it->bottomOnly) return it->offset;
+        result.y = std::max(result.y, it->offset.y);
+    }
+    return result;
 }
 
 void release(const void* owner) {
     std::lock_guard<std::mutex> hold(g_lock);
-    offsets.erase(owner);
+    forget(owner);
     g_hidden.erase(owner);
 }
 

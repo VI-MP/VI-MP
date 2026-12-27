@@ -101,10 +101,24 @@ static void minimap() {
     int a, b;
     CHECK(setBottomOffset(&a, -1) && setBottomOffset(&a, 271));
     CHECK(!setBottomOffset(&a, 144) && !setBottomOffset(&b, 72));
-    CHECK(bottomOffset() == 144);
+    CHECK(minimapOffset().y == 144);
     release(&a);
-    CHECK(bottomOffset() == 72);
-    CHECK(!setBottomOffset(&b, 0) && bottomOffset() == 0);
+    CHECK(minimapOffset().y == 72);
+    CHECK(!setMinimapOffset(&a, 3168, 1760));
+    CHECK(setMinimapOffset(&a, 3169, 0) && setMinimapOffset(&a, 0, 1761));
+    CHECK(setMinimapOffset(&a, -65, 0) && setMinimapOffset(&a, 0, -57));
+    CHECK(setMinimapOffset(&a, INT64_MAX, 0) && setMinimapOffset(&a, 0, INT64_MIN));
+    CHECK((minimapOffset() == Offset{3168, 1760}));
+    int c;
+    CHECK(!setMinimapOffset(&c, -64, -56));
+    CHECK(!setBottomOffset(&b, 144));
+    CHECK((minimapOffset() == Offset{-64, -56}));
+    release(&c);
+    CHECK((minimapOffset() == Offset{3168, 1760}));
+    CHECK(!setMinimapOffset(&a, 0, 0));
+    CHECK((minimapOffset() == Offset{0, 144}));
+    CHECK(!setMinimapOffset(&b, 3000, 0));
+    CHECK(!setBottomOffset(&b, 0) && minimapOffset() == Offset{});
 }
 
 int main() {

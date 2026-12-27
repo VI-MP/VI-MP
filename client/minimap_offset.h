@@ -36,28 +36,40 @@ uintptr_t resolve(uintptr_t base) {
     return panel;
 }
 
-// Only replace the stock margin or a value we applied to this same panel.
-// The UI picks up the new value on its next layout pass.
-bool apply(uintptr_t base, int amount) {
-    static uintptr_t previous = 0;
-    static float written = -80.f;
-    __try {
-        const auto panel = resolve(base);
-        if (!panel) return false;
-        const float current = field<float>(panel, 0x3C);
-        if (current != -80.f && (panel != previous || current != written)) return false;
-        const float target = -80.f + amount;
+// Track each margin independently so a partial write can also be restored.
+struct Margin {
+    uintptr_t previous = 0;
+    float written = 0;
+
+    bool update(uintptr_t base, uintptr_t panel, size_t offset, int delta) {
+        if (!delta && !previous) return true;
+        constexpr float stock = -80.f;
+        const float current = field<float>(panel, offset);
+        if (current != stock && (panel != previous || current != written)) return false;
+        const float target = stock + delta;
         if (current != target) {
             if (resolve(base) != panel) return false;
             LONG before, after;
             memcpy(&before, &current, sizeof before);
             memcpy(&after, &target, sizeof after);
-            if (InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(panel + 0x3C), after, before) != before)
+            if (InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(panel + offset), after, before) != before)
                 return false;
         }
-        previous = amount ? panel : 0;
+        previous = delta ? panel : 0;
         written = target;
         return true;
+    }
+};
+
+Margin left, bottom;
+
+bool apply(uintptr_t base, map_layout::Offset amount) {
+    __try {
+        const auto panel = resolve(base);
+        if (!panel) return false;
+        const bool x = left.update(base, panel, 0x30, amount.x);
+        const bool y = bottom.update(base, panel, 0x3C, amount.y);
+        return x && y;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -65,16 +77,16 @@ bool apply(uintptr_t base, int amount) {
 
 void frame(uint64_t now) {
     static uint64_t next = 0;
-    static int applied = 0;
+    static map_layout::Offset applied;
     if (now < next) return;
     next = now + 250;
-    const int amount = map_layout::bottomOffset();
-    if (!amount && !applied) return;
+    const auto amount = map_layout::minimapOffset();
+    if (!amount.x && !amount.y && !left.previous && !bottom.previous) return;
     if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) return;
     const auto base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
-    if (base && apply(base, amount) && applied != amount) {
+    if (base && apply(base, amount) && !(applied == amount)) {
         applied = amount;
-        logf("minimap: bottom offset %d", amount);
+        logf("minimap: offset (%d, %d)", amount.x, amount.y);
     }
 }
 

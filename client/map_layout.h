@@ -32,8 +32,13 @@ bool build(const uint8_t* data, size_t size, uint32_t hidden, std::vector<uint8_
 // What the resources asked for ("brief", "progress", "cash"), from the next time the map opens. Each owner's own: an
 // element is hidden while any of them hides it.
 const char* setVisible(const void* owner, std::string_view element, bool visible);
-const char* setBottomOffset(const void* owner, int offset);
-int bottomOffset();
+struct Offset {
+    int x = 0, y = 0;
+    bool operator==(Offset other) const { return x == other.x && y == other.y; }
+};
+const char* setMinimapOffset(const void* owner, int64_t x, int64_t y);
+const char* setBottomOffset(const void* owner, int64_t offset);
+Offset minimapOffset();
 void release(const void* owner);
 uint32_t hidden();
 
