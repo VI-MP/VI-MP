@@ -311,6 +311,8 @@ struct Pending {
     buf: Vec<u8>,
     at: Instant,
     from: SocketAddr,
+    /// From vimp_proxy_ranges and not yet past the place a PROXY header would be.
+    proxied: bool,
     head: Option<usize>,
     length: usize,
     body: usize,
@@ -330,6 +332,31 @@ enum Request {
 }
 
 impl Pending {
+    /// Takes a PROXY header off the connection, if it starts with one, and then reads on.
+    fn read_proxy(&mut self) -> Request {
+        // Longer ones only carry extras that no proxy adds by default.
+        let mut start = [0u8; 2048];
+        let n = match self.s.peek(&mut start) {
+            Ok(0) => return Request::Gone,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Request::Partial,
+            Err(_) => return Request::Gone,
+        };
+        match crate::proxy::header(&start[..n]) {
+            crate::proxy::Header::None => {}
+            crate::proxy::Header::Short if n < start.len() => return Request::Partial,
+            crate::proxy::Header::Ok { len, source } => {
+                if std::io::Read::read_exact(&mut self.s, &mut start[..len]).is_err() {
+                    return Request::Gone;
+                }
+                self.from = source.unwrap_or(self.from);
+            }
+            crate::proxy::Header::Short | crate::proxy::Header::Bad => return Request::Gone,
+        }
+        self.proxied = false;
+        self.read()
+    }
+
     /// Reads what has come, without waiting.
     fn read(&mut self) -> Request {
         let mut chunk = [0u8; 16 * 1024];
@@ -569,6 +596,8 @@ pub struct Http {
     incoming: Vec<Incoming>,
     canceled: Vec<u64>,
     next_token: u64,
+    /// vimp_proxy_ranges: a connection from these may start with a PROXY protocol v2 header.
+    trusted: crate::proxy::Trusted,
 }
 
 impl Http {
@@ -579,7 +608,11 @@ impl Http {
     }
 
     fn with(listener: TcpListener) -> Http {
-        Http { listener, pending: Vec::new(), waiting: Vec::new(), incoming: Vec::new(), canceled: Vec::new(), next_token: 0 }
+        Http { listener, pending: Vec::new(), waiting: Vec::new(), incoming: Vec::new(), canceled: Vec::new(), next_token: 0, trusted: Default::default() }
+    }
+
+    pub fn trust(&mut self, trusted: crate::proxy::Trusted) {
+        self.trusted = trusted;
     }
 
     pub fn take_incoming(&mut self) -> Vec<Incoming> {
@@ -765,13 +798,14 @@ impl Http {
             if self.pending.len() >= MAX_PENDING {
                 self.pending.remove(self.busiest());
             }
-            self.pending.push(Pending { s, buf: Vec::new(), at: now, from, head: None, length: 0, body: 0, big: false, chunked: false, expects: false });
+            let proxied = self.trusted.contains(from.ip());
+            self.pending.push(Pending { s, buf: Vec::new(), at: now, from, proxied, head: None, length: 0, body: 0, big: false, chunked: false, expects: false });
         }
         let mut i = 0;
         while i < self.pending.len() {
             let p = &mut self.pending[i];
             let late = now.duration_since(p.at) >= if p.body > 0 { BODY_WAIT } else { REQUEST_WAIT };
-            match p.read() {
+            match if p.proxied { p.read_proxy() } else { p.read() } {
                 Request::Partial if !late => i += 1,
                 // Out of time: answer what has come if the request line is there, else give up on it.
                 Request::Partial if has_line(&p.buf) => complete(self, i),
@@ -1663,6 +1697,40 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!((h.pending.len(), h.pending[0].from, h.pending[1].from), (MAX_PENDING, other, second));
+    }
+
+    #[test]
+    fn a_trusted_proxy_says_who_connects() {
+        let mut h = Http::bind("127.0.0.1:0").unwrap();
+        let addr = h.listener.local_addr().unwrap();
+        h.trust(crate::proxy::Trusted::parse("127.0.0.1").0);
+        let mut c = TcpStream::connect(addr).unwrap();
+        let header = crate::proxy::make("198.51.100.4:5000".parse().unwrap());
+        // The header alone, then the request: both ways of arriving must work.
+        c.write_all(&header[..10]).unwrap();
+        wait_pending(&mut h, Instant::now(), 1);
+        c.write_all(&header[10..]).unwrap();
+        c.write_all(b"GET /info.json HTTP/1.1\r\n").unwrap();
+        for _ in 0..200 {
+            h.poll_at(Instant::now(), Info::default);
+            if h.pending.first().is_some_and(|p| !p.proxied) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(h.pending[0].from, "198.51.100.4:5000".parse::<SocketAddr>().unwrap());
+        assert!(h.pending[0].buf.starts_with(b"GET /info.json"));
+        c.write_all(b"\r\n").unwrap();
+        let mut reply = String::new();
+        c.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        for _ in 0..200 {
+            h.poll_at(Instant::now(), Info::default);
+            let _ = std::io::Read::read_to_string(&mut c, &mut reply);
+            if reply.contains("enhancedHostSupport") {
+                break;
+            }
+        }
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     }
 
     /// Polls until `n` connections are pending (they reach accept() a moment after connect()).

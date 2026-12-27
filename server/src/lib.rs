@@ -24,6 +24,7 @@ pub mod drops;
 pub mod moved;
 pub mod doors;
 pub mod props;
+pub mod proxy;
 pub mod http;
 pub mod ident;
 pub mod integrity;

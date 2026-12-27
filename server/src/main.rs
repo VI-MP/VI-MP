@@ -64,6 +64,8 @@ struct Opts {
     health_port: Option<u16>,
     /// The masterlist's URL, when sv_master 1 publishes the server.
     master: Option<String>,
+    /// vimp_proxy_ranges: who may say a player's address with a PROXY protocol v2 header.
+    proxy: vimp_server::proxy::Trusted,
 }
 
 fn parse_spawn(s: &str) -> Option<[f32; 4]> {
@@ -84,7 +86,7 @@ fn movement_config(c: &mut Config, max_speed: Option<&str>, log: &dyn Fn(&str)) 
 }
 
 fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) -> (String, Config, Opts) {
-    let mut o = Opts { json: false, resource_doctor: false, cfg_path: None, cfg: None, resources: None, health_port: None, master: None };
+    let mut o = Opts { json: false, resource_doctor: false, cfg_path: None, cfg: None, resources: None, health_port: None, master: None, proxy: Default::default() };
     let mut bind: Option<String> = None;
     let mut c = Config::default();
     c.min_client = Some(env!("CARGO_PKG_VERSION").to_string());  // vimp_min_client_version server (see below)
@@ -397,6 +399,13 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                     }
                     None | Some("") | Some("0") | Some("false") => {}
                     Some(v) => log(&format!("server.cfg: sv_master {v} is not 0 or 1: not publishing")),
+                }
+                if let Some(list) = cfg.var("vimp_proxy_ranges").filter(|l| !l.trim().is_empty()) {
+                    let (trusted, bad) = vimp_server::proxy::Trusted::parse(list);
+                    for e in bad {
+                        log(&format!("server.cfg: vimp_proxy_ranges {e} is not an address or a range: ignored"));
+                    }
+                    o.proxy = trusted;
                 }
                 if o.resources.is_none() {
                     o.resources = cfg.var("vimp_resources").filter(|r| !r.trim().is_empty()).map(str::to_string);
@@ -1357,6 +1366,13 @@ fn main() {
             None
         }
     };
+    let mut proxy = vimp_server::proxy::Udp::new(opts.proxy.clone());
+    if !opts.proxy.is_empty() {
+        log("proxy: reading PROXY protocol v2 headers from vimp_proxy_ranges");
+        if let Some(h) = &mut http {
+            h.trust(opts.proxy.clone());
+        }
+    }
     let mut observer = opts.health_port.and_then(|port| match vimp_server::observability::Observer::listen(port, tick_hz) {
         Ok(o) => {
             log(&format!("health: local read-only listener on http://{}/healthz", o.addr()));
@@ -1422,7 +1438,9 @@ fn main() {
         match receiver.recv(&sock, &mut buf, wait) {
             Ok((n, from)) => {
                 pkts_in += 1;
-                core.on_datagram(from, &buf[..n], ms());
+                if let Some((from, data)) = proxy.receive(from, &buf[..n], Instant::now()) {
+                    core.on_datagram(from, data, ms());
+                }
                 // The ones already waiting, in this pass too.
                 let mut got = 1;
                 while got < recv_batch {
@@ -1430,7 +1448,9 @@ fn main() {
                         Ok((n, from)) => {
                             pkts_in += 1;
                             got += 1;
-                            core.on_datagram(from, &buf[..n], ms());
+                            if let Some((from, data)) = proxy.receive(from, &buf[..n], Instant::now()) {
+                                core.on_datagram(from, data, ms());
+                            }
                         }
                         Err(_) => break,
                     }
@@ -1574,7 +1594,7 @@ fn main() {
                     }
                 }
                 for (to, b) in core.take_out() {
-                    let _ = sock.send_to(&b, to);
+                    let _ = sock.send_to(&b, proxy.route(to));
                 }
                 for line in core.log.drain(..) {
                     log(&line);
@@ -1641,7 +1661,7 @@ fn main() {
         }
         core.poll(ms());
         for (to, b) in core.take_out() {
-            if sock.send_to(&b, to).is_ok() {
+            if sock.send_to(&b, proxy.route(to)).is_ok() {
                 pkts_out += 1;
                 bytes_out += b.len() as u64;
             }
@@ -1933,7 +1953,7 @@ mod resource_lifecycle_tests {
         resource(&root, "other", "", "SetConvar('other_ran', 'yes')");
         let file = root.join("server.cfg");
         fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
-        let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, health_port: None, master: None };
+        let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, health_port: None, master: None, proxy: Default::default() };
         let mut core = Core::new(Config::default());
         let mut s = load_resources(&opts, &mut core, &mut Vec::new(), Instant::now()).unwrap();
         assert_eq!(s.mgr.started(), ["guard", "other"]);

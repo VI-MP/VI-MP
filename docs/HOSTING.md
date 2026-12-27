@@ -168,6 +168,21 @@ game then gets them over the game connection, which is slower) and the server ne
 A different port works the same way: `endpoint_add_udp "0.0.0.0:30120"` (and `endpoint_add_tcp` with the same
 number), and players add `:30120` to the address.
 
+### Behind a proxy or tunnel
+
+A proxy makes every player arrive from the proxy's address, so one `ban` or a per-address limit hits everyone. If
+yours sends the [PROXY protocol v2](https://www.haproxy.org/download/2.9/doc/proxy-protocol.txt) on UDP and TCP,
+name the addresses it connects from:
+
+```
+set vimp_proxy_ranges "10.0.0.0/8 203.0.113.7"
+```
+
+The server then takes each player's address from the header (on every UDP datagram, or only the first of a flow) and
+answers through the proxy. From any other address a header is not read. Whoever is in the list can claim any address,
+so list only your proxy, and close the server's ports to the rest of the internet: a UDP sender's address can be
+forged.
+
 ## 3. server.cfg
 
 Same syntax as FiveM's: `set`/`setr`/`sets`, `ensure`/`start`, `exec`, `sv_hostname`, `sv_maxclients`,

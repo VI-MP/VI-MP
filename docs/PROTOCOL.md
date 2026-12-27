@@ -47,6 +47,12 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
   their order and their pieces stay together, as the receiver's assembler requires (it starts over on a change of kind).
   Only a HURT does not wait its turn: it goes ahead of every big blob that has not begun, after the HURTs before it.
 
+## Behind a proxy
+
+A datagram (and a TCP connection) from an address in `vimp_proxy_ranges` may start with a PROXY protocol v2 header.
+The server reads it, strips it and takes the player's address from it; it need only be on the first datagram of a
+flow. Replies carry no header. Nothing else on the wire changes, and clients never send one.
+
 ## Messages
 
 | Type | Name | Body | Direction, when |
