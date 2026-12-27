@@ -1849,6 +1849,11 @@ if not IS_SERVER then
 		if value == true then value = 'on' elseif value == false then value = 'off' end
 		return host.interface_option(tostring(option), value)
 	end
+	-- VI:MP: that option as it is now, and the player's own choice (another one while a resource or the server holds it).
+	function GetGameInterfaceOption(option)
+		if not host.interface_option_get then return nil, 'not available' end
+		return host.interface_option_get(tostring(option))
+	end
 	local rawKeys = {}
 	function RegisterRawKeymap(name, onDown, onUp, vk)
 		rawKeys[name] = { down = onDown, up = onUp }

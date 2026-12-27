@@ -10566,18 +10566,25 @@ bool g_gameHudFault = false;
 uint8_t g_gameHudShown = 0;
 uintptr_t g_gameHudGetter = 0;
 
+// The settings' block. 1: there; 0: the game has none yet; -1: it is not where this build has it.
+int gameHudBlock(uint8_t*& block) {
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
+    uintptr_t holder = *reinterpret_cast<uintptr_t*>(base + gamehud::kProfileHolder);
+    if (!holder) return 0;
+    uintptr_t settings = *reinterpret_cast<uintptr_t*>(holder + 8);
+    if (!settings) return 0;
+    uintptr_t vt = *reinterpret_cast<uintptr_t*>(settings);
+    if (!vt) return -1;
+    g_gameHudGetter = *reinterpret_cast<uintptr_t*>(vt + gamehud::kGetterSlot * sizeof(uintptr_t)) - base;
+    if (g_gameHudGetter != gamehud::kSettingsGetter) return -1;
+    block = reinterpret_cast<uint8_t*>(settings + gamehud::kSettingsAt);
+    return 1;
+}
+
 int guardedGameHud(const gamehud::Want& want) {
     __try {
-        uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
-        uintptr_t holder = *reinterpret_cast<uintptr_t*>(base + gamehud::kProfileHolder);
-        if (!holder) return 0;
-        uintptr_t settings = *reinterpret_cast<uintptr_t*>(holder + 8);
-        if (!settings) return 0;
-        uintptr_t vt = *reinterpret_cast<uintptr_t*>(settings);
-        if (!vt) return -1;
-        g_gameHudGetter = *reinterpret_cast<uintptr_t*>(vt + gamehud::kGetterSlot * sizeof(uintptr_t)) - base;
-        if (g_gameHudGetter != gamehud::kSettingsGetter) return -1;
-        uint8_t* block = reinterpret_cast<uint8_t*>(settings + gamehud::kSettingsAt);
+        uint8_t* block = nullptr;
+        if (const int r = gameHudBlock(block); r != 1) return r;
         if (!g_gameHudOwnGiven) {
             g_gameHudOwnGiven = true;
             g_gameHudOwnBack = g_gameHudOwn.giveBack(block);
@@ -10586,6 +10593,18 @@ int guardedGameHud(const gamehud::Want& want) {
         g_gameHudOwn.follow(block, g_gameHud);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+// GetGameInterfaceOption: what the setting is at, and the player's own choice.
+bool guardedGameHudRead(size_t i, uint8_t& now, uint8_t& own) {
+    __try {
+        uint8_t* block = nullptr;
+        return gameHudBlock(block) == 1 && g_gameHud.read(block, i, now, own);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool gameHudRead(size_t i, uint8_t& now, uint8_t& own) {
+    return !g_gameHudFault && ::vimp::gamehost::runtime_info().game_build_stamp() == gamehud::kBuild && guardedGameHudRead(i, now, own);
 }
 
 std::string gameHudOwnPath() { return g_dir + "vimp-gamehud.txt"; }
@@ -12327,6 +12346,7 @@ void scriptMain() {
             if (pausekeep::menuUp()) return;
             keyfilter::g_escHideUntil.store(GetTickCount64() + 150, std::memory_order_relaxed);
         };
+        env.interfaceOption = gameHudRead;
         env.openFrontend = [](bool settings) {
             frontend::open(settings);
         };

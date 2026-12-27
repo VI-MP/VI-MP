@@ -4058,6 +4058,22 @@ int h_interface_option(lua_State* L) {
     return 2;
 }
 
+// interface_option_get(name): what it is at now, and the player's own choice. nil and why not.
+int h_interface_option_get(lua_State* L) {
+    const size_t i = gamehud::Asks::find(luaL_checkstring(L, 1));
+    uint8_t value[2] = {};
+    if (i == gamehud::kCount || !g_env.interfaceOption || !g_env.interfaceOption(i, value[0], value[1])) {
+        lua_pushnil(L);
+        lua_pushstring(L, i == gamehud::kCount ? "unknown option" : "not available");
+        return 2;
+    }
+    for (const uint8_t v : value) {
+        if (gamehud::isSwitch(gamehud::kSettings[i])) lua_pushboolean(L, v != 0);
+        else lua_pushinteger(L, v);
+    }
+    return 2;
+}
+
 int h_raw_keymap(lua_State* L) {
     int vk = static_cast<int>(luaL_checkinteger(L, 2));
     if (vk) g_keys.push_back(KeyMap{luaL_checkstring(L, 1), vmOf(L)->name, vk, true, false});
@@ -4348,7 +4364,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys},
         {"pad_buttons", h_pad_buttons}, {"pad_axes", h_pad_axes},
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
-        {"block_mouse", h_block_mouse}, {"interface_option", h_interface_option}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
+        {"block_mouse", h_block_mouse}, {"interface_option", h_interface_option}, {"interface_option_get", h_interface_option_get}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_zindex", h_nui_zindex}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},

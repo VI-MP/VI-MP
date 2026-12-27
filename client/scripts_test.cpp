@@ -1114,8 +1114,28 @@ int pauseTest() {
     };
     env.blockPause = []() { ++g_blocked; };
     env.openFrontend = [](bool settings) { ++(settings ? g_settings : g_pauses); };
+    env.interfaceOption = [](size_t i, uint8_t& now, uint8_t& own) {
+        static uint8_t block[gamehud::kSettingsSize];
+        static gamehud::Hold hold;
+        block[gamehud::kSettings[gamehud::Asks::find("ammo")].at] = 1;
+        gamehud::Asks asks;
+        asks.set("other", gamehud::Asks::find("compass"), 2);
+        block[gamehud::kSettings[gamehud::Asks::find("altimeter")].at] = 0;
+        hold.apply(block, gamehud::Want(0, &asks));
+        block[gamehud::kSettings[gamehud::Asks::find("altimeter")].at] = 9;  // no value of the game's
+        return hold.read(block, i, now, own);
+    };
     scripts::init(env, ".");
     startTestResource("pause", R"lua(
+        local now, own = GetGameInterfaceOption('ammo')
+        assert(now == true and own == true)
+        now, own = GetGameInterfaceOption('compass') -- held off by another resource, the player has it on
+        assert(now == 2 and own == 0)
+        assert(GetGameInterfaceOption('minimap_size') == 0)
+        now, own = GetGameInterfaceOption('altimeter')
+        assert(now == nil and own == 'not available')
+        now, own = GetGameInterfaceOption('radar')
+        assert(now == nil and own == 'unknown option')
         DisableControlAction(0, 200, true)
         DisableControlAction(0, 199, true)
         DisableControlAction(0, 200, false)

@@ -76,6 +76,8 @@ constexpr Setting kSettings[] = {
     {0x399, 0, Pack::None, "aim_messages"},                                // Reticle: aiming messages
     {0x3A0, 3, Pack::None, "trajectory", kNo, 3},                          // Reticle: trajectory, in the menu's order
 };
+// On or off and nothing else: a script reads it as a boolean, any other as the game's number.
+constexpr bool isSwitch(const Setting& s) { return s.off == 0 && s.last == 1; }
 constexpr size_t kCount = sizeof(kSettings) / sizeof(kSettings[0]);
 
 constexpr uint8_t bit(Pack p) { return p == Pack::None ? 0 : static_cast<uint8_t>(1u << static_cast<int>(p)); }
@@ -165,6 +167,14 @@ struct Hold {
         return true;
     }
     bool apply(uint8_t* settings, uint8_t packsOff) { return apply(settings, Want(packsOff)); }
+
+    // What a setting is at now, and the player's own choice behind it. false: not a value of the game's.
+    bool read(const uint8_t* settings, size_t i, uint8_t& now, uint8_t& own) const {
+        if (i >= kCount || settings[kSettings[i].at] > kMaxValue) return false;
+        now = settings[kSettings[i].at];
+        own = held[i] ? before[i] : now;
+        return true;
+    }
 };
 
 // The player's own values, kept in a file from the moment a server changes a setting. The game may save its profile while

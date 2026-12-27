@@ -243,6 +243,8 @@ struct Env {
     // SetVimpPhonePose: the game's own phone in our ped's hand (pedactivity.h); null when done, else why not.
     const char* (*phonePose)(int state) = nullptr;
     void (*blockPause)() = nullptr;
+    // GetGameInterfaceOption: setting i of gamehud::kSettings as it is now, and as the player has it. false: not readable.
+    bool (*interfaceOption)(size_t i, uint8_t& now, uint8_t& own) = nullptr;
     void (*openFrontend)(bool settings) = nullptr;
     float (*measureResourceText)(const std::string& text, float size) = nullptr;
     // GetVimpDrawSize: the game window in the design pixels resources draw with (ui_scale applied).

@@ -2100,6 +2100,21 @@
       "example": "SetNuiFocus(true, true)"
     },
     {
+      "name": "GetGameInterfaceOption",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "option", "type": "string", "desc": "The option, such as 'compass', 'minimap_size' or 'hit_markers' (docs/CLIENT-API.md lists them)."}
+      ],
+      "returns": [
+        {"name": "now", "type": "boolean|integer|nil", "desc": "What it is at now: a boolean for one that is only on or off, else its number in the game. nil when it cannot be read."},
+        {"name": "own", "type": "boolean|integer|string", "desc": "The player's own choice, which differs while a resource or the server holds the option. After nil: 'unknown option' or 'not available'."}
+      ],
+      "summary": "Reads one option of the player's own Interface settings.",
+      "example": "local large = GetGameInterfaceOption('minimap_size') == 1"
+    },
+    {
       "name": "SetGameInterfaceOption",
       "category": "Game Helpers",
       "side": "client",

@@ -175,6 +175,12 @@ function GetCurrentServerEndpoint() end
 ---@return string #'dui_' and the number.
 function GetDuiHandle(dui) end
 
+--- Reads one option of the player's own Interface settings.
+---@param option string #The option, such as 'compass', 'minimap_size' or 'hit_markers' (docs/CLIENT-API.md lists them).
+---@return boolean|integer|nil #What it is at now: a boolean for one that is only on or off, else its number in the game. nil when it cannot be read.
+---@return boolean|integer|string #The player's own choice, which differs while a resource or the server holds the option. After nil: 'unknown option' or 'not available'.
+function GetGameInterfaceOption(option) end
+
 --- Reads the two controller sticks in the range -1 to 1.
 --- Returns nil when the game lacks focus or no controller is connected. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients.
 ---@return number|nil #Left stick horizontal axis, positive right.

@@ -1059,6 +1059,12 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
   | `0` to `3` (the place in the menu's list, from 0) | `reticle_shape`, `trajectory` (`'off'` is its last one, always off) |
 
   The options that help to read the screen (language, text size, colours, subtitles) are left out on purpose.
+- **`local now, own = GetGameInterfaceOption(option)`** (VI:MP): what one of those options is at now, and the player's own choice, which is another one while a resource or the server holds it. An option that is only on or off gives a boolean, any other its number in the game. `nil` and `unknown option` or `not available` (another game build, or the game has no settings yet). A page that has to fit around the game's own HUD can ask every second or so: the player may change it in the menu at any time.
+
+  ```lua
+  local large = GetGameInterfaceOption('minimap_size') == 1
+  local hidden = GetGameInterfaceOption('minimap') == 2
+  ```
 
 ### Keys reserved by VI:MP / game layers (avoid binding these in resources)
 
