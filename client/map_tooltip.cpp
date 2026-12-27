@@ -78,6 +78,18 @@ constexpr float kLetGo = 110.0f;  // in the map's 3840x2160 units, a little more
 uintptr_t gameImage = 0;
 std::atomic<bool> resting{};
 
+// The game frees what the cursor points at while the map closes, so a fault now and then is expected: leave the
+// cursor alone for that call. Give up only when it keeps happening, which means the addresses are wrong.
+constexpr int kMaxFaults = 100;
+std::atomic<int> faults{};
+
+void restFault() noexcept {
+    const int n = faults.fetch_add(1) + 1;
+    if (n == 1 && writeLine) writeLine("access fault while the cursor rests on a blip: skipped");
+    if (n >= kMaxFaults && resting.exchange(false) && writeLine)
+        writeLine("the cursor no longer rests on blips: too many access faults");
+}
+
 void restOnBlip(void* cursor) noexcept {
     if (!resting.load(std::memory_order_relaxed)) return;
     __try {
@@ -104,9 +116,9 @@ void restOnBlip(void* cursor) noexcept {
         const auto set = reinterpret_cast<SetFloat>(gameImage + 0x23247B0);
         set(c + 0x140, to[0]);
         set(c + 0x144, to[1]);
+        faults.store(0, std::memory_order_relaxed);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        resting.store(false);
-        if (writeLine) writeLine("the cursor no longer rests on blips: access fault");
+        restFault();
     }
 }
 
@@ -134,8 +146,7 @@ void* hitTest(void* cursor, void* out, float* at) noexcept {
                 set(c + 0x144, at[1] = pointer[1]);
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
-            resting.store(false);
-            if (writeLine) writeLine("the cursor no longer rests on blips: access fault");
+            restFault();
         }
     }
     return reinterpret_cast<HitTest>(hitTestOriginal.load())(cursor, out, at);
