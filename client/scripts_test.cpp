@@ -1115,6 +1115,22 @@ int pauseTest() {
     env.openFrontend = [](bool settings) { ++(settings ? g_settings : g_pauses); };
     scripts::init(env, ".");
     startTestResource("pause", R"lua(
+        local function page(group) return { title = 'Help', heading = 'Topics', groups = { group } } end
+        assert(SetPauseMenuPage('help', page { label = 'On foot', keys = { { 'E', 'Interact' }, { 'F2', 'Backpack' } } }))
+        assert(SetPauseMenuPage('help', page { label = 'Rules', title = 'The rules', text = 'One.\n\nTwo.' }))
+        local function refused(want, group)
+            local ok, why = SetPauseMenuPage('help', group)
+            assert(ok == false and why == want, tostring(why))
+        end
+        refused('invalid_page', 'text')
+        refused('invalid_groups', { title = 'Help' })
+        refused('invalid_groups', page 'text')
+        refused('invalid_title', { groups = { { label = 'Rules', text = 'x' } } })
+        refused('invalid_key', page { label = 'On foot', keys = { 'E' } })
+        refused('keys_or_text', page { label = 'Both', keys = { { 'E', 'Interact' } }, text = 'x' })
+        refused('picture_missing', page { label = 'Rules', text = 'x', picture = 'none.png' })
+        assert(SetPauseMenuPage('help', nil))
+
         DisableControlAction(0, 200, true)
         DisableControlAction(0, 199, true)
         DisableControlAction(0, 200, false)

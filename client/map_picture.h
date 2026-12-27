@@ -76,4 +76,7 @@ const char* init(uintptr_t image, uint32_t build, void (*log)(const char*)) noex
 // The key of the picture in `png`, for Request::icon. On the script thread. Null on success, or the reason.
 // A picture stays for the session, because an open map can still draw it after its resource stopped.
 const char* add(std::string_view png, uint64_t& key) noexcept;
+// The same at the file's own size (up to kMaxSide), for a page of the pause menu: `name` is the texture's and its
+// dictionary's.
+const char* addWhole(std::string_view png, std::string& name, uint32_t& width, uint32_t& height) noexcept;
 }  // namespace map_picture

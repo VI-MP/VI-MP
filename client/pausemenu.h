@@ -21,6 +21,7 @@
 #include <functional>
 #include <vector>
 
+#include "pause_sheet.h"
 #include "third_party/modsdk/pause_menu.h"
 
 namespace pausemenu {

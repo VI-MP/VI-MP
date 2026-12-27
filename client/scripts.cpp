@@ -36,6 +36,7 @@
 #include "map_picture.h"
 #include "map_tooltip.h"
 #include "map_layout.h"
+#include "pause_sheet.h"
 #include "blip_scale.h"
 #include "voice.h"
 #include "rawkeys.h"
@@ -2312,6 +2313,66 @@ int l_map_element(lua_State* L) {
     return blipResult(L, map_layout::setVisible(vmOf(L), mapString(L, 1), lua_toboolean(L, 2) != 0));
 }
 
+// pause_page(id, page): the resource's own page of the pause menu; page nil removes it. True, or false and why not.
+int h_pause_page(lua_State* L) {
+    const std::string id(mapString(L, 1));
+    Vm* vm = vmOf(L);
+    if (lua_isnoneornil(L, 2)) return pause_sheet::remove(vm, id), blipResult(L, nullptr);
+    if (!lua_istable(L, 2)) return blipResult(L, "invalid_page");
+    const char* why = nullptr;
+    const auto word = [L](int table, const char* name) {
+        lua_getfield(L, table, name);
+        std::string s(mapString(L, -1));
+        lua_pop(L, 1);
+        return s;
+    };
+    const auto load = [vm](const std::string& path, pause_sheet::Picture& out) -> const char* {
+        const auto files = g_files.find(vm->name);
+        if (files == g_files.end()) return "picture_missing";
+        const auto file = files->second.find(path);
+        if (file == files->second.end()) return "picture_missing";
+        return map_picture::addWhole({file->second.data(), file->second.size()}, out.name, out.width, out.height);
+    };
+    pause_sheet::Sheet sheet;
+    sheet.title = word(2, "title"), sheet.heading = word(2, "heading"), sheet.icon = word(2, "icon");
+    lua_getfield(L, 2, "groups");
+    const int groups = lua_gettop(L);
+    const lua_Integer n = lua_istable(L, groups) ? static_cast<lua_Integer>(lua_rawlen(L, groups)) : 0;
+    if (n < 1 || n > static_cast<lua_Integer>(pause_sheet::kMostGroups)) why = "invalid_groups";
+    for (lua_Integer i = 1; !why && i <= n; ++i) {
+        lua_rawgeti(L, groups, i);
+        const int at = lua_gettop(L);
+        if (!lua_istable(L, at)) {
+            why = "invalid_groups";
+            break;
+        }
+        pause_sheet::Group g;
+        g.label = word(at, "label"), g.title = word(at, "title"), g.text = word(at, "text");
+        if (const std::string path = word(at, "picture"); !path.empty()) why = load(path, g.picture);
+        lua_getfield(L, at, "keys");
+        const int keys = lua_gettop(L);
+        const lua_Integer k = lua_istable(L, keys) ? static_cast<lua_Integer>(lua_rawlen(L, keys)) : 0;
+        if (k > static_cast<lua_Integer>(pause_sheet::kMostKeys)) why = "too_many_keys";
+        for (lua_Integer j = 1; !why && j <= k; ++j) {
+            lua_rawgeti(L, keys, j);
+            if (lua_istable(L, -1)) {
+                lua_rawgeti(L, -1, 1);
+                lua_rawgeti(L, -2, 2);
+                pause_sheet::Key key{std::string(mapString(L, -2)), std::string(mapString(L, -1)), {}};
+                lua_pop(L, 2);
+                if (map_picture::isFile(key.cap)) why = load(std::exchange(key.cap, {}), key.picture);
+                g.keys.push_back(std::move(key));
+            } else {
+                why = "invalid_key";
+            }
+            lua_pop(L, 1);
+        }
+        lua_settop(L, groups);
+        sheet.groups.push_back(std::move(g));
+    }
+    return blipResult(L, why ? why : pause_sheet::set(vm, id, std::move(sheet)));
+}
+
 int l_blip_description(lua_State* L) {
     const auto id = lua_tointeger(L, 1);
     if (!lua_isinteger(L, 1) || id <= 0 || id > INT32_MAX) return blipResult(L, "invalid_handle");
@@ -4251,6 +4312,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
+        {"pause_page", h_pause_page},
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_zindex", h_nui_zindex}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
@@ -4515,6 +4577,7 @@ void stopResource(const std::string& nameIn) {
     deletePrompts(name);
     map_categories::release(it->get());
     map_layout::release(it->get());
+    pause_sheet::release(it->get());
     while (!(*it)->blips.empty()) forgetBlip(it->get(), (*it)->blips.begin()->first);
     if (!(*it)->markers.empty()) {
         for (auto& m : (*it)->markers)

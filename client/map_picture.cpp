@@ -45,6 +45,7 @@ static_assert(sizeof(TextureSource) == 40);
 struct Entry {
     uint64_t key = 0, digest = 0;
     uint32_t name = 0;
+    uint32_t w = kSide, h = kSide;
 };
 Entry entries[kCapacity];
 std::atomic<uint32_t> count{0};
@@ -108,8 +109,8 @@ template <unsigned site> uint8_t onReady(const void* reference) noexcept {
 }
 
 void onSize(float* out, uint64_t key) noexcept {
-    if (out && find(key)) {
-        out[0] = out[1] = static_cast<float>(kSide);
+    if (const Entry* e = out ? find(key) : nullptr) {
+        out[0] = static_cast<float>(e->w), out[1] = static_cast<float>(e->h);
         return;
     }
     reinterpret_cast<void (*)(float*, uint64_t)>(sizeNext.load())(out, key);
@@ -124,14 +125,14 @@ void dropDictionary(uint8_t* dictionary) noexcept {
 }
 
 // Holds the scripts' UI lock. Null on success.
-const char* insertLocked(uint64_t key, uint32_t name, const uint8_t* pixels, std::size_t bytes) noexcept {
+const char* insertLocked(uint64_t key, uint32_t name, const uint8_t* pixels, std::size_t bytes, uint32_t w, uint32_t h) noexcept {
     void* store = reinterpret_cast<void*>(base + kStore);
     if (at<Address>(base + kStore) != base + kStoreClass) return "picture_unavailable";
     // The key comes from the pixels, so what an earlier vimp.dll left in the store is this same picture.
     if (game<bool (*)(void*, uint64_t)>(kKeyExists)(store, key)) return nullptr;
 
     TextureDesc desc{};
-    desc.width = desc.height = static_cast<uint16_t>(kSide);
+    desc.width = static_cast<uint16_t>(w), desc.height = static_cast<uint16_t>(h);
     TextureSource source{pixels, bytes};
     uint8_t extra[0x30]{};
     using Create = void* (*)(uint64_t, const void*, uint32_t, uint32_t, const void*, uint32_t, uint8_t, void*,
@@ -160,14 +161,14 @@ const char* insertLocked(uint64_t key, uint32_t name, const uint8_t* pixels, std
     return nullptr;
 }
 
-const char* insert(uint64_t key, uint32_t name, const uint8_t* pixels, std::size_t bytes) noexcept {
+const char* insert(uint64_t key, uint32_t name, const uint8_t* pixels, std::size_t bytes, uint32_t w, uint32_t h) noexcept {
     using Lock = void (*)(void*);
     void* lock = reinterpret_cast<void*>(base + kUiLock);
     const char* why = "picture_refused";
     __try {
         game<Lock>(kLock)(lock);
         __try {
-            why = insertLocked(key, name, pixels, bytes);
+            why = insertLocked(key, name, pixels, bytes, w, h);
         } __finally {
             game<Lock>(kUnlock)(lock);
         }
@@ -203,14 +204,16 @@ bool decode(std::string_view png, std::vector<uint8_t>& rgba, uint32_t& w, uint3
 }
 
 // WIC needs COM, and the script thread is the game's. Leave its apartment alone.
-bool load(std::string_view png, std::vector<uint8_t>& out) {
+bool load(std::string_view png, std::vector<uint8_t>& out, uint32_t* width = nullptr, uint32_t* height = nullptr) {
     bool ok = false;
     std::thread([&] {
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return;
         try {
             std::vector<uint8_t> rgba;
             uint32_t w = 0, h = 0;
-            ok = decode(png, rgba, w, h) && fit(rgba, w, h, out);
+            ok = decode(png, rgba, w, h);
+            if (ok && width) out = std::move(rgba), *width = w, *height = h;
+            else ok = ok && fit(rgba, w, h, out);
         } catch (...) {
             ok = false;
         }
@@ -300,10 +303,34 @@ const char* add(std::string_view png, uint64_t& key) noexcept {
         char name[40];
         std::snprintf(name, sizeof name, "vimp_map_tab_%016llx", static_cast<unsigned long long>(hash));
         const Entry e{mapper::name64(name), hash, joaat(name)};
-        if (const char* why = insert(e.key, e.name, pixels.data(), pixels.size())) return why;
+        if (const char* why = insert(e.key, e.name, pixels.data(), pixels.size(), e.w, e.h)) return why;
         entries[n] = e;
         count.store(n + 1, std::memory_order_release);
         key = e.key;
+        return nullptr;
+    } catch (...) {
+        return "map_storage";
+    }
+}
+
+const char* addWhole(std::string_view png, std::string& name, uint32_t& width, uint32_t& height) noexcept {
+    if (!ready) return "picture_unavailable";
+    if (png.empty() || png.size() > kMaxFile) return "invalid_picture";
+    try {
+        std::vector<uint8_t> pixels;
+        if (!load(png, pixels, &width, &height)) return "invalid_picture";
+        const uint64_t hash = digest(pixels) ^ (uint64_t(width) << 32 | height);
+        char made[40];
+        std::snprintf(made, sizeof made, "vimp_picture_%016llx", static_cast<unsigned long long>(hash));
+        name = made;
+        const uint32_t n = count.load(std::memory_order_relaxed);
+        for (uint32_t i = 0; i < n; ++i)
+            if (entries[i].digest == hash) return nullptr;
+        if (n == kCapacity) return "picture_limit";
+        const Entry e{mapper::name64(name), hash, joaat(name), width, height};
+        if (const char* why = insert(e.key, e.name, pixels.data(), pixels.size(), width, height)) return why;
+        entries[n] = e;
+        count.store(n + 1, std::memory_order_release);
         return nullptr;
     } catch (...) {
         return "map_storage";

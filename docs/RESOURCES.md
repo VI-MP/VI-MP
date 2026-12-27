@@ -490,6 +490,9 @@ works the same way, with nothing to turn on:
 A resource that never calls them changes nothing: Escape opens the game's pause menu, as before. Clients older than
 this ignore both calls.
 
+To add to the game's own menu instead, `SetPauseMenuPage` puts a page of keys or text under Settings, in the look of
+Settings ([CLIENT-API.md](CLIENT-API.md)).
+
 ## Server events from the players' games
 
 The server tells its resources what the players' games say about them. `source` is the player (for an entity, its

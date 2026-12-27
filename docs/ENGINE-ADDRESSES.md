@@ -734,6 +734,10 @@ The entries' icons are the game's own, `index_personal` and `index_quit` of `pau
 names read in the running game, 2026-12-23). `GET_CURRENT_LANGUAGE` answers the same hash of a locale name (`es-MX` =
 `0xA39448F0`, seen in the game; `en` when it has none): `client/pausemenu_lang.h`.
 
+The resources' own pages (`SetPauseMenuPage`, `client/pause_sheet.cpp`) are built into the same layout, from styles and
+elements the game's Settings uses (`settings_menu/screens/settings_main` and its list items, read in the running game,
+2026-12-26). They add no address.
+
 Event names are hashed with the game's one-at-a-time hash over the lowercased name (`pause_menu::name_hash`); our
 entries send `VIMP_<page>_<entry>`.
 

@@ -327,6 +327,7 @@ bool build(const uint8_t* original, size_t size, const std::vector<Page>& pages,
         Node page;
         if (!subscreen_from(game_template, page_subscreen(p), pages[p].title, std::move(entries), page, error))
             return false;
+        if (pages[p].finish && !pages[p].finish(page, page_subscreen(p), error)) return false;  // VI:MP
         (pages[p].main ? main_pages : mods_children->children).push_back(std::move(page));  // VI:MP
     }
 

@@ -93,6 +93,20 @@ std::vector<pm::Page> pages() {
     Built b;
     std::vector<pm::Page> all;
     if (kShowList) listPages(all, b);
+    // The resources' own pages (pause_sheet.h): their entries only take the focus.
+    if (g_onServer)
+        for (pause_sheet::Sheet& s : pause_sheet::all()) {
+            pm::Page page{s.title, {}, true, s.icon};
+            for (const auto& g : s.groups) {
+                pm::Entry e;
+                e.label = g.label;
+                page.entries.push_back(e);
+            }
+            page.finish = [s](modsdk::rbf::Node& node, const std::string& name, std::string* error) {
+                return pause_sheet::finish(node, name, s, error);
+            };
+            all.push_back(std::move(page));
+        }
     const auto ask = [&](const char* title, const char* yes, const char* icon) {
         pm::Entry e;
         e.label = yes;

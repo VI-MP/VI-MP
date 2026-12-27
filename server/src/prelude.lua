@@ -1447,6 +1447,11 @@ if not IS_SERVER then
 		end
 	end
 	local nuiFocus, nuiCursor, nuiKeep = false, false, false
+	-- VI:MP: a page of the resource's own in the game's pause menu, in the look of Settings; nil removes it.
+	function SetPauseMenuPage(id, page)
+		if not host.pause_page then return false, 'not available' end
+		return host.pause_page(tostring(id), page)
+	end
 	function SetNuiFocus(focus, cursor)
 		nuiFocus, nuiCursor = focus and true or false, cursor and true or false
 		if host.nui_focus then host.nui_focus(nuiFocus, nuiCursor) end

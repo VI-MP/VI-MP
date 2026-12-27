@@ -29,9 +29,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace modsdk::rbf {
+struct Node;
+}
 
 namespace modsdk::pause_menu {
 
@@ -54,6 +59,8 @@ struct Page {
                         // (with only such pages there is no VI:MP entry)
     std::string icon = {};  // VI:MP: a main page's icon, of the game's pausemenu_textures ("" keeps Settings'); it has a
                         // second one for the entry in focus, <icon>_focus
+    // VI:MP: changes the page's subscreen (called by the second argument) once its entries are in; empty: as it is.
+    std::function<bool(rbf::Node&, const std::string&, std::string*)> finish = {};
 };
 
 // The game's hash of a name: one-at-a-time over the lowercased name.

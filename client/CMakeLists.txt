@@ -243,7 +243,7 @@ vimp_use_cs(vimp)
 set(VISE_VFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vise_vfs")
 add_library(map_categories STATIC map_categories.cpp map_heap.cpp map_hooks.cpp map_text.cpp map_tooltip.cpp map_tint.cpp map_picture.cpp
             third_party/vise_map/map_rows.cpp
-            map_layout.cpp third_party/modsdk/rbf.cpp
+            map_layout.cpp pause_sheet.cpp third_party/modsdk/rbf.cpp
             "${VISE_VFS_DIR}/hook_memory.cpp" "${VISE_VFS_DIR}/thread_suspend.cpp")
 target_include_directories(map_categories PRIVATE "${VISE_VFS_DIR}" "${VISE_VFS_DIR}/include")
 target_compile_features(map_categories PRIVATE cxx_std_20)
@@ -376,6 +376,10 @@ add_executable(rbf_test rbf_test.cpp)
 target_compile_options(rbf_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(pause_menu_test pause_menu_test.cpp)
 target_compile_options(pause_menu_test PRIVATE /W4 /EHsc /utf-8)
+# pause_sheet_test: resources' own pages of the pause menu (pause_sheet.h), with VIMP_SAMPLE_PAUSE_MENU as above.
+add_executable(pause_sheet_test pause_sheet_test.cpp)
+target_compile_features(pause_sheet_test PRIVATE cxx_std_20)
+target_compile_options(pause_sheet_test PRIVATE /W4 /EHsc /utf-8)
 # map_layout_test: the changes to the game's map screen (map_layout.h), no game.
 add_executable(map_layout_test map_layout_test.cpp)
 target_compile_options(map_layout_test PRIVATE /W4 /EHsc /utf-8)

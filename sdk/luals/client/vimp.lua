@@ -861,6 +861,14 @@ function SetNuiFocusKeepInput(keepInput) end
 ---@param index integer #Signed 32-bit drawing layer.
 function SetNuiZindex(index) end
 
+--- Adds a page of the resource's own to the game's pause menu, drawn by the game in the look of its Settings.
+--- Shown the next time the menu opens, under Settings. It goes with the resource. Game build 1.0.2.1 only.
+---@param id string #The resource's name for the page. The same id again replaces it.
+---@param page table|nil #{ title, heading?, icon?, groups = { { label, title?, picture?, keys = { { key, text } } or text } } }. Nil removes the page.
+---@return boolean #Whether the page was taken.
+---@return string|nil #Why not.
+function SetPauseMenuPage(id, page) end
+
 --- VI:MP extension: holds a ped's size on this client.
 --- The result stays between 0.942 and 1.15 of a full-sized body. Held until the ped is gone or the resource stops. Not defined in older clients.
 ---@param ped integer #Any ped on this client: the player's own or another player's copy.

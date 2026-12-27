@@ -2086,6 +2086,23 @@
       "example": "SetDiscordRichPresenceAction(0, 'Community', 'https://example.org')"
     },
     {
+      "name": "SetPauseMenuPage",
+      "category": "NUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "id", "type": "string", "desc": "The resource's name for the page. The same id again replaces it."},
+        {"name": "page", "type": "table|nil", "desc": "{ title, heading?, icon?, groups = { { label, title?, picture?, keys = { { key, text } } or text } } }. Nil removes the page."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "Whether the page was taken."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not."}
+      ],
+      "summary": "Adds a page of the resource's own to the game's pause menu, drawn by the game in the look of its Settings.",
+      "notes": "Shown the next time the menu opens, under Settings. It goes with the resource. Game build 1.0.2.1 only.",
+      "example": "SetPauseMenuPage('rules', { title = 'Rules', groups = { { label = 'In short', text = 'Be kind.' } } })"
+    },
+    {
       "name": "SetNuiFocus",
       "category": "NUI",
       "side": "client",
