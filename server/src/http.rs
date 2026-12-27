@@ -63,6 +63,8 @@ pub struct Info {
     /// `load_server_banner`: the picture at `/banner.png`, and info.json's "bannerVersion".
     pub banner: Option<Arc<Picture>>,
     pub handlers: Vec<String>,
+    /// vimp_listing_address: info.json's "listingKey", which the masterlist compares with the heartbeat's key.
+    pub listing_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -230,9 +232,10 @@ impl Info {
                 let allowed: Vec<String> = self.allowed_files.iter().map(|f| esc(f)).collect();
                 let allowed = if allowed.is_empty() { String::new() } else { format!("\"allowedFiles\":[{}],", allowed.join(",")) };
                 let fallback = if self.chat_fallback { "\"commandFallback\":true," } else { "" };
+                let listing = self.listing_key.as_ref().map(|k| format!("\"listingKey\":{},", esc(k))).unwrap_or_default();
                 // FXServer's fields, then VI:MP's chat: the clients' /help lists these commands and sends them here.
                 Some(format!(
-                    "{{\"enhancedHostSupport\":false,{icon}{min}{mods}{allowed}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{{fallback}\"commands\":[{}]}}}}",
+                    "{{\"enhancedHostSupport\":false,{listing}{icon}{min}{mods}{allowed}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{{fallback}\"commands\":[{}]}}}}",
                     res.join(","),
                     esc(&format!("VI:MP {}", self.version)),
                     vars.join(","),

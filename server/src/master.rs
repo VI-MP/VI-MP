@@ -2,8 +2,8 @@
 //! about once a minute, that it is up (name, port, players, max players, version, whether it has a password), so the launcher's
 //! Public tab lists it. Off by default, so a private server is never listed by accident.
 //!
-//! Only those six fields are sent: no user name, path, address or e-mail. The masterlist sees the IP the
-//! request comes from, as any server would.
+//! Only those six fields are sent: no user name, path or e-mail. The masterlist sees the IP the request comes
+//! from, as any server would. A server that sets vimp_listing_address also sends that address and a random key.
 //!
 //! Std only: Windows' own curl.exe posts the JSON, as the CLI's updater does, on a thread of its own so the
 //! server's tick never waits for the network.
@@ -31,6 +31,31 @@ pub struct Heartbeat {
     pub version: String,
     /// The server asks for a password (sv_password / --password).
     pub locked: bool,
+    /// vimp_listing_address: the `host:port` players use when it is not where the heartbeat comes from (a tunnel).
+    pub public: Option<Public>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Public {
+    pub address: String,
+    /// Sent to the masterlist only; info.json shows its SHA-256 (`listing_hash`), so the masterlist can tell that
+    /// the server at `address` is the one that sends the heartbeat, and nobody lists someone else's server.
+    pub key: String,
+}
+
+/// info.json's "listingKey" for a heartbeat's key.
+pub fn listing_hash(key: &str) -> String {
+    crate::ident::sha256(key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A `host:port` to publish: a DNS name or an IPv4 address, and a port, both required.
+pub fn valid_address(address: &str) -> bool {
+    address.rsplit_once(':').is_some_and(|(host, port)| {
+        port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|p| p != 0)
+            && host.len() <= 253
+            && host.split('.').all(|l| !l.is_empty() && !l.starts_with('-') && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    })
 }
 
 /// The masterlist's answer: `{"ok":true,"verified":bool,"ttl":120}`.
@@ -70,8 +95,13 @@ pub fn clean_name(name: &str) -> String {
 impl Heartbeat {
     /// The POST body. The name is cleaned; players never above max_players.
     pub fn json(&self) -> String {
+        let public = self
+            .public
+            .as_ref()
+            .map(|p| format!(",\"address\":{},\"key\":{}", esc(&p.address), esc(&p.key)))
+            .unwrap_or_default();
         format!(
-            "{{\"name\":{},\"port\":{},\"players\":{},\"max_players\":{},\"version\":{},\"locked\":{}}}",
+            "{{\"name\":{},\"port\":{},\"players\":{},\"max_players\":{},\"version\":{},\"locked\":{}{public}}}",
             esc(&clean_name(&self.name)),
             self.port,
             self.players.min(self.max_players),
@@ -282,8 +312,27 @@ impl Master {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_published_address_needs_a_name_and_a_port() {
+        for a in ["play.example.com:12345", "203.0.113.7:7788", "host:1"] {
+            assert!(valid_address(a), "{a}");
+        }
+        for a in ["play.example.com", "host:0", "host:65536", "host:+7", ":7788", "a b:1", "http://x:1", "[::1]:1", "a..b:1", "-a:1", "x\":1"] {
+            assert!(!valid_address(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn the_address_and_key_go_only_when_set() {
+        assert!(!hb("x").json().contains("address"));
+        let public = Some(Public { address: "play.example.com:12345".into(), key: "k".into() });
+        let j = Heartbeat { public, ..hb("x") }.json();
+        assert!(j.ends_with(r#","locked":false,"address":"play.example.com:12345","key":"k"}"#), "{j}");
+        assert_eq!(listing_hash("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
     fn hb(name: &str) -> Heartbeat {
-        Heartbeat { name: name.into(), port: 30120, players: 3, max_players: 32, version: "0.2.5-beta.4".into(), locked: false }
+        Heartbeat { name: name.into(), port: 30120, players: 3, max_players: 32, version: "0.2.5-beta.4".into(), locked: false, public: None }
     }
 
     #[test]

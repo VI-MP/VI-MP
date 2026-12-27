@@ -26,6 +26,9 @@
 #set sv_master 0
 # Only to use another masterlist (an http or https URL). Default: https://masterlist.vimp.app/heartbeat
 #set sv_masterUrl "https://masterlist.vimp.app/heartbeat"
+# Behind a proxy or tunnel: the host:port players use, listed instead of the address the heartbeat comes from.
+# The masterlist checks it over TCP and that /info.json there is this server's.
+#set vimp_listing_address "play.example.com:12345"
 
 # The picture the server list shows before the name: a square PNG beside this file, 16 to 256 pixels a side
 # (96x96 is the usual), 64 KiB at most.

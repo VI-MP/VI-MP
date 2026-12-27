@@ -64,6 +64,8 @@ struct Opts {
     health_port: Option<u16>,
     /// The masterlist's URL, when sv_master 1 publishes the server.
     master: Option<String>,
+    /// vimp_listing_address: the address the masterlist lists instead of the heartbeat's.
+    listing: Option<String>,
 }
 
 fn parse_spawn(s: &str) -> Option<[f32; 4]> {
@@ -84,7 +86,7 @@ fn movement_config(c: &mut Config, max_speed: Option<&str>, log: &dyn Fn(&str)) 
 }
 
 fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) -> (String, Config, Opts) {
-    let mut o = Opts { json: false, resource_doctor: false, cfg_path: None, cfg: None, resources: None, health_port: None, master: None };
+    let mut o = Opts { json: false, resource_doctor: false, cfg_path: None, cfg: None, resources: None, health_port: None, master: None, listing: None };
     let mut bind: Option<String> = None;
     let mut c = Config::default();
     c.min_client = Some(env!("CARGO_PKG_VERSION").to_string());  // vimp_min_client_version server (see below)
@@ -397,6 +399,13 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                     }
                     None | Some("") | Some("0") | Some("false") => {}
                     Some(v) => log(&format!("server.cfg: sv_master {v} is not 0 or 1: not publishing")),
+                }
+                if let Some(a) = cfg.var("vimp_listing_address").map(str::trim).filter(|a| !a.is_empty()) {
+                    if vimp_server::master::valid_address(a) {
+                        o.listing = Some(a.to_string());
+                    } else {
+                        log(&format!("server.cfg: vimp_listing_address {a} is not host:port: listing the address the heartbeat comes from"));
+                    }
                 }
                 if o.resources.is_none() {
                     o.resources = cfg.var("vimp_resources").filter(|r| !r.trim().is_empty()).map(str::to_string);
@@ -1380,6 +1389,16 @@ fn main() {
             None
         }
     };
+    // A key per run, so the masterlist can tell that the server at the published address is this one.
+    let listing = opts.listing.clone().filter(|_| master.is_some()).and_then(|address| {
+        let Some(random) = vimp_server::os_random() else {
+            log("masterlist: no random source: vimp_listing_address is not sent");
+            return None;
+        };
+        let key = random.iter().map(|b| format!("{b:02x}")).collect();
+        log(&format!("masterlist: asking to be listed as {address}"));
+        Some(vimp_server::master::Public { address, key })
+    });
     // A listed server asks the home router for its ports (UPnP, upnp.rs), so it can be reached without forwarding them
     // by hand. Not one that listens on this PC only, and not over IPv6 (no NAT there).
     let mut port_map = match bind.parse::<std::net::SocketAddr>() {
@@ -1466,6 +1485,7 @@ fn main() {
                 files: core.file_index(),
                 stream: core.stream_index(),
                 password: core.password(),
+                listing_key: listing.as_ref().map(|l| vimp_server::master::listing_hash(&l.key)),
                 handlers: rt.as_ref().map(|s| s.rt.http_handlers()).unwrap_or_default(),
             });
             let incoming = h.take_incoming();
@@ -1592,6 +1612,7 @@ fn main() {
                 max_players: max,
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 locked,
+                public: listing.clone(),
             });
             if let Some(l) = line {
                 log(&l);
@@ -1933,7 +1954,7 @@ mod resource_lifecycle_tests {
         resource(&root, "other", "", "SetConvar('other_ran', 'yes')");
         let file = root.join("server.cfg");
         fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
-        let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, health_port: None, master: None };
+        let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, health_port: None, master: None, listing: None };
         let mut core = Core::new(Config::default());
         let mut s = load_resources(&opts, &mut core, &mut Vec::new(), Instant::now()).unwrap();
         assert_eq!(s.mgr.started(), ["guard", "other"]);

@@ -22,6 +22,7 @@ set sv_master 1
 |---|---|---|
 | `sv_master` | `0` | `1` sends the heartbeat; `0` (or unset) sends nothing |
 | `sv_masterUrl` | `https://masterlist.vimp.app/heartbeat` | Where the heartbeat goes. Only `http://` and `https://` URLs are accepted |
+| `vimp_listing_address` | unset | `host:port` players use, when the server is behind a proxy or tunnel (see below) |
 
 The server must listen on an address other players can reach (`0.0.0.0`, with the UDP port and the TCP port of
 the same number open in the firewall). If it listens on `127.0.0.1` only, the server warns in its window. A listed
@@ -53,6 +54,18 @@ the host has no IPv4 route at all is the heartbeat sent again without that restr
 The masterlist answers `{"ok":true,"verified":true|false,"ttl":120}`. `verified` tells whether the masterlist
 could reach the server back on that port; `ttl` is how many seconds the entry stays listed without another
 heartbeat.
+
+## Behind a proxy or tunnel
+
+```
+set vimp_listing_address "play.example.com:12345"
+```
+
+The heartbeat then also carries `"address"` and `"key"`, a random key made at each start, and `info.json` says
+`"listingKey"`, the key's SHA-256. The masterlist reads `http://<address>/info.json` over TCP and lists the address
+only when the two match, so nobody can list someone else's server. The port is the public one, which may differ from
+the one the server listens on; players need UDP and TCP on it. A masterlist that does not know these fields ignores
+them and lists the address the heartbeat comes from.
 
 ## The server's log
 
