@@ -691,13 +691,17 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                     core.set_entity_distance_culling_radius(net, metres);
                 }
                 Out::PlayerBucket { id, bucket } => {
-                    if !core.set_player_routing_bucket(id, bucket) {
-                        log(&format!("SetPlayerRoutingBucket: no player {id}"));
+                    let old = core.player_bucket(id);
+                    match old {
+                        Some(old) if core.set_player_routing_bucket(id, bucket) => s.rt.player_bucket_changed(id, bucket, old),
+                        _ => log(&format!("SetPlayerRoutingBucket: no player {id}")),
                     }
                 }
                 Out::EntityBucket { net, bucket } => {
-                    if !core.set_entity_routing_bucket(net, bucket) {
-                        log(&format!("SetEntityRoutingBucket: no entity {net}"));
+                    let old = core.entity_bucket(net);
+                    match old {
+                        Some(old) if core.set_entity_routing_bucket(net, bucket) => s.rt.entity_bucket_changed(net, bucket, old),
+                        _ => log(&format!("SetEntityRoutingBucket: no entity {net}")),
                     }
                 }
                 Out::VehiclePlate { net, generation, plate } => {
@@ -2017,6 +2021,51 @@ mod vehicle_plate_tests {
         std::fs::remove_file(script).unwrap();
         std::fs::remove_file(manifest).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn bucket_changes_are_told_to_the_scripts_as_fivem_does() {
+        let root = std::env::temp_dir().join(format!("vimp-bucket-events-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("fxmanifest.lua"), "fx_version 'cerulean'\nserver_script 'server.lua'\n").unwrap();
+        std::fs::write(root.join("server.lua"), r#"
+            local seen = {}
+            local function note(line) seen[#seen + 1] = line; SetConvar('test_buckets', table.concat(seen, ';')) end
+            AddEventHandler('onPlayerBucketChange', function(player, bucket, oldBucket)
+                note(('player %s %s %d %d %s'):format(type(player), player, bucket, oldBucket, GetPlayerName(player)))
+            end)
+            AddEventHandler('onEntityBucketChange', function(entity, bucket, oldBucket)
+                note(('entity %s %d %d %d'):format(type(entity), entity, bucket, oldBucket))
+            end)
+            RegisterCommand('move', function(_, args)
+                SetPlayerRoutingBucket(1, 5)
+                SetEntityRoutingBucket(tonumber(args[1]), 3)
+                SetPlayerRoutingBucket(1, 5)
+                SetPlayerRoutingBucket(99, 2)
+                SetEntityRoutingBucket(999, 2)
+            end)
+        "#).unwrap();
+        let resource = Resource::load("buckets", &root).unwrap();
+        let mut rt = Runtime::new(Default::default());
+        rt.start(&resource).unwrap();
+        let mut scripts = Scripts { rt, mgr: Manager::new(root.clone(), vec![resource]) };
+        let mut core = Core::new(Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        core.on_datagram(addr, &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        core.on_datagram(addr, &Msg::Rel { seq: 1, item: Item::Claim { local: 1, kind: ENTITY_VEHICLE } }.encode(), 1);
+        handle_in(Some(&mut scripts), &mut core);
+        let car = core.entity_views().into_iter().find(|e| e.kind == ENTITY_VEHICLE).unwrap().net;
+        assert!(scripts.rt.command(&format!("move {car}"), 0));
+        handle_out(&mut scripts, &mut core);
+        // As in FiveM: the player as a string, every call that applied (even into the same bucket), none for a
+        // player or an entity that does not exist.
+        assert_eq!(
+            scripts.rt.convar("test_buckets").as_deref(),
+            Some(format!("player string 1 5 0 Ana;entity number {car} 3 0;player string 1 5 5 Ana").as_str())
+        );
+        assert_eq!(core.player_bucket(1), Some(5));
+        assert_eq!(core.entity_bucket(car), Some(3));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

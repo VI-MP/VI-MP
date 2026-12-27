@@ -181,8 +181,9 @@ command takes, the server raises `rconCommand(name, args)`; there is no RCON ser
 |---|---|
 | `handover` in `playerConnecting` | Does nothing. `presentCard` shows its form and calls its callback ([Resources](RESOURCES.md#forms-before-the-player-is-in)) |
 
-**Depends on sync.** `entityCreating`, `onPlayerBucketChange` and `onEntityBucketChange` need the server's entity
-registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person, with the owner and the
+**Depends on sync.** `entityCreating` needs the server's entity registry (section 9). `onPlayerBucketChange` and
+`onEntityBucketChange` run when `SetPlayerRoutingBucket` and `SetEntityRoutingBucket` apply, with FiveM's arguments
+([SERVER-API.md](SERVER-API.md#server-events)). `entityCreated` runs when a player claims a vehicle or a shared person, with the owner and the
 kind after the entity; `entityRemoved` when one goes, with the last owner, the kind and why
 ([RESOURCES.md](RESOURCES.md)).
 

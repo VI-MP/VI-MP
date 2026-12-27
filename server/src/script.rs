@@ -2355,6 +2355,19 @@ impl Runtime {
         self.clear_bag(&format!("player:{id}"));
     }
 
+    /// SetPlayerRoutingBucket was applied. FiveM: onPlayerBucketChange (player, bucket, oldBucket), with the player as
+    /// a string as FiveM gives it, after every call that moved the player, even into the bucket they were in.
+    pub fn player_bucket_changed(&mut self, id: u16, bucket: i32, old: i32) {
+        let args = bucket_change_args(BucketSubject::Player(id), bucket, old);
+        Self::dispatch(&self.host, &self.vms, "onPlayerBucketChange", &args, None, false, None);
+    }
+
+    /// SetEntityRoutingBucket was applied. FiveM: onEntityBucketChange (entity, bucket, oldBucket).
+    pub fn entity_bucket_changed(&mut self, net: u16, bucket: i32, old: i32) {
+        let args = bucket_change_args(BucketSubject::Entity(net), bucket, old);
+        Self::dispatch(&self.host, &self.vms, "onEntityBucketChange", &args, None, false, None);
+    }
+
     /// An entity is gone. FiveM: entityRemoved (the entity). Then who had it (0: the server kept it), its kind and
     /// why it went (`crate::removal`), which FiveM's does not give. Not for a player's own entity (playerDropped
     /// tells that), as entityCreated is not. It runs first, while the handlers can still read
@@ -3157,6 +3170,33 @@ fn luaval_two_u16(a: u16, b: u16) -> Vec<u8> {
 }
 
 /// `[net, owner, kind, reason]` for entityRemoved. `reason` is one of the short names of `crate::removal`.
+enum BucketSubject {
+    Player(u16),
+    Entity(u16),
+}
+
+/// onPlayerBucketChange / onEntityBucketChange's arguments as MessagePack: the player (a string, as FiveM gives it)
+/// or the entity (a number), then the new bucket and the old one.
+fn bucket_change_args(subject: BucketSubject, bucket: i32, old: i32) -> Vec<u8> {
+    let mut out = vec![0x93];
+    match subject {
+        BucketSubject::Player(id) => {
+            let s = id.to_string();
+            out.push(0xa0 | s.len() as u8);
+            out.extend_from_slice(s.as_bytes());
+        }
+        BucketSubject::Entity(net) => {
+            out.push(0xcd);
+            out.extend_from_slice(&net.to_be_bytes());
+        }
+    }
+    for n in [bucket, old] {
+        out.push(0xd2);
+        out.extend_from_slice(&n.to_be_bytes());
+    }
+    out
+}
+
 fn entity_removed_args(net: u16, owner: u16, kind: u8, reason: &str) -> Vec<u8> {
     let mut out = vec![0x94, 0xcd];
     out.extend_from_slice(&net.to_be_bytes());
