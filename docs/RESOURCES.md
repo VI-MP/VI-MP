@@ -207,7 +207,7 @@ Edit a script and restart its resource from the server window; the server keeps 
 |---|---|
 | `restart <resource>` | Stops it, reads its folder and `fxmanifest.lua` from disk again, and starts it. Only for a started resource |
 | `ensure <resource>` | Starts it if it is stopped, restarts it if it runs |
-| `start <resource>` | Starts it, and first its dependencies that are not running |
+| `start <resource>` | Starts it, and first its dependencies that are not running (for a name no folder has, the resource that says `provide '<name>'`) |
 | `stop <resource>` | Stops it, and first the started resources that depend on it |
 | `refresh` | Scans `resources\` again, updates the server script catalog, and fires `onResourceListRefresh` |
 

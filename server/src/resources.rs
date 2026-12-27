@@ -441,6 +441,11 @@ pub struct Resource {
 }
 
 impl Resource {
+    /// Whether the manifest says `provide '<name>'` (or `provides`).
+    pub fn provides(&self, name: &str) -> bool {
+        self.manifest.all(&["provide", "provides"]).iter().any(|p| p == name)
+    }
+
     pub fn load(name: &str, dir: &Path) -> Result<Resource, String> {
         Self::read(name, dir, false)
     }
@@ -646,6 +651,12 @@ impl ServerCfg {
 }
 
 /// Finds a resource folder by name under `root`: FiveM allows `[category]` folders to group them.
+/// For a dependency on `name` that no folder has: the first resource under `root` (in `scan`'s order) whose manifest
+/// says `provide '<name>'`. FiveM's ResourceManager::GetResource gives that resource for the name.
+pub fn find_provider(root: &Path, name: &str) -> Option<String> {
+    crate::manager::scan(root).into_iter().find(|(n, dir)| Resource::read(n, dir, true).is_ok_and(|r| r.provides(name))).map(|(n, _)| n)
+}
+
 pub fn find_resource(root: &Path, name: &str) -> Option<PathBuf> {
     let direct = root.join(name);
     if direct.join("fxmanifest.lua").is_file() || direct.join("__resource.lua").is_file() {
@@ -805,7 +816,13 @@ fn resolve(cfg: &ServerCfg, root: &Path, quiet: bool, issue: &mut dyn FnMut(&str
                     if d.starts_with('/') {
                         continue;
                     }
-                    add(&d, root, l, stack, quiet, issue);
+                    // As in FiveM: a resource that `provide`s the name meets the dependency, when no resource
+                    // of that name is started (one already read for server.cfg) or exists.
+                    if !l.resources.iter().any(|r| r.name == d) && l.resources.iter().any(|r| r.provides(&d)) {
+                        continue;
+                    }
+                    let dep = if find_resource(root, &d).is_some() { None } else { find_provider(root, &d) };
+                    add(dep.as_deref().unwrap_or(&d), root, l, stack, quiet, issue);
                 }
                 stack.pop();
                 for (k, def) in r.declared_convars() {
@@ -1072,6 +1089,30 @@ while true do end"), "fxmanifest.lua:2: the manifest runs for too long");
     fn cfg_words_and_commands() {
         assert_eq!(words(r#"set sv_hostname "My VIMP server""#), vec!["set", "sv_hostname", "My VIMP server"]);
         assert_eq!(words("setr voice_useNativeAudio false"), vec!["setr", "voice_useNativeAudio", "false"]);
+    }
+
+    #[test]
+    fn server_cfg_starts_the_provider_of_a_dependency() {
+        let root = std::env::temp_dir().join(format!("vimp-res-provide-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let w = |p: &str, s: &str| {
+            let f = root.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, s).unwrap();
+        };
+        w("resources/[db]/dbdriver/fxmanifest.lua", "fx_version 'cerulean'\nprovide 'mysql-async'\nserver_script 's.lua'\n");
+        w("resources/[db]/dbdriver/s.lua", "");
+        w("resources/shop/fxmanifest.lua", "fx_version 'cerulean'\ndependency 'mysql-async'\nserver_script 's.lua'\n");
+        w("resources/shop/s.lua", "");
+        w("resources/bank/fxmanifest.lua", "fx_version 'cerulean'\ndependency 'mysql-async'\nserver_script 's.lua'\n");
+        w("resources/bank/s.lua", "");
+        w("server.cfg", "ensure shop\nensure bank\n");
+        let cfg = ServerCfg::load(&root.join("server.cfg")).unwrap();
+        let l = load(&cfg, &root.join("resources"));
+        let names: Vec<&str> = l.resources.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["dbdriver", "shop", "bank"], "{:#?}", l.log);
+        assert!(!l.log.iter().any(|s| s.contains("not found")), "{:#?}", l.log);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

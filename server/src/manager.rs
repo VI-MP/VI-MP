@@ -114,7 +114,12 @@ impl ReloadPlan {
         self.stack.push(name.to_string());
         for d in r.manifest.dependencies() {
             if !d.starts_with('/') {
-                self.add(m, &d)?;
+                let started = self.active.contains(&d) || self.order.iter().any(|s| s.resource.name == d);
+                let provided = m.started.iter().any(|s| self.active.contains(&s.name) && s.provides(&d))
+                    || self.order.iter().any(|s| s.resource.provides(&d));
+                if let Some(dep) = m.meet(&d, started, provided) {
+                    self.add(m, &dep)?;
+                }
             }
         }
         self.stack.pop();
@@ -288,8 +293,10 @@ pub fn fingerprint(dir: &Path) -> u64 {
     h.finish()
 }
 
-fn depends_on(r: &Resource, name: &str) -> bool {
-    r.manifest.dependencies().iter().any(|d| d == name)
+/// Whether `r` needs `name`: by that name, or by one of `gives`, the names `name` provides in place of a resource
+/// that is not started.
+fn depends_on(r: &Resource, name: &str, gives: &[String]) -> bool {
+    r.manifest.dependencies().iter().any(|d| d == name || gives.contains(d))
 }
 
 impl Manager {
@@ -307,6 +314,33 @@ impl Manager {
         self.started.iter().any(|r| r.name == name)
     }
 
+    /// A dependency on `name` is met: that resource is started, or a started one `provide`s the name.
+    fn is_met(&self, name: &str) -> bool {
+        self.is_started(name) || self.started.iter().any(|r| r.provides(name))
+    }
+
+    /// The names `name` provides that no started resource has: stopping `name` stops what needs them.
+    fn gives(&self, name: &str) -> Vec<String> {
+        let Some(r) = self.started.iter().find(|r| r.name == name) else { return Vec::new() };
+        r.manifest.all(&["provide", "provides"]).into_iter().filter(|p| !self.is_started(p)).collect()
+    }
+
+    /// What meets a dependency on `dep`, as FiveM's ResourceManager::GetResource: `dep` when it is started; nothing
+    /// to start (None) when a started resource provides it; `dep` when a folder has that name; else the first resource
+    /// that provides it. `dep` when none does, so the caller says it was not found.
+    fn meet(&mut self, dep: &str, started: bool, provided: bool) -> Option<String> {
+        if started {
+            return Some(dep.to_string());
+        }
+        if provided {
+            return None;
+        }
+        if self.find(dep).is_some() {
+            return Some(dep.to_string());
+        }
+        Some(resources::find_provider(&self.root, dep).unwrap_or_else(|| dep.to_string()))
+    }
+
     /// The started resources' names, in start order.
     pub fn started(&self) -> Vec<String> {
         self.started.iter().map(|r| r.name.clone()).collect()
@@ -319,7 +353,7 @@ impl Manager {
             return Ok(());
         }
         for dep in r.manifest.dependencies().into_iter().filter(|d| !d.starts_with('/')) {
-            if !self.is_started(&dep) {
+            if !self.is_met(&dep) {
                 return Err(format!("{}: its dependency {dep} did not start", r.name));
             }
         }
@@ -403,7 +437,9 @@ impl Manager {
             if d.starts_with('/') {
                 continue;
             }
-            if !self.start(rt, core, &d, stack, failed, log) {
+            let (started, provided) = (self.is_started(&d), self.started.iter().any(|s| s.provides(&d)));
+            let Some(dep) = self.meet(&d, started, provided) else { continue };
+            if !self.start(rt, core, &dep, stack, failed, log) {
                 log.push(format!("cannot start {name}: its dependency {d} did not start"));
                 stack.pop();
                 return false;
@@ -440,8 +476,9 @@ impl Manager {
             return Vec::new();
         }
         let mut stopped = Vec::new();
+        let gives = self.gives(name);
         let dependents: Vec<String> =
-            self.started.iter().rev().filter(|r| r.name != name && depends_on(r, name)).map(|r| r.name.clone()).collect();
+            self.started.iter().rev().filter(|r| r.name != name && depends_on(r, name, &gives)).map(|r| r.name.clone()).collect();
         for d in dependents {
             stopped.extend(self.stop(rt, core, &d, log));
         }
@@ -471,8 +508,9 @@ impl Manager {
         let mut affected = HashSet::from([name.to_string()]);
         loop {
             let n = affected.len();
+            let given: HashSet<String> = affected.iter().flat_map(|a| self.gives(a)).collect();
             for r in &self.started {
-                if r.manifest.dependencies().iter().any(|d| affected.contains(d)) {
+                if r.manifest.dependencies().iter().any(|d| affected.contains(d) || given.contains(d)) {
                     affected.insert(r.name.clone());
                 }
             }
@@ -505,7 +543,7 @@ impl Manager {
         log.push(format!("autoreload: {name} changed, restarting"));
         self.stop(rt, core, name, log);
         for StagedResource { resource: r, server, client } in plan {
-            if let Some(missing) = r.manifest.dependencies().iter().find(|d| !d.starts_with('/') && !self.is_started(d)) {
+            if let Some(missing) = r.manifest.dependencies().iter().find(|d| !d.starts_with('/') && !self.is_met(d)) {
                 log.push(format!("cannot start {}: its dependency {missing} did not start", r.name));
                 continue;
             }
@@ -717,6 +755,55 @@ mod tests {
         let log = m.run(&mut rt, &mut core, "ensure", Some("user"));
         assert!(log.iter().any(|l| l.starts_with("started base")) && log.iter().any(|l| l.starts_with("started user")), "{log:#?}");
         (m, rt, core)
+    }
+
+    #[test]
+    fn a_provided_name_meets_a_dependency_as_in_fivem() {
+        let root = tmp("provide");
+        write(&root, "[db]/dbdriver/fxmanifest.lua", "fx_version 'cerulean'\nprovide 'mysql-async'\nserver_script 's.lua'\n");
+        write(&root, "[db]/dbdriver/s.lua", "print('driver up')\n");
+        write(&root, "shop/fxmanifest.lua", "fx_version 'cerulean'\ndependency 'mysql-async'\nserver_script 's.lua'\n");
+        write(&root, "shop/s.lua", "print('shop up')\n");
+        write(&root, "bank/fxmanifest.lua", "fx_version 'cerulean'\ndependencies { 'mysql-async', '/onesync' }\nserver_script 's.lua'\n");
+        write(&root, "bank/s.lua", "print('bank up')\n");
+        let mut rt = Runtime::new(HashMap::new());
+        let mut core = Core::new(Config::default());
+        let mut m = Manager::new(root.clone(), Vec::new());
+        // No folder is called mysql-async: the resource that provides it starts first.
+        let log = m.run(&mut rt, &mut core, "ensure", Some("shop"));
+        assert_eq!(m.started(), vec!["dbdriver", "shop"], "{log:#?}");
+        // Already started, the provider meets the next dependency on that name.
+        m.run(&mut rt, &mut core, "ensure", Some("bank"));
+        assert_eq!(m.started(), vec!["dbdriver", "shop", "bank"]);
+        // Stopping the provider stops what needs the name it provides.
+        let log = m.run(&mut rt, &mut core, "stop", Some("dbdriver"));
+        assert!(m.started().is_empty(), "{log:#?}");
+        // A resource with the name itself wins while it exists, as FiveM's GetResource does.
+        write(&root, "mysql-async/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "mysql-async/s.lua", "print('real up')\n");
+        m.run(&mut rt, &mut core, "refresh", None);
+        m.run(&mut rt, &mut core, "ensure", Some("shop"));
+        assert_eq!(m.started(), vec!["mysql-async", "shop"]);
+        // Nothing provides it: the dependency is reported missing as before.
+        write(&root, "lonely/fxmanifest.lua", "fx_version 'cerulean'\ndependency 'nowhere'\n");
+        m.run(&mut rt, &mut core, "refresh", None);
+        let log = m.run(&mut rt, &mut core, "ensure", Some("lonely"));
+        assert!(log.iter().any(|l| l.contains("its dependency nowhere did not start")), "{log:#?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fivem_manifest_keys_and_server_dependencies_start_quietly() {
+        let root = tmp("fivem-keys");
+        write(&root, "map/fxmanifest.lua", "fx_version 'cerulean'\ngame 'gta5'\nlua54 'yes'\nserver_only 'yes'\nthis_is_a_map 'yes'\ndependencies { '/server:5000', '/onesync', '/gameBuild:2944' }\nserver_script 's.lua'\n");
+        write(&root, "map/s.lua", "print('map up')\n");
+        let mut rt = Runtime::new(HashMap::new());
+        let mut core = Core::new(Config::default());
+        let mut m = Manager::new(root.clone(), Vec::new());
+        let log = m.run(&mut rt, &mut core, "ensure", Some("map"));
+        assert_eq!(m.started(), vec!["map"], "{log:#?}");
+        assert_eq!(log.len(), 1, "only the started line: {log:#?}");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
