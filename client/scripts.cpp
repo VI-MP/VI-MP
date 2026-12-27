@@ -3165,6 +3165,31 @@ int l_get_vehicle_drivetrain(lua_State* L) {
     return 1;
 }
 
+// GetGpsNextTurn(): a table, or nil and why not (gpsroute.h).
+int l_get_gps_next_turn(lua_State* L) {
+    gpsroute::Next n;
+    if (const char* reason = g_env.gpsNextTurn ? g_env.gpsNextTurn(n) : "not available") {
+        lua_pushnil(L);
+        lua_pushstring(L, reason);
+        return 2;
+    }
+    lua_createtable(L, 0, 9);
+    lua_pushstring(L, gpsroute::name(n.kind)); lua_setfield(L, -2, "turn");
+    if (n.side != gpsroute::Neither) { lua_pushstring(L, n.side == gpsroute::Right ? "right" : "left"); lua_setfield(L, -2, "side"); }
+    lua_pushinteger(L, n.label); lua_setfield(L, -2, "label");
+    lua_pushnumber(L, n.distance); lua_setfield(L, -2, "distance");
+    lua_pushnumber(L, n.length); lua_setfield(L, -2, "routeLength");
+    lua_pushboolean(L, n.panel); lua_setfield(L, -2, "panel");
+    const std::pair<const char*, const float*> places[] = {{"coords", n.at}, {"onto", n.onto}};
+    for (const auto& p : places) {
+        lua_getglobal(L, "vector3");
+        for (int i = 0; i < 3; ++i) lua_pushnumber(L, p.second[i]);
+        lua_call(L, 3, 1);
+        lua_setfield(L, -2, p.first);
+    }
+    return 1;
+}
+
 int l_set_vehicle_clutch(lua_State* L) {
     const Entity v = entityOf(luaL_checkinteger(L, 1));
     const float value = static_cast<float>(luaL_checknumber(L, 2));
@@ -4481,6 +4506,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetTuningPartSlot", l_get_tuning_part_slot},
         {"GetVehicleDrivetrain", l_get_vehicle_drivetrain},
+        {"GetGpsNextTurn", l_get_gps_next_turn},
         {"SetVehicleClutch", l_set_vehicle_clutch},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},

@@ -183,6 +183,12 @@ function GetDuiHandle(dui) end
 ---@return number|nil #Right stick vertical axis, positive up.
 function GetGamepadAxes() end
 
+--- Tells the next turn of the route on the map.
+--- Read-only, build 1.0.2.1. The player's waypoint first, then a route to a blip. It goes on working while the game's own panel is held off.
+---@return table|nil #turn ('turn', 'keep', 'uturn', 'straight' or 'arrive'), side ('left', 'right' or nil), label (for GetLabelText), distance and routeLength in metres, coords, onto (the road about 15 m past it), panel (the game's panel would show it now); nil on failure.
+---@return string|nil #After nil: 'no route' or 'not available'.
+function GetGpsNextTurn() end
+
 --- Finds the ground Z elevation beneath a 3D world position.
 --- Wraps GTA VI's GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD to return (found, z) like FiveM.
 ---@param x number|VimpVector3 #X coordinate (or a vector3).

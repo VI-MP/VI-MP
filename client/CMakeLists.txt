@@ -651,6 +651,10 @@ target_compile_options(freeroam_handoff_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(gamehud_test gamehud_test.cpp)
 target_compile_options(gamehud_test PRIVATE /W4 /EHsc /utf-8)
 
+# gpsroute_test: the next turn of the route on the map (gpsroute.h) on made-up memory, no game.
+add_executable(gpsroute_test gpsroute_test.cpp)
+target_compile_options(gpsroute_test PRIVATE /W4 /EHsc /utf-8)
+
 # pads_test: the one-controller-per-game filter (pads.h) on this program's own XInput imports, no game.
 add_executable(pads_test pads_test.cpp)
 target_compile_options(pads_test PRIVATE /W4 /EHsc /utf-8)

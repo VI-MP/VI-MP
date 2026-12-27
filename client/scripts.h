@@ -15,6 +15,7 @@
 #include "concore.h"
 #include "drivetrain.h"
 #include "gamehud.h"
+#include "gpsroute.h"
 #include "resource_draw.h"
 #include "resource_settings.h"
 #include "scriptpeds.h"
@@ -74,6 +75,7 @@ struct Env {
     void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
     bool (*isIdleCamEnabled)() = nullptr;
     void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
+    const char* (*gpsNextTurn)(gpsroute::Next&) = nullptr;                  // null: read; otherwise why not
     const char* (*getDrivetrain)(Entity, drivetrain::Readings&) = nullptr;  // null: read; otherwise why not
     const char* (*setClutch)(Entity, float) = nullptr;                      // the same
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;

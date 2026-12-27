@@ -103,6 +103,35 @@ The client never calls that instruction site. For a clean VDF1 packet, a clean t
 If the target has points, the client uses the same checked restore with the model's rest positions.
 This keeps body geometry separate from engine, tyre and component repairs.
 
+## The route on the map (`client/gpsroute.h`)
+
+`GetGpsNextTurn` reads the routes the way the game does for its own panel of turns. Only read, each value under `__try`,
+on build `1794606036` (1.0.2.1). Source: read in the exe, starting from the reads of the option "GPS directions"
+(`+0x340`, see `gamehud.h`) at `0x02A79280`; the values were then compared with the panel and the length on the minimap.
+Status: *seen* on 2026-12-27.
+
+| RVA | What it is |
+|---|---|
+| `0x07BC7E88` | Global pointer to the manager of the routes; `+0x30` points to four routes of `0x2FB90` bytes: the player's waypoint, then the blip with a route |
+| `0x00936F40` | Loads that pointer. Checked, never called |
+| `0x05421400` | A route's nodes (`+0x10`) and state (`+0x2F990`). Checked, never called |
+| `0x02A77830` | The first entry of the list whose kind is not 0. Checked, never called |
+| `0x02A777E0` | How far an entry is. Checked, never called |
+| `0x02A7B6F0` | Which sign an entry gets. Checked, never called |
+| `0x02A7B2C0` | The panel's own update, with the conditions behind `panel`. Never called |
+| `0x061B20E0` | The panel's 18 labels, by sign |
+
+| In a route | What it is |
+|---|---|
+| `+0x10` | u32: how many nodes, at most 2,560 |
+| `+0x84`, `+0x88` | u32 and pointer: the list of turns, 16 bytes each: node, whether the distance is known, kind (1 straight, 2, 4 and 5 turn, 3 keep, 6 U-turn, 7 arrive), side (1 right, 2 left) |
+| `+0xA0` | Where each node is, 16 bytes each |
+| `+0xFABC` | float: metres from each node to the end |
+| `+0x172C4` | u8 for each node; `0x10`: the panel leaves its turn out |
+| `+0x2F990`, `+0x2F991`, `+0x2FA48` | u8: in use, drawn, and visible in bit 0 |
+| `+0x2FA60`, `+0x2FA63` | u8, bit 0: the player is on the route, and drives |
+| `+0x2FA70`, `+0x2FA74`, `+0x2FA78` | float: metres to the route, to its first node in reach, and from there to the end |
+
 ## Vehicle drivetrain
 
 `client/drivetrainread.h` reads the engine and the gearbox for `GetVehicleDrivetrain`, holding the script lock like the

@@ -4411,6 +4411,28 @@
       "example": "StartNetworkedParticleFxNonLoopedOnEntityBone('smoke', PlayerPedId(), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, bone, 1.0)"
     },
     {
+      "name": "GetGpsNextTurn",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {
+          "name": "turn",
+          "type": "table|nil",
+          "desc": "turn ('turn', 'keep', 'uturn', 'straight' or 'arrive'), side ('left', 'right' or nil), label (for GetLabelText), distance and routeLength in metres, coords, onto (the road about 15 m past it), panel (the game's panel would show it now); nil on failure."
+        },
+        {
+          "name": "reason",
+          "type": "string|nil",
+          "desc": "After nil: 'no route' or 'not available'."
+        }
+      ],
+      "summary": "Tells the next turn of the route on the map.",
+      "notes": "Read-only, build 1.0.2.1. The player's waypoint first, then a route to a blip. It goes on working while the game's own panel is held off.",
+      "example": "local turn = GetGpsNextTurn()"
+    },
+    {
       "name": "GetVehicleDrivetrain",
       "category": "Game Helpers",
       "side": "client",

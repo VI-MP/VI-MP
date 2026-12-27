@@ -1114,8 +1114,26 @@ int pauseTest() {
     };
     env.blockPause = []() { ++g_blocked; };
     env.openFrontend = [](bool settings) { ++(settings ? g_settings : g_pauses); };
+    env.gpsNextTurn = [](gpsroute::Next& n) -> const char* {
+        static int calls = 0;
+        if (calls++ == 0) return "no route";
+        n.kind = calls == 2 ? gpsroute::Turn : gpsroute::Arrive;
+        n.side = calls == 2 ? gpsroute::Right : gpsroute::Neither;
+        n.label = gpsroute::label(n.kind, n.side);
+        n.distance = 38.5f, n.length = 2367.f, n.panel = true;
+        n.at[0] = 1.f, n.onto[2] = 3.f;
+        return nullptr;
+    };
     scripts::init(env, ".");
     startTestResource("pause", R"lua(
+        local turn, why = GetGpsNextTurn()
+        assert(turn == nil and why == 'no route')
+        turn = GetGpsNextTurn()
+        assert(turn.turn == 'turn' and turn.side == 'right' and turn.label == 0x50C188EC)
+        assert(turn.distance == 38.5 and turn.routeLength == 2367.0 and turn.panel == true)
+        assert(turn.coords == vector3(1.0, 0.0, 0.0) and turn.onto == vector3(0.0, 0.0, 3.0))
+        turn = GetGpsNextTurn()
+        assert(turn.turn == 'arrive' and turn.side == nil)
         DisableControlAction(0, 200, true)
         DisableControlAction(0, 199, true)
         DisableControlAction(0, 200, false)

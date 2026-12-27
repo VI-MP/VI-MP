@@ -91,6 +91,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `ReleaseVehicleTuning` | Frees a tuning capture without changing the vehicle. |
 | `GetVehicleSignText` | Reads the number on a police car. |
 | `SetVehicleSignText` | Writes the number on a police car: roof, sides and plate. |
+| `GetGpsNextTurn` | Tells the next turn of the route on the map. |
 | `GetVehicleDrivetrain` | Reads a vehicle's engine and gearbox. |
 | `GetVehicleCurrentGear` | Reads the gear a vehicle is in. |
 | `GetVehicleNextGear` | Reads the gear a vehicle is changing to. |

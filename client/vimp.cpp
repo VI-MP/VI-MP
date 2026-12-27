@@ -10588,6 +10588,26 @@ int guardedGameHud(const gamehud::Want& want) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
+// GetGpsNextTurn (gpsroute.h): memory that is gone counts as not there.
+bool gpsCopy(void* to, uintptr_t from, size_t n) {
+    __try {
+        std::memcpy(to, reinterpret_cast<const void*>(from), n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+uintptr_t g_gpsImage = 0;
+
+const char* gpsNextTurn(gpsroute::Next& out) {
+    const auto mem = [](uintptr_t at, void* to, size_t n) { return gpsCopy(to, at, n); };
+    static const bool ok = [&] {
+        if (::vimp::gamehost::runtime_info().game_build_stamp() == gpsroute::kBuild && gpsroute::supported(mem, g_gpsImage)) return true;
+        logf("gps: GetGpsNextTurn: the game's route is not where build 1.0.2.1 has it, scripts get no turns");
+        return false;
+    }();
+    return ok ? gpsroute::next(mem, g_gpsImage, out) : "not available";
+}
+
 std::string gameHudOwnPath() { return g_dir + "vimp-gamehud.txt"; }
 
 void gameHudOwnRead() {
@@ -12072,6 +12092,7 @@ void scriptMain() {
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
         env.getDrivetrain = drivetrainread::get;
+        env.gpsNextTurn = gpsNextTurn;
         env.setClutch = drivetrainread::setClutch;
         env.getTuning = vehicle_shop::get;
         env.restoreTuning = vehicle_shop::restore;
@@ -12373,6 +12394,7 @@ void scriptMain() {
          host.backend_name, static_cast<unsigned long long>(host.capabilities));
     if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     const auto image = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
+    g_gpsImage = image;
     if (const char* reason = traffic_lights::init(image, ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("traffic lights: %s: each player has their own", reason);
     native_prompts::init(image, ::vimp::gamehost::runtime_info().game_build_stamp(), [](const char* line) { logf("%s", line); },

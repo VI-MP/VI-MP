@@ -210,6 +210,7 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `RestoreVehicleTuning(vehicle, token)` | Target vehicle, capture token | `true` or `nil, reason` | Submit an equipment difference for the same model, kit and preset. |
 | `ReleaseVehicleTuning(token)` | Capture token | Boolean | Discard a capture. Returns false for an unknown token. |
 | `GetVehicleDrivetrain(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the engine and the gearbox](#vehicle-drivetrain): gear, ratios, maximum rpm, load, temperature. Read-only. |
+| `GetGpsNextTurn()` | None | Table or `nil, reason` | The next turn of [the route on the map](#the-next-turn-of-the-route). Read-only. |
 | `SetVehicleClutch(vehicle, clutch)` | Vehicle handle, `0.0` open to `1.0` engaged | `true` or `false, reason` | Holds [the clutch](#vehicle-drivetrain) there for 250 ms: call it every frame to keep it. `1.0` gives it back to the game, which closes it by itself. One vehicle at a time. |
 | `GetVehicleDeformationData(vehicle)` | Vehicle handle | Binary Lua string or `nil, reason` | Capture the current body shape in [VDF1](PROTOCOL.md#vehicle-deformation). |
 | `SetVehicleDeformationData(vehicle, data)` | Vehicle handle, binary string from the getter | `true` or `false, reason` | Restore the shape on a local vehicle or one this client controls. See [Vehicle deformation](#vehicle-deformation). |
@@ -298,6 +299,32 @@ were installed may go undetected. Check colors on the target display.
 
 The API keeps the image local. A resource controls what happens to it next. Tell players before sharing
 photos and avoid logging the data URI. For more details see [Security](SECURITY.md#mod-loading-into-the-game).
+
+### The next turn of the route
+
+`GetGpsNextTurn()` tells what the game's own panel of turns works from, for a navigation of your own: the player's waypoint
+first, then a route to a blip. It changes nothing. It returns `nil` and `no route` without one (also while the game is
+still working it out) or `not available` on another game build. Hold the game's panel off with
+`SetGameInterfaceOption('gps_next_turn', 'off')`; this goes on working.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `turn` | string | `turn`, `keep` (bear to that side), `uturn`, `straight` or `arrive` |
+| `side` | string or `nil` | `left` or `right`; `nil` for `straight` and `arrive` |
+| `label` | integer | The game's label for it: `GetLabelText(label)` is "Turn right" in the player's language |
+| `distance` | number | Metres of road to it |
+| `coords` | vector3 | Where it is |
+| `onto` | vector3 | The road about 15 m past it, such as for the name of the street to take |
+| `routeLength` | number | Metres of road to the end of the route |
+| `panel` | boolean | Whether the game's panel would show it now: near enough, and the player drives on the route |
+
+```lua
+local turn = GetGpsNextTurn()
+if turn and turn.panel then
+  local street = GetStreetNameAtCoord(turn.onto, Citizen.PointerValueInt(), Citizen.PointerValueInt())
+  print(('%s, %d m, %s'):format(GetLabelText(turn.label), math.floor(turn.distance), GetStreetNameFromHashKey(street or 0)))
+end
+```
 
 ### Vehicle drivetrain
 
