@@ -758,6 +758,7 @@ std::string iniText(const char* key, const std::string& def) {
 extern "C" BOOLEAN NTAPI SystemFunction036(PVOID buf, ULONG len);  // RtlGenRandom, advapi32
 std::string g_installKey;
 #include "serverkeys.h"
+#include "srv.h"
 
 bool goodKey(const std::string& k) {
     if (k.size() < 16 || k.size() > 64) return false;
@@ -1222,6 +1223,8 @@ bool openSocket() {
     if (colon != std::string::npos && host.find(':') == colon) {  // host:port (not a bare IPv6 address)
         port = host.substr(colon + 1);
         host = host.substr(0, colon);
+    } else if (colon == std::string::npos && srv::lookup(host, port)) {
+        logf("%s: SRV record says %s:%s", g_cfg.server.c_str(), host.c_str(), port.c_str());
     }
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_UNSPEC;

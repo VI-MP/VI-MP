@@ -2072,7 +2072,7 @@
       st.newsSet = newsSet;
       pickSource(); st.got = true;
       // A server just added: select it, so its details (and Remove) show.
-      if (st.added) { const s = st.servers.find((x) => x.manual === st.added); if (s) { st.sel = s.id; st.added = null; } }
+      if (st.added) { const s = st.servers.find((x) => x.manual === st.added || `${x.manual}:7788` === st.added); if (s) { st.sel = s.id; st.added = null; } }
       drawFooter();
       // First run: the quick setup, once per window (Skip leaves it for good).
       if (e.setup && !st.setupSeen && !st.setup) openSetup(false);

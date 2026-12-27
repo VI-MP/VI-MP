@@ -78,7 +78,8 @@ fn text(s: &str) -> String {
 /// The Join button's address for a server, or None when others could not reach it (a private, local or odd
 /// address). Only what link.rs accepts in a `vimp://` link goes in, so the page and the launcher read the same.
 pub fn join_url(addr: &str) -> Option<String> {
-    let addr = crate::link::server(&format!("vimp://{addr}"))?;
+    // The join page adds :7788 to an address without a port, so a domain with an SRV record goes there resolved.
+    let addr = crate::srv::target(&crate::link::server(&format!("vimp://{addr}"))?);
     let (host, _) = addr.rsplit_once(':')?;
     if let Ok(ip) = host.parse::<Ipv4Addr>() {
         if ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])) {

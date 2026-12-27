@@ -560,14 +560,14 @@ fn resolve_cached(addr: &str) -> Option<SocketAddr> {
     sa
 }
 
-/// An address typed into Add server: host or IP, and the port (DEFAULT_PORT when there is none).
+/// An address typed into Add server: host or IP, and the port (srv.rs says what stands for none).
 /// Err, for the page, when it is not one (no spaces, nothing config.ini cannot keep in a key).
 fn manual_addr(host: &str, port: &str) -> Result<String, String> {
     let host = host.trim();
     let (host, port) = match (host.rsplit_once(':'), port.trim()) {
         // "1.2.3.4:7790" in the host field wins over the port field.
         (Some((h, p)), _) if !h.contains(':') => (h, p.to_string()),
-        (_, "") => (host, DEFAULT_PORT.to_string()),
+        (_, "") => (host, String::new()),
         (_, p) => (host, p.to_string()),
     };
     if host.is_empty() {
@@ -575,6 +575,10 @@ fn manual_addr(host: &str, port: &str) -> Result<String, String> {
     }
     if !host.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
         return Err(format!("\"{host}\" is not an IP or host name."));
+    }
+    // No port typed: srv.rs says whether it stays unset.
+    if port.is_empty() {
+        return Ok(crate::srv::canonical(host));
     }
     match port.parse::<u32>() {
         Ok(p) if (1..=65535).contains(&p) => Ok(format!("{host}:{p}")),
@@ -1729,7 +1733,7 @@ impl Host {
                 if self.stage.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |s| free(s).then_some(STAGE_LAUNCHING)).is_err() {
                     return self.notice("info", "The game is starting already: it takes a minute or two.");
                 }
-                let addr = if addr.contains(':') { addr } else { format!("{addr}:{DEFAULT_PORT}") };
+                let addr = crate::srv::canonical(&addr);
                 let label = field(msg, "serverName").filter(|s| !s.is_empty());
                 let language = field(msg, "launcherLanguage").and_then(|s| crate::locales::check(&s).ok());
                 let password = field(msg, "password").filter(|p| !p.is_empty());
@@ -4013,6 +4017,7 @@ mod tests {
     #[test]
     fn manual_addresses() {
         assert_eq!(manual_addr("203.0.113.7", ""), Ok("203.0.113.7:7788".into()));
+        assert_eq!(manual_addr("nothing.invalid", ""), Ok("nothing.invalid:7788".into()));
         assert_eq!(manual_addr(" play.example.com ", "7790"), Ok("play.example.com:7790".into()));
         assert_eq!(manual_addr("10.0.0.2:30120", "7788"), Ok("10.0.0.2:30120".into()));
         assert!(manual_addr("", "7788").is_err());

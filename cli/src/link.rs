@@ -23,15 +23,19 @@ pub fn server(link: &str) -> Option<String> {
         return None;
     }
     let (host, port) = match addr.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse::<u16>().ok().filter(|p| *p != 0)?),
-        None => (addr, crate::DEFAULT_PORT),
+        Some((h, p)) => (h, Some(p.parse::<u16>().ok().filter(|p| *p != 0)?)),
+        // A domain without a port keeps none: it may have an SRV record (srv.rs), asked when it is joined.
+        None => (addr, (addr.parse::<std::net::Ipv4Addr>().is_ok() || !addr.contains('.')).then_some(crate::DEFAULT_PORT)),
     };
     let ok_host = !host.is_empty()
         && host.len() <= 253
         && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
         && !host.starts_with(['.', '-'])
         && !host.ends_with(['.', '-']);
-    ok_host.then(|| format!("{}:{port}", host.to_ascii_lowercase()))
+    ok_host.then(|| {
+        let host = host.to_ascii_lowercase();
+        port.map_or_else(|| host.clone(), |port| format!("{host}:{port}"))
+    })
 }
 
 #[cfg(windows)]
@@ -214,6 +218,7 @@ mod tests {
         assert_eq!(server("vimp://connect/201.188.198.177:7788").as_deref(), Some("201.188.198.177:7788"));
         assert_eq!(server("VIMP://Connect/Play.Example.com:7790/").as_deref(), Some("play.example.com:7790"));
         assert_eq!(server("vimp://join/1.2.3.4").as_deref(), Some("1.2.3.4:7788"));
+        assert_eq!(server("vimp://join/Play.Example.com").as_deref(), Some("play.example.com"));
         assert_eq!(server("vimp://1.2.3.4:7799").as_deref(), Some("1.2.3.4:7799"));
         assert_eq!(server("vimp:connect/1.2.3.4:7799?from=web").as_deref(), Some("1.2.3.4:7799"));
         assert_eq!(server("\"vimp://connect/1.2.3.4:7788\"").as_deref(), Some("1.2.3.4:7788"));

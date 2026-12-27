@@ -168,6 +168,17 @@ game then gets them over the game connection, which is slower) and the server ne
 A different port works the same way: `endpoint_add_udp "0.0.0.0:30120"` (and `endpoint_add_tcp` with the same
 number), and players add `:30120` to the address.
 
+### A domain without the port (SRV record)
+
+When the server is not on 7788, one DNS record lets players type only the domain:
+
+```
+_vimp._udp.play.example.com. 300 IN SRV 0 5 12345 tunnel.example.net.
+```
+
+Direct connect, favorites and `vimp://connect/play.example.com` then use that host and port, for UDP and TCP. A
+typed port or an IP is used as it is, and a domain without the record means port 7788, as before.
+
 ## 3. server.cfg
 
 Same syntax as FiveM's: `set`/`setr`/`sets`, `ensure`/`start`, `exec`, `sv_hostname`, `sv_maxclients`,

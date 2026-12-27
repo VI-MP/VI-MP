@@ -52,6 +52,7 @@ mod nui;
 mod nui_surface;
 #[cfg(windows)]
 mod window;
+mod srv;
 
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -908,8 +909,7 @@ fn cmd_stream_fetch() -> ExitCode {
 }
 
 fn resolve(addr: &str) -> Option<SocketAddr> {
-    let a = if addr.contains(':') { addr.to_string() } else { format!("{addr}:{DEFAULT_PORT}") };
-    a.to_socket_addrs().ok()?.find(|s| s.is_ipv4())
+    srv::target(addr).to_socket_addrs().ok()?.find(|s| s.is_ipv4())
 }
 
 fn now_ms() -> u64 {
@@ -998,7 +998,7 @@ fn cmd_servers(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
             a.next();
             let (Some(name), Some(addr)) = (a.next(), a.next()) else { return fail("usage: vimp servers add <name> <host[:port]>") };
             a.done();
-            let addr = if addr.contains(':') { addr } else { format!("{addr}:{DEFAULT_PORT}") };
+            let addr = srv::canonical(&addr);
             ctx.cfg.set("servers", &name, &addr);
             if let Err(e) = ctx.save() {
                 return fail(e);
@@ -1121,11 +1121,7 @@ fn server_address(ctx: &Ctx, given: Option<String>) -> String {
     if let Some((_, v)) = ctx.cfg.pairs("servers").into_iter().find(|(k, _)| k.eq_ignore_ascii_case(&s)) {
         return v;
     }
-    if s.contains(':') {
-        s
-    } else {
-        format!("{s}:{DEFAULT_PORT}")
-    }
+    srv::canonical(&s)
 }
 
 /// The game exe: --game, the config's, the one the layer knows (larp's game-dir.txt, Raptor's game-path.txt) or AmericasLauncher's.
