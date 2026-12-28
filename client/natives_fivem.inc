@@ -106,6 +106,7 @@
 {"BusyspinnerOff", 0xF157B2F9A70BBE46ull, '-', ""},  // BUSYSPINNER_OFF
 {"BusyspinnerSetText", 0x33BAC61B8087328Aull, '-', "a"},  // _BUSYSPINNER_SET_TEXT
 {"CanAnchorBoatHere", 0x17BBFE4ACBF7D4FBull, 'b', "e"},  // CAN_ANCHOR_BOAT_HERE
+{"CanCreateMissionTrain", 0x45D0C48719C61BB6ull, 'b', "h"},  // CAN_CREATE_MISSION_TRAIN
 {"CanPedHearTargetPed", 0x5C4FE9FEF1561534ull, 'b', "ee"},  // _CAN_PED_HEAR_TARGET_PED
 {"CanPedInCombatSeeTarget", 0x9EF2F8DE152BD21Cull, 'b', "ee"},  // CAN_PED_IN_COMBAT_SEE_TARGET
 {"CanPedSeePedCached", 0x7D27C5CF626B8C34ull, 'h', "ee"},  // CAN_PED_SEE_PED_CACHED
@@ -168,6 +169,7 @@
 {"ClearVehicleTasksSecondary", 0xF5A0B2E8145DF7E1ull, '-', "e"},  // _CLEAR_VEHICLE_TASKS_SECONDARY
 {"ClearVolumeArea", 0xC681A377D032AD75ull, '-', "ii"},  // _CLEAR_VOLUME_AREA
 {"ClearWeatherTypePersist", 0xECE1B51627A201A3ull, '-', ""},  // CLEAR_WEATHER_TYPE_PERSIST
+{"ClearWorldMechanismSignalRequest", 0x684AEED2590D8249ull, '-', "hh"},  // CLEAR_WORLD_MECHANISM_SIGNAL_REQUEST
 {"ClonePed", 0xF6BF758C39719D5Aull, 'a', "ebbbbai"},  // CLONE_PED
 {"CloseAllUiapps", 0xDCF3A5ED52848F08ull, 'b', ""},  // _CLOSE_ALL_UIAPPS
 {"CloseDoor", 0xA1F27C0D57E673AAull, '-', "hbi"},  // CLOSE_DOOR
@@ -318,6 +320,7 @@
 {"DoesVehicleHaveStuckVehicleCheck", 0x8D195A833E7B9681ull, 'b', "e"},  // DOES_VEHICLE_HAVE_STUCK_VEHICLE_CHECK
 {"DoesVehicleHaveWeapons", 0x73ECAFC5B85FCEBBull, 'b', "e"},  // DOES_VEHICLE_HAVE_WEAPONS
 {"DoesVolumeExist", 0x124CCD5C6D5872F4ull, 'b', "i"},  // DOES_VOLUME_EXIST
+{"DoesWorldMechanismExist", 0xB10C245BE06C34AAull, 'b', "h"},  // DOES_WORLD_MECHANISM_EXIST
 {"DoorSystemCheckActionFlag", 0x4F3FC8D791D557F4ull, 'b', "hi"},  // _DOOR_SYSTEM_CHECK_ACTION_FLAG
 {"DoorSystemClearForcedOpenPlayer", 0x14F139BAADCF40CBull, '-', "h"},  // _DOOR_SYSTEM_CLEAR_FORCED_OPEN_PLAYER
 {"DoorSystemGetIsPhysicsLoaded", 0x03F702CB2068322Bull, 'b', "h"},  // DOOR_SYSTEM_GET_IS_PHYSICS_LOADED
@@ -756,7 +759,7 @@
 {"GetTrainCar", 0x5E32AF5A98E5F836ull, 'e', "e"},  // _GET_TRAIN_CAR
 {"GetTrainCarriage", 0xB3246CD32F04F6C5ull, 'e', "ei"},  // GET_TRAIN_CARRIAGE
 {"GetTrainCarriageTrailerNumber", 0x3CED96829F482E23ull, 'i', "e"},  // _GET_TRAIN_CARRIAGE_TRAILER_NUMBER
-{"GetTrainModelFromTrainConfigByCarIndex", 0x60660F2A720A095Eull, 'h', "hi"},  // _GET_TRAIN_MODEL_FROM_TRAIN_CONFIG_BY_CAR_INDEX
+{"GetTrainModelFromTrainConfigByCarIndex", 0x60660F2A720A095Eull, 'k', "hi"},  // _GET_TRAIN_MODEL_FROM_TRAIN_CONFIG_BY_CAR_INDEX
 {"GetTransportConfigFlag", 0x33E332430C7D36D3ull, 'b', "ei"},  // GET_TRANSPORT_CONFIG_FLAG
 {"GetTvVolume", 0xCEA3CA9CBC0E6009ull, 'f', ""},  // GET_TV_VOLUME
 {"GetUsingnightvision", 0x52ABE06D336CE110ull, 'b', ""},  // GET_USINGNIGHTVISION
@@ -818,6 +821,7 @@
 {"GetWeaponObjectTintIndex", 0xCBF8B37FBB89EB79ull, 'i', "e"},  // GET_WEAPON_OBJECT_TINT_INDEX
 {"GetWeapontypeGroup", 0xAE6600DA1235EB35ull, 'h', "h"},  // GET_WEAPONTYPE_GROUP
 {"GetWindSpeed", 0xFBEEAF5B004818B1ull, 'f', ""},  // GET_WIND_SPEED
+{"GetWorldMechanismBool", 0x421665A2B8669A5Full, 'b', "hh"},  // GET_WORLD_MECHANISM_BOOL
 {"GetWorldPositionOfEntityBone", 0xCB97E35A7D305AF1ull, 'v', "ei"},  // GET_WORLD_POSITION_OF_ENTITY_BONE
 {"GiveLoadoutToPed", 0xCAC8B3FE410DB19Eull, 'a', "ehhai"},  // GIVE_LOADOUT_TO_PED
 {"GivePedHashCommand", 0xECDECAA4EBA97F19ull, '-', "ebi"},  // GIVE_PED_HASH_COMMAND
@@ -2505,7 +2509,7 @@
 {"N_0x4206462198644846", 0x4206462198644846ull, '-', "eb"},  // _0x4206462198644846
 {"N_0x4209689154932e5e", 0x4209689154932E5Eull, 'b', "e"},  // _0x4209689154932E5E
 {"N_0x42123b112a826bcc", 0x42123B112A826BCCull, 'b', "i"},  // _0x42123B112A826BCC
-{"N_0x421665a2b8669a5f", 0x421665A2B8669A5Full, 'b', "hi"},  // _0x421665A2B8669A5F
+{"N_0x421665a2b8669a5f", 0x421665A2B8669A5Full, 'b', "hh"},  // _0x421665A2B8669A5F
 {"N_0x4216a58f72734bd2", 0x4216A58F72734BD2ull, '-', "f"},  // _0x4216A58F72734BD2
 {"N_0x421d6e6469061f64", 0x421D6E6469061F64ull, 'b', "ee"},  // _0x421D6E6469061F64
 {"N_0x42233a4468af2d55", 0x42233A4468AF2D55ull, '-', "ai"},  // _0x42233A4468AF2D55
@@ -2586,7 +2590,7 @@
 {"N_0x45c3a922203a309e", 0x45C3A922203A309Eull, 'b', "eei"},  // _0x45C3A922203A309E
 {"N_0x45ca593b91381b6f", 0x45CA593B91381B6Full, '-', "eeb"},  // _0x45CA593B91381B6F
 {"N_0x45cf7a3b32d3d988", 0x45CF7A3B32D3D988ull, 'b', "ie"},  // _0x45CF7A3B32D3D988
-{"N_0x45d0c48719c61bb6", 0x45D0C48719C61BB6ull, 'b', "i"},  // _0x45D0C48719C61BB6
+{"N_0x45d0c48719c61bb6", 0x45D0C48719C61BB6ull, 'b', "h"},  // _0x45D0C48719C61BB6
 {"N_0x45d685814fa02fec", 0x45D685814FA02FECull, '-', "if"},  // _0x45D685814FA02FEC
 {"N_0x45e4187c92a06196", 0x45E4187C92A06196ull, '-', "i"},  // _0x45E4187C92A06196
 {"N_0x45e5b9b501dfa9a8", 0x45E5B9B501DFA9A8ull, '-', "ea"},  // _0x45E5B9B501DFA9A8
@@ -3226,7 +3230,7 @@
 {"N_0x6831ee4f62630bba", 0x6831EE4F62630BBAull, 'b', "aa"},  // _0x6831EE4F62630BBA
 {"N_0x6835f9ade2d4df71", 0x6835F9ADE2D4DF71ull, '-', "ibfbf"},  // _0x6835F9ADE2D4DF71
 {"N_0x68495dfa15517d68", 0x68495DFA15517D68ull, 'b', "ai"},  // _0x68495DFA15517D68
-{"N_0x684aeed2590d8249", 0x684AEED2590D8249ull, '-', "hi"},  // _0x684AEED2590D8249
+{"N_0x684aeed2590d8249", 0x684AEED2590D8249ull, '-', "hh"},  // _0x684AEED2590D8249
 {"N_0x684cdb00d4e6fa8f", 0x684CDB00D4E6FA8Full, 'b', "e"},  // _0x684CDB00D4E6FA8F
 {"N_0x68679a54f36e038f", 0x68679A54F36E038Full, '-', "iii"},  // _0x68679A54F36E038F
 {"N_0x6878af0098d7dbae", 0x6878AF0098D7DBAEull, '-', "ii"},  // _0x6878AF0098D7DBAE
@@ -3535,7 +3539,7 @@
 {"N_0x79cce2275741e1b9", 0x79CCE2275741E1B9ull, 'i', "a"},  // _0x79CCE2275741E1B9
 {"N_0x79ce36f6a8616fa2", 0x79CE36F6A8616FA2ull, 'b', "ei"},  // _0x79CE36F6A8616FA2
 {"N_0x79d1ff578d38c62b", 0x79D1FF578D38C62Bull, '-', "ie"},  // _0x79D1FF578D38C62B
-{"N_0x79e95f6c9dc103fc", 0x79E95F6C9DC103FCull, 'b', "hi"},  // _0x79E95F6C9DC103FC
+{"N_0x79e95f6c9dc103fc", 0x79E95F6C9DC103FCull, 'b', "hh"},  // _0x79E95F6C9DC103FC
 {"N_0x7a04ddff3f92707f", 0x7A04DDFF3F92707Full, 'b', "ibb"},  // _0x7A04DDFF3F92707F
 {"N_0x7a09d1b9d71babc0", 0x7A09D1B9D71BABC0ull, 'b', "ii"},  // _0x7A09D1B9D71BABC0
 {"N_0x7a3440de25f038b4", 0x7A3440DE25F038B4ull, '-', "ii"},  // _0x7A3440DE25F038B4
@@ -4391,7 +4395,7 @@
 {"N_0xaacec5d9d51b3526", 0xAACEC5D9D51B3526ull, 'a', "iai"},  // _0xAACEC5D9D51B3526
 {"N_0xaad84e6d43647eeb", 0xAAD84E6D43647EEBull, 'e', "ii"},  // _0xAAD84E6D43647EEB
 {"N_0xaaf5d19f69153025", 0xAAF5D19F69153025ull, 'b', "i"},  // _0xAAF5D19F69153025
-{"N_0xaafe785d7df794de", 0xAAFE785D7DF794DEull, 'b', "hiii"},  // _0xAAFE785D7DF794DE
+{"N_0xaafe785d7df794de", 0xAAFE785D7DF794DEull, 'b', "hhhh"},  // _0xAAFE785D7DF794DE
 {"N_0xab054f7e44472d20", 0xAB054F7E44472D20ull, 'i', "i"},  // _0xAB054F7E44472D20
 {"N_0xab0c12c0a0139de5", 0xAB0C12C0A0139DE5ull, 'i', "ia"},  // _0xAB0C12C0A0139DE5
 {"N_0xab22c6f2876507bd", 0xAB22C6F2876507BDull, 'b', "e"},  // _0xAB22C6F2876507BD
@@ -6259,6 +6263,7 @@
 {"RequestVolumeLockWithArgs", 0xABC5EDE96572F653ull, 'h', "a"},  // REQUEST_VOLUME_LOCK_WITH_ARGS
 {"RequestWaypointRecording", 0x4D84A86D611049D1ull, '-', "i"},  // REQUEST_WAYPOINT_RECORDING
 {"RequestWeaponHighDetailModel", 0xECA8AB6AC51AEF1Full, '-', "e"},  // REQUEST_WEAPON_HIGH_DETAIL_MODEL
+{"RequestWorldMechanismSignal", 0xAAFE785D7DF794DEull, 'b', "hhhh"},  // REQUEST_WORLD_MECHANISM_SIGNAL
 {"ReserveAmbientPeds", 0x2570FD4B126A7D4Cull, '-', "i"},  // _RESERVE_AMBIENT_PEDS
 {"ReserveAmbientPedsTotal", 0xE01E29BB0FF71F45ull, '-', "i"},  // _RESERVE_AMBIENT_PEDS_TOTAL
 {"ResetAiMeleeWeaponDamageModifier", 0x2E29C3C0B91A9583ull, '-', ""},  // RESET_AI_MELEE_WEAPON_DAMAGE_MODIFIER
@@ -6290,6 +6295,7 @@
 {"ScriptOverrideEntityLootTablePermanent", 0xA1F17A1773FC3294ull, 'b', "eh"},  // SCRIPT_OVERRIDE_ENTITY_LOOT_TABLE_PERMANENT
 {"ScriptThreadIteratorGetNextThreadId", 0x817C8283C31C04E9ull, 'i', ""},  // SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID
 {"ScriptThreadIteratorReset", 0x232797B2C6C7D147ull, '-', ""},  // SCRIPT_THREAD_ITERATOR_RESET
+{"SendWorldMechanismSignal", 0x79E95F6C9DC103FCull, 'b', "hh"},  // SEND_WORLD_MECHANISM_SIGNAL
 {"SetAccuracyAgainstLocalPlayerModifier", 0xE899752C3DD99559ull, '-', "ef"},  // _SET_ACCURACY_AGAINST_LOCAL_PLAYER_MODIFIER
 {"SetActivateObjectPhysicsAsSoonAsItIsUnfrozen", 0x106F150ABF9EC807ull, '-', "eb"},  // SET_ACTIVATE_OBJECT_PHYSICS_AS_SOON_AS_IT_IS_UNFROZEN
 {"SetAiMeleeWeaponDamageModifier", 0x22BE8DAB99B9F212ull, '-', "f"},  // SET_AI_MELEE_WEAPON_DAMAGE_MODIFIER
@@ -7182,6 +7188,7 @@
 {"ViChargeSpecialAbility", 0x8C63A2329E25363Cull, '-', "eifbb"},  // VI_CHARGE_SPECIAL_ABILITY
 {"ViCrashNowInt", 0x8FF02DDB3D89C6BEull, '-', "i"},  // VI_CRASH_NOW_INT
 {"ViCrashNowString", 0x2F379AA0F02C1306ull, '-', "a"},  // VI_CRASH_NOW_STRING
+{"ViCreateMissionTrainAsync", 0xD726B338CE1546BFull, 'a', "aaaaaaai"},  // VI_CREATE_MISSION_TRAIN_ASYNC
 {"ViCreateObjectAsync", 0xB5D931480F975EE7ull, 'a', "avbbabbiai"},  // VI_CREATE_OBJECT_ASYNC
 {"ViCreatePedAsync", 0x84FAC91ED5FE7B56ull, 'a', "avfbbbaaibei"},  // VI_CREATE_PED_ASYNC
 {"ViCreateVehicleAsync", 0xE964952958DEF7B3ull, 'a', "aaaaaaaaaaaaai"},  // VI_CREATE_VEHICLE_ASYNC

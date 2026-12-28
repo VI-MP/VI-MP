@@ -39,7 +39,10 @@ std::uint32_t buildValue{};
 std::uint64_t spawnKey{};
 Vector3 spawnPosition{};
 float spawnHeading{};
+float spawnSpeed{};
+std::uint8_t spawnFlags{};
 Entity initialOutput{};
+std::vector<vimp::host::TrainConfigInfo> fakeTrainConfigs;
 BOOL record_spawn(char kind, std::uint64_t key, Vector3 pos, float heading, Entity* out) {
     ++spawnCount; spawnCalled = kind; spawnKey = key; spawnPosition = pos; spawnHeading = heading;
     initialOutput = *out;
@@ -76,6 +79,15 @@ std::uint32_t vimp::host::gameBuild() { ++buildQueries; return buildValue; }
 BOOL vimp::host::spawnObject(std::uint64_t key, Vector3 pos, Object* out) { return record_spawn('o',key,pos,0.f,out); }
 BOOL vimp::host::spawnPed(std::uint64_t key, Vector3 pos, float heading, Ped* out) { return record_spawn('p',key,pos,heading,out); }
 BOOL vimp::host::spawnVehicle(std::uint64_t key, Vector3 pos, float heading, Vehicle* out) { return record_spawn('v',key,pos,heading,out); }
+BOOL vimp::host::spawnMissionTrain(std::uint32_t cfg, Vector3 pos, float heading, float speed, std::uint8_t flags, Vehicle* out) {
+    spawnSpeed = speed; spawnFlags = flags;
+    return record_spawn('t', cfg, pos, heading, out);
+}
+std::size_t vimp::host::listTrainConfigs(vimp::host::TrainConfigInfo* out, std::size_t maxCount) {
+    const std::size_t n = fakeTrainConfigs.size() < maxCount ? fakeTrainConfigs.size() : maxCount;
+    for (std::size_t i = 0; i < n; ++i) out[i] = fakeTrainConfigs[i];
+    return n;
+}
 
 int main() {
     using namespace vimp::gamehost;
@@ -155,6 +167,18 @@ int main() {
         expect(initialOutput.a == 0xaaaa && initialOutput.b == 0xcccc && r.entity.first == 0xaaaa
                && r.entity.second == 0xbbbb && r.status == (expected == 'o' ? 0 : -7),
                "initial and partially written outputs preserved independently of raw status");
+    }
+    {
+        const auto before = spawnCount;
+        const auto r = spawn_entity({SpawnKind::train, 0x12345678ull, {10.f, 20.f, 30.f, 0.f}, 1.5f, 12.5f, 3}, {0x1111, 0x2222});
+        expect(spawnCount == before + 1 && spawnCalled == 't' && spawnKey == 0x12345678ull
+               && spawnHeading == 1.5f && spawnSpeed == 12.5f && spawnFlags == 3 && r.status == -7,
+               "mission train spawn forwards config hash, position, heading, speed and flags");
+        fakeTrainConfigs = {{0xAABBCCDDu, 4, 0x0D9CA116D9C1B64Aull, 18.f}};
+        const auto cfgs = list_train_configs();
+        expect(cfgs.size() == 1 && cfgs[0].hash == 0xAABBCCDDu && cfgs[0].cars == 4
+               && cfgs[0].leadModel == 0x0D9CA116D9C1B64Aull && cfgs[0].speed == 18.f,
+               "train config list forwards all fields");
     }
     buildValue = 0xffffffffu;
     const auto& runtime = runtime_info();

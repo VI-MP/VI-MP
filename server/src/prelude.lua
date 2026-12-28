@@ -1502,6 +1502,43 @@ if not IS_SERVER then
 		end
 		return vehicle or 0
 	end
+	-- A mission train on the nearest rail track (GTA VI VI_CREATE_MISSION_TRAIN_ASYNC), waiting over a few frames like
+	-- CreateVehicle. `variation` is a 0-based index into GetTrainConfigs() or a 32-bit train config hash (or name).
+	-- Accepts FiveM's (variation, x, y, z, direction) as well as vector3 and optional heading (radians), speed (m/s;
+	-- negative uses the config default) and passengers/driver boolean.
+	function CreateMissionTrain(variation, x, y, z, direction, heading, speed, passengers)
+		requireWaitThread()
+		if not host.spawn_mission_train then return 0 end
+		if type(x) == 'table' or type(x) == 'vector3' then
+			x, y, z, direction, heading, speed, passengers = x.x, x.y, x.z, y, z, direction, heading
+		end
+		local cfg
+		if type(variation) == 'string' then
+			cfg = tonumber(variation) or (GetHashKey and GetHashKey(variation)) or 0
+		else
+			cfg = math.tointeger(tonumber(variation)) or 0
+		end
+		local flags = 0
+		if direction == nil or direction == true or (type(direction) == 'number' and direction ~= 0) then
+			flags = flags + 1
+		end
+		if passengers == true or (type(passengers) == 'number' and passengers ~= 0) then
+			flags = flags + 2
+		end
+		local ticket = host.spawn_mission_train(cfg, (x or 0.0) + 0.0, (y or 0.0) + 0.0, (z or 0.0) + 0.0,
+			(heading or 0.0) + 0.0, (speed or 0.0) + 0.0, flags)
+		if not ticket then return 0 end
+		local train = host.spawn_result(ticket, true)
+		while train == nil do
+			Wait(0)
+			train = host.spawn_result(ticket, true)
+		end
+		return train or 0
+	end
+	function GetTrainConfigs()
+		if not host.train_configs then return {} end
+		return host.train_configs()
+	end
 	function GetVehicleNumberPlateText(vehicle)
 		return host.vehicle_plate(vehicle)
 	end
@@ -1743,6 +1780,10 @@ if not IS_SERVER then
 	DeleteVehicle = DeleteEntity
 	DeletePed = DeleteEntity
 	DeleteObject = DeleteEntity
+	DeleteMissionTrain = DeleteEntity
+	function SetMissionTrainAsNoLongerNeeded(e)
+		if host.release_mission_train then host.release_mission_train(e) end
+	end
 	-- FiveM gives the ground's height as a second result.
 	function GetGroundZFor_3dCoord(x, y, z)
 		if type(x) == 'table' or type(x) == 'vector3' then x, y, z = x.x, x.y, x.z end

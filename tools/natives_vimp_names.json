@@ -10,6 +10,11 @@
       "id": "0xB8F41C8FCC445A9F",
       "ret": "uint64",
       "how": "_GET_DOOR_FROM_HASH (below). Read in the exe, build 1.0.2.1: its handler returns the door record's 64-bit id, the one IS_DOOR_CLOSED reads as 64 bits."
+    },
+    "_GET_TRAIN_MODEL_FROM_TRAIN_CONFIG_BY_CAR_INDEX": {
+      "id": "0x60660F2A720A095E",
+      "ret": "uint64",
+      "how": "Game build 1.0.2.1 (handler 0x4A82370 -> impl 0x4AB3FB0 -> 0x3126900): returns the 64-bit vehicle model key for carIndex of a train config (mov qword ptr [rcx], rax), matching GET_ENTITY_MODEL rather than a 32-bit hash."
     }
   },
   "param_types": {
@@ -624,6 +629,82 @@
       "name": "SET_PLAYER_TARGETABILITY_OF_ENTITY",
       "namespace": "PLAYER",
       "how": "Game build 1.0.2.1: overrides player lock-on targetability on an entity (0..2, values > 2 reset to default 3). Verified live in game on spawned NPCs (s_m_m_dirtycops_00, a_m_m_aa_bigshot_beachpop_mixed_high_00) while aiming with RMB both armed and unarmed: mode 2 disables lock-on completely (IsPlayerTargettingEntity drops from ~22-26/60 ticks to 0/60, and in a 2-NPC side-by-side test forces lock-on onto the other NPC) while keeping free-aim (IsPlayerFreeAimingAtEntity / GetEntityPlayerIsFreeAimingAt) active; modes 0 and 1 allow lock-on; mode 3 restores default lock-on immediately.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD726B338CE1546BF": {
+      "name": "VI_CREATE_MISSION_TRAIN_ASYNC",
+      "namespace": "VEHICLE",
+      "params": [
+        "any",
+        "any",
+        "any",
+        "any",
+        "any",
+        "any",
+        "any",
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (handler 0x4A801F0 -> impl 0x4AB94C0 -> CTrain creator 0x3118320): async mission train creator returning Task<Vehicle> (task type 0xB160382E3F59FF92), counterpart to VI_CREATE_VEHICLE_ASYNC (0x4A80260). Verified live in game via client/host/spawn.cpp (spawnMissionTrain) on metrotrain2, AmLoco train + traincar2, and freight + freightcar consists.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x45D0C48719C61BB6": {
+      "name": "CAN_CREATE_MISSION_TRAIN",
+      "namespace": "VEHICLE",
+      "params": [
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (handler 0x4A88310 -> 0x7957A0 -> 0x3119D60): resolves a 32-bit train config hash and checks free capacity across five internal entity/train pools for pending trains + 1 and pending cars + config.numCars. Verified live in game: returns true for valid train config 0xB95DF787 (metrotrain2) and false for unknown hash 0x12345678.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xB10C245BE06C34AA": {
+      "name": "DOES_WORLD_MECHANISM_EXIST",
+      "namespace": "OBJECT",
+      "params": [
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (handler 0x3CD9F60 -> impl 0x3CDB070 -> 0x2F6E360): looks up a 32-bit world mechanism / state-machine hash in the world mechanism pool and returns true if it is instantiated. Verified live in game: returns true for Capri Bay Railroad Bridge (0xB2ED84E8), Gowing Railroad Bridge (0x05690190), VC West/East River Bridges (0x57E79191, 0xB1633872), and Port Gellhorn North Bridge (0x2FC68E18), and false for unknown hash 0x287B8F6F.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x421665A2B8669A5F": {
+      "name": "GET_WORLD_MECHANISM_BOOL",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (handler 0x3CD9F00 -> impl 0x3CDB090 -> 0x2F6E360 + 0x3804550 -> 0x05E6AE0): resolves the world mechanism by 32-bit hash and reads a boolean state key from its state-machine blackboard hash table. Verified live in game on Capri Bay (0xB2ED84E8) and Gowing (0x05690190) drawbridges across full open/lower/close/raise cycles (e.g., 0xEF209E99 closed, 0xD3C5588C open, 0x88AAE0C5 moving, 0x7724DA2C closing/closed, 0xB8307B32 raising, 0x3B1FA8DF paused).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x79E95F6C9DC103FC": {
+      "name": "SEND_WORLD_MECHANISM_SIGNAL",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (handler 0x3CDA070 -> impl 0x3CDAF70 -> 0x17EBF80 + 0x38043F0): looks up the world mechanism by 32-bit hash and queues a 32-bit signal hash onto its state machine at priority 5 (in-game player controls use priority 6). Verified live in game: lowers and raises Capri Bay Railroad Bridge (0xB2ED84E8, full cycle ~31 s) and Gowing Railroad Bridge (0x05690190) using signals 0xE37BBD98 (auto lower), 0xC33AC5E1 (auto raise), 0x29F247A3 (manual lower), 0x33D5BBFF (manual raise), 0x1801438F (stop), and 0x48192D9A (resume).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xAAFE785D7DF794DE": {
+      "name": "REQUEST_WORLD_MECHANISM_SIGNAL",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "uint",
+        "uint",
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (handler 0x3CDA010 -> impl 0x3CDAFC0 -> 0x17EBF80 + 0x1DF8350): pushes or updates a priority-5 override request (requestId, enterSignalHash, exitSignalHash) onto the world mechanism's request array and queues enterSignalHash. Verified live in game on Capri Bay Railroad Bridge (0xB2ED84E8): pushing (0x12345678, 0xE37BBD98, 0xC33AC5E1) returns true and immediately transitions state 0x7724DA2C (closing/closed) from 0 to 1.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x684AEED2590D8249": {
+      "name": "CLEAR_WORLD_MECHANISM_SIGNAL_REQUEST",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (handler 0x3CD9FC0 -> impl 0x3CDB030 -> 0x17EBF80 + 0x1BF2130): removes a priority-5 override request by requestId from the world mechanism's request array, re-applying the highest remaining request or firing the removed request's exitSignalHash. Verified live in game on Capri Bay Railroad Bridge (0xB2ED84E8): clearing request 0x12345678 immediately fires its stored exit signal 0xC33AC5E1 and transitions the bridge back to raising.",
       "by": "ShibaJr-EXE"
     }
   },

@@ -90,12 +90,20 @@ void drawImage(int texture, float x, float y, float w, float h, float opacity);
 void showNotification(const char* utf8);
 
 // ---- Spawning -------------------------------------------------------------
-// Creates an object, vehicle or ped and waits for it (a few frames): only from a script fiber, as it calls
-// waitScript. Model keys are the game's 64-bit keys (GET_ENTITY_MODEL in the console shows one), not 32-bit
+// Creates an object, vehicle, ped or mission train and waits for it (a few frames): only from a script fiber, as it
+// calls waitScript. Model keys are the game's 64-bit keys (GET_ENTITY_MODEL in the console shows one), not 32-bit
 // hashes. FALSE when the game refused it or this game build is unknown; vimp-host.log says why.
+struct TrainConfigInfo {
+    uint32_t hash;
+    uint16_t cars;
+    uint64_t leadModel;
+    float speed;
+};
+size_t listTrainConfigs(TrainConfigInfo* out, size_t maxCount);
 BOOL spawnObject(uint64_t modelKey, Vector3 pos, Object* out);
 BOOL spawnVehicle(uint64_t modelKey, Vector3 pos, float heading, Vehicle* out);
 BOOL spawnPed(uint64_t modelKey, Vector3 pos, float heading, Ped* out);
+BOOL spawnMissionTrain(uint32_t configHashOrIndex, Vector3 pos, float heading, float speed, uint8_t flags, Vehicle* out);
 
 // ---- Misc -----------------------------------------------------------------
 // The game executable's PE timestamp (1794606036 = Xbox Series 1.0.2.1).

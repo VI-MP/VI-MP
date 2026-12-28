@@ -1149,8 +1149,10 @@ pointer is at `ctx + 0x28`. Pointing it at a zero byte of the client keeps `ctx 
 running ends cleanly. The array is read again each frame, and every pointer goes back before `vimp.dll` unloads. Any
 signature mismatch or SEH fault leaves the cinematic contexts untouched.
 
-## A train's cars (`client/trainsync.h`)
+## A train's cars (`client/trainsync.h`, `client/host/spawn.cpp`)
 
 | Where | What it is | Status |
 |---|---|---|
 | byte at `entity + 0xFA` of a vehicle in the vehicle pool | What kind of vehicle it is: 12, 13 and 14 are the cars of a train. The handlers of `GET_TRAIN_CAR`, `SET_TRAIN_SPEED`, `SET_MISSION_TRAIN_COORDS` and `SET_TRAIN_STOPS_FOR_STATIONS` check it that way before they do anything. Only read, guarded, and only on build `1794606036` | source: read in the exe, build 1.0.2.1 |
+| `0x0A4A03D0` (`kTrainConfigsPtrRva`), `0x0A4A03D8` (`kTrainConfigsCountRva`) | Train configuration array pointer and `uint16_t` entry count read by the lookup at `0x007957A0`. Each entry is 72 bytes (`+0x00` `uint32_t` config hash, `+0x20` `uint64_t*` carriage model keys, `+0x28` `uint16_t` carriage count, `+0x34` `float` default cruise speed). Only read, SEH-guarded, and only on build `1794606036`. | seen (2026-12-27, build 1.0.2.1 under VODKA: all 46 configs matched `GetNumCarsFromTrainConfig` and `GetTrainModelFromTrainConfigByCarIndex`) |
+| `0x04A801F0` (`VI_CREATE_MISSION_TRAIN_ASYNC`, `0xD726B338CE1546BF`) | Async mission train creator (`0x04AB94C0` → `0x03118320`, completion `0x04AB9BE0`): takes 6 cells (48-byte request block: config hash, position, heading in radians, speed, 4 flag bytes), cancel token (`0`), and the vehicle task type token (`0xB160382E3F59FF92`). Called through `spawnMissionTrain` in `client/host/spawn.cpp`. | seen (2026-12-27, build 1.0.2.1 under VODKA: spawned, drove and deleted `metrotrain2`, AmLoco `train` + `traincar2` and `freight` consists with `vimp_worldsync off`) |

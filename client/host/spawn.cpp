@@ -20,7 +20,9 @@ constexpr size_t kPinRva = 0x381A110, kUnpinRva = 0x205D410;  // strong handle h
 constexpr uint64_t kObjectTask = 0x5A67CA801EB43EC7ull, kVehicleTask = 0xB160382E3F59FF92ull,
                    kPedTask = 0x50C400F33D4A0D55ull;
 constexpr uint64_t kCreateObject = 0xB5D931480F975EE7ull, kCreateVehicle = 0xE964952958DEF7B3ull,
-                   kCreatePed = 0x84FAC91ED5FE7B56ull;
+                   kCreatePed = 0x84FAC91ED5FE7B56ull, kCreateMissionTrain = 0xD726B338CE1546BFull;
+// Train config table (build 1.0.2.1; docs/ENGINE-ADDRESSES.md): array of 72-byte entries looked up by 0x7957A0.
+constexpr size_t kTrainConfigsPtrRva = 0xA4A03D0, kTrainConfigsCountRva = 0xA4A03D8, kTrainConfigStride = 72;
 constexpr int kMaxFrames = 300;
 
 bool readable(uint64_t p, size_t n) {
@@ -240,6 +242,65 @@ BOOL spawnVehicle(uint64_t modelKey, Vector3 pos, float heading, Vehicle* out) {
     memcpy(&cells[6], &heading, 4);
     cells[7] = 0x10100, cells[10] = 0xBF80000000000000ull, cells[13] = token;
     beginNative(kCreateVehicle);
+    for (uint64_t c : cells) pushCell(c);
+    return finish(runNative()[0], out, what);
+}
+
+size_t listTrainConfigs(TrainConfigInfo* out, size_t maxCount) {
+    if (!out || maxCount == 0 || gameBuild() != kBuild) return 0;
+    uint8_t* base = gameBase();
+    if (!base) return 0;
+    uint16_t count = 0;
+    uint64_t arr = 0;
+    if (!rd(reinterpret_cast<uint64_t>(base) + kTrainConfigsCountRva, &count, 2) ||
+        !rd(reinterpret_cast<uint64_t>(base) + kTrainConfigsPtrRva, &arr, 8) || !arr || count == 0)
+        return 0;
+    size_t n = count < maxCount ? count : maxCount;
+    size_t written = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const uint64_t entry = arr + i * kTrainConfigStride;
+        TrainConfigInfo info{};
+        uint64_t modelsPtr = 0;
+        if (!rd(entry + 0x00, &info.hash, 4) || !rd(entry + 0x20, &modelsPtr, 8) ||
+            !rd(entry + 0x28, &info.cars, 2) || !rd(entry + 0x34, &info.speed, 4))
+            break;
+        if (modelsPtr) rd(modelsPtr, &info.leadModel, 8);
+        out[written++] = info;
+    }
+    return written;
+}
+
+BOOL spawnMissionTrain(uint32_t configHashOrIndex, Vector3 pos, float heading, float speed, uint8_t flags, Vehicle* out) {
+    const char* what = "spawnMissionTrain";
+    if (!out || !ready(what)) return FALSE;
+    uint32_t configHash = configHashOrIndex;
+    // Accept a 0-based variation index (FiveM CreateMissionTrain style) in addition to a raw 32-bit train config hash.
+    if (configHashOrIndex < 256) {
+        TrainConfigInfo configs[64]{};
+        const size_t n = listTrainConfigs(configs, 64);
+        if (configHashOrIndex < n) configHash = configs[configHashOrIndex].hash;
+    }
+    if (!configHash) return hostLog("%s: invalid train config 0x%X", what, configHashOrIndex), FALSE;
+    uint32_t token = tokenFor(kVehicleTask);
+    if (!token) return hostLog("%s: no vehicle task type in this script program", what), FALSE;
+    // 48-byte block copied by 0x4A801F0 (docs/HOST-SPAWNING.md):
+    // +0x00 configHash (u32), +0x10 position (vec3), +0x20 heading (rad), +0x24 speed (m/s; <0 = config default),
+    // +0x28 missionFlag, +0x29 registerFlag, +0x2A direction, +0x2B passengers/conductor; then cancel (0) & task token.
+    uint64_t cells[8] = {};
+    cells[0] = configHash;
+    memcpy(&cells[2], &pos, 12);
+    memcpy(&cells[4], &heading, 4);
+    memcpy(reinterpret_cast<uint8_t*>(&cells[4]) + 4, &speed, 4);
+    const uint8_t fbytes[4] = {
+        static_cast<uint8_t>((flags & 4) ? 0 : 1),
+        static_cast<uint8_t>((flags & 8) ? 0 : 1),
+        static_cast<uint8_t>((flags & 1) ? 1 : 0),
+        static_cast<uint8_t>((flags & 2) ? 1 : 0),
+    };
+    memcpy(&cells[5], fbytes, 4);
+    cells[6] = 0;
+    cells[7] = token;
+    beginNative(kCreateMissionTrain);
     for (uint64_t c : cells) pushCell(c);
     return finish(runNative()[0], out, what);
 }
