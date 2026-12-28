@@ -111,6 +111,10 @@
 #   lifted in a new game when not set; on lifts it for everyone, also over a player's own save; off keeps it.
 #set vimp_big_map_key "K"
 #set vimp_map_reveal "off"
+# The key that opens VI:MP in the game: the launcher, and with Shift the settings menu (F2 when not set). Another key
+#   leaves F2 to your resources; none leaves them the key by itself, and Shift + F2 still opens the settings menu. A
+#   player's own other key stays theirs.
+#set vimp_menu_key "F7"
 # Where freeroam players start: x,y,z or x,y,z,heading. Without it, where the game puts them (a new game: its
 # prologue's place). A beach in Vice City:
 set vimp_spawn "-2283.9,-5936.5,2.9,0"

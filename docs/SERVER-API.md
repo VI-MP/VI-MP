@@ -620,6 +620,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_weather_blend` | `30` | **seconds** (`0` = instant) | Weather transition blend duration on clients. |
 | `vimp_big_map_key` | *(not set: `M` in freeroam)* | key name (`K`) \| `none` | The key that opens and closes the game's full map on every client (game 1.0.2.1 only); a player's own key other than M wins. |
 | `vimp_map_reveal` | *(not set: on in a new game)* | `on` \| `off` | Lifts (`on`) or keeps (`off`) the fog over the whole map on every client (game 1.0.2.1 only). Not set, a player's own save keeps its fog. |
+| `vimp_menu_key` | *(not set: `F2`)* | key name (`F7`) \| `none` | The key that opens VI:MP in the game on every client; `none` leaves only Shift + F2 (the settings menu). A player's own key other than F2 wins. |
 
 For a fixed `vimp_time`, one game day lasts `vimp_time_scale * 24 / 1000` real minutes:
 `2000` gives 48 minutes (the default), `4000` gives 96, and `6000` gives 144. To choose another

@@ -53,6 +53,9 @@ UI, and images, so `ui_kit.h` draws each string in Barlow Condensed into a textu
   - *Host server* saves your settings; starting and stopping the server is left to the launcher's window, as a server
     lives as long as the program that started it.
   - Windows' folder pickers and the quick setup are left to the launcher's window too.
+  A server can choose another key, or `none`, with `vimp_menu_key`; a `menu_key` of the player's own other than F2 wins
+  (`client/menukey.h`). With `none`, F2 by itself does nothing here, so a resource can use it; Shift + F2 still opens the
+  settings menu, and F2 still answers a page that asks for the microphone or the webcam.
 - **Settings menu**, in the middle (Shift + `menu_key`; also F2 when the launcher's page cannot run, or while a resource's
   page asks for the microphone or the webcam): the resources' own settings and permissions, the debug panel, name tags and their
   distance, the player list, notices, the text chat, the interface size, and the voice chat (on or off, push to talk

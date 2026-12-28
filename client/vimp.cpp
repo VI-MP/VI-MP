@@ -97,6 +97,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "serverlist.h"
 #include "chatedit.h"
 #include "chatcmd.h"
+#include "menukey.h"
 #include "anim.h"
 #include "speech.h"
 #include "activity_choice.h"

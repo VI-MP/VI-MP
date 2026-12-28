@@ -68,6 +68,7 @@ ui_scale=1
 ; below, applied while playing; those marked "restart" are only written and count from the next start.
 ; How the players see and hurt each other, the explosions, the time and the weather are not a player's to set: they
 ; are always on, or the server's to say (its server.cfg).
+; A server can choose another key, or none, with vimp_menu_key; a key set here other than F2 stays yours.
 menu_key=F2
 
 ; freeroam=1 (`vimp play` sets it unless --story): no police, the server's spawn point, and the game's

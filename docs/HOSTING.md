@@ -218,6 +218,7 @@ The settings most servers touch (all of them, with defaults, are in
 | `vimp_spawn` | the game's start | Where players start: `x,y,z[,heading]` |
 | `vimp_big_map_key` | not set: `M` | The key that opens and closes the game's full map in freeroam. `none` leaves M to your resources. Game 1.0.2.1 only; a key other than M that a player chose stays theirs |
 | `vimp_map_reveal` | not set: lifted in a new game | `on` lifts the fog over the whole map for every player, also over their own save; `off` keeps it for every player. Game 1.0.2.1 only |
+| `vimp_menu_key` | not set: `F2` | The key that opens VI:MP in the game (the launcher; with Shift, the settings menu). Another key leaves F2 to your resources. `none` leaves them the key by itself: Shift + F2 still opens the settings menu, and F2 still answers a page that asks for the microphone. A key other than F2 that a player chose stays theirs |
 | `vimp_range` | `300` | Metres within which players see each other (50 to 1000) |
 | `vimp_aircraft_range` | `1500` | Metres within which a plane or a helicopter with a pilot is seen, with everyone in it (50 to 2400; never less than `vimp_range`) |
 | `vimp_tick_hz` | `20` | Snapshots a second (10 to 128) |

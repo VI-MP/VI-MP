@@ -195,7 +195,7 @@ Opt keyRow(const char* key, const char* group, const char* label, const char* hi
     return o;
 }
 
-extern int g_menuKey;  // below
+extern int g_ownMenuKey;  // below
 
 // A key's label in the menu: "Caps Lock" for CAPSLOCK and the like; letters and F keys as they are.
 std::string keyLabel(const std::string& n) {
@@ -237,7 +237,7 @@ void keyRows(std::vector<Opt>& o) {
     o.push_back(keyOpt("chat_key", "Open the chat", "Enter, or a letter if you prefer.", &ui::g_chatKey, {"Enter", "T", "Y", "U"}));
     o.push_back(keyOpt("players_key", "Player list", "Shows and hides the list of players.", &ui::s.listKey, {"F3", "F1", "F12", "P"}));
     o.push_back(keyOpt("voice_key", "Push to talk", "Held to talk, when Talk is push to talk.", &g_cfg.voiceKey, {"N", "CAPSLOCK", "LALT", "B", "Z"}));
-    o.push_back(keyOpt("menu_key", "VI:MP in the game", "Opens the launcher here; with Shift, this menu.", &g_menuKey, {"F2", "F1", "F12"}));
+    o.push_back(keyOpt("menu_key", "VI:MP in the game", "Opens the launcher here; with Shift, this menu.", &g_ownMenuKey, {"F2", "F1", "F12"}));
     o.push_back(keyOpt("debug_key", "Debug panel", "Shows and hides the debug panel, when it is on.", &g_cfg.debugKey, {"F11", "F12", "F1"}));
     o.push_back(keyOpt("scoreboard_key", "Scoreboard", "Held to show the scoreboard.", &g_cfg.scoreboardKey, {"F4", "F1", "F12", "none"}));
     o.push_back(keyOpt("map_key", "Minimap", "Brings the game's minimap up for a few seconds.", &g_cfg.mapKey, {"DOWN", "UP", "LEFT", "RIGHT", "none"}));
@@ -521,7 +521,24 @@ std::vector<int> rows(int page) {
         if (opts()[i].page == page) r.push_back(static_cast<int>(i));
     return r;
 }
-int g_menuKey = VK_F2;
+int g_ownMenuKey = VK_F2;    // menu_key in vimp.ini
+int g_menuKey = VK_F2;       // in force (menukey.h): the player's own, the server's vimp_menu_key, or F2
+bool g_menuKeyAlone = true;  // false: the server's "none", only Shift + the key opens the menu
+
+// Read once a second, so a change reaches the players already in; leaving the server goes back to the player's.
+void menuKeyFrame(uint64_t now) {
+    static int own = -1;
+    static uint64_t askedAt = 0;
+    if (own == g_ownMenuKey && now - askedAt < 1000) return;
+    own = g_ownMenuKey;
+    askedAt = now;
+    const std::string srv = scripts::serverConvar("vimp_menu_key");
+    const menukey::Binding b = menukey::inForce(own, keyByName(srv), chatcmd::lower(srv) == "none");
+    if (b.key == g_menuKey && b.alone == g_menuKeyAlone) return;
+    g_menuKey = b.key;
+    g_menuKeyAlone = b.alone;
+    logf("settings: menu on %s%s%s", b.alone ? "" : "Shift + ", keyIniName(b.key).c_str(), srv.empty() ? "" : " (the server has vimp_menu_key)");
+}
 uint64_t g_now = 0;
 
 // The key that closed the menu: the game still gets no keys until it is released and a few frames more, or the
@@ -664,8 +681,10 @@ void onKey(const vimp::gamehost::input::KeyEvent& event) {
     if (!g_open) {
         if (static_cast<int>(key) != g_menuKey || wasDown || ui::g_typing || ui::g_consoleOpen) return;
         const uint64_t now = GetTickCount64();
+        const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0, asks = nui::media().asking(now).id != 0;
         if (launcherpage::state() != launcherpage::State::Closed) launcherpage::close();  // pressed again before it came
-        else if ((GetKeyState(VK_SHIFT) & 0x8000) || nui::media().asking(now).id) openMenu(lobby::g_on ? kServers : 0);
+        else if (!menukey::opens({g_menuKey, g_menuKeyAlone}, shift, asks)) return;
+        else if (shift || asks) openMenu(lobby::g_on ? kServers : 0);
         else openLauncher(now);
         return;
     }
@@ -725,7 +744,7 @@ void mediaFrame() {
 }
 
 void load() {
-    if (int vk = keyByName(iniString("menu_key", "F2"))) g_menuKey = vk;
+    if (int vk = keyByName(iniString("menu_key", "F2"))) g_ownMenuKey = g_menuKey = vk;
     readAll();
     vimp::gamehost::input::Active::subscribe<onKey>();
     logf("settings: menu on %s, %zu rows, watching %s", keyName(g_menuKey).c_str(), opts().size(), iniPath().c_str());
@@ -737,6 +756,7 @@ void frame(uint64_t now) {
     if (!loaded) { load(); loaded = true; }
     g_now = now;
     watch(now);
+    menuKeyFrame(now);
     mediaFrame();
     for (auto& o : opts())  // what a change needs done in the game, here on its thread
         if (o.due) {
