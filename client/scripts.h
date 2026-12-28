@@ -66,6 +66,16 @@ struct Env {
     // refused. Its result: 0 still being made, 1 made (in `out`), -1 failed/canceled.
     // The resource owns the request until it consumes the result, including while its plate loads.
     int (*askVehicle)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
+    // CreateMissionTrain: same ticket lifecycle as CreateVehicle, using VI_CREATE_MISSION_TRAIN_ASYNC.
+    int (*askTrain)(const std::string& resource, uint32_t configHashOrIndex, float x, float y, float z, float heading,
+                    float speed, uint8_t flags) = nullptr;
+    struct TrainConfig {
+        uint32_t hash = 0;
+        uint16_t cars = 0;
+        uint64_t leadModel = 0;
+        float speed = 0.0f;
+    };
+    std::vector<TrainConfig> (*trainConfigs)() = nullptr;
     int (*vehicleResult)(const std::string& resource, int ticket, Entity* out, bool consume) = nullptr;
     const char* (*getDeformation)(Entity vehicle, std::string& out) = nullptr;
     const char* (*setDeformation)(Entity vehicle, const char* data, size_t size) = nullptr;

@@ -17,3 +17,4 @@ says what it is for, what it needs and how to set it up, and a line in the table
 ## Resource examples
 
 - [Native prompt arbitration](prompt-arbitration/): optional client resource for overlapping interactions.
+- [Mission trains](mission-train/): on-demand mission train spawning (`CreateMissionTrain`, `GetTrainConfigs`) and manual driving.

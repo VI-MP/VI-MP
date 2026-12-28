@@ -2235,6 +2235,54 @@
       "example": "CreateThread(function()\n    local pos = GetEntityCoords(PlayerPedId())\n    local veh = CreateVehicle(0x..., pos.x + 3.0, pos.y, pos.z, 0.0)\n    if veh ~= 0 then TaskWarpPedIntoVehicle(PlayerPedId(), veh, -1) end\nend)"
     },
     {
+      "name": "CreateMissionTrain",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "variation", "type": "integer|string", "desc": "0-based index into GetTrainConfigs(), a 32-bit train config hash (e.g. 0xB95DF787), or a config name."},
+        {"name": "x", "type": "number|vector3", "units": "meters", "desc": "World X coordinate near a rail track, or a vector3 position."},
+        {"name": "y", "type": "number", "units": "meters", "optional": true, "desc": "World Y coordinate (or direction when arg 2 is a vector3)."},
+        {"name": "z", "type": "number", "units": "meters", "optional": true, "desc": "World Z coordinate (or heading when arg 2 is a vector3)."},
+        {"name": "direction", "type": "boolean", "optional": true, "desc": "Track travel direction flag (default true)."},
+        {"name": "heading", "type": "number", "units": "radians", "optional": true, "desc": "Initial heading in radians (default 0.0)."},
+        {"name": "speed", "type": "number", "units": "m/s", "optional": true, "desc": "Initial speed in m/s (default 0.0; negative uses the train config's default cruise speed)."},
+        {"name": "passengers", "type": "boolean", "optional": true, "desc": "Populate conductor/passengers flag (default false)."}
+      ],
+      "returns": [
+        {"name": "train", "type": "integer", "desc": "Lead carriage vehicle handle, or 0 on failure."}
+      ],
+      "summary": "Spawns a GTA VI mission train consist on the nearest rail track asynchronously and yields until ready.",
+      "notes": "Call from a thread that can yield. Wraps GTA VI's VI_CREATE_MISSION_TRAIN_ASYNC (0xD726B338CE1546BF). Stopping the resource cancels pending requests and deletes unclaimed consists. Works with vimp_worldsync off (zero ambient AI trains). Use DeleteMissionTrain(train) to remove the whole consist.",
+      "example": "CreateThread(function()\n    local train = CreateMissionTrain(0xB95DF787, -1646.3, 70.2, 18.2, true, 0.0, 0.0, false)\n    if train ~= 0 then SetTrainStopsForStations(train, false) end\nend)"
+    },
+    {
+      "name": "GetTrainConfigs",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "extension",
+      "params": [],
+      "returns": [
+        {"name": "configs", "type": "table", "desc": "Array of { index, hash, cars, model, speed } entries from the game's train configuration table."}
+      ],
+      "summary": "Lists every train configuration loaded by the game (freight, metromule, airmule, metrotrain2, AmLoco).",
+      "notes": "Each entry's index (0-based) or 32-bit hash can be passed directly to CreateMissionTrain and CanCreateMissionTrain. model is the lead carriage's 64-bit model key.",
+      "example": "for _, cfg in ipairs(GetTrainConfigs()) do\n    print(cfg.index, ('0x%08X'):format(cfg.hash), cfg.cars, cfg.speed)\nend"
+    },
+    {
+      "name": "SetMissionTrainAsNoLongerNeeded",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "train", "type": "integer", "desc": "Lead carriage vehicle handle of a mission train."}
+      ],
+      "returns": [],
+      "summary": "Releases script ownership of a mission train consist back to the game.",
+      "notes": "Wraps GTA VI's pointer-taking SET_MISSION_TRAIN_AS_NO_LONGER_NEEDED (0xB64B641744189B7C) so scripts can pass the train handle by value.",
+      "example": "SetMissionTrainAsNoLongerNeeded(train)"
+    },
+    {
       "name": "GiveWeaponToPed",
       "category": "Game Helpers",
       "side": "client",
@@ -3041,7 +3089,7 @@
     },
     {
       "name": "DeleteEntity",
-      "aliases": ["DeleteVehicle", "DeletePed", "DeleteObject"],
+      "aliases": ["DeleteVehicle", "DeletePed", "DeleteObject", "DeleteMissionTrain"],
       "category": "Game Helpers",
       "side": "client",
       "origin": "wrapper",
@@ -3050,7 +3098,7 @@
       ],
       "returns": [],
       "summary": "Marks an entity as a mission entity and deletes it cleanly.",
-      "notes": "Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_ENTITY so scripts can pass the handle by value.",
+      "notes": "Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_MISSION_TRAIN (removing every carriage of a train consist) and DELETE_ENTITY so scripts can pass the handle by value.",
       "example": "DeleteVehicle(veh)"
     },
     {

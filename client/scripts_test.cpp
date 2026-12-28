@@ -1145,17 +1145,32 @@ int pauseTest() {
 // the game. The worker finishes one car before stop and another after it.
 int vehicleJobsTest() {
     static scriptvehiclejobs::Registry<Entity> requests;
-    static int ticket = 0, delivered = 0, plateAttempts = 0;
+    static int ticket = 0, delivered = 0, plateAttempts = 0, trainAsks = 0;
     static std::vector<std::pair<std::string, Entity>> abandoned;
     scripts::Env env;
     env.log = [](const char* line) {
         std::printf("%s\n", line);
         if (std::strstr(line, "script error")) ++g_errors;
         if (std::strstr(line, "viewer received")) ++delivered;
+        if (std::strstr(line, "trains ok")) ++delivered;
     };
     env.askVehicle = [](const std::string& res, uint64_t model, float x, float y, float z, float h) {
         if (model != 0x10B562DEC1E138AAull || x != 1 || y != 2 || z != 3 || h != 4) ++g_errors;
         return requests.ask(++ticket, res) ? ticket : 0;
+    };
+    env.askTrain = [](const std::string& res, uint32_t cfg, float x, float y, float z, float h, float speed, uint8_t flags) {
+        ++trainAsks;
+        if (trainAsks == 1 && (cfg != 31u || x != -1646.0f || y != 70.0f || z != 18.0f || h != 0.0f || speed != 0.0f || flags != 1u))
+            ++g_errors;
+        if (trainAsks == 2 && (cfg != 0x834A0C10u || x != -1608.0f || y != -53.0f || z != 2.5f || h != 0.5f || speed != -1.0f || flags != 2u))
+            ++g_errors;
+        return requests.ask(++ticket, res) ? ticket : 0;
+    };
+    env.trainConfigs = []() {
+        return std::vector<scripts::Env::TrainConfig>{
+            {0xB95DF787u, 4, 0x0D9CA116D9C1B64Aull, 12.0f},
+            {0x834A0C10u, 4, 0xB93E52D4DD9036FFull, 15.0f},
+        };
     };
     env.vehicleResult = [](const std::string& res, int id, Entity* out, bool consume) {
         switch (requests.poll(id, res, *out, consume)) {
@@ -1225,8 +1240,36 @@ int vehicleJobsTest() {
     if (plateAttempts != 1) ++g_errors;
     scripts::onBlob(5, std::vector<uint8_t>{'d', 'e', 'a', 'l', 'e', 'r'});
     if (abandoned.size() != 2 || abandoned.back().first != "dealer" || !(abandoned.back().second == late)) ++g_errors;
+    startTestResource("rail", R"lua(
+        local cfgs = GetTrainConfigs()
+        assert(#cfgs == 2 and cfgs[1].index == 0 and cfgs[1].hash == 0xB95DF787 and cfgs[1].cars == 4)
+        assert(cfgs[1].model == 0x0D9CA116D9C1B64A and cfgs[1].speed == 12.0)
+        assert(cfgs[2].index == 1 and cfgs[2].hash == 0x834A0C10 and cfgs[2].model == 0xB93E52D4DD9036FF)
+        local ok, err = pcall(table.sort, {2, 1}, function() return CreateMissionTrain(31, 0, 0, 0, true) end)
+        assert(not ok and err:find('outside a thread'))
+        local t1 = CreateMissionTrain(31, -1646.0, 70.0, 18.0, true, 0.0, 0.0, false)
+        assert(t1 > 0)
+        local t2 = CreateMissionTrain(0x834A0C10, vector3(-1608.0, -53.0, 2.5), false, 0.5, -1.0, true)
+        assert(t2 > 0)
+        print('trains ok')
+    )lua");
+    scripts::tick();
+    Entity trainA{0x610, 1}, trainB{0x610, 2};
+    if (ticket != 5 || !requests.complete(5, trainA, 4)) ++g_errors;
+    scripts::tick();
+    if (ticket != 6 || !requests.complete(6, trainB, 5)) ++g_errors;
+    for (int i = 0; i < 4; ++i) scripts::tick();
+    startTestResource("railstop", R"lua(
+        CreateMissionTrain(0xB95DF787, 0, 0, 0, true)
+        error('stopped railstop continued')
+    )lua");
+    scripts::tick();
+    Entity trainC{0x610, 3};
+    if (ticket != 7 || !requests.complete(7, trainC, 6)) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'r', 'a', 'i', 'l', 's', 't', 'o', 'p'});
+    if (abandoned.size() != 3 || abandoned.back().first != "railstop" || !(abandoned.back().second == trainC)) ++g_errors;
     scripts::reset();
-    if (abandoned.size() != 2 || delivered != 1) ++g_errors;
+    if (abandoned.size() != 3 || delivered != 2 || trainAsks != 3) ++g_errors;
     std::printf(g_errors ? "vehicle jobs test failed: %d\n" : "vehicle jobs test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }

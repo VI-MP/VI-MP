@@ -39,6 +39,18 @@ namespace CitizenFX.Core.Native
             vehicle = 0;
         }
 
+        public static void DeleteMissionTrain(ref int train)
+        {
+            Run("DeleteMissionTrain", train);
+            train = 0;
+        }
+
+        public static void SetMissionTrainAsNoLongerNeeded(ref int train)
+        {
+            Run("SetMissionTrainAsNoLongerNeeded", train);
+            train = 0;
+        }
+
         public static void DisableControlAction(int padIndex, int control, bool disable) => Run("DisableControlAction", padIndex, control, disable);
         // Compatibility with existing compiled CitizenFX resources: keep this 32-bit signature.
         public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);

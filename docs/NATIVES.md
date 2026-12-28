@@ -7,16 +7,16 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **302** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **336** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 302 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 336 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
-| Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
+| Confirmed GTA VI natives | 1,565 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 70 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
 | Guide-named GTA VI natives | 551 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
-| Unnamed GTA VI natives | 4,360 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
+| Unnamed GTA VI natives | 4,353 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
 
 ## How GTA VI natives work in VI:MP
 
@@ -53,11 +53,16 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `PlayerId` | Returns the local player's client-side player index. |
 | `IsPlayerDead` | Checks whether the local player is dead. |
 | `VimpIsLoadingScreenShown` | Whether the server's loading screen page still covers the game. |
+| `SetGameInterfaceOption` | Holds one option of the player's own Interface settings while the resource runs. |
 | `CreateVehicle` | Spawns a GTA VI vehicle asynchronously and yields the script thread until ready. |
+| `CreateMissionTrain` | Spawns a GTA VI mission train consist on the nearest rail track asynchronously and yields until ready. |
+| `SetMissionTrainAsNoLongerNeeded` | Releases script ownership of a mission train consist back to the game. |
 | `GiveWeaponToPed` | Adds a GTA VI weapon item to the local player's inventory. |
 | `RemoveWeaponFromPed` | Takes a GTA VI weapon item out of the local player's inventory. |
 | `DrawPedWeapon` | Puts a weapon the local player carries in the hand, by the inventory item itself. |
 | `RemoveAllPedWeapons` | Takes every GTA VI weapon item but the hands out of the local player's inventory. |
+| `GetLabelText` | Reads one of the game's own texts. |
+| `GetStreetNameFromHashKey` | Gives the name of a street from its code. |
 | `SetPlayerActionLabelText` | Sets a literal UTF-8 label on a 3D interaction prompt. |
 | `GetPlayerActionInput` | Reads the two input ids of a 3D interaction prompt. |
 | `SetPlayerActionInput` | Changes the key a 3D interaction prompt answers to. |
@@ -84,6 +89,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `SetVehicleNumberPlateText` | Sets a locally controlled vehicle's plate or pins the text from a server resource. |
 | `GetVehicleTuning` | Reads the vehicle's fitted parts and available tuning options. |
 | `GetVehicleTuningSlot` | Reads one tuning slot without enumerating its options. |
+| `GetVehicleTuningKit` | Reads a vehicle's mod kit and preset, and no parts. |
 | `SetVehicleTuningPart` | Requests a change to one vehicle tuning slot. |
 | `GetTuningPartSlot` | Finds the slot a tuning item fits in, without a vehicle. |
 | `CaptureVehicleTuning` | Captures settled equipment for RestoreVehicleTuning. |
@@ -91,6 +97,20 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `ReleaseVehicleTuning` | Frees a tuning capture without changing the vehicle. |
 | `GetVehicleSignText` | Reads the number on a police car. |
 | `SetVehicleSignText` | Writes the number on a police car: roof, sides and plate. |
+| `UseParticleFxAsset` | Names the asset the next particle effect comes from. |
+| `UseParticleFxAssetNextCall` | Names the asset the next particle effect comes from. |
+| `StartParticleFxLoopedAtCoord` | Starts a looped particle effect at a place, in this game only. |
+| `StartParticleFxLoopedOnEntity` | Starts a looped particle effect on an entity, in this game only. |
+| `StartParticleFxLoopedOnEntityBone` | Starts a looped particle effect on a bone of an entity, in this game only. |
+| `StartParticleFxNonLoopedAtCoord` | Plays a particle effect once at a place, in this game only. |
+| `StartParticleFxNonLoopedOnEntity` | Plays a particle effect once on an entity, in this game only. |
+| `StartParticleFxNonLoopedOnEntityBone` | Plays a particle effect once on a bone of an entity, in this game only. |
+| `StartNetworkedParticleFxLoopedAtCoord` | Starts a looped particle effect at a place, for everyone near. |
+| `StartNetworkedParticleFxLoopedOnEntity` | Starts a looped particle effect on an entity, for everyone near. |
+| `StartNetworkedParticleFxLoopedOnEntityBone` | Starts a looped particle effect on a bone of an entity, for everyone near. |
+| `StartNetworkedParticleFxNonLoopedAtCoord` | Plays a particle effect once at a place, for everyone near. |
+| `StartNetworkedParticleFxNonLoopedOnEntity` | Plays a particle effect once on an entity, for everyone near. |
+| `StartNetworkedParticleFxNonLoopedOnEntityBone` | Plays a particle effect once on a bone of an entity, for everyone near. |
 | `GetVehicleDrivetrain` | Reads a vehicle's engine and gearbox. |
 | `GetVehicleCurrentGear` | Reads the gear a vehicle is in. |
 | `GetVehicleNextGear` | Reads the gear a vehicle is changing to. |
@@ -117,6 +137,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GetVimpPageTextureInfo` | Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped. |
 | `GetVimpPageTextureCopies` | Counts the page pictures copied into game textures, so a script can tell the page really shows. |
 | `SetControlNormal` | Partial wrapper supporting control 249 (INPUT_PUSH_TO_TALK) for voice resources such as pma-voice. |
+| `DisableControlAction` | Turns one of the game's actions off for this frame, with its prompt. |
 | `GetGamepadAxes` | Reads the two controller sticks in the range -1 to 1. |
 | `GetVimpMovementInput` | Reads a movement key and short taps that would otherwise fall between client script ticks. |
 | `IsVimp` | VI:MP extension: reliably detects that a resource is running on VI:MP. |
@@ -128,7 +149,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | Namespace | Named | Confirmed | Guide (`_`) | Unnamed (`N_0x`) | Total |
 |---|---:|---:|---:|---:|---:|
 | `PED` | 425 | 265 | 121 | 308 | 733 |
-| `VEHICLE` | 327 | 206 | 16 | 182 | 509 |
+| `VEHICLE` | 329 | 208 | 16 | 182 | 511 |
 | `TASK` | 278 | 211 | 43 | 134 | 412 |
 | `ENTITY` | 183 | 136 | 34 | 132 | 315 |
 | `PLAYER` | 116 | 72 | 20 | 373 | 489 |
@@ -138,7 +159,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `CAM` | 84 | 66 | 6 | 58 | 142 |
 | `WEAPON` | 81 | 43 | 26 | 23 | 104 |
 | `HUD` | 71 | 23 | 37 | 9 | 80 |
-| `OBJECT` | 58 | 46 | 7 | 54 | 112 |
+| `OBJECT` | 63 | 51 | 7 | 54 | 117 |
 | `STREAMING` | 58 | 40 | 3 | 32 | 90 |
 | `NETWORK` | 48 | 35 | 3 | 34 | 82 |
 | `PATHFIND` | 43 | 28 | 15 | 23 | 66 |
@@ -180,7 +201,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `AICOVERPOINT` | 1 | 1 | 0 | 0 | 1 |
 | `LOCALIZATION` | 1 | 1 | 0 | 0 | 1 |
 | `UIAPPS` | 1 | 0 | 1 | 0 | 1 |
-| `_UNNAMED` | 0 | 0 | 0 | 2617 | 2617 |
+| `_UNNAMED` | 0 | 0 | 0 | 2610 | 2610 |
 
 ## Confidence levels
 
@@ -200,7 +221,7 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0. VI:MP scripting layer and docs are GPL-3.0-or-later.
 
 - **360** native names brought by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game.
-- **44** native names brought by [ShibaJr-EXE](https://github.com/ShibaJr-EXE): names of natives called in the game first, with what each one did (2026-12-22, pull requests #604, #605, #607, #612 and #614).
+- **51** native names brought by [ShibaJr-EXE](https://github.com/ShibaJr-EXE): names of natives called in the game first, with what each one did (2026-12-22, pull requests #604, #605, #607, #612 and #614).
 - **371** of them from [NotHGM/gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) (MIT): the index the names were collected from (data/natives/natives.tsv)
 - **371** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
 - **351** of them from [OnlyMoisties](https://github.com/OnlyMoisties/gta6-native-db) (none stated: names and hashes only): native names of the PS5 build 01.002.001

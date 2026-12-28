@@ -99,6 +99,19 @@ function CreateAudioSubmix(name) end
 ---@return integer #The DUI, or 0 when it could not be made (the reason is in vimp.log).
 function CreateDui(url, width, height) end
 
+--- Spawns a GTA VI mission train consist on the nearest rail track asynchronously and yields until ready.
+--- Call from a thread that can yield. Wraps GTA VI's VI_CREATE_MISSION_TRAIN_ASYNC (0xD726B338CE1546BF). Stopping the resource cancels pending requests and deletes unclaimed consists. Works with vimp_worldsync off (zero ambient AI trains). Use DeleteMissionTrain(train) to remove the whole consist.
+---@param variation integer|string #0-based index into GetTrainConfigs(), a 32-bit train config hash (e.g. 0xB95DF787), or a config name.
+---@param x number|VimpVector3 #World X coordinate near a rail track, or a vector3 position.
+---@param y? number #World Y coordinate (or direction when arg 2 is a vector3).
+---@param z? number #World Z coordinate (or heading when arg 2 is a vector3).
+---@param direction? boolean #Track travel direction flag (default true).
+---@param heading? number #Initial heading in radians (default 0.0).
+---@param speed? number #Initial speed in m/s (default 0.0; negative uses the train config's default cruise speed).
+---@param passengers? boolean #Populate conductor/passengers flag (default false).
+---@return integer #Lead carriage vehicle handle, or 0 on failure.
+function CreateMissionTrain(variation, x, y, z, direction, heading, speed, passengers) end
+
 --- Spawns a GTA VI vehicle asynchronously and yields the script thread until ready.
 --- Call from a thread that can yield. Both (model, x, y, z, heading, plate) and (model, vector3, heading, plate) accept an optional plate. FiveM's networking booleans after heading are ignored. A vehicle without plate support still spawns. Check the result with GetVehicleNumberPlateText.
 ---@overload fun(model: VimpModelKey|string, pos: VimpVector3, heading?: number, plate?: string): integer
@@ -114,22 +127,27 @@ function CreateDui(url, width, height) end
 function CreateVehicle(model, x, y, z, heading, plate) end
 
 --- Marks an entity as a mission entity and deletes it cleanly.
---- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_ENTITY so scripts can pass the handle by value.
+--- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_MISSION_TRAIN (removing every carriage of a train consist) and DELETE_ENTITY so scripts can pass the handle by value.
 ---@param entity integer #Entity handle to delete.
 function DeleteEntity(entity) end
 
 --- Marks an entity as a mission entity and deletes it cleanly.
---- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_ENTITY so scripts can pass the handle by value.
+--- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_MISSION_TRAIN (removing every carriage of a train consist) and DELETE_ENTITY so scripts can pass the handle by value.
+---@param entity integer #Entity handle to delete.
+function DeleteMissionTrain(entity) end
+
+--- Marks an entity as a mission entity and deletes it cleanly.
+--- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_MISSION_TRAIN (removing every carriage of a train consist) and DELETE_ENTITY so scripts can pass the handle by value.
 ---@param entity integer #Entity handle to delete.
 function DeleteObject(entity) end
 
 --- Marks an entity as a mission entity and deletes it cleanly.
---- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_ENTITY so scripts can pass the handle by value.
+--- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_MISSION_TRAIN (removing every carriage of a train consist) and DELETE_ENTITY so scripts can pass the handle by value.
 ---@param entity integer #Entity handle to delete.
 function DeletePed(entity) end
 
 --- Marks an entity as a mission entity and deletes it cleanly.
---- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_ENTITY so scripts can pass the handle by value.
+--- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_MISSION_TRAIN (removing every carriage of a train consist) and DELETE_ENTITY so scripts can pass the handle by value.
 ---@param entity integer #Entity handle to delete.
 function DeleteVehicle(entity) end
 
@@ -264,6 +282,11 @@ function GetRenderingCam() end
 ---@param code integer #A street or crossing code from GetStreetNameAtCoord.
 ---@return string #The street's name, or '' for a code that is no street.
 function GetStreetNameFromHashKey(code) end
+
+--- Lists every train configuration loaded by the game (freight, metromule, airmule, metrotrain2, AmLoco).
+--- Each entry's index (0-based) or 32-bit hash can be passed directly to CreateMissionTrain and CanCreateMissionTrain. model is the lead carriage's 64-bit model key.
+---@return table #Array of { index, hash, cars, model, speed } entries from the game's train configuration table.
+function GetTrainConfigs() end
 
 --- Finds the slot a tuning item fits in, without a vehicle.
 --- Whether a vehicle offers the item is in its GetVehicleTuning.
@@ -889,6 +912,11 @@ function SetGameInterfaceOption(option, value) end
 --- Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.
 ---@param enabled boolean #True lets the camera circle an idle player.
 function SetIdleCamEnabled(enabled) end
+
+--- Releases script ownership of a mission train consist back to the game.
+--- Wraps GTA VI's pointer-taking SET_MISSION_TRAIN_AS_NO_LONGER_NEEDED (0xB64B641744189B7C) so scripts can pass the train handle by value.
+---@param train integer #Lead carriage vehicle handle of a mission train.
+function SetMissionTrainAsNoLongerNeeded(train) end
 
 --- Controls keyboard and mouse focus for the resource's NUI page.
 --- Does not work in exclusive fullscreen; use windowed or borderless mode. Call SetNuiFocus(false, false) to return control to the game.

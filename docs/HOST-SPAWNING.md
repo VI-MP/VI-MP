@@ -1,6 +1,6 @@
 # Spawning entities: research notes
 
-Status (2026-12-01): objects, vehicles and peds spawn (`client/host/spawn.cpp`: `spawnObject`, `spawnVehicle`, `spawnPed`). See
+Status (2026-12-27): objects, vehicles, peds and mission trains spawn (`client/host/spawn.cpp`: `spawnObject`, `spawnVehicle`, `spawnPed`, `spawnMissionTrain`, `listTrainConfigs`). See
 "Results" below for how this was worked out. This page records what
 the game does, what is known to work elsewhere, and the experiments that the native console and
 tracer make possible. Addresses are RVAs in the Xbox Series build 1.0.2.1 (`game_scarlett_master.exe`,
@@ -20,12 +20,14 @@ the entity appears in the task once the request completes.
 |---|---|---|---|
 | `VI_CREATE_PED_ASYNC` | `0x4BC8CF0` | 14 | `0x4BEDAB0` → `0x115B2F0` |
 | `VI_CREATE_VEHICLE_ASYNC` | `0x4A80260` | 14 | `0x4AB82C0` |
+| `VI_CREATE_MISSION_TRAIN_ASYNC` | `0x4A801F0` | 8 | `0x4AB94C0` → `0x3118320` |
 | `VI_CREATE_OBJECT_ASYNC` | `0x4C129C0` | 11 | `0x4C22070` |
 
 What each handler does with its cells (read from the handlers):
 
 - **Ped:** cell 0 is the model key (u64). Cells 1-2 are the position (a `Vector3`) and cell 3 is the heading (a float). Cells 4, 5 and 6 are flags, tested as `!= 0`. Cell 7 is **not read**. Cells 8-9 are a 12-byte block `{u64, u32}`, passed by pointer. Cell 10 is a flag. Cells 11-12 are passed on as two 64-bit values. Cell 13 is an int: the task type token. The result is one cell, the task.
 - **Vehicle:** cells 0-11 are a 96-byte block, copied by value. Cell 12 is a u64 (the cancellation token *(SHVI)*). Cell 13 is the task type token. The block layout from the game's own initializer *(SHVI)*: model u64 at `+0x00`, `-1` at `+0x1C`, position at `+0x20`, heading at `+0x30`, flag bytes at `+0x38..+0x4D`, and `-1.0f` at `+0x54`.
+- **Mission train:** cells 0-5 are a 48-byte block copied by value: 32-bit train config hash at `+0x00`, position (`Vector3`) at `+0x10`, heading in radians at `+0x20`, initial speed (`m/s`, `< 0` uses the config's default cruise speed) at `+0x24`, and four flag bytes `{mission, register, direction, passengers}` at `+0x28..+0x2B`. Cell 6 is the cancellation token (`0`), and cell 7 is the same `Task<Vehicle>` token (`0xB160382E3F59FF92`) used by `VI_CREATE_VEHICLE_ASYNC`. The game resolves the config hash in the 72-byte config table at `0xA4A03D0` (count at `0xA4A03D8`) and returns the lead carriage handle once all carriages have streamed in.
 - **Object:** cell 0 is the model key. Cells 1-2 are the position. Cells 3, 4, 6 and 7 are flags. Cell 5 is **not read**. Cell 8 is an int. Cell 9 is a u64 (the cancellation token). Cell 10 is the task type token.
 
 ## 2. Why a plain call fails

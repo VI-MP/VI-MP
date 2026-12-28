@@ -20,7 +20,7 @@ ADAPTERS = {
     "gamehost/host_input.h": "addKeyboardHandler removeKeyboardHandler blockInput readPads",
     "gamehost/renderer.cpp": "drawRect drawText loadTexture drawImage",
     "gamehost/natives.cpp": "beginNative pushCell runNative hasNative",
-    "gamehost/spawn.cpp": "spawnPed spawnObject spawnVehicle",
+    "gamehost/spawn.cpp": "spawnPed spawnObject spawnVehicle spawnMissionTrain listTrainConfigs",
     "gamehost/runtime.cpp": "gameBuild",
 }
 ADAPTERS["gamehost/script_cells.cpp"] = "beginNative pushCell runNative"

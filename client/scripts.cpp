@@ -3265,6 +3265,39 @@ int h_spawn_vehicle(lua_State* L) {
     else lua_pushinteger(L, t);
     return 1;
 }
+int h_spawn_mission_train(lua_State* L) {
+    if (!g_env.askTrain) { lua_pushnil(L); return 1; }
+    const auto cfg = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    const float x = static_cast<float>(luaL_checknumber(L, 2));
+    const float y = static_cast<float>(luaL_checknumber(L, 3));
+    const float z = static_cast<float>(luaL_checknumber(L, 4));
+    const float heading = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    const float speed = static_cast<float>(luaL_optnumber(L, 6, 0.0));
+    const auto flags = static_cast<uint8_t>(luaL_optinteger(L, 7, 1));
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(heading) || !std::isfinite(speed)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const int t = g_env.askTrain(vmOf(L)->name, cfg, x, y, z, heading, speed, flags);
+    if (t <= 0) lua_pushnil(L);
+    else lua_pushinteger(L, t);
+    return 1;
+}
+int h_train_configs(lua_State* L) {
+    lua_newtable(L);
+    if (!g_env.trainConfigs) return 1;
+    const auto list = g_env.trainConfigs();
+    for (size_t i = 0; i < list.size(); ++i) {
+        lua_newtable(L);
+        lua_pushinteger(L, static_cast<lua_Integer>(i)); lua_setfield(L, -2, "index");
+        lua_pushinteger(L, static_cast<lua_Integer>(list[i].hash)); lua_setfield(L, -2, "hash");
+        lua_pushinteger(L, static_cast<lua_Integer>(list[i].cars)); lua_setfield(L, -2, "cars");
+        lua_pushinteger(L, static_cast<lua_Integer>(list[i].leadModel)); lua_setfield(L, -2, "model");
+        lua_pushnumber(L, list[i].speed); lua_setfield(L, -2, "speed");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
 // CreatePed: as CreateVehicle (the same queue and h_spawn_result), for a ped of this resource.
 int h_spawn_ped(lua_State* L) {
     auto key = static_cast<uint64_t>(luaL_checkinteger(L, 1));
@@ -3837,11 +3870,14 @@ int h_entity_screen(lua_State* L) {
 int h_delete_entity(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     if (!e.valid()) return 0;
-    vimp::gamehost::detail::ScriptCells exists(0xD1F0E9882BD42914ull);  // DOES_ENTITY_EXIST: deleted already
-    exists.push(e.a);
-    exists.push(e.b);
-    const uint64_t* there = exists.finish();
-    if (!there || !(there[0] & 0xFF)) return 0;
+    auto stillExists = [&]() {
+        vimp::gamehost::detail::ScriptCells exists(0xD1F0E9882BD42914ull);  // DOES_ENTITY_EXIST
+        exists.push(e.a);
+        exists.push(e.b);
+        const uint64_t* there = exists.finish();
+        return there && (there[0] & 0xFF);
+    };
+    if (!stillExists()) return 0;
     if (g_env.deletePed && g_env.deletePed(e)) return 0;
     vimp::gamehost::detail::ScriptCells claim(0xF7D1A79123E63D77ull);  // SET_ENTITY_AS_MISSION_ENTITY: the game deletes only its script's
     claim.push(e.a);
@@ -3849,9 +3885,36 @@ int h_delete_entity(lua_State* L) {
     claim.push(1);
     claim.push(1);
     claim.finish();
-    vimp::gamehost::detail::ScriptCells remove(0x42E65B68B32C7387ull);  // DELETE_ENTITY
-    remove.push(reinterpret_cast<uint64_t>(&e));
-    remove.finish();
+    // DELETE_MISSION_TRAIN is a no-op on non-trains (checks vehType 13/14) and removes every carriage of a consist.
+    Entity trainRef = e;
+    vimp::gamehost::detail::ScriptCells removeTrain(0xF8174A8FF2C9CF04ull);  // DELETE_MISSION_TRAIN
+    removeTrain.push(reinterpret_cast<uint64_t>(&trainRef));
+    removeTrain.finish();
+    if (stillExists()) {
+        vimp::gamehost::detail::ScriptCells remove(0x42E65B68B32C7387ull);  // DELETE_ENTITY
+        remove.push(reinterpret_cast<uint64_t>(&e));
+        remove.finish();
+    }
+    forgetLists();
+    return 0;
+}
+int h_release_mission_train(lua_State* L) {
+    Entity e = entityOf(luaL_checkinteger(L, 1));
+    if (!e.valid()) return 0;
+    vimp::gamehost::detail::ScriptCells exists(0xD1F0E9882BD42914ull);  // DOES_ENTITY_EXIST
+    exists.push(e.a);
+    exists.push(e.b);
+    const uint64_t* there = exists.finish();
+    if (!there || !(there[0] & 0xFF)) return 0;
+    vimp::gamehost::detail::ScriptCells claim(0xF7D1A79123E63D77ull);  // SET_ENTITY_AS_MISSION_ENTITY
+    claim.push(e.a);
+    claim.push(e.b);
+    claim.push(1);
+    claim.push(1);
+    claim.finish();
+    vimp::gamehost::detail::ScriptCells release(0xB64B641744189B7Cull);  // SET_MISSION_TRAIN_AS_NO_LONGER_NEEDED
+    release.push(reinterpret_cast<uint64_t>(&e));
+    release.finish();
     forgetLists();
     return 0;
 }
@@ -4366,9 +4429,9 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"reset_ped_body", h_reset_ped_body},
         {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
         {"vehicle_sign", h_vehicle_sign},
-        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"start_effect", h_start_effect}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"draw_weapon", h_draw_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
+        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"start_effect", h_start_effect}, {"spawn_vehicle", h_spawn_vehicle}, {"spawn_mission_train", h_spawn_mission_train}, {"train_configs", h_train_configs}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"draw_weapon", h_draw_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
-        {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"dui_create", h_dui_create}, {"dui_destroy", h_dui_destroy}, {"dui_available", h_dui_available}, {"dui_url", h_dui_url}, {"dui_message", h_dui_message}, {"dui_mouse", h_dui_mouse}, {"dui_texture", h_dui_texture}, {"dui_texture_clear", h_dui_texture_clear}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
+        {"delete_entity", h_delete_entity}, {"release_mission_train", h_release_mission_train}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"dui_create", h_dui_create}, {"dui_destroy", h_dui_destroy}, {"dui_available", h_dui_available}, {"dui_url", h_dui_url}, {"dui_message", h_dui_message}, {"dui_mouse", h_dui_mouse}, {"dui_texture", h_dui_texture}, {"dui_texture_clear", h_dui_texture_clear}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},

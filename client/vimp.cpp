@@ -7965,9 +7965,12 @@ struct ScriptCar {
     uint64_t model = 0;
     Vector3 pos{};
     float heading = 0;
+    float trainSpeed = 0;
+    uint8_t trainFlags = 0;
     int state = 0;  // CreatePed only: 1 made, -1 refused.
     Vehicle out{};
     bool ped = false;
+    bool train = false;
 };
 std::deque<ScriptCar> g_scriptCars;
 std::map<int, ScriptCar> g_scriptPedsDone;
@@ -7991,6 +7994,21 @@ int queueScriptCar(const std::string& res, uint64_t model, float x, float y, flo
 
 int askScriptCar(const std::string& res, uint64_t model, float x, float y, float z, float heading) {
     return queueScriptCar(res, model, x, y, z, heading, false);
+}
+
+int askScriptTrain(const std::string& res, uint32_t cfg, float x, float y, float z, float heading, float speed, uint8_t flags) {
+    if (g_scriptCars.size() > 8 || g_scriptCarTicket == INT_MAX) return 0;
+    ScriptCar c;
+    c.ticket = ++g_scriptCarTicket;
+    c.model = cfg;
+    c.pos = vec(x, y, z);
+    c.heading = heading;
+    c.trainSpeed = speed;
+    c.trainFlags = flags;
+    c.train = true;
+    if (!g_scriptVehicleJobs.ask(c.ticket, res)) return 0;
+    g_scriptCars.push_back(c);
+    return c.ticket;
 }
 
 int scriptCarResult(const std::string& res, int ticket, Entity* out, bool consume) {
@@ -8125,8 +8143,13 @@ void deleteAbandonedScriptVehicle(Vehicle v) {
 void deleteCar(Vehicle v) {
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     newcars::beforeDelete(v);
+    // DELETE_MISSION_TRAIN is a no-op on non-trains and removes every carriage of a mission train consist.
     Entity ref = v;
-    gta::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&ref));  // DELETE_VEHICLE
+    gta::invoke<void>(0xF8174A8FF2C9CF04ull, reinterpret_cast<Any>(&ref));  // DELETE_MISSION_TRAIN
+    if (entity_view::exists(v)) {
+        ref = v;
+        gta::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&ref));  // DELETE_VEHICLE
+    }
     if (entity_view::exists(v)) {
         ref = v;
         ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
@@ -8151,6 +8174,24 @@ void scriptCarStep() {
         scriptPedMake(c);
         g_scriptPedsDone[c.ticket] = c;
         while (g_scriptPedsDone.size() > 32) g_scriptPedsDone.erase(g_scriptPedsDone.begin());
+    } else if (c.train && g_scriptVehicleJobs.wanted(c.ticket)) {
+        const auto res = vimp::gamehost::spawn_entity(
+            {vimp::gamehost::SpawnKind::train, c.model, {c.pos.x, c.pos.y, c.pos.z, c.pos._w}, c.heading, c.trainSpeed, c.trainFlags},
+            {c.out.a, c.out.b});
+        c.out = Entity{res.entity.first, res.entity.second};
+        if (res.status && c.out.valid()) {
+            if (g_scriptVehicleJobs.complete(c.ticket, c.out, nowMs())) {
+                ENTITY::SET_ENTITY_AS_MISSION_ENTITY(c.out, TRUE, TRUE);
+                logf("script train %d: config 0x%08X made in %llu ms", c.ticket, static_cast<unsigned>(c.model),
+                     (unsigned long long)(nowMs() - t0));
+            } else {
+                deleteAbandonedScriptVehicle(c.out);
+                logf("script train %d: result discarded after its resource stopped", c.ticket);
+            }
+        } else {
+            logf("script train %d: spawnMissionTrain 0x%08X refused", c.ticket, static_cast<unsigned>(c.model));
+            g_scriptVehicleJobs.failed(c.ticket);
+        }
     } else if (g_scriptVehicleJobs.wanted(c.ticket)) {
         if (!gta::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
             logf("script car %d: 0x%016llX is no vehicle model", c.ticket, (unsigned long long)c.model);
@@ -12053,6 +12094,13 @@ void scriptMain() {
             return v;
         };
         env.askVehicle = askScriptCar;
+        env.askTrain = askScriptTrain;
+        env.trainConfigs = []() {
+            std::vector<scripts::Env::TrainConfig> out;
+            for (const auto& c : vimp::gamehost::list_train_configs())
+                out.push_back({c.hash, c.cars, c.leadModel, c.speed});
+            return out;
+        };
         env.vehicleJobsResourceStopped = scriptVehicleJobsStopped;
         env.askPed = askScriptPed;
         env.pedsResourceStopped = scriptPedsStopped;
