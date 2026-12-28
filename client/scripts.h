@@ -12,6 +12,7 @@
 #include "host/types.h"
 #include "bodyshape.h"
 #include "bonepreview.h"
+#include "faceshape.h"
 #include "concore.h"
 #include "drivetrain.h"
 #include "gamehud.h"
@@ -47,6 +48,7 @@ struct Env {
         Entity ped;
     };
     std::vector<Remote> (*remotes)() = nullptr;
+    Entity (*remotePed)(uint16_t) = nullptr;
     struct Npc {
         uint16_t net;
         Entity ped;
@@ -186,10 +188,12 @@ struct Env {
     // no dressing path. What the ped wears after is read and sent to the others as any change of clothes is.
     int (*setOutfit)(const std::vector<uint32_t>& items, const std::vector<uint32_t>& variants) = nullptr;  // variants: empty, or one per item
     // Null result means the game accepted the request, otherwise a reason.
-    const char* (*setOutfitPiece)(uint32_t hash, uint32_t variant, bool remove) = nullptr;
+    const char* (*setOutfitPiece)(uint32_t hash, uint32_t variant, bool remove, bool preview) = nullptr;
     const char* (*replaceOutfitItem)(uint32_t hash, uint32_t variant) = nullptr;
     // RebuildPlayerOutfit: what the player's own ped wears, built again as a whole. Null: the build started, else why not.
     const char* (*rebuildOutfit)() = nullptr;
+    const char* (*setOutfitKit)(const std::vector<std::array<uint32_t, 2>>& items, size_t kit) = nullptr;
+    const char* (*resolveOutfitItem)(uint32_t hash, uint32_t variant, std::vector<std::array<uint32_t, 3>>& rows) = nullptr;
     // On-demand reads, separate from the network cache. Null on success.
     const char* (*readOutfit)(bool components, std::vector<std::array<uint32_t, 3>>& rows) = nullptr;
     // GetPlayerOutfit: what the player's own ped wears as last read (outfitsync.h, once a second): the item's hash,
@@ -209,6 +213,14 @@ struct Env {
     const char* (*bodyControls)(Entity ped, std::vector<bodyshape::Control>& own) = nullptr;
     const char* (*setBodyScale)(Entity ped, float scale, const std::string& resource) = nullptr;
     const char* (*resetBody)(Entity ped) = nullptr;
+    const char* (*setFace)(const std::string&, const face::Profile&) = nullptr;
+    const char* (*setSkinTone)(const std::string&, int) = nullptr;
+    void (*clearSkinTone)(const std::string&) = nullptr;
+    const char* (*checkIris)(uint32_t) = nullptr;
+    uint32_t (*resolveIris)(uint32_t) = nullptr;
+    bool (*remoteAppearance)(const std::string&, uint16_t, const face::Profile*, int, uint32_t) = nullptr;
+    void (*clearRemoteAppearance)(const std::string&) = nullptr;
+    void (*clearFace)(const std::string&) = nullptr;
     unsigned (*scanBones)(const std::string&, bonepreview::Scan&) = nullptr;
     bool (*previewBones)(const std::string&, unsigned, const bonepreview::Batch&, unsigned&) = nullptr;
     void (*clearBones)(const std::string&) = nullptr;

@@ -163,8 +163,8 @@ constexpr uint32_t poolVariant(uint32_t variant) {
 constexpr uint32_t piecePack(uint32_t variant) {
     return variant == 0x44E21C90u ? 0u : variant;
 }
-constexpr bool pieceExpired(uint64_t started, uint64_t now) {
-    return now >= started && now - started >= 8000;
+constexpr bool pieceExpired(uint64_t started, uint64_t now, bool preview = false) {
+    return now >= started && now - started >= (preview ? 800u : 8000u);
 }
 // The same for an outfit asset. A script asks in the middle of a frame, so `now`, read when the frame began, can be
 // before `started`: that is no time at all, not 584 million years.
@@ -360,6 +360,27 @@ inline int missing(const List& want, const List& worn) {
     return n;
 }
 
+inline bool completeKit(const List& input, size_t kit, const List& built) {
+    if (kit >= input.size() || input.size() < 5 || built.size() > kMax) return false;
+    if (input.size() > kMax) return false;
+    bool matched[kMax]{};
+    bool added = false;
+    for (const auto& part : built) {
+        if (!part.hash) return false;
+        bool retained = false;
+        for (size_t i = 0; i < input.size(); ++i) {
+            if (i == kit || matched[i] || part.hash != input[i].hash) continue;
+            if (poolVariant(part.variant) != poolVariant(input[i].variant)) continue;
+            matched[i] = retained = true;
+            break;
+        }
+        if (!retained) added = true;
+    }
+    for (size_t i = 0; i < input.size(); ++i)
+        if (i != kit && !matched[i]) return false;
+    return added;
+}
+
 // What an applied outfit left off and goes on one piece at a time after it. The outfit commands take only items that
 // have a slot, and the barber's beards and the makeup have none; and the game refuses some heads and eyes of people's
 // models in a list, though the ped they come from wears them. `cat` is each item's slot here, looked up by the caller.
@@ -432,14 +453,16 @@ struct Dress {
 
     explicit Dress(uint64_t notBefore = 0) : at(notBefore) {}
 
+    bool catalogExpired(uint64_t now) const { return !pass && since(at, now) >= 1800; }
+
     Do next(uint64_t now) const {
         switch (phase) {
         case START: return now >= at ? BUILD : NOTHING;
-        case STREAMING: return now - at > kLoadWait ? RELEASE : POLL;
+        case STREAMING: return since(at, now) > kLoadWait ? RELEASE : POLL;
         case LOADED: return APPLY;
         case APPLIED:
-            if (!checked) return now - at >= kCheckAfter ? VERIFY : NOTHING;
-            return now - at >= kKeep ? RELEASE : NOTHING;
+            if (!checked) return since(at, now) >= kCheckAfter ? VERIFY : NOTHING;
+            return since(at, now) >= kKeep ? RELEASE : NOTHING;
         case FAILED: return RELEASE;
         case FINISHED: return DONE;
         }

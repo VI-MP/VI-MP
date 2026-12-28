@@ -1132,3 +1132,11 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
   drops one with no context. The receiver has the copy say a line of that context in its own voice
   (`PLAY_PED_AMBIENT_SPEECH_NATIVE`), if it is within 60 m, not saying something already and at most 0.7 s late. Which
   recording is picked may differ between games. A side that does not know it plays it as nothing.
+
+### Resource appearance state
+
+The optional client helper SetRemotePlayerAppearance consumes a server ID, a validated profile
+and a signed skin adjustment, with an optional iris key. A resource can replicate permanent
+parent IDs and slider values in player state bags, then resolve named parents from its own
+config when a player streams in. Validate selections on the server before publishing. There is no new message, capability or change
+to the existing outfit nodes. Local previews require no profile replication.

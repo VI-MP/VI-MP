@@ -41,6 +41,19 @@ bool roundTrip(const outfit::List& l, size_t parts, const char* what) {
 
 int main() {
     {
+        outfit::List requested{{1}, {2}, {3}, {4}, {12}, {7, 45}};
+        outfit::List built{{1}, {2}, {3}, {4, 0x44E21C90}, {8}, {9}, {7, 45}};
+        check(outfit::completeKit(requested, 4, built), "kit expansion keeps the selected tint and body");
+        check(!outfit::completeKit(requested, 6, built), "kit index outside the array");
+        built[6].variant = 1;
+        check(!outfit::completeKit(requested, 4, built), "kit cannot overwrite a retained variant");
+        built[6].variant = 45;
+        built.erase(built.begin() + 4, built.begin() + 6);
+        check(!outfit::completeKit(requested, 4, built), "an empty kit cannot succeed");
+        built[0].hash = 8;
+        check(!outfit::completeKit(requested, 4, built), "kit cannot drop a retained layer");
+    }
+    {
         const outfit::Item piece{1, 2, 3};
         check(outfit::exactWornPiece({{4, 5, 6}, piece}, piece), "unique NPC garment");
         check(!outfit::exactWornPiece({}, piece), "missing garment");
@@ -83,6 +96,8 @@ int main() {
     check(outfit::piecePack(0x44E21C90u) == 0 && outfit::piecePack(0) == 0, "piece default pack");
     check(outfit::poolVariant(0) == 0x44E21C90u && outfit::poolVariant(0xCF0F312Fu) == 0xCF0F312Fu, "pool default variant");
     check(outfit::piecePack(0xCF0F312Fu) == 0xCF0F312Fu, "piece preserves explicit pack");
+    check(!outfit::pieceExpired(100, 99, true) && !outfit::pieceExpired(100, 899, true) &&
+          outfit::pieceExpired(100, 900, true), "fitting room request ends before kit fallback");
     check(!outfit::pieceExpired(100, 99) && !outfit::pieceExpired(100, 8099) &&
           outfit::pieceExpired(100, 8100), "piece timeout and earlier frame timestamp");
     using namespace outfit;
@@ -166,6 +181,17 @@ int main() {
         worn.erase(worn.begin() + 1);
         worn[0].variant = 9;
         check(missing(want, worn) == 2, "a missing item and one of another variant");
+    }
+
+    {
+        Dress d(1016);
+        d.built(true, 1016);
+        check(!d.catalogExpired(1000) && d.next(1000) == POLL, "kit survives earlier frame timestamp");
+        check(!d.catalogExpired(2815) && d.catalogExpired(2816), "kit deadline counted from request");
+        d.polled(true);
+        check(d.next(1032) == APPLY, "kit applies on load");
+        d.applied(true, 1032);
+        check(!d.catalogExpired(5000) && d.next(1016) == NOTHING, "applied kit stays held");
     }
 
     // Dressing: the happy path.

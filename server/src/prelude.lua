@@ -1681,9 +1681,9 @@ if not IS_SERVER then
 	-- see the change within a second or two, as any change of clothes. GetPlayerOutfit gives what the ped wears now,
 	-- as the client last read it (once a second): { { hash = , variant = , category = }, ... }.
 	if host.set_outfit_piece then
-		function SetPlayerOutfitPiece(hash, variant, remove)
+		function SetPlayerOutfitPiece(hash, variant, remove, preview)
 			if remove == nil then remove = false end
-			return host.set_outfit_piece(hash, variant, remove)
+			return host.set_outfit_piece(hash, variant, remove, preview)
 		end
 	end
 	-- RebuildPlayerOutfit: what the player wears, built again as a whole, after pieces put on one by one (a hair colour
@@ -1701,6 +1701,12 @@ if not IS_SERVER then
 		return host.set_player_outfit(items, type(variants) == 'table' and variants or nil)
 	end
 	-- A failed live read returns nil and a reason. An empty table is a successful empty read.
+	if host.set_outfit_kit then
+		function SetPlayerOutfitKit(items, variants, index) return host.set_outfit_kit(items, variants, index) end
+	end
+	if host.resolve_outfit_item then
+		function ResolveOutfitItem(hash, variant) return host.resolve_outfit_item(hash, variant) end
+	end
 	function GetPlayerOutfitNow()
 		if not host.get_player_outfit_now then return nil, 'unavailable' end
 		return host.get_player_outfit_now()
@@ -1727,6 +1733,26 @@ if not IS_SERVER then
 	-- true, or false and why. Held until the ped is gone or the resource stops: a new ped needs them again.
 	-- GetPedBodyShape: the offsets on the ped now, or nil. GetPedBodyControls: { { id = , value = }, ... }, the controls
 	-- the ped has with its own values, or nil and why. Not defined in a client older than this.
+	if host.set_player_skin_tone then
+		function SetPlayerSkinTone(tone) return host.set_player_skin_tone(tone) end
+	end
+	if host.check_iris then
+		function CheckPlayerIris(key) return host.check_iris(key) end
+	end
+	if host.resolve_iris then
+		function ResolvePlayerIris(color) return host.resolve_iris(color) end
+	end
+	if host.remote_appearance then
+		function SetRemotePlayerAppearance(id,profile,tone,color) return host.remote_appearance(id,profile,tone,color) end
+	end
+	if host.set_player_face then
+		function GetPlayerFaceProfileSize() return 54 end
+		function SupportsFaceGeometry() return true end
+		function GetFaceGeometryParentCount() return 20 end
+		function GetFaceGeometryModels(role) return host.face_geometry_models(role) end
+		function SetPlayerFaceProfile(profile) return host.set_player_face(profile) end
+		function ClearPlayerFaceProfile() host.clear_player_face() end
+	end
 	if host.scan_player_bones then
 		function GetPlayerBoneRig(tags) return host.scan_player_bones(tags or {}) end
 		function PreviewPlayerBones(token, edits) return host.preview_player_bones(token, edits) end

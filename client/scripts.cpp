@@ -2223,6 +2223,12 @@ int h_player_name(lua_State* L) {
 
 int h_player_ped(lua_State* L) {
     lua_Integer id = luaL_checkinteger(L, 1);
+    if (g_env.remotePed) {
+        const auto ped = id>=0 && id<UINT16_MAX ? g_env.remotePed(static_cast<uint16_t>(id)) : Entity{};
+        if (ped.valid()) lua_pushinteger(L, handleOf(ped));
+        else lua_pushnil(L);
+        return 1;
+    }
     if (g_env.remotes)
         for (auto& r : g_env.remotes())
             if (r.id == id && r.ped.valid()) { lua_pushinteger(L, handleOf(r.ped)); return 1; }
@@ -3483,8 +3489,10 @@ int h_set_outfit_piece(lua_State* L) {
     luaL_argcheck(L, hash > 0 && hash <= UINT32_MAX, 1, "expected nonzero uint32");
     luaL_argcheck(L, variant >= 0 && variant <= UINT32_MAX, 2, "expected uint32");
     luaL_checktype(L, 3, LUA_TBOOLEAN);
+    if (!lua_isnoneornil(L, 4)) luaL_checktype(L, 4, LUA_TBOOLEAN);
     const char* reason = g_env.setOutfitPiece
-        ? g_env.setOutfitPiece(static_cast<uint32_t>(hash), static_cast<uint32_t>(variant), lua_toboolean(L, 3) != 0)
+        ? g_env.setOutfitPiece(static_cast<uint32_t>(hash), static_cast<uint32_t>(variant),
+                               lua_toboolean(L, 3) != 0, lua_toboolean(L, 4) != 0)
         : "not available";
     lua_pushboolean(L, !reason);
     if (!reason) return 1;
@@ -3558,6 +3566,46 @@ int pushOutfit(lua_State* L, const std::vector<std::array<uint32_t, 3>>& rows, b
         lua_rawseti(L, -2, ++i);
     }
     return 1;
+}
+int h_set_outfit_kit(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    const auto n = lua_rawlen(L, 1);
+    const auto kit = luaL_checkinteger(L, 3);
+    luaL_argcheck(L, n >= 5 && n <= 64 && lua_rawlen(L, 2) == n, 1, "expected 5..64 paired entries");
+    luaL_argcheck(L, kit >= 1 && static_cast<size_t>(kit) <= n, 3, "invalid kit index");
+    std::array<std::array<uint32_t, 2>, 64> rows{};
+    for (size_t i = 0; i < n; ++i) {
+        for (int j = 0; j < 2; ++j) {
+            lua_rawgeti(L, j + 1, static_cast<lua_Integer>(i + 1));
+            const auto v = luaL_checkinteger(L, -1);
+            luaL_argcheck(L, v >= (j ? 0 : 1) && v <= UINT32_MAX, j + 1, "invalid item or variant");
+            rows[i][j] = static_cast<uint32_t>(v);
+            lua_pop(L, 1);
+        }
+    }
+    const char* reason = g_env.setOutfitKit
+        ? g_env.setOutfitKit({rows.begin(), rows.begin() + n}, static_cast<size_t>(kit - 1))
+        : "unavailable";
+    lua_pushboolean(L, !reason);
+    if (!reason) return 1;
+    lua_pushstring(L, reason);
+    return 2;
+}
+
+int h_resolve_outfit_item(lua_State* L) {
+    const auto hash = luaL_checkinteger(L, 1);
+    const auto variant = luaL_optinteger(L, 2, 0);
+    luaL_argcheck(L, hash > 0 && hash <= UINT32_MAX, 1, "expected nonzero uint32");
+    luaL_argcheck(L, variant >= 0 && variant <= UINT32_MAX, 2, "expected uint32");
+    std::vector<std::array<uint32_t, 3>> rows;
+    const char* why = g_env.resolveOutfitItem
+        ? g_env.resolveOutfitItem(static_cast<uint32_t>(hash), static_cast<uint32_t>(variant), rows)
+        : "unavailable";
+    if (!why) return pushOutfit(L, rows, false);
+    lua_pushnil(L);
+    lua_pushstring(L, why);
+    return 2;
 }
 int h_get_player_outfit(lua_State* L) {
     if (g_env.myOutfit) return pushOutfit(L, g_env.myOutfit(), false);
@@ -3640,6 +3688,139 @@ int h_scan_bones(lua_State* L) {
         lua_pushinteger(L, scan->indices[i]); lua_rawseti(L, -2, i+1);
     }
     return 3;
+}
+int h_face_models(lua_State* L) {
+    if (lua_type(L,1)!=LUA_TSTRING) return 0;
+    size_t size=0;
+    const auto* key=lua_tolstring(L,1,&size);
+    const std::string_view role(key,size);
+    if (role!="mother" && role!="father") return 0;
+    const auto* list=role=="mother" ? face::motherModels : face::fatherModels;
+    const int count=role=="mother" ? face::motherCount : face::fatherCount;
+    lua_createtable(L,count,0);
+    for (int i=0;i<count;++i) {
+        const auto name=list[i].name;
+        lua_pushlstring(L,name.data(),name.size());
+        lua_rawseti(L,-2,i+1);
+    }
+    return 1;
+}
+
+bool readFaceParent(lua_State* L, bool father, int& id, face::Parent& traits) {
+    const bool configured=lua_istable(L,-1);
+    if (configured) {
+        lua_pushliteral(L,"model");
+        lua_rawget(L,-2);
+    }
+    if (lua_type(L,-1)!=LUA_TSTRING) return false;
+    size_t size=0;
+    const auto* name=lua_tolstring(L,-1,&size);
+    id=face::modelId(std::string_view(name,size),father);
+    if (!id) return false;
+    traits=face::defaultTraits(id,father);
+    if (!configured) return true;
+    lua_pop(L,1);
+    lua_pushliteral(L,"traits");
+    lua_rawget(L,-2);
+    if (lua_isnil(L,-1)) return true;
+    if (!lua_istable(L,-1)) return false;
+    lua_pushnil(L);
+    while (lua_next(L,-2)) {
+        if (!lua_isinteger(L,-2) || !lua_isinteger(L,-1)) return false;
+        const auto index=lua_tointeger(L,-2), value=lua_tointeger(L,-1);
+        if (index<1 || index>face::features || value< -100 || value>100) return false;
+        traits[static_cast<size_t>(index-1)]=static_cast<int>(value);
+        lua_pop(L,1);
+    }
+    return true;
+}
+
+bool readFaceProfile(lua_State* L, int index, face::Profile& profile) {
+    size_t count = lua_istable(L,index) ? lua_rawlen(L,index) : 0;
+    profile.legacy = count == 3+face::legacyFeatures;
+    profile.extended = count == 3+face::totalFeatures;
+    if (!profile.legacy && !profile.extended && count!=3+face::features) return false;
+    for (int i=0;i<static_cast<int>(count);++i) {
+        const int top=lua_gettop(L);
+        lua_rawgeti(L,index,i+1);
+        if (i==0) profile.named=lua_type(L,-1)!=LUA_TNUMBER;
+        if (profile.named && i<2) {
+            const bool valid=profile.extended && readFaceParent(L,i==1,
+                i==0 ? profile.mother : profile.father, i==0 ? profile.maternal : profile.paternal);
+            lua_settop(L,top);
+            if (!valid) return false;
+            continue;
+        }
+        int ok=0;
+        auto n=lua_tointegerx(L,-1,&ok);
+        bool number=lua_type(L,-1)==LUA_TNUMBER;
+        lua_pop(L,1);
+        if (!number || !ok || n < -100 || n > 100) return false;
+        (i==0 ? profile.mother : i==1 ? profile.father : i==2 ? profile.similarity :
+         i<face::features+3 ? profile.delta[i-3] : profile.rig[i-3-face::features])=static_cast<int>(n);
+    }
+    return face::validParents(profile);
+}
+int h_set_face(lua_State* L) {
+    face::Profile profile;
+    const char* why = "profile";
+    if (g_env.setFace && readFaceProfile(L,1,profile)) why=g_env.setFace(vmOf(L)->name,profile);
+    lua_pushboolean(L,!why);
+    if (!why) return 1;
+    lua_pushstring(L,why);
+    return 2;
+}
+int h_check_iris(lua_State* L) {
+    int valid=0;
+    const auto key=lua_tointegerx(L,1,&valid);
+    if (!valid || lua_type(L,1)!=LUA_TNUMBER || key<=0 || key>UINT32_MAX || !g_env.checkIris) return 0;
+    auto state=g_env.checkIris(static_cast<uint32_t>(key));
+    if (!state) return 0;
+    lua_pushstring(L,state);
+    return 1;
+}
+int h_resolve_iris(lua_State* L) {
+    int valid=0;
+    const auto key=lua_tointegerx(L,1,&valid);
+    if (!valid || lua_type(L,1)!=LUA_TNUMBER || key<=0 || key>UINT32_MAX || !g_env.resolveIris) return 0;
+    auto item=g_env.resolveIris(static_cast<uint32_t>(key));
+    if(!item) return 0;
+    lua_pushinteger(L,item);
+    return 1;
+}
+int h_remote_appearance(lua_State* L) {
+    int valid=0;
+    auto id=lua_tointegerx(L,1,&valid);
+    bool ok=valid && lua_type(L,1)==LUA_TNUMBER && id>=0 && id<UINT16_MAX && g_env.remoteAppearance;
+    face::Profile profile;
+    bool hasFace=!lua_isnil(L,2);
+    auto tone=lua_tointegerx(L,3,&valid);
+    ok=ok && valid && lua_type(L,3)==LUA_TNUMBER && tone>=-100 && tone<=100 &&
+       (!hasFace || readFaceProfile(L,2,profile));
+    lua_Integer color=0;
+    if (!lua_isnoneornil(L,4)) {
+        color=lua_tointegerx(L,4,&valid);
+        ok=ok && valid && lua_type(L,4)==LUA_TNUMBER && color>=0 && color<=UINT32_MAX;
+    }
+    if (ok) ok=g_env.remoteAppearance(vmOf(L)->name,static_cast<uint16_t>(id),hasFace?&profile:nullptr,
+                                       static_cast<int>(tone),static_cast<uint32_t>(color));
+    lua_pushboolean(L,ok);
+    return 1;
+}
+int h_skin_tone(lua_State* L) {
+    int valid = 0;
+    auto tone = lua_tointegerx(L, 1, &valid);
+    const char* why = "tone";
+    if (valid && lua_type(L, 1) == LUA_TNUMBER && tone >= -100 && tone <= 100 && g_env.setSkinTone)
+        why = g_env.setSkinTone(vmOf(L)->name, static_cast<int>(tone));
+    lua_pushboolean(L, !why);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+int h_clear_face(lua_State* L) {
+    if (g_env.clearFace) g_env.clearFace(vmOf(L)->name);
+    return 0;
 }
 int h_preview_bones(lua_State* L) {
     auto token = luaL_checkinteger(L, 1);
@@ -4358,8 +4539,16 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_raw_route", h_nui_raw_route},
         {"set_outfit_piece", h_set_outfit_piece},
         {"rebuild_outfit", h_rebuild_outfit},
+        {"set_outfit_kit", h_set_outfit_kit},
+        {"resolve_outfit_item", h_resolve_outfit_item},
         {"replace_outfit_item", h_replace_outfit_item}, {"get_player_outfit_refs", h_get_player_outfit_refs},
         {"set_player_outfit_refs", h_set_player_outfit_refs}, {"player_outfit_refs_state", h_player_outfit_refs_state},
+        {"check_iris", h_check_iris},
+        {"resolve_iris", h_resolve_iris},
+        {"remote_appearance", h_remote_appearance},
+        {"set_player_skin_tone", h_skin_tone},
+        {"face_geometry_models", h_face_models},
+        {"set_player_face", h_set_face}, {"clear_player_face", h_clear_face},
         {"scan_player_bones", h_scan_bones}, {"preview_player_bones", h_preview_bones}, {"clear_player_bones", h_clear_bones},
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
@@ -4648,6 +4837,9 @@ void stopResource(const std::string& nameIn) {
     if ((*it)->presence.revision) g_presenceDirty = true;
     g_vms.erase(it);
     flushPresence();
+    if (g_env.clearRemoteAppearance) g_env.clearRemoteAppearance(name);
+    if (g_env.clearSkinTone) g_env.clearSkinTone(name);
+    if (g_env.clearFace) g_env.clearFace(name);
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
     native_interactions::resourceStopped(name.c_str());

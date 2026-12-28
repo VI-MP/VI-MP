@@ -26,6 +26,12 @@ function AddTextEntryByHash(hash, text) end
 ---@return table|string #A GetVehicleTuning snapshot on success or an error message on failure.
 function CaptureVehicleTuning(vehicle) end
 
+--- Checks the local eye material bindings during a colour change.
+--- Poll briefly after equipping. A match does not prove that the rendered pixels have changed.
+---@param key integer #Stable additional colour key from ResolvePlayerIris.
+---@return string|nil #ready, loading, different or nil when unsupported.
+function CheckPlayerIris(key) end
+
 --- Invokes a GTA VI game native directly by its 64-bit hash.
 --- Security sandbox: only IDs present in client/natives_fivem.inc are allowed (unknown IDs raise a Lua error). Plain numbers passed to untyped ('any') arguments are checked against committed process memory and truncated to 32 bits; strings are copied into a guarded arena. Use Citizen.PointerValueInt/Float/Vector and Citizen.ResultAsString() where needed.
 ---@param hash integer #64-bit GTA VI native ID from the client native table.
@@ -79,6 +85,10 @@ Citizen.ResultAsVector = function(...) end
 --- Documented with Citizen.ResultAsString; this alias has no separate typed signature.
 ---@type function
 Citizen.ReturnResultAnyway = function(...) end
+
+--- Releases the calling resource's local face profile and restores unchanged owned vertices.
+--- Does not replace the player, outfit or complexion.
+function ClearPlayerFaceProfile() end
 
 --- Puts one slot of SetVimpPageTexture back over the screen; the other slots go on.
 --- SetVimpPageTexture() with no arguments clears every slot. Only the resource that set the slots can clear them.
@@ -175,6 +185,17 @@ function GetCurrentServerEndpoint() end
 ---@return string #'dui_' and the number.
 function GetDuiHandle(dui) end
 
+--- Lists the local face model catalog for one parent role.
+--- Store model names or stable resource IDs. Array positions are for display only.
+---@param role string #The exact role mother or father.
+---@return table|nil #Array of supported names or nil for an unknown role.
+function GetFaceGeometryModels(role) end
+
+--- Returns the number of numeric geometry presets per parent role.
+--- Use GetFaceGeometryModels for named parents.
+---@return integer #20 choices for each parent, starting at ID 9.
+function GetFaceGeometryParentCount() end
+
 --- Reads the two controller sticks in the range -1 to 1.
 --- Returns nil when the game lacks focus or no controller is connected. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients.
 ---@return number|nil #Left stick horizontal axis, positive right.
@@ -230,6 +251,11 @@ function GetPedBodyShape(ped) end
 ---@return integer|nil #First input id, or nil when there is no such action.
 ---@return integer|nil #Second input id.
 function GetPlayerActionInput(action) end
+
+--- Returns the largest supported local face profile length.
+--- Clients with only SetPlayerFaceProfile support the original 20 values.
+---@return integer #54 with optional ear, eye, teeth and neck controls.
+function GetPlayerFaceProfileSize() end
 
 --- Converts a server ID into a client-side player index.
 ---@param serverId integer #Player server ID.
@@ -755,6 +781,20 @@ function RemoveWeaponFromPed(ped, weapon) end
 ---@return string|nil #Why not: 'no ped' or 'unsupported'.
 function ResetPedBody(ped) end
 
+--- Expands a catalog entry into outfit pieces without equipping them.
+--- Cache successful results. Calls share a 50 ms interval.
+---@param hash integer #Nonzero uint32 catalog item.
+---@param variant? integer #Optional uint32 style.
+---@return table|nil #Array of hash, variant and category records.
+---@return string|nil #Failure reason, including busy.
+function ResolveOutfitItem(hash, variant) end
+
+--- Resolves a stock iris colour for an isolated freeroam profile.
+--- Save the key only. Resolve it again when loading an outfit.
+---@param key integer #Stable colour key from the palette in CLIENT-API.md.
+---@return integer|nil #Local eye item or nil if the stock definition cannot be verified.
+function ResolvePlayerIris(key) end
+
 --- Requests removal of extra parts and installation of missing captured parts.
 --- The game may fit only some of the parts. Verify the installed hashes with GetVehicleTuning after pending clears.
 ---@param vehicle integer #Locally controlled vehicle with the captured model, kit and preset.
@@ -946,6 +986,13 @@ function SetPlayerActionLabelText(action, text) end
 ---@return integer #Actions with that name now, or -1 when unsupported.
 function SetPlayerActionsByNameHidden(nameHash, hidden) end
 
+--- Blends two presets and sculpts the local player's supported high-detail head.
+--- Named parents accept a catalog name or a table with model and optional sparse traits indexed 1 to 36. See CLIENT-API.md. Stops when the resource stops.
+---@param profile table #Mother and father (both IDs 1 to 8, both IDs 9 to 28 or two named parents for 54 entries), father similarity (0 to 100), then 51 integer adjustments (17 or 36 in earlier profiles) (-100 to 100) in CLIENT-API.md order.
+---@return boolean #True for a locally accepted profile.
+---@return string|nil #Failure reason (profile, busy, build, head, geometry, shared, stale or renderer).
+function SetPlayerFaceProfile(profile) end
+
 --- Changes the local player's ped model in freeroam.
 --- GTA VI's own SET_PLAYER_MODEL does nothing in freeroam. VI:MP creates a ped of the target model on foot and transfers player control over several frames. Poll completion with GetPlayerModelChangeState().
 ---@param player integer #Local player index (always applies to the local player).
@@ -960,12 +1007,37 @@ function SetPlayerModel(player, model) end
 ---@return string|nil #'refused' or 'not available' when ok is false.
 function SetPlayerOutfit(items) end
 
+--- Builds an explicit local outfit with one original catalog kit, preserving the other listed pieces.
+--- Include all body and clothing layers to retain. Verify the resulting parts after streaming.
+---@param items table #Complete array of 5 to 64 nonzero uint32 hashes, including one catalog entry.
+---@param variants table #One uint32 style per item. Zero selects the plain style.
+---@param index integer #One-based position of the catalog entry.
+---@return boolean #True when the game accepted the request.
+---@return string|nil #Failure reason, including busy or incomplete kit.
+function SetPlayerOutfitKit(items, variants, index) end
+
 --- VI:MP extension: dresses the local player in the model's look a snapshot was taken in.
 --- SetPlayerModel() gives a random look of the model (face, skin and base clothes); this gives a chosen one back. It replaces what the player wears: call it once GetPlayerModelChangeState() is 2, and SetPlayerOutfit() after it for other clothes. Poll completion with GetPlayerOutfitRefsState(). Not defined in older clients.
 ---@param snapshot string #A string GetPlayerOutfitRefs() returned, unchanged, for the same game build and player model.
 ---@return boolean #True once the outfit is loading.
 ---@return string #Why not, when false.
 function SetPlayerOutfitRefs(snapshot) end
+
+--- Adjusts local skin shading on the head and body together.
+--- Local only. The owner releases the tone on zero or resource stop. Reapply on ped replacement.
+---@param tone integer #Signed pigment adjustment from -100 (lighter) to 100 (darker). Zero restores the original skin.
+---@return boolean #True on local success.
+---@return string|nil #Failure reason (tone, busy, build, appearance, textures, presets, stale or layers).
+function SetPlayerSkinTone(tone) end
+
+--- Renders saved appearance on a streamed player for this resource.
+--- Supply state on changes. Pass nil and zero to release. Up to 24 players per client. A shared mesh cannot be sculpted.
+---@param serverId integer #Server ID of a streamed remote player.
+---@param profile table|nil #A profile in SetPlayerFaceProfile format, including named parents, or nil.
+---@param tone integer #Skin adjustment from -100 to 100.
+---@param irisKey? integer|nil #Optional non-default eye palette key.
+---@return boolean #The binding was accepted or cleared.
+function SetRemotePlayerAppearance(serverId, profile, tone, irisKey) end
 
 --- Sets the activity text shown by Discord.
 --- Only the most recently updated resource is shown. Stopping it restores the previous activity.
@@ -1282,6 +1354,11 @@ function StartParticleFxNonLoopedOnEntity(effect, entity, offX, offY, offZ, rotX
 ---@return boolean #True once the game was asked for it.
 ---@return string|nil #Why it did not start.
 function StartParticleFxNonLoopedOnEntityBone(effect, entity, offX, offY, offZ, rotX, rotY, rotZ, boneIndex, scale, flipX, flipY, flipZ) end
+
+--- Reports support for 54-value geometry profiles.
+--- Does not check local game files or the current head. Test for the function on older clients.
+---@return boolean #The client understands numeric geometry parent IDs.
+function SupportsFaceGeometry() end
 
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.

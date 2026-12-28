@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 
 windows_only=(
   crashwatch_test cs_test datadir_test frame_capture_test mouseblock_test nui_surface_test onecopy_test pads_test roster_test script_guard_test
-  shot_test signtext_test syscursor_test trace_test   # windows.h
+  playerface_test shot_test signtext_test syscursor_test trace_test
   importhook_test sysperf_test                        # windows.h; built by the Windows job
   gamehost_contract_test                              # links gamehost/host.cpp; its own step in test.yml
   gamehost_adapter_test gamehost_ped_test gamehost_camera_adapter_test   # windows.h (client/host/host.h)

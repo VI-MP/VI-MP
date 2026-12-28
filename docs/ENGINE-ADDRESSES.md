@@ -1154,3 +1154,97 @@ signature mismatch or SEH fault leaves the cinematic contexts untouched.
 | Where | What it is | Status |
 |---|---|---|
 | byte at `entity + 0xFA` of a vehicle in the vehicle pool | What kind of vehicle it is: 12, 13 and 14 are the cars of a train. The handlers of `GET_TRAIN_CAR`, `SET_TRAIN_SPEED`, `SET_MISSION_TRAIN_COORDS` and `SET_TRAIN_STOPS_FOR_STATIONS` check it that way before they do anything. Only read, guarded, and only on build `1794606036` | source: read in the exe, build 1.0.2.1 |
+
+## Local face proportions
+
+Only build 1.0.2.1 (1794606036). See playerface.h and the Modmee port in THIRD_PARTY.md.
+The same checked handle resolver as playerbones.h (0x0526E340) gives the local actor. Follow
++0x28, +0x150, then the appearance count at +0x28 and list at +0x30. Each of at most 64
+0x50-byte records has model references at +0, +0x18 and +0x30. Use only the documented
+model +0xb0, then +0x368 path to the aligned high-detail stream with signature
+0x03d6c42600004042. Verify 8983 positions, quantization at +0x60/+0x70 and facial landmarks.
+The editable region starts at +0x80. Check the header and every last submitted position before
+changing or restoring it. Never take a memory range or an actor from a script.
+
+The optional geometry profiles in facegeometry.cpp use four local target streams and
+506 distinct local parent streams identified by the OpenVI index for this build. The table stores
+the offset, compressed length, decoded length and decoded CRC32 of packs.rpf stream 1.
+
+- player_story000_01_head_mr1_cau_000_m and player_story000_00_head_fr1_lat_000_m
+- head_mr1_base_000_m_full and head_fr1_base_000_m_full
+- 189 maternal and 317 paternal streams in `client/facecatalog.inc`. Each list starts with
+  the original 20 numeric presets, followed by models sorted by name. The client matches
+  names exactly and accepts no archive paths or byte ranges from scripts. A parent loads on
+  first use. A blend at either endpoint loads only the contributing parent. The 64 most
+  recently used offsets are shared across players and targets.
+  Failed loads can retry after five seconds. A failed donor does not invalidate other entries.
+
+Each UV key combines slots 3 and 14 (format 0x28, byte offset twice the upper
+24 bits of the slot word). 6925 keys span 8983 high-detail vertices. The same
+oriented topology was checked offline after mapping by key. Fit each donor
+relative to its own neutral body. Both story and neutral heads are valid targets.
+The live male creator stream matched head_mr1_base_000_m_full (position CRC32
+0x3561a4da). Keep separate UV remaps for each of the four target orders and
+apply the neutral correction only on story targets. Require exact original
+words and quantization. No changes to materials, bones or low-detail streams.
+Run playerface_test.exe --geometry with the absolute game_scarlett_master.exe
+path for the offline test. It reads the sibling archive without running the game.
+The test checks every named model against its local stream and exercises eviction and reload.
+For new catalog entries verify matching oriented topology across the three detail levels,
+consistent seam positions, and maximum displacement of 25 mm per axis on every target.
+Do not include extracted vertices or game files.
+
+Prefer the renderer's larp_refresh_version 1 and larp_refresh exports. Otherwise validate
+the active vertex-copy callback at 0x9B1CC0 and its references to the window globals
+0x9E1DAC0, 0x9E1DAC8, 0x9E1DAD0. The bounded decoder checks the arguments, stack stores and
+empty-range exits before submission. An unrecognized renderer or a fault stops the operation.
+
+The upper-face pass reuses the checked playerbones.h pose evaluator and local rig lookup on
+the same build. The JOAAT tags fb_l_eyeball, fb_r_eyeball, skel_head and skel_neck1 follow
+Modmee's posehook.inc and sculpt.inc. The eye line uses the nose-to-brow profile described
+in teeth_fit.inc. The 54-entry profile optionally stages ear canal, lobe and top, iris, pupil,
+upper and lower teeth, occipitalis, throat and mastoid tags from sculpt.inc at the same
+Modmee revision listed below. See faceeyes.h for exact spellings. Only resolved slots
+with validated parents are staged (at most 18). The original channels are restored after
+evaluation. Remote actors reuse these same checks and the existing per-ped skin stacks.
+No additional game addresses are needed.
+
+### Stock iris references
+
+Build 1.0.2.1 only. See playeriris.h and the Modmee revision credited in THIRD_PARTY.md.
+The human catalogue pointer at 0xAB566C0, recursive guard 0x98D4618, lock 0x4B40,
+unlock 0x4D9DAB0 and catalogue insert 0x3E4A090 come from local_garment.inc.
+The 0x58 record, 0xB8 variants and worn-state lookup follow core/own_eyes.hpp.
+Check the build stamp and all three entry fingerprints before use. Validate the original
+drawable and diffuse pair, then verify the private row after insertion. Only stock material
+references are selected. No custom textures, file changes or shared material writes.
+The male sources follow own_eyes.inc (second method). The live freeroam catalogue
+contains 7E8E71E1 (drawable E764076CBEE4BC35, diffuse 794F6D1C8C269F94) and
+9AB7318C (0752677A234B3987, 242B967B64E4E425). The streamed 1CE34B65 template
+was absent in this session. Keep the first verified resident source for all six colours.
+The read-only texture lookup at 0x4F66AC0 (iris_live.inc, first 16 bytes FNV-1a 3AE79EFC)
+and actor groups (iris_surface.inc, 0x110 item stride and 0x50 row stride) are used only
+to check the three eye bindings after a colour change.
+The original wardrobe IDs go on the outfit wire. The optional resource key selects the
+matching local variant only while the corresponding stock eye is worn.
+
+### Local skin pigment
+
+Build 1.0.2.1 (1794606036) only. The source for these RVAs, layouts and entry bytes is
+Modmee Character Editor, source/src/skin.inc, revision 92977bd2f27aabbfa2e1a6c83d31d7864dbdfc48
+(see THIRD_PARTY.md). See client/playerskin.h. Check the entry bytes before the first
+catalog access for each build. Use the existing checked playerface actor resolver.
+
+- 0x027BF6C0 sorts the overlay groups, presets and their percentages into five stacks.
+  0x00ECA500 looks up a preset and 0x04F97130 allocates a 16-byte aligned table node.
+- 0x0A9D6368 holds the bucket array, 0x0A9D6370 the number of buckets, 0x0A9D6378
+  the entry count, 0x0A9D7548 the record base. A node stores a name, a 32-bit index
+  in units of 0x58 bytes and the next node. Eight new immutable presets use the layout
+  of 0xA4EEE66A (reference 0x80, layer 0x60, material 0xB0), with masks off and
+  signed pigment in slot 13. Their data stays valid for the process lifetime.
+- The model key is at actor[0x20]+0x60. The draw handler is at actor+0x28 and its
+  appearance at handler+0x150. After stage bit 2 at +0x3A2, +0x220 holds five stack
+  pointers, each stack has at most 29 preset/opacity entries of 16 bytes, count at +0x1D0.
+  Match texture count +0x2BC against item+0x240 using the owner/entity/item tuple at
+  (appearance+0x317) or (handler+0x9E7) rounded down to 16. Leave zone 3 alone.
+  Only exchange stacks still attached to the sampled player. No code patch or per-model override.

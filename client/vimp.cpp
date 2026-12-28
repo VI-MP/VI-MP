@@ -118,6 +118,9 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "map_tooltip.h"
 #include "blip_scale.h"
 #include "scripts.h"
+#include "face_renderer_call.h"
+#include "faceeyes.h"
+#include "facegeometry.h"
 #include <MinHook.h>
 #include "mapper.h"
 #include "scriptpeds.h"
@@ -6356,6 +6359,10 @@ namespace {
 #include "pendingguard.h"
 #include "pedbody.h"
 #include "playerbones.h"
+#include "playerface.h"
+#include "playerskin.h"
+#include "playeriris.h"
+#include "remoteappearance.h"
 #include "boom.h"
 #include "worldsync.h"
 #include "vehsync.h"
@@ -11394,6 +11401,7 @@ void tickBody() {
     g_step = "scripts";
     scripts::tick();
     playerbones::tick();
+    playerface::tick();
     pedbody::g_peds.step(now);
     native_prompts::tick();
     g_step = "voice";
@@ -11794,6 +11802,8 @@ void tickBody() {
         f4Down = down;
     }
     osync::step(me, now);
+    playerskin::tick(me);
+    remoteappearance::tick();
     csync::step(me, now);
     gesync::step(me, now);
     drops::step(me, now);
@@ -12030,6 +12040,7 @@ void scriptMain() {
             return server_endpoint::numeric(g_server, g_serverLen);
         };
         env.gameBuild = []() -> uint32_t { return ::vimp::gamehost::runtime_info().game_build_stamp(); };
+        env.remotePed = remoteappearance::current;
         env.remotes = []() {
             std::vector<scripts::Env::Remote> v;
             for (auto& [net, rm] : g_remotes)
@@ -12156,6 +12167,40 @@ void scriptMain() {
             logf("outfit: a resource dressed us in %zu items%s: %s", l.size(), variants.empty() ? "" : ", each in its style", ok ? "asked" : why);
             return ok ? 1 : 0;
         };
+        env.setSkinTone = playerskin::set;
+        env.checkIris = [](uint32_t key) -> const char* {
+            switch (playeriris::observe(key)) {
+            case playeriris::Binding::Ready: return "ready";
+            case playeriris::Binding::Loading: return "loading";
+            case playeriris::Binding::Different: return "different";
+            default: return nullptr;
+            }
+        };
+        env.resolveIris = [](uint32_t color) {
+            const char* reason = nullptr;
+            const auto key = playeriris::resolve(color, &reason);
+            if (!key && playeriris::choice(color)) logf("iris: %08X unavailable (%s)", color, reason);
+            if (const auto* c = playeriris::choice(color); key && c && c->stock == playeriris::male)
+                logf("iris: %08X prepared with %08X as %08X", color, playeriris::maleSource->item, key);
+            return key;
+        };
+        env.remoteAppearance = remoteappearance::set;
+        env.clearRemoteAppearance = remoteappearance::clear;
+        env.clearSkinTone = playerskin::clear;
+        env.setFace = [](const std::string& resource, const face::Profile& profile) {
+            const char* error = playerface::set(resource, profile);
+            if (error && !strcmp(error, "geometry")) {
+                static ULONGLONG nextWarning = 0;
+                const auto now = GetTickCount64();
+                if (now >= nextWarning) {
+                    nextWarning = now + 5000;
+                    logf("face geometry: %s", face::references()[0].target.n
+                        ? "unsupported target stream or incompatible parent" : "reference archive unavailable or incompatible");
+                }
+            }
+            return error;
+        };
+        env.clearFace = playerface::clear;
         env.scanBones = playerbones::scan;
         env.previewBones = playerbones::preview;
         env.clearBones = playerbones::clear;
@@ -12200,9 +12245,9 @@ void scriptMain() {
             return osync::wearLocalRefs(me, refs);
         };
         env.outfitRefsState = [] { return osync::g_localRefs.state; };
-        env.setOutfitPiece = [](uint32_t hash, uint32_t variant, bool remove) -> const char* {
+        env.setOutfitPiece = [](uint32_t hash, uint32_t variant, bool remove, bool preview) -> const char* {
             if (!remove) osync::allow("us", {{hash, variant, 0}}, GetTickCount64());  // as SetPlayerOutfit
-            return osync::changeLocalPiece(pedread::local_ped(), hash, variant, remove);
+            return osync::changeLocalPiece(pedread::local_ped(), hash, variant, remove, 0, preview);
         };
         env.rebuildOutfit = []() -> const char* {
             static uint64_t nextBuild = 0;  // shared across all resources
@@ -12237,13 +12282,42 @@ void scriptMain() {
             if (!why || strcmp(why, "not available")) return why;
             return ometa::dressPed(me, worn, &why, true) ? nullptr : why;
         };
+        env.setOutfitKit = [](const std::vector<std::array<uint32_t, 2>>& rows, size_t kit) -> const char* {
+            outfit::List input;
+            input.reserve(rows.size());
+            for (const auto& row : rows) input.push_back({row[0], outfit::poolVariant(row[1])});
+            return osync::dressKit(pedread::local_ped(), input, kit, nowMs());
+        };
+        env.resolveOutfitItem = [](uint32_t hash, uint32_t variant, outfit::Snapshot& rows) -> const char* {
+            if (!osync::on() || !osync::g_body || g_modelAsk.state) return "unavailable";
+            static uint64_t nextLookup = 0;
+            const auto now = GetTickCount64();
+            if (now < nextLookup) return "busy";
+            nextLookup = now + 32;
+            outfit::List parts;
+            parts.reserve(osync::kMaxItems);
+            uint32_t h = 0;
+            if (!osync::nCreate(h)) return "busy";
+            const outfit::Item choice{hash, outfit::poolVariant(variant)};
+            const bool added = osync::nAddItem(h, choice.key()) ||
+                               (!variant && osync::nAddItem(h, hash));
+            const bool read = added && osync::items(h, parts);
+            osync::nRelease(h);
+            if (!added) return "unknown item";
+            if (!read || parts.empty()) return "capture failed";
+            for (const auto& part : parts) {
+                if (!part.hash) return "capture failed";
+                rows.push_back({part.hash, part.variant, osync::nSlot(part.hash)});
+            }
+            return nullptr;
+        };
         env.readOutfit = [](bool components, outfit::Snapshot& rows) -> const char* {
             // Bound work across resources on the script thread, independently for each reader.
             static uint64_t next[2] = {};
             const auto now = GetTickCount64();
             auto& due = next[components ? 1 : 0];
             if (now < due) return "busy";
-            due = now + 100;
+            due = now + (components ? 100 : 32);
             const Ped me = pedread::local_ped();
             if (g_modelAsk.state || !me.valid() || !osync::on() || !osync::hasClothes(me)) return "unavailable";
             if (components) {

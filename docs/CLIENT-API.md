@@ -178,7 +178,9 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `SetIdleCamEnabled(enabled)`, `IsIdleCamEnabled()` | `enabled: boolean` | — / `boolean` | **VI:MP extension:** the camera that circles an idle player. Off unless a resource turns it on, and off again when that resource stops. The slow-motion crash and kill cameras stay off either way. |
 | `SetPlayerModel(player, model)` | `player`, `model` (**64-bit hex key** `'0x...'` or int) | `started: boolean` | **On foot only.** Spawns target ped and transfers control over several frames. Poll with `GetPlayerModelChangeState()`. |
 | `GetPlayerModelChangeState()` | — | `integer` | **VI:MP extension:** `0` idle, `1` in progress, `2` done, `-1` failed (check `vimp.log`). |
-| `SetPlayerOutfitPiece(hash, variant?, remove?)` | nonzero uint32 item, uint32 variant (default 0), boolean remove (default false) | `ok, reason?` | Local player only. Loads one piece and puts it on; the rest of the outfit is left alone. True means accepted. Check GetPlayerOutfit after streaming. A second request can return busy. Removal requires one worn match by hash. Also takes the pieces of a person's model the game's catalog does not list (the beards, heads and eyes NPCs wear), and catalog items with no slot of their own (the barber's beards, the makeup) on a body whose catalog has them. `unknown item` means the game has no such piece for this body: the catalog's beards and makeup have none on an NPC model's body. |
+| `SetPlayerOutfitPiece(hash, variant?, remove?, preview?)` | nonzero uint32 item, uint32 variant (default 0), boolean remove and preview (both default false) | `ok, reason?` | Local player only. Loads one piece and puts it on; the rest of the outfit is left alone. True means accepted. Check GetPlayerOutfit after streaming. A second request can return busy. With preview=true a resident piece is tried immediately and a pending request expires after 800 ms instead of 8 seconds. Removal requires one worn match by hash. Also takes the pieces of a person's model the game's catalog does not list (the beards, heads and eyes NPCs wear), and catalog items with no slot of their own (the barber's beards, the makeup) on a body whose catalog has them. `unknown item` means the game has no such piece for this body: the catalog's beards and makeup have none on an NPC model's body. |
+| `SetPlayerOutfitKit(items, variants, index)` | 5–64 uint32 hashes, matching uint32 styles, 1-based kit position | ok, reason | Lua. Include the complete retained outfit, body included, with one original catalog key in place of its components. Builds a fresh collection even for a kit with no slot. Missing retained entries reject the request. The script must verify the worn pieces after streaming. The preview expires if unapplied after 1.8 s. |
+| `ResolveOutfitItem(hash, variant?)` | nonzero uint32 item, optional uint32 variant | Array of {hash, variant, category} or nil and reason | Expands one catalog entry in a temporary outfit, without dressing the player. A beard can consist of several worn pieces. Cache successful lookups. Shared interval of 50 ms, retry busy later. |
 | `RebuildPlayerOutfit()` | none | `ok, reason?` | Local player only, once a second at most. Builds what the ped wears again as a whole, after pieces put on one by one with `SetPlayerOutfitPiece`. True means the build started. Check `GetPlayerOutfit` after it. |
 | `SetPlayerOutfitItem(hash, variant?)` | unsigned 32-bit integers, variant defaults to zero | `ok: bool, reason?: string` | Replaces one occupied non-body slot inferred from the item. Captures the current body and keeps unrelated item variants. True means the game accepted a build request. Check the appearance after streaming. Wait at least 1.5 seconds between requests. |
 | `SetPlayerOutfit(items, variants?)` | `items: (int\|string)[]` (max **64** MetaPed item hashes), `variants: int[]` (the style of each item, at the same place) | `ok: bool, reason?: string` | **VI:MP extension:** dresses local ped in GTA VI MetaPed items (unlisted items come off; without `variants` each in its plain style) and syncs to others within 1–2 s. Items the outfit leaves off (beards, heads and eyes outside the catalog; catalog beards and makeup, which have no slot) go on one by one about 2 s later, on the player and on the copies the others see, when the game has the piece for that body. |
@@ -1259,6 +1261,180 @@ Located in `%APPDATA%\ViMP\client\vimp.ini`, one for every game layer (see `clie
 What a player does to the others, and what the others do to them (hits, shots, deaths, explosions, vehicles, clothes,
 the time and the weather), is not a setting of the player's: it is always on, or the server's to say. So is the world
 going on under the pause menu.
+
+## Local player face profiles (Lua)
+
+A resource can mix two authored proportions and adjust the result. The presets are independent of
+sex, wardrobe and skin tone. The first three integers are mother (1–8), father (1–8) and similarity to
+the father (0–100). The remaining 51 are signed adjustments (-100 to 100) added after interpolation
+and clamped to the supported range. GetPlayerFaceProfileSize() returns 54. Exactly 20 entries still
+select the original 17 controls with no upper-face inheritance. A 39-entry profile retains the
+previous upper-face adjustments. Extending to 54 enables additional inherited proportions.
+On older clients retain the full record and preview only the supported prefix for parents 1 through 8.
+
+### Resource-defined parents
+
+A resource can supply its own list of parents. Check for `GetFaceGeometryModels` before using
+named parents. Call it with `"mother"` or `"father"` to get an array of supported model names.
+Invalid roles return nil. The query reads the catalog without loading game files. It does not
+test the current head, archive or renderer.
+
+A named profile uses 54 array entries. The first two select a mother and father by model name.
+Either can instead be a table containing `model` and optional `traits`. Both parents must be
+named. Additional fields such as `name` are ignored, so a resource can pass its config entries
+directly. The third entry is similarity to the father, from 0 to 100. The remaining entries
+are the player's 51 manual adjustments. The same profile works with `SetRemotePlayerAppearance`.
+
+```lua
+local Config = {
+    Mothers = {
+        { name = "Mia", model = "head_fr1_afr_000_m_full", traits = { [2] = -12 } }
+    },
+    Fathers = {
+        { name = "Evan", model = "head_mr1_afr_001_m_full", traits = { [36] = 15 } }
+    }
+}
+
+if GetFaceGeometryModels then
+    local face = { Config.Mothers[1], Config.Fathers[1], 50 }
+    for i = 4, 54 do face[i] = 0 end
+    local ok, reason = SetPlayerFaceProfile(face)
+    if not ok then print(reason) end
+end
+```
+
+A trait override is a sparse table of integer keys 1 through 36, in the adjustment order below.
+Values are integers from -100 to 100. An omitted key retains the built-in value for that model
+or zero for a model without a preset. Overrides apply before blending. Zero manual adjustment
+preserves the inherited result. The endpoints use only the selected parent's proportions.
+A malformed selection returns `false, "profile"` for local calls. An incompatible target or
+unavailable archive returns `false, "geometry"`. Remote calls report whether the request was
+accepted. Rendering requires a separate high-detail stream for each visible head.
+
+Store model names or permanent IDs in character records. Keep display order and localized labels
+separate. Resolve IDs against the same trusted resource config on each client after server
+validation. Retain the old definition for a retired parent if saved profiles still refer to it.
+Each call supplies all of its own parameters. There is no global list to reset on resource stop.
+The shared cache contains only immutable model displacements and holds up to 64 parents.
+
+### Numeric profiles
+
+Numeric IDs 1 through 8 keep the authored proportions. For 54 entries, clients with
+`SupportsFaceGeometry()` can also use numeric IDs 9 through 28 for the original geometry presets.
+`GetFaceGeometryParentCount()` returns the number of these numeric presets per role. An older
+client with geometry support but no count function supports only 9 and 10. Preserve unsupported
+saved profiles and skip their rendering on older clients. Mixing numeric ranges is invalid.
+
+    local profile = {2, 4, 65}
+    local size = GetPlayerFaceProfileSize and GetPlayerFaceProfileSize() or 20
+    for i = 4, size do profile[i] = 0 end
+    profile[15] = 25
+    if SetPlayerFaceProfile then
+        local ok, why = SetPlayerFaceProfile(profile)
+        if not ok then print(why) end
+    end
+
+### Adjustment order
+
+For manual adjustments add three to the index in this table. Parent overrides use the
+index directly and stop at 36. For example, nose width is trait 12 or profile entry 15.
+
+| Indices | Controls in order |
+| --- | --- |
+| 1–4 | Jaw size, width, projection, length |
+| 5–8 | Chin size, width, projection, height |
+| 9–11 | Cheek fullness, cheekbone width, height |
+| 12–15 | Nose width, length, tip height, bridge |
+| 16–17 | Lip fullness, mouth width |
+| 18–21 | Skull width, crown height, skull depth, temples |
+| 22–25 | Forehead width, height, slope, curvature |
+| 26–29 | Brow height, projection, tilt, spacing |
+| 30–33 | Socket depth, eye spacing, eye height, size |
+| 34–36 | Eyelid opening, eye tilt, eye width |
+| 37–40 | Ear size, separation, height, depth |
+| 41–43 | Earlobe size, upper ear height and flare |
+| 44–45 | Iris and pupil size |
+| 46–48 | Teeth height, projection and size |
+| 49–51 | Occiput, throat and neck width |
+
+Call only on edits or when loading a saved appearance. Keep the validated integers in the character
+record. ClearPlayerFaceProfile() or resource stop releases the profile. A new ped needs a fresh call.
+For IDs 1 through 8 with 39 or 54 entries, the middle of the similarity slider preserves contrast before manual edits.
+Where opposing proportions cancel, the jaw, nose, skull and brows lean toward the father and
+the remaining regions toward the mother by up to 12 percentage points. Both effects fade at the
+endpoints. A 20-entry profile keeps the linear mix.
+Each extended profile with IDs 1 through 8 fits the inherited jaw-to-cheek width ratio to the measured head. If either
+side cannot be measured reliably, or for a 20-entry profile, width uses a relative adjustment.
+Overlapping jaw, chin and cheek controls share a smooth transition. The endpoints use only the selected
+parent's proportions before manual edits. The body and wardrobe stay in place.
+Upper-face deformation is applied to the skin. Eye position and size also use the local pose when
+the eye bones are available. An explicit bone preview temporarily takes precedence on overlapping slots.
+Hair, hats and separate eyebrow pieces keep their original geometry. A tip near the front of the mesh's
+encoding range uses the remaining projection to shape the surrounding nose contour.
+Older clients may lack the face functions. A successful call means local submission, not a rendered-frame check.
+Only the supported high-detail head in build 1.0.2.1 is edited. Distant LODs, copied NPC heads, network
+replication and material changes are outside this API. A shared stream can affect multiple actors.
+Known remote player copies are checked on edits and periodically. The client suspends changes while
+they share the stream. Other actors and renderers still need in-game testing.
+
+Failures return false with profile (invalid values), busy (another owner or calls within 15 ms),
+build, head (unavailable or incompatible mesh), geometry (archive or target mismatch), shared, stale (appearance changed) or renderer.
+
+## Iris colours (client Lua)
+
+ResolvePlayerIris(key) returns a local eye item in isolated freeroam sessions, or nil
+if unsupported. Use that result for the eye slot with the standard variant. Persist only
+the colour key and resolve again on load. Do not equip a colour key directly. NPC eyes
+can have a different drawable even if their display name matches. The six additional male
+colours share one alternate eye component (7E8E71E1 or 9AB7318C, chosen once per session) because the story male can ignore
+material changes. The stock option restores the original component. Female colours use
+the stock female shape. Temporary items must stay out of story saves.
+
+CheckPlayerIris(key) inspects the local actor's three diffuse bindings after equipping
+an additional colour. Poll only during preview. Returns "loading", "different", "ready"
+or nil if unsupported. The renderer can still display a different colour.
+
+| Model | Stock | Additional keys (hex) |
+| --- | --- | --- |
+| Male | 90355D25 | 7E8E71E1, 04211AAA, D7C7CDBA, 5021A2F8, 3DD313AB, 7939191B |
+| Female | 9B098D4E | CD0B9B15, 50E5EC51, E56F0FF0, 13D3D1C8, 4F8AEBF2 |
+
+## Rendering remote appearance (client Lua)
+
+Use `SetRemotePlayerAppearance(serverId, profile, tone, irisKey?)` on streamed players when their saved
+state or ped changes. The profile follows the same validation as the local face, or may be nil.
+Pass a signed integer tone in [-100, 100]. Pass an optional fourth argument for a non-default iris key.
+Passing nil and zero without a colour releases this resource's binding.
+A true result acknowledges registration. Unsupported models, missing rig tags and shared head
+streams can limit rendering. Never drive this helper from per-frame slider previews.
+
+This optional helper consumes resource state. The resource chooses an interest area, supplies
+validated integers via the existing state bags and clears bindings on exit. Up to 24 bindings
+are available per client. The game reconciles at most one due actor per frame. Resource stop
+releases its bindings. Clothing and hair use the existing outfit channel. Older clients can
+check for the function before calling it.
+
+## Local skin tone (Lua)
+
+On clients that provide `SetPlayerSkinTone(tone)`, pass an integer from -100 to 100.
+Negative values lighten the current skin and positive values deepen it. Zero restores
+the original overlays. The value is relative to the model, independent of the face profile.
+The local renderer updates the head and body together and leaves hair alone.
+
+    if SetPlayerSkinTone then
+        local ok, reason = SetPlayerSkinTone(15)
+        if not ok then print(reason) end
+    end
+
+A successful call returns true. Failure returns false and a reason. Retry busy,
+appearance or stale after the outfit settles. A missing texture list, unsupported
+build, incompatible catalog or invalid stack returns textures, build, presets or
+layers respectively. An invalid argument returns tone. On a full zone, adding
+pigment can displace an existing flush layer.
+
+Send changes only on selection. A single resource owns the adjustment until zero,
+ped replacement or resource stop. Reapply on a new ped. Save the signed integer
+in the character profile. This API has no network replication.
 
 ## Local player bone preview (Lua)
 

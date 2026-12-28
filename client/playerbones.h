@@ -1,4 +1,3 @@
-// Local pose preview. VI Emotes / VISE skeleton research, see docs/ENGINE-ADDRESSES.md.
 // Only the script thread resolves handles and talks to Lua.
 #pragma once
 namespace playerbones {
@@ -17,12 +16,31 @@ ULONGLONG lease = 0, expiry = 0;
 Scan rig{};
 Batch batch{};
 bool failed = false;
+std::atomic<void*> eyeState{nullptr};
+Scan eyeRig{};
+Batch eyeEdits{};
+void* eyeActor=nullptr;
+constexpr int remoteLimit=24;
+std::atomic<void*> remoteStates[remoteLimit]{};
+struct RemoteRig {
+    SRWLOCK lock=SRWLOCK_INIT;
+    int count=0, slots=0;
+    Batch edits{};
+    int slot[face::rigTagsCount]{}, parents[face::rigTagsCount]{}, parentSlot[face::rigTagsCount]{};
+};
+RemoteRig remoteRigs[remoteLimit];
+std::atomic<unsigned> remoteCount{0};
+void detachRemote(int index) {
+    auto& lock = remoteRigs[index].lock;
+    AcquireSRWLockExclusive(&lock);
+    if (remoteStates[index].exchange(nullptr)) --remoteCount;
+    ReleaseSRWLockExclusive(&lock);
+}
 
 int parent(void* state, int id) {
     return reinterpret_cast<int (*)(void*, int)>(base + 0x04DA5A50)(state, id);
 }
-bool resolve(void*& ped, void*& state) {
-    Entity e = pedread::local_ped();
+bool resolve(void*& ped, void*& state, Entity e=pedread::local_ped()) {
     if (!e.valid() || !PED::IS_PED_HUMAN(e)) return false;
     __try {
         ped = reinterpret_cast<void* (*)(const void*)>(base + 0x0526E340)(&e);
@@ -31,7 +49,7 @@ bool resolve(void*& ped, void*& state) {
         return state != nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-bool sample(void* state, void* ped, Scan* out) {
+bool sample(void* state, void* ped, Scan* out, const RemoteRig* remote=nullptr) {
     __try {
         auto raw = static_cast<uint8_t*>(state);
         auto data = *reinterpret_cast<float**>(raw);
@@ -58,30 +76,73 @@ bool sample(void* state, void* ped, Scan* out) {
             }
             return true;
         }
-        if (count != rig.count || n != rig.slots) return false;
-        Change changes[maxEdits];
-        for (int i = 0; i < batch.count; ++i) {
-            const auto& e = batch.rows[i];
-            const auto& b = rig.bones[e.bone];
-            if (map[e.bone] != b.slot || parent(state, e.bone) != b.parent ||
-                map[b.parent] != rig.bones[b.parent].slot || !stage(changes[i], data+12*b.slot, e)) return false;
+        Change changes[maxEdits+face::rigTagsCount];
+        int used=0;
+        if(remote) {
+            if(count!=remote->count || n!=remote->slots || remote->edits.count>face::rigTagsCount) return false;
+            for(int i=0;i<remote->edits.count;++i){
+                const auto& edit=remote->edits.rows[i];
+                if(map[edit.bone]!=remote->slot[i] || parent(state,edit.bone)!=remote->parents[i] ||
+                    map[remote->parents[i]]!=remote->parentSlot[i] ||
+                    !stage(changes[used],data+12*remote->slot[i],edit)) return false;
+                ++used;
+            }
+        }
+        for (int pass=0; !remote && pass<2; ++pass) {
+            if ((pass ? eyeState.load() : active.load())!=state) continue;
+            const auto& mapping=pass ? eyeRig : rig;
+            const auto& edits=pass ? eyeEdits : batch;
+            if (count!=mapping.count || n!=mapping.slots) return false;
+            for (int i=0; i<edits.count; ++i) {
+                const auto& e=edits.rows[i];
+                const auto& b=mapping.bones[e.bone];
+                if (map[e.bone]!=b.slot || parent(state,e.bone)!=b.parent ||
+                    map[b.parent]!=mapping.bones[b.parent].slot) return false;
+                float* dest=data+12*b.slot;
+                bool skip=false;
+                if(pass) for(int j=0;j<used;++j) if(changes[j].dest==dest) skip=true;
+                if(skip) continue;
+                if(used>=maxEdits+face::rigTagsCount || !stage(changes[used],dest,e)) return false;
+                ++used;
+            }
         }
         __try {
-            write(changes, batch.count, false);
+            write(changes, used, false);
             reinterpret_cast<void (*)(void*)>(base + 0x04DA4DB0)(state);
         } __finally {
-            write(changes, batch.count, true);
+            write(changes, used, true);
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 uintptr_t evaluate(void* state, float* frame, uint8_t* records, uintptr_t defaults) {
     auto result = original(state, frame, records, defaults);
-    if (state && active.load() == state && TryAcquireSRWLockExclusive(&gate)) {
-        if (active.load() == state) {
-            if (GetTickCount64() >= expiry) active.store(nullptr);
-            else if (sample(state, nullptr, nullptr)) ++frames;
-            else { failed = true; active.store(nullptr); }
+    if (!state) return result;
+    if (state!=active.load() && state!=eyeState.load()) {
+        if (!remoteCount.load()) return result;
+        for (int i=0; i<remoteLimit; ++i) {
+            if (remoteStates[i].load()!=state) continue;
+            auto& row=remoteRigs[i];
+            if (!TryAcquireSRWLockExclusive(&row.lock)) break;
+            if (remoteStates[i].load()==state && !sample(state,nullptr,nullptr,&row)) {
+                remoteStates[i].store(nullptr);
+                --remoteCount;
+            }
+            ReleaseSRWLockExclusive(&row.lock);
+            break;
+        }
+        return result;
+    }
+    if (TryAcquireSRWLockExclusive(&gate)) {
+        if (active.load()==state && GetTickCount64()>=expiry) active.store(nullptr);
+        const bool previewing=active.load()==state;
+        if (previewing || eyeState.load()==state) {
+            if(sample(state,nullptr,nullptr)) {
+                if(previewing) ++frames;
+            } else {
+                if(previewing) { failed=true; active.store(nullptr); }
+                if(eyeState.load()==state) eyeState.store(nullptr);
+            }
         }
         ReleaseSRWLockExclusive(&gate);
     }
@@ -113,6 +174,82 @@ bool install() {
     original = nullptr;
     return false;
 }
+bool bindRemote(int index,Entity entity,uintptr_t actor,const face::Shape& shape) {
+    void *p=nullptr,*state=nullptr;
+    if(!install() || !resolve(p,state,entity) || reinterpret_cast<uintptr_t>(p)!=actor) {
+        detachRemote(index);
+        return false;
+    }
+    auto& target=remoteRigs[index];
+    if(remoteStates[index].load()==state) return true;
+    detachRemote(index);
+    static_assert(face::rigTagsCount <= maxTags && face::rigTagsCount <= maxEdits);
+    static Scan scan{};
+    scan.tagCount=face::rigTagsCount;
+    for(int i=0;i<scan.tagCount;++i) scan.tags[i]=gear::joaat(face::rigTags[i]);
+    Batch edits{};
+    if(!sample(state,p,&scan) || !face::eyeBatch(scan,face::eyeOffset(shape),edits,&shape) ||
+       edits.count>face::rigTagsCount) return false;
+    AcquireSRWLockExclusive(&target.lock);
+    target.count=scan.count;
+    target.slots=scan.slots;
+    target.edits=edits;
+    for(int i=0;i<edits.count;++i){
+        auto& b=scan.bones[edits.rows[i].bone];
+        target.slot[i]=b.slot;
+        target.parents[i]=b.parent;
+        target.parentSlot[i]=scan.bones[b.parent].slot;
+    }
+    remoteStates[index].store(state);
+    ++remoteCount;
+    ReleaseSRWLockExclusive(&target.lock);
+    return true;
+}
+void clearEyes() {
+    AcquireSRWLockExclusive(&gate);
+    eyeState.store(nullptr);
+    eyeActor=nullptr;
+    ReleaseSRWLockExclusive(&gate);
+}
+bool bindEyes(uintptr_t actor,const face::Shape& shape) {
+    auto offset=face::eyeOffset(shape);
+    if (std::all_of(shape.begin()+face::features,shape.end(),[](float v){return v==0;}) && !offset.outward && !offset.up && !offset.forward && !offset.scale) {
+        if (eyeState.load()) clearEyes();
+        return true;
+    }
+    void *p, *s;
+    if (!install() || !resolve(p,s) || reinterpret_cast<uintptr_t>(p)!=actor) {
+        clearEyes();
+        return false;
+    }
+    if (eyeState.load()!=s || eyeActor!=p) {
+        clearEyes();
+        eyeRig.tagCount=face::rigTagsCount;
+        for(int i=0;i<eyeRig.tagCount;++i) eyeRig.tags[i]=gear::joaat(face::rigTags[i]);
+        if (!sample(s,p,&eyeRig)) return false;
+    }
+    Batch next{};
+    if (!face::eyeBatch(eyeRig,offset,next,&shape)) { clearEyes(); return false; }
+    AcquireSRWLockExclusive(&gate);
+    eyeEdits=next;
+    eyeActor=p;
+    eyeState.store(s);
+    ReleaseSRWLockExclusive(&gate);
+    return true;
+}
+void setEyes(uintptr_t actor,const face::Shape& shape) {
+    static ULONGLONG retryAt=0;
+    static uintptr_t missing=0;
+    auto now=GetTickCount64();
+    if (missing==actor && now<retryAt) return;
+    if (bindEyes(actor,shape)) {
+        missing=0;
+        return;
+    }
+    if (missing!=actor) logf("face: eye rig unavailable, keeping the skin adjustments and retrying");
+    missing=actor;
+    retryAt=now+1500;
+}
 void clear(const std::string& name) {
     if (resource != name) return;
     AcquireSRWLockExclusive(&gate);
@@ -122,9 +259,12 @@ void clear(const std::string& name) {
     resource.clear();
 }
 void tick() {
-    if (!skeleton) return;
-    void *p, *s;
-    if (GetTickCount64() >= lease || !resolve(p,s) || p != owner || s != skeleton) clear(resource);
+    void* eyes=eyeState.load();
+    if (!skeleton && !eyes) return;
+    void *p=nullptr, *s=nullptr;
+    bool validActor=resolve(p,s);
+    if (eyes && (!validActor || p!=eyeActor || s!=eyes)) clearEyes();
+    if (skeleton && (GetTickCount64() >= lease || !validActor || p != owner || s != skeleton)) clear(resource);
 }
 unsigned scan(const std::string& name, Scan& out) {
     tick();
@@ -156,6 +296,8 @@ bool preview(const std::string& name, unsigned token, const Batch& next, unsigne
     return ok;
 }
 void shutdown() {
+    for(auto& state:remoteStates) state.store(nullptr);
+    eyeState.store(nullptr);
     active.store(nullptr);
     if (original) MH_DisableHook(reinterpret_cast<void*>(base+evalRva));
 }

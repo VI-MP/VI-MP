@@ -362,3 +362,13 @@ With A, B and C near each other, run in every game a resource that prints `name`
 4. A hits and kills a person near them, first one A's game runs, then one B's game runs: A is the attacker both times.
 5. B gets into a vehicle as the driver, then as a passenger: each game prints one `CEventNetworkPlayerEnteredVehicle`.
 6. `vimp.log` has a `gameevents: told of` line within a minute, with 0 faults. Stop the resource: no more lines.
+
+## Resource-driven appearance checks (two clients, pending in-game verification)
+
+- Save different faces on two players of the same model. Approach, separate, stream back in
+  and reconnect. Verify the skin, eyes, ears, hair, facial hair and unchanged clothing on both.
+- Change a profile in a private editor. Verify that only the submitted profile appears to observers.
+- Test respawn, character switch, cancellation and resource stop. Check that shared streams are
+  left untouched and that a supported private stream resumes when available.
+- Cross the detail boundary with more than 24 nearby players and verify the binding limit,
+  late join and the fallback on a client without SetRemotePlayerAppearance.

@@ -2531,6 +2531,186 @@
       "example": "local ok, err = SetPlayerOutfit({ '0x12345678', '0x9ABCDEF0' })"
     },
     {
+      "name": "SetPlayerOutfitKit",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "items", "type": "table", "desc": "Complete array of 5 to 64 nonzero uint32 hashes, including one catalog entry."},
+        {"name": "variants", "type": "table", "desc": "One uint32 style per item. Zero selects the plain style."},
+        {"name": "index", "type": "integer", "desc": "One-based position of the catalog entry."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the game accepted the request."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason, including busy or incomplete kit."}
+      ],
+      "summary": "Builds an explicit local outfit with one original catalog kit, preserving the other listed pieces.",
+      "notes": "Include all body and clothing layers to retain. Verify the resulting parts after streaming.",
+      "example": "local ok, reason = SetPlayerOutfitKit(hashes, styles, kitIndex)"
+    },
+    {
+      "name": "ResolveOutfitItem",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "hash", "type": "integer", "desc": "Nonzero uint32 catalog item."},
+        {"name": "variant", "type": "integer", "optional": true, "desc": "Optional uint32 style."}
+      ],
+      "returns": [
+        {"name": "parts", "type": "table|nil", "desc": "Array of hash, variant and category records."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason, including busy."}
+      ],
+      "summary": "Expands a catalog entry into outfit pieces without equipping them.",
+      "notes": "Cache successful results. Calls share a 50 ms interval.",
+      "example": "local parts, reason = ResolveOutfitItem(0x24CDC4D4)"
+    },
+    {
+      "name": "SetPlayerSkinTone",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "tone", "type": "integer", "desc": "Signed pigment adjustment from -100 (lighter) to 100 (darker). Zero restores the original skin."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True on local success."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason (tone, busy, build, appearance, textures, presets, stale or layers)."}
+      ],
+      "summary": "Adjusts local skin shading on the head and body together.",
+      "notes": "Local only. The owner releases the tone on zero or resource stop. Reapply on ped replacement.",
+      "example": "if SetPlayerSkinTone then SetPlayerSkinTone(15) end"
+    },
+    {
+      "name": "GetFaceGeometryModels",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "role", "type": "string", "desc": "The exact role mother or father."}
+      ],
+      "returns": [
+        {"name": "models", "type": "table|nil", "desc": "Array of supported names or nil for an unknown role."}
+      ],
+      "summary": "Lists the local face model catalog for one parent role.",
+      "notes": "Store model names or stable resource IDs. Array positions are for display only.",
+      "example": "local mothers = GetFaceGeometryModels and GetFaceGeometryModels('mother') or {}"
+    },
+    {
+      "name": "GetFaceGeometryParentCount",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "count", "type": "integer", "desc": "20 choices for each parent, starting at ID 9."}
+      ],
+      "summary": "Returns the number of numeric geometry presets per parent role.",
+      "notes": "Use GetFaceGeometryModels for named parents.",
+      "example": "local count = GetFaceGeometryParentCount and GetFaceGeometryParentCount() or 0"
+    },
+    {
+      "name": "SupportsFaceGeometry",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "supported", "type": "boolean", "desc": "The client understands numeric geometry parent IDs."}
+      ],
+      "summary": "Reports support for 54-value geometry profiles.",
+      "notes": "Does not check local game files or the current head. Test for the function on older clients.",
+      "example": "local geometry = SupportsFaceGeometry and SupportsFaceGeometry() or false"
+    },
+    {
+      "name": "GetPlayerFaceProfileSize",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "size", "type": "integer", "desc": "54 with optional ear, eye, teeth and neck controls."}
+      ],
+      "summary": "Returns the largest supported local face profile length.",
+      "notes": "Clients with only SetPlayerFaceProfile support the original 20 values.",
+      "example": "local size = GetPlayerFaceProfileSize and GetPlayerFaceProfileSize() or 20"
+    },
+    {
+      "name": "CheckPlayerIris",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "key", "type": "integer", "desc": "Stable additional colour key from ResolvePlayerIris."}
+      ],
+      "returns": [
+        {"name": "state", "type": "string|nil", "desc": "ready, loading, different or nil when unsupported."}
+      ],
+      "summary": "Checks the local eye material bindings during a colour change.",
+      "notes": "Poll briefly after equipping. A match does not prove that the rendered pixels have changed.",
+      "example": "local state = CheckPlayerIris and CheckPlayerIris(0x7939191B)"
+    },
+    {
+      "name": "ResolvePlayerIris",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "key", "type": "integer", "desc": "Stable colour key from the palette in CLIENT-API.md."}
+      ],
+      "returns": [
+        {"name": "item", "type": "integer|nil", "desc": "Local eye item or nil if the stock definition cannot be verified."}
+      ],
+      "summary": "Resolves a stock iris colour for an isolated freeroam profile.",
+      "notes": "Save the key only. Resolve it again when loading an outfit.",
+      "example": "local item = ResolvePlayerIris and ResolvePlayerIris(0x7939191B)"
+    },
+    {
+      "name": "SetRemotePlayerAppearance",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "serverId", "type": "integer", "desc": "Server ID of a streamed remote player."},
+        {"name": "profile", "type": "table|nil", "desc": "A profile in SetPlayerFaceProfile format, including named parents, or nil."},
+        {"name": "tone", "type": "integer", "desc": "Skin adjustment from -100 to 100."},
+        {"name": "irisKey", "type": "integer|nil", "optional": true, "desc": "Optional non-default eye palette key."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "The binding was accepted or cleared."}
+      ],
+      "summary": "Renders saved appearance on a streamed player for this resource.",
+      "notes": "Supply state on changes. Pass nil and zero to release. Up to 24 players per client. A shared mesh cannot be sculpted.",
+      "example": "if SetRemotePlayerAppearance then SetRemotePlayerAppearance(7, nil, 0) end"
+    },
+    {
+      "name": "SetPlayerFaceProfile",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "profile", "type": "table", "desc": "Mother and father (both IDs 1 to 8, both IDs 9 to 28 or two named parents for 54 entries), father similarity (0 to 100), then 51 integer adjustments (17 or 36 in earlier profiles) (-100 to 100) in CLIENT-API.md order."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True for a locally accepted profile."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason (profile, busy, build, head, geometry, shared, stale or renderer)."}
+      ],
+      "summary": "Blends two presets and sculpts the local player's supported high-detail head.",
+      "notes": "Named parents accept a catalog name or a table with model and optional sparse traits indexed 1 to 36. See CLIENT-API.md. Stops when the resource stops.",
+      "example": "local f = {2, 4, 60}\nfor i=4,(GetPlayerFaceProfileSize and GetPlayerFaceProfileSize() or 20) do f[i]=0 end\nif SetPlayerFaceProfile then SetPlayerFaceProfile(f) end"
+    },
+    {
+      "name": "ClearPlayerFaceProfile",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [],
+      "summary": "Releases the calling resource's local face profile and restores unchanged owned vertices.",
+      "notes": "Does not replace the player, outfit or complexion.",
+      "example": "if ClearPlayerFaceProfile then ClearPlayerFaceProfile() end"
+    },
+    {
       "name": "SetPedBodyShape",
       "category": "Game Helpers",
       "side": "client",

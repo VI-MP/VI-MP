@@ -47,6 +47,19 @@ configure_file(version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc" @ONLY)
 # The base that joins the client to the game (host/): the game image, its natives, the script thread, input, overlay and
 # spawning. MinHook puts its hooks in; the client's own hooks use the same copy.
 include(FetchContent)
+FetchContent_Declare(face_zlib
+  GIT_REPOSITORY https://github.com/madler/zlib.git
+  GIT_TAG da607da739fa6047df13e66a2af6b8bec7c2a498)
+FetchContent_GetProperties(face_zlib)
+if(NOT face_zlib_POPULATED)
+  FetchContent_Populate(face_zlib)
+endif()
+add_library(face_decoder STATIC
+  "${face_zlib_SOURCE_DIR}/adler32.c" "${face_zlib_SOURCE_DIR}/crc32.c"
+  "${face_zlib_SOURCE_DIR}/inflate.c" "${face_zlib_SOURCE_DIR}/inffast.c"
+  "${face_zlib_SOURCE_DIR}/inftrees.c" "${face_zlib_SOURCE_DIR}/uncompr.c"
+  "${face_zlib_SOURCE_DIR}/zutil.c")
+target_include_directories(face_decoder PUBLIC "${face_zlib_SOURCE_DIR}")
 FetchContent_Declare(minhook
   GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
   GIT_TAG 9fbd087432700d73fc571118d6a9697a36443d88)  # v1.3.3
@@ -207,6 +220,14 @@ target_sources(vimp PRIVATE gamehost/host.cpp gamehost/lifecycle.cpp gamehost/na
   gamehost/runtime.cpp gamehost/spawn.cpp gamehost/script_cells.cpp gamehost/vehicle.cpp gamehost/entities.cpp gamehost/effects.cpp gamehost/doors.cpp
   gamehost/ped.cpp gamehost/camera.cpp)
 target_include_directories(vimp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
+add_executable(faceshape_test faceshape_test.cpp)
+add_library(face_geometry STATIC facegeometry.cpp)
+target_compile_options(face_geometry PRIVATE /W4 /EHsc /utf-8)
+target_link_libraries(face_geometry PRIVATE face_decoder shell32)
+target_link_libraries(vimp PRIVATE face_geometry)
+add_executable(playerface_test playerface_test.cpp)
+target_link_libraries(playerface_test PRIVATE face_geometry)
+target_compile_options(playerface_test PRIVATE /EHa /utf-8)
 add_executable(bonepreview_test bonepreview_test.cpp)
 add_executable(gamehost_contract_test gamehost_contract_test.cpp gamehost/host.cpp)
 target_compile_options(gamehost_contract_test PRIVATE /W4 /EHsc /utf-8)

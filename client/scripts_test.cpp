@@ -752,6 +752,121 @@ int voiceApiTest() {
 
 int g_quits = 0;
 
+int faceTest() {
+    scripts::Env env{};
+    static int applied=0, cleared=0;
+    env.log=[](const char* line) {
+        if (std::strstr(line,"script error")) {
+            std::puts(line);
+            ++g_errors;
+        }
+    };
+    static int pieces=0;
+    env.setOutfitPiece=[](uint32_t hash,uint32_t variant,bool remove,bool preview) -> const char* {
+        ++pieces;
+        return hash==13 && variant==0 && !remove && preview==(pieces==2) ? nullptr : "arguments";
+    };
+    static int tones = 0, removed = 0;
+    env.setSkinTone = [](const std::string& name, int tone) -> const char* {
+        ++tones;
+        return name == "faces" && (tone == -100 || tone == 100 || tone == 0) ? nullptr : "busy";
+    };
+    env.clearSkinTone = [](const std::string& name) { if (name == "faces") ++removed; };
+    static int remote=0;
+    env.checkIris=[](uint32_t key){return key==0x7939191bu ? "ready" : nullptr;};
+    env.resolveIris=[](uint32_t key){return key==0x7939191bu ? 0xa139da4fu : 0u;};
+    env.remoteAppearance=[](const std::string& n,uint16_t id,const face::Profile* p,int tone,uint32_t color){
+        if(color && color!=0x7939191bu) return false;
+        if(n!="faces" || id!=7 || (p ? (!p->extended || p->rig.back()!=-100 || tone!=22) : tone!=0)) return false;
+        ++remote;
+        return true;
+    };
+    env.setFace=[](const std::string& name,const face::Profile& v)->const char* {
+        if (v.named && v.extended && v.mother==29 && v.father==29 && v.maternal[1]==-31 &&
+            v.paternal[35]==62 && v.maternal[35]==0) return nullptr;
+        if (name!="faces" || v.mother!=1 || v.father!=8 || v.similarity!=65 || v.delta[16]!=-20) return "profile";
+        if (v.legacy != (applied < 2) || (!v.legacy && v.delta.back()!=43)) return "profile";
+        return ++applied==2 ? "shared" : nullptr;
+    };
+    env.clearFace=[](const std::string& name){ if (name=="faces") ++cleared; };
+    scripts::init(env,".");
+    startTestResource("faces",R"lua(
+        assert(SetPlayerOutfitPiece(13))
+        assert(SetPlayerOutfitPiece(13,0,false,true))
+        for _,value in ipairs({101, -101, 2.5, '4', false, {}}) do
+            local ok,why=SetPlayerSkinTone(value)
+            assert(not ok and why=="tone")
+        end
+        assert(SetPlayerSkinTone(-100) and SetPlayerSkinTone(100) and SetPlayerSkinTone(0))
+        local changed,reason=SetPlayerSkinTone(1)
+        assert(not changed and reason=="busy")
+        local f={1,8,65}
+        assert(not SetPlayerFaceProfile(f))
+        for i=4,20 do f[i]=0 end
+        f[20]=-20
+        assert(SetPlayerFaceProfile(f))
+        local ok,why=SetPlayerFaceProfile(f)
+        assert(not ok and why=="shared")
+        assert(GetPlayerFaceProfileSize()==54 and SupportsFaceGeometry() and GetFaceGeometryParentCount()==20)
+        for i=21,38 do f[i]=0 end
+        assert(not SetPlayerFaceProfile(f))
+        f[39]=43
+        assert(SetPlayerFaceProfile(f))
+        for i=40,54 do f[i]=0 end
+        f[54]=-100
+        assert(SetPlayerFaceProfile(f))
+        assert(ResolvePlayerIris(0x7939191b)==0xa139da4f)
+        assert(CheckPlayerIris(0x7939191b)=='ready' and not CheckPlayerIris('2033781019'))
+        assert(not CheckPlayerIris(0x17939191b) and not CheckPlayerIris(-1) and not CheckPlayerIris(1))
+        assert(not ResolvePlayerIris(-1) and not ResolvePlayerIris(1) and not ResolvePlayerIris('2'))
+        for _,bad in ipairs({{0,8,50},{1,0,50},{1,8,-1},{1,8,101},{9,8,50},{8,9,50}}) do
+            f[1],f[2],f[3]=table.unpack(bad)
+            assert(not SetRemotePlayerAppearance(7,f,22))
+        end
+        f[3]=65
+        local mothers, fathers=GetFaceGeometryModels("mother"), GetFaceGeometryModels("father")
+        assert(#mothers==189 and #fathers==317 and not GetFaceGeometryModels("other"))
+        f[1]={model=mothers[21],traits={[2]=-31}}
+        f[2]={model=fathers[21],traits={[36]=62}}
+        assert(SetPlayerFaceProfile(f))
+        for _,bad in ipairs({fathers[21],mothers[21]..string.char(0),false,9,
+            {model=mothers[21],traits={[2]=-31,[37]=0}},{model=mothers[21],traits={[2]=-31,[1]=-101}},
+            {model=mothers[21],traits={[2]=-31,[3]=1.5}},{model=mothers[21],traits={[2]=-31,invalid=2}}}) do
+            f[1]=bad
+            assert(not SetRemotePlayerAppearance(7,f,22))
+        end
+        f[1],f[2]=mothers[21],fathers[21]
+        assert(SetRemotePlayerAppearance(7,f,22))
+        f[1],f[2]=9,29
+        assert(not SetRemotePlayerAppearance(7,f,22))
+        f[2]=28
+        assert(SetRemotePlayerAppearance(7,f,22))
+        f[1],f[2]=1,8
+        assert(SetRemotePlayerAppearance(7,f,22,0x7939191b))
+        assert(not SetRemotePlayerAppearance(7,f,22,-1))
+        assert(not SetRemotePlayerAppearance(65536,f,22))
+        assert(not SetRemotePlayerAppearance(7,f,101))
+        assert(SetRemotePlayerAppearance(7,nil,0))
+        f[54]=101
+        assert(not SetRemotePlayerAppearance(7,f,22))
+        assert(not SetPlayerFaceProfile(f))
+        for i=40,54 do f[i]=nil end
+        f[39]=101
+        assert(not SetPlayerFaceProfile(f))
+        f[39]=43
+        f[1]=0
+        assert(not SetPlayerFaceProfile(f))
+        f[1]=1
+        for _,value in ipairs({101, -101, 2.5, '4', false}) do
+            f[4]=value
+            assert(not SetPlayerFaceProfile(f))
+        end
+        ClearPlayerFaceProfile()
+    )lua");
+    scripts::reset();
+    return g_errors || pieces!=2 || tones!=4 || removed!=1 || remote!=4 || applied!=4 || cleared!=2 ? 1 : 0;
+}
+
 int boneTest() {
     scripts::Env env;
     static int applied = 0, cleared = 0;
@@ -819,6 +934,14 @@ int outfitReadTest() {
     };
     using Rows = std::vector<std::array<uint32_t, 3>>;
     env.myOutfit = []() -> Rows { return {{1, 2, 3}}; };
+    env.setOutfitKit = [](const std::vector<std::array<uint32_t, 2>>& rows, size_t kit) -> const char* {
+        return kit == 4 && rows.size() == 6 && rows[4][0] == 0xFFFFFFFF && rows[5][1] == 77 ? nullptr : "refused";
+    };
+    env.resolveOutfitItem = [](uint32_t hash, uint32_t variant, Rows& rows) -> const char* {
+        if (hash != 7 || variant != 0) return "unknown item";
+        rows = {{0xFFFFFFFFu, 42, 4}, {12, 0, 0}};
+        return nullptr;
+    };
     env.readOutfit = [](bool components, Rows& rows) -> const char* {
         static int captures = 0;
         if (components) rows = {{0xFFFFFFFFu, 0, 9}, {5, 0, 9}};
@@ -828,6 +951,19 @@ int outfitReadTest() {
     };
     scripts::init(env, ".");
     startTestResource("wardrobe", R"lua(
+        local items, styles = {1,2,3,4,0xFFFFFFFF,6}, {0,0,0,0,0,77}
+        assert(SetPlayerOutfitKit(items, styles, 5))
+        local ok, err = SetPlayerOutfitKit(items, styles, 6)
+        assert(not ok and err == 'refused')
+        assert(not pcall(SetPlayerOutfitKit, items, styles, 0))
+        assert(not pcall(SetPlayerOutfitKit, items, {}, 5))
+        local kit = ResolveOutfitItem(7)
+        assert(#kit == 2 and kit[1].hash == 0xFFFFFFFF and kit[1].variant == 42)
+        assert(kit[2].hash == 12 and kit[2].category == 0)
+        local absent, reason = ResolveOutfitItem(7, 9)
+        assert(not absent and reason == "unknown item")
+        assert(not pcall(ResolveOutfitItem, 0))
+        assert(not pcall(ResolveOutfitItem, 7, -1))
         local live = GetPlayerOutfitNow()
         assert(#live == 1 and live[1].hash == 4 and live[1].variant == 5 and live[1].category == 6)
         local parts = GetPlayerOutfitComponents()
@@ -2441,6 +2577,7 @@ int propTest() {
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--nui-raw-test") == 0) return rawNuiTest(argv[2]);
     if (argc > 1 && std::strcmp(argv[1], "--prop-test") == 0) return propTest();
+    if (argc > 1 && std::strcmp(argv[1], "--face-test") == 0) return faceTest();
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();

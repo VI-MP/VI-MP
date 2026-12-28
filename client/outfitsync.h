@@ -131,6 +131,7 @@ struct Loose {
 // Each copy: its player's list, and the dressing.
 struct Copy {
     outfit::Assembler parts;
+    uint32_t iris = 0;
     outfit::List list;      // its player's, whole
     uint32_t fold = 0;      // of `list` (0: none yet)
     Ped ped;                // the copy it is for
@@ -419,7 +420,9 @@ std::string text(const outfit::List& l, size_t max = 12) {
 
 // ---- ours --------------------------------------------------------------------------------------------------
 void sendMine() {
-    auto parts = outfit::pack(g_mine);
+    auto wire=g_mine;
+    for (auto& it:wire) it.hash=playeriris::plain(it.hash);
+    auto parts = outfit::pack(wire);
     for (size_t i = 0; i < parts.size(); ++i)
         pushNode(static_cast<uint16_t>(g_myId), static_cast<uint8_t>(outfit::NODE_OUTFIT + i), parts[i]);
     g_sentFold = g_mineFold;
@@ -473,6 +476,7 @@ void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d) {
     Copy& c = g_copies[net];
     outfit::List l;
     if (!c.parts.feed(node, d, l)) return;
+    c.iris = 0;
     c.list = l;
     c.fold = outfit::fold(l);
     c.useOwn = c.ownTried = false;  // a new list: tried as it is first
@@ -677,7 +681,7 @@ struct LocalPiece {
     Ped owner{};
     alignas(16) uint8_t key[16]{};
     uint64_t started = 0, retry = 0;
-    bool active = false;
+    bool active = false, preview = false;
 } g_localPiece;
 
 bool removeLocalPiece(Ped p, uint32_t item) {
@@ -696,7 +700,7 @@ bool wearLocalPiece(Ped p, const uint8_t* key) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remove, uint32_t expectedCategory = 0) {
+const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remove, uint32_t expectedCategory = 0, bool preview = false) {
     if (!on() || !g_body || !me.valid() || !hasClothes(me) || !ometa::pieceReady() ||
         !vimp::gamehost::has_native({ometa::kWearNative}) || !vimp::gamehost::has_native({ometa::kTakeOffNative})) return "not available";
     if (g_localPiece.active) return "busy";
@@ -718,8 +722,14 @@ const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remov
     job.owner = me;
     // Not by the slot alone: the barber's beards and the makeup have none, and go on wherever the game builds their key.
     if (!ometa::anyPieceKey(me, hash, outfit::piecePack(variant), nSlot(hash) != 0, job.key)) return "unknown item";
-    if (!ometa::pieceResident(job.key) && !ometa::pieceRequest(job.key)) return "load failed";
+    const bool resident = ometa::pieceResident(job.key);
+    if (!resident && !ometa::pieceRequest(job.key)) return "load failed";
+    job.preview = preview;
     job.started = GetTickCount64();
+    if (preview && resident) {
+        if (wearLocalPiece(me, job.key)) return nullptr;
+        job.retry = job.started + 150;
+    }
     job.active = true;
     return nullptr;
 }
@@ -728,14 +738,14 @@ void stepLocalPiece(Ped me, uint64_t now) {
     auto& job = g_localPiece;
     if (!job.active) return;
     if (!me.valid() || me.a != job.owner.a || me.b != job.owner.b ||
-        outfit::pieceExpired(job.started, now) || !hasClothes(me)) {
+        outfit::pieceExpired(job.started, now, job.preview) || !hasClothes(me)) {
         job = {};
         return;
     }
     if (now < job.retry || !ometa::pieceResident(job.key)) return;
     if (!wearLocalPiece(me, job.key)) {
         if (!job.retry) {
-            job.retry = now + 600;
+            job.retry = now + (job.preview ? 150 : 600);
             return;
         }
         logf("outfit piece: game declined the item");
@@ -888,6 +898,7 @@ struct LocalDress {
     uint64_t req[2] = {0, 0};
     int refused = 0, left = 0;
     bool active = false, holding = false;
+    bool catalog = false;
 } g_localDress;
 Loose g_localLoose;  // what the outfit that is on left off
 std::vector<std::pair<uint32_t, uint64_t>> g_localWorn;  // outfits applied and replaced since: released later, as a copy's
@@ -943,9 +954,44 @@ const char* dressLocal(Ped me, const outfit::List& list, uint64_t now) {
     return nullptr;
 }
 
+const char* dressKit(Ped me, const outfit::List& input, size_t kit, uint64_t now) {
+    if (!on() || !g_body || !me.valid() || !hasClothes(me)) return "unavailable";
+    if (kit >= input.size() || input.size() < 5 || input.size() > outfit::kMax) return "invalid kit";
+    static uint64_t next = 0;
+    if (now < next || g_localPiece.active || g_localRefs.state == 1 || dressingLocal()) return "busy";
+    next = now + 100;
+    LocalDress d;
+    d.owner = me;
+    d.list.reserve(kMaxItems);
+    if (!nCreate(d.handle)) return "busy";
+    bool inserted = false;
+    for (size_t i = 0; i < input.size(); ++i) {
+        const auto& it = input[i];
+        const bool ok = nAddItem(d.handle, it.key());
+        if (i == kit) inserted = ok || (it.variant == outfit::poolVariant(0) && nAddItem(d.handle, it.hash));
+    }
+    const char* error = nullptr;
+    if (!inserted) error = "kit refused";
+    else if (!items(d.handle, d.list) || !outfit::completeKit(input, kit, d.list)) error = "incomplete kit";
+    else {
+        allow("us", d.list, now);
+        if (!request(d.handle)) error = "request failed";
+    }
+    if (error) {
+        nRelease(d.handle);
+        return error;
+    }
+    retireLocalDress();
+    d.catalog = d.holding = d.active = true;
+    d.job = outfit::Dress(now);
+    d.job.built(true, now);
+    g_localDress = std::move(d);
+    return nullptr;
+}
+
 void stepLocalDress(Ped me, uint64_t now) {
     for (size_t i = g_localWorn.size(); i-- > 0;)
-        if (now - g_localWorn[i].second >= outfit::Dress::kKeep) {
+        if (outfit::since(g_localWorn[i].second, now) >= outfit::Dress::kKeep) {
             nRelease(g_localWorn[i].first);
             g_localWorn.erase(g_localWorn.begin() + static_cast<ptrdiff_t>(i));
         }
@@ -960,6 +1006,21 @@ void stepLocalDress(Ped me, uint64_t now) {
         d = {};
         logf("outfit: dressing us stopped: the body is another one now");
         return;
+    }
+    if (d.catalog) {
+        if (d.job.catalogExpired(now)) {
+            logf("outfit: catalog kit timed out after %llu ms (%zu parts)",
+                 static_cast<unsigned long long>(outfit::since(d.job.at, now)), d.list.size());
+            release();
+            d = {};
+            return;
+        }
+        if (d.job.phase == outfit::Dress::FAILED || d.job.phase == outfit::Dress::START) {
+            logf("outfit: catalog kit not applied (%s)", d.job.why);
+            release();
+            d = {};
+            return;
+        }
     }
     switch (d.job.next(now)) {
     case outfit::NOTHING: break;
@@ -994,7 +1055,10 @@ void stepLocalDress(Ped me, uint64_t now) {
         d.job.built(ok, now, why);
         break;
     }
-    case outfit::POLL: d.job.polled(nRequestId(d.handle, d.req) && nIsLoaded(d.req)); break;
+    case outfit::POLL:
+        d.job.polled(nRequestId(d.handle, d.req) && nIsLoaded(d.req));
+        if (!d.catalog || d.job.phase != outfit::Dress::LOADED) break;
+        [[fallthrough]];
     case outfit::APPLY:
         g_localLoose.clear();
         d.job.applied(nApply(me, d.req), now);
@@ -1003,7 +1067,8 @@ void stepLocalDress(Ped me, uint64_t now) {
         outfit::List worn;
         const bool read = wears(me, worn);
         d.job.verified(read ? outfit::missing(d.list, worn) : -1);
-        if (read) startLoose(g_localLoose, me, d.list, worn, now);
+        if (d.catalog) d.job.again = false;
+        else if (read) startLoose(g_localLoose, me, d.list, worn, now);
         logf("outfit: us: pass %d: %d of %zu items not on (%d refused by the game, %d without a slot), wearing %zu", d.job.pass,
              d.job.last, d.list.size(), d.refused, d.left, worn.size());
         break;
@@ -1226,6 +1291,15 @@ void step(Ped me, uint64_t now) {
             c.refState = Copy::REF_NONE;  // a new ped: dressed from its asset again
             c.refFold = 0;
             c.loose.clear();
+        }
+        if (rm.kind == ENTITY_PLAYER && c.fold && !c.useOwn) {
+            const auto eye=rm.spawned ? remoteappearance::iris(it->first) : 0u;
+            if (eye!=c.iris) {
+                for (auto& item : c.list)
+                    item.hash = playeriris::applyTo(item.hash, c.iris, eye);
+                c.iris=eye;
+                c.fold=outfit::fold(c.list);
+            }
         }
         if (!c.loose.pieces.empty() && pedOrdersOk(rm.ped)) stepLoose(c.loose, rm.ped, "player " + std::to_string(it->first) + " (" + rm.name + ")", now);
         ++it;
