@@ -1418,7 +1418,10 @@ fn a_vehicle_weapons_shot_passes_whole() {
     let mut w = World::new(Conditions::bad(0.30), 1);
     let (a, b) = (w.add("Ana"), w.add("Beto"));
     let ida = w.id(a);
-    w.run(1000, |w| w.walk(a, at(0.0)));
+    w.run(1000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(1.0));
+    });
     let told = vimp_proto::shot_vehicle([3.0, 20.0, 1.0], 4, 0x1234_5678, [0.0, 1.0, -0.5]);
     let l = w.local(a);
     w.cl[a].event(ida, EVENT_SHOOT, told.clone(), l);
