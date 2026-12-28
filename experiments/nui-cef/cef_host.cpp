@@ -2,6 +2,7 @@
 #include "cef_host.h"
 #include "bgra.h"
 #include "inspect_pointer.h"
+#include "viewport.h"
 #include <cstdio>
 
 #include <windows.h>
@@ -718,11 +719,6 @@ private:
     IMPLEMENT_REFCOUNTING(Client);
 };
 
-bool size_ok(int w, int h, float scale) {
-    return w > 0 && h > 0 && w <= 3840 && h <= 2160 && std::isfinite(scale) &&
-        scale >= 0.5f && scale <= 4.0f && std::ceil(w * scale) * std::ceil(h * scale) <= 3840u * 2160u;
-}
-
 void Start(const std::shared_ptr<Runtime>& r) {
     CefWindowInfo info;
     info.SetAsWindowless(static_cast<HWND>(r->opt.parent_hwnd));
@@ -773,7 +769,8 @@ struct VimpCefHost {
 };
 namespace {
 VimpCefHost* create(const VimpCefHostOptionsV1* options) {
-    if (!options || !options->callbacks.request || !size_ok(options->width_dip, options->height_dip, options->scale))
+    if (!options || !options->callbacks.request ||
+        !vimp::nui::viewport_ok(options->width_dip, options->height_dip, options->scale))
         return nullptr;
     auto r = std::make_shared<Runtime>(*options);
     auto handle = std::make_unique<VimpCefHost>(VimpCefHost{r});
@@ -804,7 +801,7 @@ int post_json(VimpCefHost* h, const char* data, size_t size) {
     return posted;
 }
 int resize(VimpCefHost* h, int w, int height, float scale) {
-    if (!h || !size_ok(w, height, scale)) return 0;
+    if (!h || !vimp::nui::viewport_ok(w, height, scale)) return 0;
     return ui([r = h->runtime, w, height, scale] {
         if (r->width == w && r->height == height && r->scale == scale) return;
         r->width = w;

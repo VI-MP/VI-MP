@@ -1,4 +1,4 @@
-; VI:MP client settings. Copy to vimp.ini beside vimp.asi (in Larp\mods\).
+; VI:MP client settings. The launcher copies this file to %APPDATA%\ViMP\client\vimp.ini, for every game layer.
 [vimp]
 ; The vimp-server to join (host:port), when the game is started by `vimp play` (the launcher's Connect). A game opened
 ; from the layer's own launcher is offline until a server is picked in F2 > Servers (client/lobby.h).
@@ -256,7 +256,7 @@ voice_output_device=
 
 ; ---- Developer tools (need dev=1, or VIMP_DEV=1) ----
 ; Without dev=1 every key below is ignored (vimp.log names what it skipped). Leave dev=0 for a normal game.
-; Two-player sync testing: dev=1, observe=1 (no mirror). Or build vimp.asi with cmake -DVIMP_TEST_BUILD=ON for those
+; Two-player sync testing: dev=1, observe=1 (no mirror). Or build vimp.dll with cmake -DVIMP_TEST_BUILD=ON for those
 ; defaults when the keys are missing.
 dev=0
 ; voice_test_tone=1: a test tone instead of the microphone, talking 3 s of every 5 (see the voice indicator

@@ -5,6 +5,20 @@
 ---@type function
 AddAudioSubmixOutput = function(...) end
 
+--- Gives one of the game's labels a text, in place of the game's own if it has one.
+--- Undone when the resource stops. The game reads it the next time it asks for that label.
+---@param label string #The label's name.
+---@param text string #UTF-8 text, up to 4,095 bytes.
+---@return boolean #False when the text was not taken.
+function AddTextEntry(label, text) end
+
+--- Gives one of the game's labels a text, in place of the game's own if it has one.
+--- Undone when the resource stops. The game reads it the next time it asks for that label.
+---@param hash integer #The label's hash.
+---@param text string #UTF-8 text, up to 4,095 bytes.
+---@return boolean #False when the text was not taken.
+function AddTextEntryByHash(hash, text) end
+
 --- Captures settled equipment for RestoreVehicleTuning.
 --- The resource can hold eight captures. Editing the returned table leaves the capture unchanged.
 ---@param vehicle integer #Local vehicle handle.
@@ -124,10 +138,10 @@ function DeleteVehicle(entity) end
 ---@param dui integer #What CreateDui returned.
 function DestroyDui(dui) end
 
---- Compatibility no-op stub for FiveM scripts.
---- Use GTA VI's native DisableControlAction / PAD natives via Citizen.InvokeNative when available for specific inputs.
+--- Turns one of the game's actions off for this frame, with its prompt.
+--- Call it every frame. 199 and 200 keep Escape from the game, for a pause menu of your own. FiveM's other control numbers do nothing.
 ---@param padIndex integer #Pad index.
----@param control integer #Control ID.
+---@param control string|integer #A GTA VI action ('INPUT_...' name or its joaat hash), or 199 / 200 for the pause key.
 ---@param disable boolean #Disable flag.
 function DisableControlAction(padIndex, control, disable) end
 
@@ -187,6 +201,11 @@ function GetGroundZFor3dCoord(x, y, z) end
 ---@return number #Ground elevation Z in meters (0.0 if not found).
 function GetGroundZFor_3dCoord(x, y, z) end
 
+--- Reads one of the game's own texts.
+---@param label string|integer #A game label's name, or its hash (such as the one GetEntityLabelHash gives).
+---@return string #The text in the game's language, or 'NULL' when the game has none (as in FiveM).
+function GetLabelText(label) end
+
 --- Returns the current mouse cursor position in game client-area pixels.
 ---@return integer #Cursor X coordinate inside the game client area.
 ---@return integer #Cursor Y coordinate inside the game client area.
@@ -240,6 +259,11 @@ function GetPlayerServerId(playerIndex) end
 --- Compatibility stub returning -1 (gameplay camera active).
 ---@return integer #Currently returns -1.
 function GetRenderingCam() end
+
+--- Gives the name of a street from its code.
+---@param code integer #A street or crossing code from GetStreetNameAtCoord.
+---@return string #The street's name, or '' for a code that is no street.
+function GetStreetNameFromHashKey(code) end
 
 --- Finds the slot a tuning item fits in, without a vehicle.
 --- Whether a vehicle offers the item is in its GetVehicleTuning.
@@ -328,6 +352,12 @@ function GetVehicleSignText(vehicle) end
 ---@return string|nil #Reason if the read failed.
 function GetVehicleTuning(vehicle) end
 
+--- Reads a vehicle's mod kit and preset, and no parts.
+---@param vehicle integer #Local vehicle handle.
+---@return integer|nil #Mod kit hash, or nil on failure.
+---@return integer|string #Preset hash, or the reason if the read failed.
+function GetVehicleTuningKit(vehicle) end
+
 --- Reads one tuning slot without enumerating its options.
 ---@param vehicle integer #Local vehicle handle.
 ---@param slot integer #Nonzero 32-bit slot hash from GetVehicleTuning.
@@ -353,8 +383,15 @@ function GetVimpPageTextureCopies(slot) end
 ---@return string #Counters of the page texture copies, for debugging.
 function GetVimpPageTextureInfo() end
 
+--- Turns a point of the screen into a place and a direction in the world.
+---@param screenX number #From 0 (left) to 1 (right).
+---@param screenY number #From 0 (top) to 1 (bottom).
+---@return VimpVector3 #The point on the camera's near plane.
+---@return VimpVector3 #The direction from the camera through that point, of length 1.
+function GetWorldCoordFromScreenCoord(screenX, screenY) end
+
 --- Adds a GTA VI weapon item to the local player's inventory.
---- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none.
+--- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none. It also gives the game's car tools, 'tool_slim_jim' and 'tool_key_cloner', one per call: the game then offers its own way into a locked car, with its minigame (game build 1.0.2.1).
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
 ---@param weapon string|integer #GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash.
 ---@param ammo? integer #Ammo count (default 120).
@@ -561,7 +598,7 @@ function MumbleSetSubmixForServerId(serverId, submixId) end
 function MumbleSetTalkerProximity(distance) end
 
 --- Places the local player into a voice channel.
---- Handed to vimp.asi's Opus voice engine once per frame when changed.
+--- Handed to vimp.dll's Opus voice engine once per frame when changed.
 ---@param channel integer #Voice channel ID (0 = default/none).
 function MumbleSetVoiceChannel(channel) end
 
@@ -839,6 +876,14 @@ function SetDiscordRichPresenceAssetText(text) end
 ---@param dui integer #What CreateDui returned.
 ---@param url string #As in CreateDui.
 function SetDuiUrl(dui, url) end
+
+--- Holds one option of the player's own Interface settings while the resource runs.
+--- The player cannot change it meanwhile; their own choice comes back with nil, when the resource stops or when they leave. It comes before the server's vimp_game_* packs.
+---@param option string #The option, such as 'compass', 'minimap_size' or 'hit_markers' (docs/CLIENT-API.md lists them).
+---@param value? string|boolean|integer|nil #'on' or 'off' (or a boolean), or its number in the game (docs/CLIENT-API.md). nil lets go.
+---@return boolean #True once it is asked for.
+---@return string|nil #'unknown option', 'invalid value' or 'not available' when ok is false.
+function SetGameInterfaceOption(option, value) end
 
 --- Turns the game's idle camera on or off for the local player.
 --- Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.

@@ -46,7 +46,8 @@ even when the position error is small.
 For F7, run `--lanes jump` alone and keep the bot in view. Check the `jump test:` lines for animation,
 rise and horizontal travel on at least 12 jumps. Compare the rise with the bot's 0.55 m arc and check both
 feet leave the ground without the copy running forward. Mark idle-camera intervals separately because the
-game may stop animating the ped off screen. Use `--lanes runjump` separately for moving takeoffs.
+game may stop animating the ped off screen. Use `--lanes runjump` separately for moving takeoffs:
+`retries` counts the times the copy was told again, and `animation after` when it started (-1: never).
 
 `tools/synctest_report.py <vimp.log>` turns the log of a game that watched the bots into one row per lane: how far
 each copy was from its pose, how far behind it was drawn, jumps played, getting out, shots shown, and how still each
@@ -60,16 +61,17 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | ID | Lane | What the observer must verify |
 | --- | --- | --- |
 | F1 | `turn` | The copy changes heading in place without translating or changing gait. |
+| F1 | two players | One walks a few steps, stops and stands for 20 s, facing another way than they came; also just out of a car, and aiming. Their copy walks to the spot, stops and turns, and stays. The log says `settle:` and `off` stays under 0.4 m while `sent 0.0 m/s still`. |
 | F2 | `gait` | The copy walks, runs, sprints and brakes to a stop in order (the bot speeds up and brakes as a player does) without sliding past the endpoints. |
 | F3 | `stopturn` | It brakes to a stop at the same point, turns 180° in place, runs back and stops, then steps to the side and back (the strafe), without snapping. |
-| F14 | `injured` | Limp appears on the injured leg and is cleared on the healthy leg. |
+| F14 | `injured` | Limp appears on the injured leg and is cleared on the healthy leg. With a second player: they jump out of a fast car and heal; their copy walks as they do (`combat: ... its copy limped by itself`). |
 | F15 | `teleport` | The copy alternates between the ends of the lane, with no intermediate path drawn. |
 | C2 | `shoot` | Each scheduled shot in the clip produces one remote firing animation, flash and audible shot. |
 | C8 | `reload` | It aims down its lane and fires a few rounds, lowers the pistol and reloads: the reload is visible (a copy with a full clip plays none, so the bot fires first). |
 | D2 | `doors` | On a compatible model, each of the six slots opens and closes on its own. Observe a full 48 s loop after seating. With `--open-doors` the bot also moves the trunk of the cars within 12 m, and a door you move on its car stays as you left it. |
 | D5 | `hazards` | Left indicator, right indicator and hazard lights blink on the right sides of the copy, and go off. Needs a model with indicator lights. |
 | V5 | `burnout` | The car stands 4 s, then 8 s with the throttle against the brake: the driven wheels spin and smoke, and the car stays where it is. Stand within about 20 m. |
-| D4 | `lights` | The parked copy cycles off → low beams → high beams → off (use a dark test site). |
+| D4 | `lights` | The parked copy cycles off → low beams → high beams → off (use a dark test site). A plane's and a helicopter's lights for flying need a second player: they take off, fly low, raise the gear, press the light button and land; the `veh lights: our aircraft` lines of their log and `the copy of an aircraft` of ours say which light changed. |
 | D8 | `engine` | The parked copy matches the engine state through on, off and on again. |
 | D10 (health/repair only) | `vehhealth` | The copy takes body and engine health separately and returns to full. Smoke/fire is a separate check. |
 | D11 (door only) | `detach` | On a compatible model, door slot 0 detaches and is restored by repair. Dents and bumpers are not covered. |
@@ -80,7 +82,8 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | X2 | none: `vimp-bot --scenario ram --server <ip:port>` | No game needed: pairs of bots, one drives into the other's parked car at 10, 20 and 35 m/s, with 40 and 200 ms of ping. The `before` rounds must say the car was the driver's before the touch, and it ends with `ram: ok`; the `touch` rounds ask at the touch, to compare. The server logs `... is about to hit it (N m away, closing at N m/s)`. In a game: drive into another player's parked car; `vimp.log` says `push: our car is about to hit vehicle N ...` and the car is thrown in both games. |
 | W13 | none: `vimp-bot --scenario props --server <ip:port>` | No game needed: bots that share three props, slide one 10 m, take one in the hand and put it down (L3), delete one, and leave, with 0 to 200 ms of ping; one joins later and one is an older game, which must be sent nothing. It ends with `props: ok`. In a game: a client script's `CreateObject('prop_bench_01a', x, y, z, true)`; the other player sees the bench there, solid; `vimp.log` says `props: #1 (0x..) shared` in one and `props: #1 of player N .. shown` in the other. |
 | L3 | none: `vimp-bot --scenario props`, as W13 | In a game: a client script makes a prop with `isNetwork` true and attaches it to its player's hand: `local ped = PlayerPedId()`, then `AttachEntityToEntity(prop, ped, GetPedBoneIndex(ped, bone), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, true, true, false, true, 1)`. The other player sees it in the same place of the hand, walking, driving and after the player respawns; `DetachEntity(prop, true, true)` leaves it on the ground in both. `vimp.log` of the other says `props: #1 of player N is held by N (bone ..)`. |
-| D17 | `dirt` | Dirt goes from 0 to 7 to 15 to 0 (of 15), without a model or paint change. |
+| D17 | `dirt` | Dirt goes from 0 to 7 to 15 to 0 (of 15) and mud from 0 to 5 to 15 to 0, without a model or paint change. |
+| V2 | none: two players | One sits at the wheel, the other pulls them out, and the first goes straight for the wheel again, before the other sits. The first ends in a passenger seat, or on foot in a car with no other seat, never at the wheel of a car the other drives. In `vimp.log`: `seat: refused: we get into free seat N of vehicle ... instead`; `seat clash:` only when that did not hold. |
 | V4 | `carride` | Back at the near end, the copy starts getting out about 1.3 s before its bot is out (`MB_LEAVING`), not once it is out, and does not sit back down. |
 | V10 | `park` | Its car, parked tilted as on a slight slope (pitch 0.064, roll -0.011 rad) with no one in it for 20 s, stands still on flat ground: no rocking, no creeping off and pulled back. In `vimp.log`, its `car N: off its pose` lines stay under 0.3 m and `rotation written` near 0 %. |
 | V13 | none: `vimp-bot --scenario tow --server <ip:port>` | No game needed: a bot tows a trailer, one that touches it must not get it, another takes the wheel and gets it, with 0 to 200 ms of ping; it ends with `tow: ok`. In a game: back a truck into a trailer until it hooks, and drive. The other player sees the trailer behind it, turning with it, without shaking. Get out and let them drive: the trailer goes with them. Unhook it: it stays where it is for both. `vimp.log` says `tow: our truck N tows trailer M` in one and `tow: truck N tows trailer M` in the other. **Tow truck:** with one game, `vimp-bot --scenario hook --for <player> --car-model <a tow truck's>` drives one with a car on its hook near you, then leaves you the wheel. With two: hook a parked car and drive off, stop, turn. The other player sees it behind the truck with its nose up, also while it stands, and the truck's arm raised (not lowered). Change drivers: the car stays on the hook. Let it go: it lies flat on its wheels for both. Hook a car the other player sits in at the wheel: the truck lets go of it. `vimp.log` says `has vehicle M on its hook` in both; no `faulted` line. |
@@ -133,6 +136,9 @@ Look for a pitch step and for the nose swinging as the copy leans in or straight
 Cross the prediction limit in a bend and while a distant bike is still being carried.
 Check for a jump across the remaining gap and an extra hop by the copy on the kerb.
 Check wheelies, stoppies and pedalling on both clients.
+Ride fast over rough ground, kerbs and small jumps for a minute. The rider's copy must stay on the bike; look for
+"seat keep:" lines in the watcher's log, which say when it came off. Then fall off on purpose: the copy must fall too.
+Sit in a car on fire without getting out: the copy must stay in as well, until its player leaves or it blows up.
 
 ## Freeroam: a resource's scripted camera
 
@@ -210,6 +216,7 @@ communication is not covered.
 | S14/S15 | `set vimp_worldsync on` (`set vimp_parked_max 16` tunes it) | off | `traffic:` | Parked cars shared up to `vimp_parked_max`; entering one matches existing entity |
 | T3 | `set vimp_worldsync on` | off | `traffic:` | A gets into a parked car near B and drives off: B sees one car leave, none stays behind (`traffic: we got into parked car N we shared`). B gets into a parked car of A's: the server logs `a player's car now, no longer traffic`; B walks off and A, near it, takes it over like any player's car |
 | T1/T2 | `set vimp_worldsync on` | off | `veh state: the street's` | At night A and B look at the same traffic car and the same parked car: same paint, same lights. B shoots a window and a tyre of a car A shares: they break in A's game, and A's log says `veh state: the street's vehicle N sent` |
+| T5 | always on | on | `traffic lights:` (only when they could not be shared) | A and B stand at one junction: every light changes for both at the same moment. A opens the pause menu for a while and closes it: still the same. |
 | T7 | `set vimp_worldsync on` | off | `traffic:` | Two players, far apart, walk together on a street with parked cars and traffic. The higher id sees its own cars go and the other's take their place (`traffic: player N shares cars too and has the lower id`); no two cars on the same parking spot, no car twice on the road. Walk apart again: each game fills its own area |
 | S16 | `set vimp_traffic_handover on` | `off` | `traffic:` | Owner drives away; nearby player takes over traffic vehicle |
 
@@ -260,7 +267,7 @@ communication is not covered.
 | #120 | `vimp_big_map_key`, `vimp_map_reveal` | not set: M, and no fog in a new game | `map:` | In a new game M opens the whole map with no fog, and M again closes it (`map: asked to close`, and no `map: still open` after it). `set vimp_big_map_key K` moves it to K, `none` turns it off. With `--save` the player's own fog stays. Measure the frame rate as the map opens |
 | V6 | `set vimp_car_predict_ms 300` to tune it (`0`..`500`) | `300` | `car N: drawn` | Two players drive side by side at speed, then one pulls ahead, takes a bend and brakes hard. On each screen the other car is where its driver sees it (side by side is side by side, not a car length behind) and moves smoothly, with no lurch when a pose comes: `car N: drawn ... ms past its newest pose, ... ms behind the present` says about 0 ms behind on a normal line, and its steps eased in stay under a metre or two. Over a bad line (or a lost second) the car brakes to a stop, then is eased to where it is, not thrown there |
 | S24–S26 | always on | on | `polish:` | Ride bike, boat, heli/plane with 2 players |
-| F10 | always on | on | `stance:` | Get knocked down (a car, a blow, a fall that ragdolls you): the copy falls too and gets up when you do, where you are (`goes down (ragdoll)`, `is down`, `gets up`, `got up with the game's animation`) |
+| F10 | always on | on | `stance:` | Get knocked down (a car, a blow, a fall that ragdolls you): the copy falls too and gets up when you do, where you are (`goes down (ragdoll)`, `is down`, `gets up`, `got up with the game's animation`). Out of a fast car it slides beside you (`slid for a while: ... pulled along`). It gets up beside you, not some metres off (`got up ...: 0.x m off now, y m glided`) |
 | F9 | always on | on | `fall:` / `stance:` | Walk or run off a ledge or a roof (one storey, then higher): the copy falls from where you are and lands on its feet or rolls with you, not lying down (`falls: ...`, `its copy falls itself`, `lands (... s falling)`); if you ragdoll, it goes down with you. Your own log says `motion: ours falls` when your game tells the fall |
 | S27 / D11 | always on | on | `deformation:` / `polish:` | [Test dents across ownership changes and reconnects](#vehicle-deformation-d11). Check detached parts separately. |
 | S28 | always on | on | `polish:` | Held props / hair / overlays synced |

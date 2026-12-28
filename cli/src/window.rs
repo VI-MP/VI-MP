@@ -592,7 +592,7 @@ fn manual_addr(host: &str, port: &str) -> Result<String, String> {
 ///
 /// The masterlist's servers are only listed (and asked) while the Public tab is open (`public_open`); else
 /// only how many there were last time is sent, for the tab.
-/// One of the client's files (vimp.asi, its loader) in a word, as client_state says it: ready, missing
+/// One of the client's files (vimp.dll, its loader) in a word, as client_state says it: ready, missing
 /// (Connect installs it), other (Connect updates it), changed (not from this release) or absent (not beside
 /// vimp.exe either, so Connect cannot install it).
 fn client_part(word: &str, fixable: bool) -> &'static str {
@@ -849,7 +849,7 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
     let client = match &rt {
         Ok(rt) => {
             let st = crate::client_state(ctx, rt);
-            for (i, label) in ["vimp.asi", "loader"].iter().enumerate().take(st.len()) {
+            for (i, label) in [crate::CLIENT, "loader"].iter().enumerate().take(st.len()) {
                 let (_, w, fixable) = st[i];
                 parts.push(format!("{{\"name\":{},\"state\":{}}}", jstr(label), jstr(client_part(w, fixable))));
             }
@@ -865,7 +865,7 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
             };
             // The loader, when the layer needs one, is part of the same line.
             let loader = if rt.loader { format!(" · loader {}", word(1)) } else { String::new() };
-            Some(format!("vimp.asi {}{loader}", word(0)))
+            Some(format!("{} {}{loader}", crate::CLIENT, word(0)))
         }
         Err(_) => None,
     };
@@ -1028,7 +1028,7 @@ fn settings_json(ctx: &Ctx) -> String {
 
 /// The client's settings the in-game menu (F2) has too, with the client's defaults (chat, the player list, name
 /// tags and blips are not here: the server's resources decide them). The launcher writes them
-/// to larp\mods\vimp.ini, and a running game picks the change up within a second.
+/// to the client's vimp.ini, and a running game picks the change up within a second.
 const GAME_SETTINGS: [(&str, &str); 30] = [
     ("debug", "0"),
     ("tag_range", "150"),
@@ -1065,9 +1065,9 @@ const GAME_SETTINGS: [(&str, &str); 30] = [
     ("car_copies_max", "256"),
 ];
 
-/// The client's vimp.ini: in the mods folder of the game layer the launcher plays with.
+/// The client's vimp.ini (clientdata.rs); None while there is no game layer to play with.
 fn game_ini(ctx: &Ctx) -> Option<std::path::PathBuf> {
-    ctx.runtime(None, None).ok().map(|rt| rt.mods.join("vimp.ini"))
+    ctx.runtime(None, None).ok().map(|rt| crate::clientdata::current_ini(&rt))
 }
 
 /// Checks one in-game setting; the value as it goes in vimp.ini.
@@ -2683,6 +2683,7 @@ impl Host {
         match result {
             // `updating` stays set: this process is the old version now, and must not check or install again.
             Ok(_) => {
+                crate::hand_back_settings(&Ctx::load());
                 after();
                 self.restart()
             }
@@ -3059,13 +3060,19 @@ impl Host {
                     let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     parts.push(diag::Part::new(n, p));
                 }
-                for p in diag::newest(&rt.mods, "", ".log", 6) {
-                    let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    parts.push(diag::Part::new(format!("mods-{n}"), p));
+                // The client's own (clientdata.rs), and in mods the other mods' and an older client's.
+                let data = crate::clientdata::dir(&rt);
+                summary.push_str(&format!("Client's files: {}\n", data.display()));
+                for (from, dir) in [("client", &data), ("mods", &rt.mods)] {
+                    for p in diag::newest(dir, "", ".log", 6) {
+                        let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        parts.push(diag::Part::new(format!("{from}-{n}"), p));
+                    }
                 }
-                parts.push(diag::Part::new("mods-vimp.ini", rt.mods.join("vimp.ini")));
+                let ini = crate::clientdata::current_ini(&rt);
+                parts.push(diag::Part::new("client-vimp.ini", ini.clone()));
                 // The client's log of the last start (vimp.log, or vimp-<name>.log), for why a player saw the prologue.
-                let client = diag::newest(&rt.mods, "vimp", ".log", 8)
+                let client = diag::newest(ini.parent().unwrap_or(&data), "vimp", ".log", 8)
                     .into_iter()
                     .find(|p| {
                         let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();

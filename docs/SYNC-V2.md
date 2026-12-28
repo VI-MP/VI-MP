@@ -74,7 +74,7 @@ take FiveM's *architecture* and drive it with what we can reach: natives.
   (docs/PROTOCOL.md).
 - A server with no socket inside (`server/src/lib.rs`).
 - The protocol client in Rust (`proto/src/client.rs`), used by vimp-bot.
-- The C++ copy (`client/wire.h`), used by vimp.asi.
+- The C++ copy (`client/wire.h`), used by vimp.dll.
 - Tests:
   - `cargo test`: 30+ tests.
   - Replaying a real recording through the server with 30 % loss: about 3 cm average error, 15 cm

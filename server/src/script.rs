@@ -6165,14 +6165,16 @@ mod tests {
                         return n + 1;
                     });
                     RegisterCommand('jscmd', (src, args, raw) => console.log(`cmd ${src} ${args.join(',')} ${raw}`), false);
-                    let ticks = 0;
-                    setTick(() => { ticks++; });
-                    setTimeout(() => {
-                        console.log(`timer ticks ${ticks > 0} players ${JSON.stringify(getPlayers())}`);
-                        GlobalState.fromjs = { n: 7 };
-                        Player(7).state.set('job', 'police', true);
-                        console.log(`state ${GlobalState.fromjs.n} ${Player(7).state.job}`);
-                    }, 50);
+                    // Node's timer can fire before Rust drives the first tick on a busy runner.
+                    const firstTick = setTick(() => {
+                        clearTick(firstTick);
+                        setTimeout(() => {
+                            console.log(`timer players ${JSON.stringify(getPlayers())}`);
+                            GlobalState.fromjs = { n: 7 };
+                            Player(7).state.set('job', 'police', true);
+                            console.log(`state ${GlobalState.fromjs.n} ${Player(7).state.job}`);
+                        }, 50);
+                    });
                     on('playerConnecting', (name, setKickReason, deferrals) => {
                         deferrals.defer();
                         deferrals.update(`checking ${name}`);
@@ -6234,7 +6236,7 @@ mod tests {
         assert!(!seen.iter().any(|x| x.contains("local source 7")), "{seen:#?}");
         assert!(has("[j] cmd 0 one,two jscmd one two"), "{seen:#?}");
         assert!(has("[b] js later 2"), "{seen:#?}");
-        assert!(has(r#"[j] timer ticks true players ["7"]"#), "{seen:#?}");
+        assert!(has(r#"[j] timer players ["7"]"#), "{seen:#?}");
         assert!(has("[j] state 7 police"), "{seen:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::ClientEvent { target: 7, name, .. } if name == "j:reply")), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::State { bag, key, .. } if bag == "global" && key == "fromjs")), "{out:#?}");

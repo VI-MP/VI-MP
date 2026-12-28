@@ -276,7 +276,17 @@ bool build(const uint8_t* original, size_t size, const std::vector<Page>& pages,
     Node* entry_template = game_list ? rbf::find_named(*game_list, kGameItems[0]) : nullptr;
     if (entry_template == nullptr) return fail(error, "Game's subscreen has no Save entry");
     const Node game_template = *game;
-    const Node item_template = *entry_template;
+    Node item_template = *entry_template;
+    // VI:MP: Save is off while the game does not let the player save, and a copy of it would be off with it (Disconnect
+    // and Quit the game then did nothing). Ours are always on.
+    if (Node* requests = item_template.child("BindingSet") ? item_template.child("BindingSet")->child("LinkRequests") : nullptr)
+        requests->children.erase(std::remove_if(requests->children.begin(), requests->children.end(),
+                                                [](const Node& c) {
+                                                    const Node* member = c.child("MemberPath");
+                                                    const Node* path = member ? member->child("Path") : nullptr;
+                                                    return path != nullptr && path->text() == "Enabled";
+                                                }),
+                                 requests->children.end());
     const Node hidden_template = *main_hidden;
 
     // The Mods subscreen, with one subscreen per page inside it. The game keeps

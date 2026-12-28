@@ -32,20 +32,24 @@ int main() {
         bool unique = true, inside = true, valid = true;
         for (size_t i = 0; i < kCount; ++i) {
             if (kSettings[i].at >= kSettingsSize) inside = false;
-            if (kSettings[i].off > kMaxValue) valid = false;
+            if ((kSettings[i].off != kNo && kSettings[i].off > kSettings[i].last) || (kSettings[i].on != kNo && kSettings[i].on > kSettings[i].last) ||
+                kSettings[i].last > kMaxValue)
+                valid = false;
             for (size_t j = i + 1; j < kCount; ++j)
-                if (kSettings[i].at == kSettings[j].at) unique = false;
+                if (kSettings[i].at == kSettings[j].at || !std::strcmp(kSettings[i].name, kSettings[j].name)) unique = false;
         }
-        check(unique, "each setting is in the table once");
+        check(unique, "each setting and each name is in the table once");
         check(inside, "each setting is inside the settings block");
-        check(valid, "each off value is one the settings have");
+        check(valid, "each value is one the settings have");
         bool everyPack = true;
         for (int p = 0; p < kPackCount; ++p)
             if (!countOff(static_cast<uint8_t>(1u << p))) everyPack = false;
         check(everyPack, "every pack has settings");
         size_t sum = 0;
         for (int p = 0; p < kPackCount; ++p) sum += countOff(static_cast<uint8_t>(1u << p));
-        check(sum == kCount && countOff(0x1F) == kCount, "every setting is in exactly one pack");
+        size_t packed = 0;
+        for (const Setting& s : kSettings) packed += s.pack != Pack::None;
+        check(sum == packed && countOff(0x1F) == packed, "every setting is in at most one pack");
         bool names = true;
         for (int p = 0; p < kPackCount; ++p)
             if (std::string(kPackConvar[p]).rfind("vimp_game_", 0) != 0) names = false;
@@ -91,6 +95,80 @@ int main() {
         std::memcpy(copy, g_block, sizeof copy);
         check(!h.apply(g_block, 0x1F) && !h.any() && std::memcmp(copy, g_block, sizeof copy) == 0,
               "a value the settings never have: nothing is written");
+    }
+    {
+        playerDefaults();
+        g_block[0x334] = 2;
+        uint8_t copy[kSettingsSize];
+        std::memcpy(copy, g_block, sizeof copy);
+        const uint8_t packs = bit(Pack::Controls) | bit(Pack::Navigation);
+        Hold h;
+        Own own;
+        check(h.apply(g_block, packs), "a server turns two packs off");
+        own.follow(g_block, h);
+        const std::string file = own.text();
+        check(own.any() && file.find("3F1 1 1\n") != std::string::npos && file.find("330 1 4\n") != std::string::npos, "the player's own values are written down");
+        check(file.find("334") == std::string::npos, "one the player had off is not");
+
+        // The game saved the block as it was held, and starts again with it.
+        Own again;
+        again.read(file);
+        check(again.text() == file, "the file reads back as written");
+        check(again.giveBack(g_block) > 0 && std::memcmp(copy, g_block, sizeof copy) == 0, "saved as off: the next start gives them back");
+        Hold h2;
+        check(h2.apply(g_block, 0), "no server");
+        again.follow(g_block, h2);
+        check(again.text() == file, "kept until a start finds them saved");
+        g_block[0x3F1] = 0;
+        again.follow(g_block, h2);
+        check(again.text().find("3F1") == std::string::npos && again.any(), "the player turns one off: that one is forgotten");
+
+        std::memcpy(g_block, copy, sizeof copy);
+        Own saved;
+        saved.read(file);
+        check(saved.giveBack(g_block) == 0 && !saved.any() && std::memcmp(copy, g_block, sizeof copy) == 0, "saved as the player's own: nothing to do, forgotten");
+        Own bad;
+        bad.read("junk\n3F1 9 1\n999 1 1\n3F1 0 1\n330 0 10\n\n3F0 1");
+        check(bad.text() == "3F0 1 1\n", "lines that are no setting are skipped; two fields are the packs' Off");
+    }
+    {
+        playerDefaults();
+        const size_t compass = Asks::find("compass"), size = Asks::find("minimap_size");
+        check(compass < kCount && size < kCount && Asks::find("radar") == kCount, "options are found by name");
+        check(Asks::allowed(compass, 2) && !Asks::allowed(compass, 3) && !Asks::allowed(size, -1) && Asks::allowed(size, 1), "only values an option has");
+        uint8_t copy[kSettingsSize];
+        std::memcpy(copy, g_block, sizeof copy);
+        Asks asks;
+        Hold h;
+        Own own;
+        const uint8_t nav = bit(Pack::Navigation);
+        auto step = [&](uint8_t packs) {
+            const bool ok = h.apply(g_block, Want(packs, &asks));
+            own.follow(g_block, h);
+            return ok;
+        };
+        asks.set("a", size, 1);
+        check(step(0) && g_block[0x33C] == 1 && g_block[0x334] == copy[0x334], "one option held, the others left");
+        g_block[0x33C] = 0;
+        check(step(0) && g_block[0x33C] == 1, "changed by the player while held: back at once");
+        asks.set("b", compass, 0);
+        check(step(nav) && g_block[0x334] == 0 && g_block[0x330] == 2, "an option asked for comes before its pack");
+        asks.set("a", compass, 1);
+        check(step(nav) && g_block[0x334] == 1, "the latest to ask wins");
+        asks.ownerStopped("a");
+        check(step(nav) && g_block[0x334] == 0 && g_block[0x33C] == copy[0x33C], "a resource stops: what it held goes, the other's stays");
+        asks.drop("b", compass);
+        check(step(nav) && g_block[0x334] == 2, "let go: the pack again");
+        const std::string file = own.text();
+        check(file.find("33C 0 2\n") != std::string::npos, "a size a server set is written down too");
+        uint8_t saved[kSettingsSize];
+        std::memcpy(saved, copy, sizeof saved);
+        saved[0x33C] = 1;
+        saved[0x334] = 1;
+        Own again;
+        again.read(file);
+        check(again.giveBack(saved) == 2 && std::memcmp(copy, saved, sizeof saved) == 0, "saved at any value a server held: given back");
+        check(step(0) && !h.any() && std::memcmp(copy, g_block, sizeof copy) == 0, "nothing asked: as before");
     }
     std::printf(g_fail ? "gamehud_test: %d failed\n" : "gamehud_test: all passed\n", g_fail);
     return g_fail ? 1 : 0;

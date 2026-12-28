@@ -169,6 +169,35 @@ int main() {
         check(moveClass(0.2f) == 0 && moveClass(0.35f) == 1 && moveClass(2.39f) == 1 && moveClass(2.4f) == 2, "aim run: still < 0.35, walk < 2.4, run");
         check(classBlend(0) == 0.0f && classBlend(1) == 1.0f && classBlend(2) == 2.0f, "aim run: order blend ratio 0, 1 or 2");
         check(heldBlend(-1) == 0.0f && heldBlend(3.0f) == 2.0f && heldBlend(1.4f) == 1.4f, "aim run: held blend ratio clamped 0..2");
+        // A copy that takes 0.8 s to set off, its player walking on and sweeping its aim (an order due every 200 ms).
+        auto setsOff = [](bool asBefore) {
+            uint64_t given = 0;
+            int tries = 0;
+            for (uint64_t t = 0; t < 6000; t += 16) {
+                const uint64_t since = t - given;
+                if (since >= 800) return t;
+                const bool due = since >= 200;
+                if (asBefore ? (due || since > 300) : walkAgain(0.0f, since, tries, 0.95f, due)) given = t, ++tries;
+            }
+            return uint64_t{6000};
+        };
+        check(setsOff(true) == 6000 && setsOff(false) < 1200, "aim walk: left to set off, it goes; told again and again, it never does");
+        check(!walkAgain(0, 300, 0, 1, true) && walkAgain(0, 301, 0, 1, false), "aim walk: one that stands is told again once after 300 ms");
+        check(!walkAgain(0, 1300, 1, 1, true) && walkAgain(0, 1301, 1, 1, false), "aim walk: ... and then only after 1.3 s");
+        check(walkAgain(0, 200, 1, 0.1f, true), "aim walk: at once when its player goes the other way");
+        check(walkAgain(1.2f, 200, 1, 0.9f, true) && !walkAgain(1.2f, 900, 0, 1, false), "aim walk: one that goes: as due");
+        check(aimTurnMinMs(0) == gait::kSetOffMs && aimTurnMinMs(1) == kRunMinMs, "aim walk: a turn of the aim waits for it to set off");
+        check(staysPut(true, true, 3) && staysPut(true, false, 0.5f) && !staysPut(true, false, 0.9f) && !staysPut(false, true, 0),
+              "stays put: until its player has walked off");
+        {
+            // Its player walks and fires every 120 ms, the copy still in its standing aim with a shot of its own under way.
+            State w;
+            const float at[3] = {10, 0, 0}, from[3] = {0, 0, 0};
+            decide(w, true, at, false, false, from, 1000);
+            w.fired = 1100;
+            check(decide(w, true, at, true, false, from, 1200) == NONE, "decide: walking off: its last shot still leaves");
+            check(decide(w, true, at, true, false, from, 1250) == AIM_WALK && w.walking, "decide: ... and it goes 150 ms after it");
+        }
         check(!runOrderDue(1, 1, 0.0f, true, 99), "aim run: never within 6 frames, whatever changed");
         check(!runOrderDue(1, 1, 0.99f, false, 1000), "aim run: a small turn does not renew it");
         check(runOrderDue(2, 1, 1.0f, false, 100), "aim run: a class change renews it");

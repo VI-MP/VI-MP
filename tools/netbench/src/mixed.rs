@@ -1,4 +1,4 @@
-//! `--pings`: players on different lines in one server, each remote drawn as `vimp.asi` draws it.
+//! `--pings`: players on different lines in one server, each remote drawn as `vimp.dll` draws it.
 //!
 //! The other runs give everyone the same line and draw every remote a delay behind. A game does not: it aims a car at
 //! where its driver is *now*, carried past its newest pose (client/vimp.cpp `carTime`, client/interp.h `carryOn`), and

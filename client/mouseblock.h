@@ -161,7 +161,7 @@ inline std::string reason(bool pageHasCursor, const std::string& blockedBy) {
 }
 
 // What a hook calls in place of an import entry of GetRawInputData or GetRawInputBuffer that holds `held`: user32's
-// own function `real` when the entry holds it, or holds an older vimp.asi's hook (`olderClient`, importhook.h: its
+// own function `real` when the entry holds it, or holds an older client's hook (`olderClient`, importhook.h: its
 // state is nobody's now); else what another mod put there before us (Kerosene points VODKA's GetRawInputData at a stub
 // of its own), so that mod goes on seeing the reads. 0: the entry is left alone (empty, or ours already).
 inline uintptr_t nextFor(uintptr_t held, uintptr_t real, uintptr_t hook, bool olderClient) {
@@ -197,7 +197,7 @@ void step(bool pageHasCursor, const std::string& blockedBy, uint64_t now);
 // GetAsyncKeyState for the game, from keyfilter::hook (phone.h): whether a mouse button the game asked about must read
 // "up". `caller` is the game's return address, for the log's first line about this route.
 bool hideButton(int vk, SHORT real, void* caller);
-// vimp.asi unloads while the game goes on: every import pointed at the hooks goes back to what it held (user32's, or
+// vimp.dll unloads while the game goes on: every import pointed at the hooks goes back to what it held (user32's, or
 // another mod's hook).
 void restore();
 

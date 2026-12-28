@@ -1411,6 +1411,25 @@ fn weapon_shots_and_health() {
     }
 }
 
+/// A shot from a vehicle's own weapon says which, and which way, after what a SHOOT had: the server passes it whole, and
+/// who reads only the point has it as before.
+#[test]
+fn a_vehicle_weapons_shot_passes_whole() {
+    let mut w = World::new(Conditions::bad(0.30), 1);
+    let (a, b) = (w.add("Ana"), w.add("Beto"));
+    let ida = w.id(a);
+    w.run(1000, |w| w.walk(a, at(0.0)));
+    let told = vimp_proto::shot_vehicle([3.0, 20.0, 1.0], 4, 0x1234_5678, [0.0, 1.0, -0.5]);
+    let l = w.local(a);
+    w.cl[a].event(ida, EVENT_SHOOT, told.clone(), l);
+    w.run(3000, |w| w.walk(a, at(0.0)));
+    let came: Vec<&Vec<u8>> = w.cl[b].events.iter().filter(|e| e.0 == ida && e.2 == EVENT_SHOOT).map(|e| &e.3).collect();
+    assert_eq!(came, [&told]);
+    assert_eq!((told.len(), told[12]), (23, 4));
+    assert_eq!(&told[13..], [0x78, 0x56, 0x34, 0x12, 0, 0, 0xFF, 0x7F, 0x00, 0xC0]);
+    assert_eq!(read_shot(came[0]), Some([3.0, 20.0, 1.0]));
+}
+
 /// A late observer needs the current weapon, not its past shots. The continuous
 /// witness proves that those shots really traversed the relay. After the join,
 /// both observers must receive the new shots exactly once and in order.
@@ -3064,6 +3083,21 @@ mod handover {
         w.run(10_000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
         assert_eq!(w.core.seat_holder(car, 0), None);
         assert_eq!(w.cl[a].seats.get(&(car, 0)), None);
+    }
+
+    /// Staging, 2026-12-26: the game of who had just taken the wheel asked for it once more, and 10 s later the seat was
+    /// free with them driving.
+    #[test]
+    fn asking_again_for_the_seat_it_sits_in_does_not_free_it_later() {
+        let xs = [0.0, 4.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 6, &xs);
+        let ida = w.id(ids[0]);
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!(w.core.seat_holder(car, -1), Some(ida));
+        w.cl[ids[0]].request_seat(car, -1, true);
+        w.run(12_000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!(w.core.seat_holder(car, -1), Some(ida), "still at the wheel");
+        assert_eq!(w.cl[ids[1]].seats.get(&(car, -1)), Some(&ida), "and the others see it so");
     }
 
     #[test]
@@ -5860,6 +5894,33 @@ fn traffic_claims_expand_vehicle_quota() {
     }
     w.run(800, |w| w.walk(a, at(0.0)));
     assert_eq!(w.cl[a].mine.len(), 22, "all 22 traffic/vehicle claims accepted");
+}
+
+/// A player whose limit is full of shared traffic still gets an entity for the car they get into (the others saw them
+/// ride on nothing), and what is refused after that is said in the log.
+#[test]
+fn own_car_fits_past_shared_traffic() {
+    use vimp_proto::{blob, ENTITY_VEHICLE};
+    let mut w = World::new(Conditions::PERFECT, 47);
+    w.core.cfg.worldsync = true;
+    w.core.cfg.traffic_max = 2;
+    w.core.cfg.parked_max = 2;
+    let a = w.add("Ana");
+    w.run(400, |w| w.walk(a, at(0.0)));
+    w.cl[a].send_blob(blob::KIND_HELLO_TRAFFIC, &[]);
+    w.run(400, |w| w.walk(a, at(0.0)));
+    for i in 1..=30u16 {
+        w.cl[a].claim(0x5000 + i, ENTITY_VEHICLE);
+    }
+    w.run(800, |w| w.walk(a, at(0.0)));
+    assert_eq!(w.cl[a].mine.len(), 20, "shared traffic stops at the limit");
+    assert!(!w.core.log.iter().any(|l| l.starts_with("claim:")), "and quietly");
+    for i in 1..=17u16 {
+        w.cl[a].claim(i, ENTITY_VEHICLE);
+    }
+    w.run(800, |w| w.walk(a, at(0.0)));
+    assert_eq!(w.cl[a].mine.len(), 36, "cars they get into still fit, 16 of them");
+    assert!(w.core.log.iter().any(|l| l.starts_with("claim:") && l.contains("36 of 36")), "{:?}", w.core.log);
 }
 
 /// basic-gamemode and spawnmanager run on the client, where no test starts them: their manifest loads and every

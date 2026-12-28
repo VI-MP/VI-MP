@@ -1,5 +1,6 @@
 // A small ViceHook.dll of VI:MP's own, for the programs that still ask a release for a file of that name: VI:MP's
-// macOS app up to 0.3.x refuses a release without it, and a launcher up to 0.3.x copies it beside vimp.asi. It is not
+// macOS app up to 0.3.x refuses a release without it, and a launcher up to 0.3.x copies it beside vimp.asi (the same
+// file as vimp.dll, under the name those know). It is not
 // ViceHook: all it does is load the vimp.asi beside it, since larp and its forks leave the .asi files beside a
 // ViceHook.dll to it. A launcher from this version on never installs it. To be dropped once those are gone.
 #include <windows.h>

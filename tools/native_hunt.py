@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Find which GTA VI natives an action uses, from the client's native tracer (docs/NATIVE-HUNT.md).
 
-vimp.asi hooks every native handler and, from the native console (the key left of 1), logs the game scripts' own calls to
-vimp-trace.log beside vimp.asi:
+vimp.dll hooks every native handler and, from the native console (the key left of 1), logs the game scripts' own calls to
+vimp-trace.log in the client's data folder:
   trace count 10     counts every native's calls for 10 s (do the action meanwhile)
   trace 0xID         logs each distinct call of that native: arguments, result, script thread
 This tool reads that log:
@@ -11,7 +11,7 @@ This tool reads that log:
       the count sessions in the log, numbered
   python tools/native_hunt.py diff vimp-trace.log --base 1 --action 2 [--run vimp-natives.run]
       the natives the action used that the base (standing still) did not, or used far more; unnamed ones first.
-      --run writes `trace 0xID` lines for the unnamed ones: put the file beside vimp.asi and the console runs it
+      --run writes `trace 0xID` lines for the unnamed ones: put the file in that folder and the console runs it
       (it runs vimp-natives.run each time the file changes), then do the action again to log their arguments.
   python tools/native_hunt.py calls vimp-trace.log [--native NAME_OR_ID]
       the traced calls, by native: how many distinct calls, from which script threads, a few examples
@@ -145,7 +145,7 @@ def cmd_diff(args, by_id, by_name):
         text += f"{args.action} used and session {args.base} did not.\n# Do the action again, then type `untrace`.\n"
         text += "".join(f"trace 0x{nid:016X}\n" for nid in ids)
         Path(args.run).write_text(text, encoding="utf-8")
-        print(f"{args.run}: {len(ids)} `trace` lines (put it beside vimp.asi)")
+        print(f"{args.run}: {len(ids)} `trace` lines (put it in the client's data folder)")
 
 
 def cmd_calls(args, by_id, by_name):

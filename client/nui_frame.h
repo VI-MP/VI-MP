@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "frame_format.h"
 
@@ -226,12 +227,28 @@ inline const char* foundName(Found f) {
 enum class Draw { Frame, Overlay, Window };
 inline const char* drawName(Draw d) { return d == Draw::Frame ? "frame" : d == Draw::Overlay ? "overlay" : "window"; }
 
-// The mode the pages start in. `wantFrame`: frame (vimp.asi always asks for it). `trialMark`: the file
-// left by a session that was trying the frame drawing and never confirmed it (it crashed, froze or was killed while
-// drawing in the game's frame was new): that one stays in the overlay until the file is deleted.
-inline Draw initialMode(bool wantFrame, bool trialMark, std::string& why) {
+// How many sessions in a row may end during their trial of the frame drawing before the pages stay in the overlay. A
+// game closed or crashed for another reason in its first seconds with a page is not the frame drawing's fault.
+constexpr uint32_t kFailedTrials = 3;
+constexpr const char* kTrialsLine = "Trials in a row that did not finish: ";
+
+// The trials counted in the text of the trial file; 1 for a file of an older client, which did not count.
+inline uint32_t trialsIn(std::string_view text) {
+    const size_t at = text.find(kTrialsLine);
+    if (at == std::string_view::npos) return 1;
+    uint32_t n = 0;
+    for (size_t i = at + std::string_view(kTrialsLine).size(); i < text.size() && text[i] >= '0' && text[i] <= '9' && n < 1000; ++i)
+        n = n * 10 + static_cast<uint32_t>(text[i] - '0');
+    return n ? n : 1;
+}
+
+// The mode the pages start in. `wantFrame`: frame (vimp.dll always asks for it). `failed`: how many sessions in a row
+// tried the frame drawing and never confirmed it (they crashed, froze or were killed while drawing in the game's frame
+// was new): after kFailedTrials the pages stay in the overlay until the trial file is deleted.
+inline Draw initialMode(bool wantFrame, uint32_t failed, std::string& why) {
     if (!wantFrame) return why = "the overlay was asked for", Draw::Overlay;
-    if (trialMark) return why = "the last session that tried drawing in the game's frame never confirmed it", Draw::Overlay;
+    if (failed >= kFailedTrials)
+        return why = "the last " + std::to_string(failed) + " sessions that tried drawing in the game's frame never confirmed it", Draw::Overlay;
     return why.clear(), Draw::Frame;
 }
 
@@ -311,7 +328,7 @@ std::string gpuDiagnosticCommand(const std::string& action);
 void disable(uint32_t& gen, uint32_t& front);
 // Takes the interface's picture from ViceHook from now on (after install). False: this ViceHook keeps it in its window.
 bool takeOverlay();
-// vimp.asi is being unloaded (DllMain): the vtables are put back, nothing is released.
+// vimp.dll is being unloaded (DllMain): the vtables are put back, nothing is released.
 void stop();
 
 }  // namespace nuiframe

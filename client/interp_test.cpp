@@ -411,6 +411,22 @@ int main(int argc, char** argv) {
           "leave suspension travel in both directions even when the frame allows a larger step");
     check(interp::bikeRise(-1, .2f, .2f, 2.4f) == 2.5f && interp::bikeRise(3, .2f, .2f, 1) == 3,
           "follow an actual rise without slowing a faster one");
+    {
+        // Its springs taken away each frame, it falls by what gravity adds to the speed it is given.
+        auto sinks = [](float fps, bool lift) {
+            float dz = 0;
+            for (int i = 0; i < static_cast<int>(fps * 3); ++i) {
+                const float vz = lift ? interp::unsink(0, dz) : 0.0f;
+                dz -= (vz - 9.8f / fps) / fps;
+            }
+            return dz;
+        };
+        check(sinks(30, false) > .5f && sinks(60, false) > .4f, "nothing holds it: it sinks");
+        check(sinks(30, true) < .07f && sinks(60, true) < .05f && sinks(144, true) < .035f, "it keeps its height within a few cm");
+        check(interp::unsink(-.3f, .01f) == -.3f && interp::unsink(-.3f, -.2f) == -.3f && interp::unsink(-.3f, 2) == -.3f && interp::unsink(-.3f, NAN) == -.3f,
+              "left alone: at its height, above it, or on another ground");
+        check(interp::unsink(2, .2f) == 2 && interp::unsink(0, .5f) == 1.2f, "never slower than it rises, and gently");
+    }
     check(interp::bikeRise(0, 0, .2f, 1) == 0 && interp::bikeRise(0, .2f, .02f, 1) == 0 &&
           interp::bikeRise(0, .2f, .2f, -1) == 0, "no rise for a flat pitch, a small gap or a descent");
     check(interp::bikeOverspeed(61 * 30, 30) && !interp::bikeOverspeed(35 * 30, 30) &&
@@ -466,6 +482,38 @@ int main(int argc, char** argv) {
 
     check(interp::farToCarry(4, 0, -60) && interp::farToCarry(15, 15, 0), "a car far below us is carried as one far aside");
     check(!interp::farToCarry(4, 0, -5) && !interp::farToCarry(12, 12, 3), "never one next to us");
+    // A copy the game leaves standing, its driver going at `speed`, drawn every `frame` ms: how far behind it gets, and
+    // how often it is put back (car_snap, 15 m) in 5 s. As in updateRemoteVehicle.
+    auto standing = [](float speed, uint64_t frame, int& snaps) {
+        float pose = 0, copy = 0, spot = 0, worst = 0;
+        uint64_t spotAt = 0;
+        bool carried = false;
+        snaps = 0;
+        for (uint64_t now = frame; now <= 5000; now += frame) {
+            pose += speed * frame / 1000.f;
+            const float off = pose - copy;
+            worst = std::max(worst, off);
+            if (carried) {
+                copy = spot = pose;
+            } else if (off > 15.f) {
+                ++snaps;
+                copy = spot = pose;
+                spotAt = now;
+            } else if (std::fabs(copy - spot) <= 0.02f && now - spotAt >= interp::standsMs(speed)) {
+                carried = true;
+                copy = spot = pose;
+            }
+        }
+        return worst;
+    };
+    int snaps = 0;
+    for (uint64_t frame : {14, 20, 29, 33, 40, 50})
+        for (float speed : {5.f, 30.f, 60.f, 90.f, 120.f, 135.f}) {
+            const float worst = standing(speed, frame, snaps);
+            check(snaps == 0 && worst < std::max(4.f, speed * 0.1f) + 2.f * speed * frame / 1000.f, "a copy that stands is carried before it is put back");
+        }
+    check(interp::standsMs(0) == 100 && interp::standsMs(30) == 100 && interp::standsMs(120) == 33 && interp::standsMs(400) == 30,
+          "100 ms up to 40 m/s, less above");
     check(interp::wakeFraction(0, 1, 25) == 1 && interp::wakeFraction(0.01f, 1, 25) == 1, "never overshoot a short gap");
     check(interp::wakeFraction(1.025f, 1, 25) == 1 && interp::wakeFraction(0.4f, 1, 101) == 1 &&
           interp::wakeFraction(0.4f, 1, 0) == 1, "ordinary recovery for large gaps or missing timing");

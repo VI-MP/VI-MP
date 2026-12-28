@@ -31,7 +31,7 @@ const NativeInfo* nativeByName(const std::string& upper);
 const NativeInfo* nativeTable(size_t* count);
 void* nativeHandler(uint64_t id);  // the bound handler (hooks may sit in front of it), or null
 bool nativeHooked(uint64_t id);    // the tick hook is on this native
-const std::wstring& hostDir();       // folder of vimp.asi
+const std::wstring& hostDir();       // the client's data folder (datadir.h)
 extern thread_local bool t_ours;   // set while VI:MP is the caller: the tracer skips those calls
 int cellsOf(const char* type);     // cells a parameter or return type takes
 

@@ -200,6 +200,11 @@ pub fn suite_lanes() -> impl Iterator<Item = Kind> {
 }
 
 pub fn select_lanes(text: &str) -> Result<Vec<Kind>, String> {
+    select_lanes_for(text, false)
+}
+
+/// `partner_given`: the fighting lanes are told who to fight (--fights), so they need no partner lane.
+pub fn select_lanes_for(text: &str, partner_given: bool) -> Result<Vec<Kind>, String> {
     let mut requested = Vec::new();
     for name in text.split(',').map(str::trim) {
         let lane = available_lanes().find(|lane| lane.name() == name)
@@ -210,7 +215,7 @@ pub fn select_lanes(text: &str) -> Result<Vec<Kind>, String> {
         requested.push(lane);
     }
     for (lane, partner) in requested.iter().filter_map(|lane| Some((*lane, lane.partner()?))) {
-        if !requested.contains(&partner) {
+        if !partner_given && !requested.contains(&partner) {
             let (a, b) = (lane.name(), partner.name());
             return Err(format!("the {a} lane needs its {b} partner; select both {a} and {b}"));
         }
@@ -523,6 +528,8 @@ const VS2_SIREN_AUDIO: u8 = 8;
 const VS2_BODY_KNOWN: u8 = 64;
 /// VS2_ENGINE_ON is what the game says of the engine (flags3).
 const VS3_ENGINE_KNOWN: u8 = 4;
+/// The mud follows, as the dirt in 0..15.
+const VS3_MUD_KNOWN: u8 = 128;
 const VEHSTAGE_MS: u64 = 4_000;
 const PARTS_INTACT: [u8; 6] = [0, 0, 0, 0, 250, 250];
 
@@ -535,6 +542,9 @@ struct VehicleStimulus {
     flags2: u8,
     dirt: Option<u8>,
     flags3: u8,
+    mud: u8,
+    /// The lights of a plane or a helicopter for flying (client/vehstate.h, kFlightLow and kFlightNear). 0: not sent.
+    flight: u8,
     label: Option<&'static str>,
 }
 
@@ -550,13 +560,19 @@ impl VehicleStimulus {
             // The body extension follows flags2 when no radio or paint payload is present; flags3 without its first
             // two bits leaves the roof up and does not light the car on fire.
             node.extend_from_slice(&[dirt, self.flags3]);
+            if self.flags3 & VS3_MUD_KNOWN != 0 {
+                node.push(self.mud);
+            }
+            if self.flight != 0 {
+                node.push(self.flight);
+            }
         }
         node
     }
 }
 
 fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimulus {
-    let mut v = VehicleStimulus { parts: PARTS_INTACT, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, label: None };
+    let mut v = VehicleStimulus { parts: PARTS_INTACT, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, mud: 0, flight: 0, label: None };
     let phase = if running { elapsed / VEHSTAGE_MS } else { 0 };
     v.label = Some(match kind {
         Kind::Doors => {
@@ -578,10 +594,12 @@ fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimul
         },
         Kind::Lights => {
             v.flags = VS_LIGHTS_KNOWN;
+            // An aircraft's lights for flying go with them: this car shows none of those, and has to carry them unharmed.
+            (v.dirt, v.flags3) = (Some(0), VS3_ENGINE_KNOWN);
             match phase % 3 {
                 0 => "headlights off",
-                1 => { v.flags |= VS_LIGHTS; "low beams" }
-                _ => { v.flags |= VS_LIGHTS | VS_HIGH_BEAMS; "high beams" }
+                1 => { v.flags |= VS_LIGHTS; v.flight = 1; "low beams" }
+                _ => { v.flags |= VS_LIGHTS | VS_HIGH_BEAMS; v.flight = 3; "high beams" }
             }
         }
         Kind::VehHealth => match phase % 4 {
@@ -603,9 +621,9 @@ fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimul
             _ => { v.parts[2] = 1; v.parts[3] = 1; "tyre slot 0 burst and window slot 0 gone" }
         },
         Kind::Dirt => match phase % 4 {
-            0 | 3 => { v.dirt = Some(0); "dirt 0/15" }
-            1 => { v.dirt = Some(7); "dirt 7/15" }
-            _ => { v.dirt = Some(15); "dirt 15/15" }
+            0 | 3 => { (v.dirt, v.flags3, v.mud) = (Some(0), VS3_MUD_KNOWN, 0); "dirt and mud 0/15" }
+            1 => { (v.dirt, v.flags3, v.mud) = (Some(7), VS3_MUD_KNOWN, 5); "dirt 7/15, mud 5/15" }
+            _ => { (v.dirt, v.flags3, v.mud) = (Some(15), VS3_MUD_KNOWN, 15); "dirt and mud 15/15" }
         },
         Kind::Engine => {
             (v.flags, v.flags2) = engine_at(if running { elapsed } else { 0 });
@@ -1222,7 +1240,7 @@ impl Lane {
         parts[3] = self.hits.0;
         parts[2] = self.hits.1;
         parts[5] = 250 - self.engine_lost;
-        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, label: None };
+        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, mud: 0, flight: 0, label: None };
         cl.set_node(net, NODE_VEHSTATE, state.encode());
         self.say(&format!("hit: a player broke windows 0x{windows:02X} tyres 0x{tyres:02X} engine -{engine} on its car: its VEHSTATE says windows 0x{:02X} tyres 0x{:02X} engine {}", self.hits.0, self.hits.1, parts[5]));
     }
@@ -2350,6 +2368,7 @@ mod tests {
             assert!(select_lanes(name).is_err(), "{name:?}");
         }
         assert!(select_lanes("melee,shoot").is_ok());
+        assert!(select_lanes_for("brawl", true).is_ok(), "told who to fight, no partner lane");
         for kind in [Kind::Shoot, Kind::Car] {
             let lane = Lane::selected(kind, 0, 1, usize::from(!kind.has_car()), 1);
             assert_eq!(lane.lane_x(field()), 0.0);
@@ -2480,6 +2499,8 @@ mod tests {
         assert_eq!([0, 1, 2, 3].map(|p| where_byte(Kind::Burnout, p, 6)), [0, VS_BURNOUT, VS_BURNOUT, 0]);
         assert_eq!(where_byte(Kind::Lights, 0, 6), VS_LIGHTS_KNOWN);
         assert_eq!(where_byte(Kind::Lights, 1, 6), VS_LIGHTS_KNOWN | VS_LIGHTS);
+        assert_eq!(&at(Kind::Lights, 0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN]);
+        assert_eq!(&at(Kind::Lights, 2)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN, 3]);
         assert_eq!(where_byte(Kind::Lights, 2, 6), VS_LIGHTS_KNOWN | VS_LIGHTS | VS_HIGH_BEAMS);
         assert_eq!(&at(Kind::VehHealth, 3)[4..6], &[125, 5]);
         assert_eq!(&at(Kind::VehHealth, 4)[4..6], &[250, 250]);
@@ -2488,8 +2509,8 @@ mod tests {
         assert_eq!(&at(Kind::TyreWindow, 1)[2..4], &[1, 0]);
         assert_eq!(&at(Kind::TyreWindow, 2)[2..4], &[1, 1]);
         assert_eq!(&at(Kind::TyreWindow, 4)[2..4], &[0, 0]);
-        assert_eq!(&at(Kind::Dirt, 0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, 0]);
-        assert_eq!(&at(Kind::Dirt, 2)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 15, 0]);
+        assert_eq!(&at(Kind::Dirt, 0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, VS3_MUD_KNOWN, 0]);
+        assert_eq!(&at(Kind::Dirt, 2)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 15, VS3_MUD_KNOWN, 15]);
         assert_eq!(at(Kind::Dirt, 3), at(Kind::Dirt, 0));
         let engine = |ms| vehicle_stimulus_at(Kind::Engine, ms, true).encode();
         assert_eq!(&engine(0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN]);
@@ -2518,13 +2539,13 @@ mod tests {
             for dgram in cl.tick(now) {
                 if let Some(Msg::Rel { seq, item }) = Msg::decode(&dgram) {
                     if let Item::Node { net: 19, node: NODE_VEHSTATE, data, .. } = item {
-                        states.push(data[12]);
+                        states.push((data[12], data[14]));
                     }
                     cl.on_datagram(&Msg::Ack { upto: seq, mask: u32::MAX }.encode(), now);
                 }
             }
         }
-        assert_eq!(states, [0, 7, 15, 0]);
+        assert_eq!(states, [(0, 0), (7, 5), (15, 15), (0, 0)]);
     }
 
     /// runjump jumps only while it runs at its speed, never on the first step of a leg, and is down again before it

@@ -186,7 +186,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             state(); refresh()
             Task { [weak self] in await self?.loadClient() }
         case "refresh": refresh()
-        case "mac_play": play(string("id"))
+        case "mac_play": play(string("id"), password: string("password"))
         case "mac_fps":
             guard let value = MacPlay.FPS(rawValue: string("value")) else { return }
             defaults.set(value.rawValue, forKey: "macFPS")
@@ -451,15 +451,21 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         return folder
     }
 
-    private func play(_ id: String) {
+    // A server on the public list, or one the player added or starred: only the list says whether it is locked.
+    private func play(_ id: String, password: String) {
         guard playProcess == nil, playPreparation == nil else { return tell("info", "mac.play_busy") }
         guard !clientLoading, !clientUpdating else { return tell("info", "mac.update_wait") }
         guard supportsPlayArchitecture else { return tell("bad", "mac.play_unavailable") }
         guard let nuiDirectory else { return tell("bad", "mac.browse_only") }
-        guard let row = servers.first(where: { $0.address == id }), row.locked != true,
+        let row = servers.first { $0.address == id }
+        guard row != nil || manual[id] != nil || favorites[id] != nil,
               ServerAddress.make(host: id, port: "") == id, let client = playClient else {
             return tell("bad", "mac.play_unavailable")
         }
+        guard MacPlay.validPassword(password), row?.locked != true || !password.isEmpty else {
+            return tell("bad", "mac.play_password")
+        }
+        let label = manual[id].flatMap { $0.isEmpty ? nil : $0 } ?? row?.label ?? favorites[id] ?? id
         guard let runtime = currentRuntime(),
               let game = chooseFolder(key: "macVodkaGame", title: word("mac.choose_game"),
                                       suggested: home.appendingPathComponent("Downloads/Scarlett"),
@@ -469,7 +475,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         let token = UUID()
         playPreparation = token
         playIssue = nil
-        playSession = ["stage": "starting", "addr": id, "name": row.label]
+        playSession = ["stage": "starting", "addr": id, "name": label]
         state()
         let options = playOptions
         let selectedManaged = useBundledClient ? nil : verifiedManagedClient
@@ -501,12 +507,14 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                 host = try await Task.detached {
                     try MacNUIHost.start(directory: nuiDirectory,
                                          modsDirectory: folder.appendingPathComponent("mods", isDirectory: true),
+                                         program: MacPlay.sessionProgram(folder),
                                          logURL: folder.appendingPathComponent("nui-host.log"))
                 }.value
                 guard playPreparation == token else { return }
                 errorKey = "mac.play_error"
                 let p = try MacPlay.make(runtime: runtime.root, gameRoot: game, session: folder,
-                                         address: id, name: MacPlay.playerName, options: options)
+                                         address: id, name: MacPlay.playerName,
+                                         password: password, options: options)
                 host?.configure(p)
                 let log = folder.appendingPathComponent("runtime.log")
                 guard FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
@@ -564,6 +572,8 @@ final class Launcher: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             updatePlayIssue(PlayIssue(id: id, key: "mac.play_version_rejected", required: needed, versionProblem: true))
         case .refused:
             updatePlayIssue(PlayIssue(id: id, key: "mac.play_refused"))
+        case .passwordRefused:
+            updatePlayIssue(PlayIssue(id: id, key: "mac.play_password"))
         case .missingWine:
             updatePlayIssue(PlayIssue(id: id, key: "mac.play_no_wine"))
         case .runtimeCrash:

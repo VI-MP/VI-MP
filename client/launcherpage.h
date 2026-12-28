@@ -44,7 +44,7 @@ Step step(uint64_t now);
 // The game could not restart on the server: the page says why.
 void joinFailed(const std::string& why);
 
-// vimp.asi is being unloaded. No lock of the loader is needed.
+// vimp.dll is being unloaded. No lock of the loader is needed.
 void shutdown();
 
 }  // namespace launcherpage

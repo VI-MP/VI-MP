@@ -1,6 +1,7 @@
 #include "bgra.h"
 
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -88,9 +89,31 @@ void dimensions_and_extremes() {
     check(pixel(surface, 1, 1) == Pixel{}, "negative offscreen popup clears its previous location");
 }
 
+void viewports() {
+    using vimp::nui::viewport_ok;
+    struct Display { int width, height; };
+    // As cli/src/nui.rs asks: the game's client area over the monitor's scale, rounded to whole DIPs.
+    for (const Display d : {Display{1920, 1080}, {3840, 2160}, {3840, 2400}, {2160, 3840}, {5120, 1440}, {5120, 2880},
+                            {6016, 3384}, {7680, 2160}, {7680, 4320}}) {
+        for (const double scale : {1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0, 4.0}) {
+            check(viewport_ok(static_cast<int>(std::lround(d.width / scale)), static_cast<int>(std::lround(d.height / scale)),
+                              static_cast<float>(scale)), "a real display's size accepted at every Windows scale");
+        }
+    }
+    check(viewport_ok(8192, 4320, 1.0f), "largest picture accepted");
+    check(!viewport_ok(8192, 4321, 1.0f), "one row over the pixel budget denied");
+    check(!viewport_ok(8193, 1, 1.0f) && !viewport_ok(1, 8193, 1.0f), "side limit enforced");
+    check(!viewport_ok(8192, 8192, 4.0f), "scale counts against the pixel budget");
+    check(!viewport_ok(0, 1080, 1.0f) && !viewport_ok(1920, -1, 1.0f), "empty viewport denied");
+    check(!viewport_ok(1920, 1080, 0.25f) && !viewport_ok(1920, 1080, 5.0f) &&
+        !viewport_ok(1920, 1080, std::numeric_limits<float>::infinity()) &&
+        !viewport_ok(1920, 1080, std::numeric_limits<float>::quiet_NaN()), "scale out of range denied");
+}
+
 } // namespace
 
 int main() {
+    viewports();
     paint_and_popup();
     dimensions_and_extremes();
     std::cout << "BGRA staging tests passed\n";

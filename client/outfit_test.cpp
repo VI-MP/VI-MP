@@ -185,7 +185,7 @@ int main() {
         d.released(13016);
         check(d.next(13016) == DONE && d.ok() && d.pass == 1, "one pass, everything on");
     }
-    // The turn: free once the outfit was read back, needed again for another pass.
+    // The turn: free once the outfit is on, needed again for another pass.
     {
         Dress d;
         check(d.waits() && !d.settled(), "a dressing starts with the turn");
@@ -193,9 +193,9 @@ int main() {
         check(!d.waits() && !d.settled(), "it has it while it loads");
         d.polled(true);
         d.applied(true, 200);
-        check(!d.settled(), "and until it is read back");
+        check(d.settled() && !d.waits() && d.next(1700) == VERIFY, "once it is on the next copy starts; it is still read back");
         d.verified(3);
-        check(d.settled() && !d.waits() && d.next(1700) == NOTHING, "then it only keeps its outfit: the next copy starts");
+        check(d.settled() && !d.waits() && d.next(1700) == NOTHING, "then it only keeps its outfit");
         d.released(200 + Dress::kKeep);
         check(d.waits() && d.next(200 + Dress::kKeep) == BUILD, "its next pass needs the turn again");
     }
@@ -206,11 +206,21 @@ int main() {
         check(turn(150, 40000, true) < turn(5, 0, false), "but none waits forever");
         check(itemsOn(14, 21) == 0 && itemsOn(24, 9) == 15 && itemsOn(24, 0) == 24 && itemsOn(5, -1) == 5, "items on, never below 0");
     }
-    // Twenty copies, 200 ms to load each: all dressed in the time of loading and reading back, not of keeping.
+    // A copy that just appeared.
+    {
+        Early e;
+        check(!e.ask(200, true) && e.ask(300, true), "a player's copy is dressed as soon as its body can be read, from 300 ms on");
+        check(!e.ask(999, false) && e.ask(1000, false), "a person's waits the second");
+        check(!e.failed(300, 0) && !e.failed(300, -1) && e.ask(300, true), "one that wears all of it, or could not be read, says nothing");
+        check(!e.failed(1000, 4) && e.ask(300, true), "nor does one that waited the second");
+        check(e.failed(300, 4) && !e.failed(300, 4), "one dressed early that lacks items: said once");
+        check(!e.ask(300, true) && !e.ask(999, true) && e.ask(1000, true), "and the others wait the second again");
+    }
+    // Twenty copies, 200 ms to load each: the first ones one load after the other, all in the time of loading and keeping.
     {
         std::vector<Dress> all(20);
         int active = -1, most = 0;
-        uint64_t firstOn = 0, now = 0;
+        uint64_t firstOn = 0, sixOn = 0, now = 0;
         for (; now < 200000; now += 16) {
             int kept = 0, on = 0;
             for (int i = 0; i < 20; ++i) {
@@ -233,8 +243,11 @@ int main() {
                 if (d.pass) ++on;
             }
             most = most > kept ? most : kept;
+            if (on >= 6 && !sixOn) sixOn = now;
             if (on == 20) { firstOn = now; break; }
         }
+        std::printf("6 copies on after %llu ms, 20 after %llu ms\n", (unsigned long long)sixOn, (unsigned long long)firstOn);
+        check(sixOn > 0 && sixOn < 2000, "the first 6 copies dressed in under 2 s (it was 9 s)");
         check(firstOn > 0 && firstOn < 45000, "20 copies dressed in under 45 s (it was 190 s)");
         check(most <= kMaxKept, "never more outfits kept than the limit");
     }

@@ -630,18 +630,30 @@ bool apply(uint16_t id, Remote& rm, uint64_t now) {
     // its player holds is given and drawn here too.
     if (rm.vehNet && !(rm.aiming && rm.weapon && rm.aimAtWhen && now - rm.aimAtWhen < 1500)) return true;
     uint32_t want = arm::normalize(rm.weapon);
+    if (rm.arm.shown && !rm.dead) rm.arm.lies(pedread::read(rm.ped, pedread::State::ragdoll) || guardedGettingUp(rm.ped), now);
+    else rm.arm.lay = false;
     if (rm.arm.checkDue(now)) {
         bool mapped = false;
         uint32_t held = heldItem(rm.ped, &mapped);
         uint32_t shown = rm.arm.shown;
         if (rm.arm.check(held, now)) {
             uint64_t inv = inventoryOf(pedId(rm.ped)), item = inv ? findItem(inv, shown) : 0;
-            int how = item ? drawItem(resolveEntity(&rm.ped), pedId(rm.ped), item) : 0;
-            guardedSetWeapon(rm.ped, shown);
-            ++g_redrawn;
-            if (g_rate.ok(now, "weapon:"))
-                logf("weapon: player %u (%s) holds 0x%08X%s after the draw, not 0x%08X: drawn again (%s)", id, rm.name.c_str(), held,
-                     mapped ? " (mapped)" : "", shown, how == 1 ? "equip request" : how == 2 ? "equip function" : "no item");
+            const bool lay = rm.arm.lay;
+            if (inv && !item) {  // nothing to draw: given again below, in this frame
+                rm.arm.goneAtCheck();
+                ++g_lostItem;
+                if (g_rate.ok(now, "weapon:"))
+                    logf("weapon: player %u (%s): 0x%08X is gone from its copy's inventory after the draw (the copy holds 0x%08X%s): given again",
+                         id, rm.name.c_str(), shown, held, lay ? " and lies" : "");
+            } else {
+                int how = item ? drawItem(resolveEntity(&rm.ped), pedId(rm.ped), item) : 0;
+                guardedSetWeapon(rm.ped, shown);
+                ++g_redrawn;
+                if (g_rate.ok(now, "weapon:"))
+                    logf("weapon: player %u (%s) holds 0x%08X%s after the draw, not 0x%08X: drawn again (%s%s)", id, rm.name.c_str(), held,
+                         mapped ? " (mapped)" : "", shown, how == 1 ? "equip request" : how == 2 ? "equip function" : "no item",
+                         lay ? "; it lies, not counted" : "");
+            }
         } else if (!rm.arm.checkDue(now) && rm.arm.redraws > 0 && held != shown && g_rate.ok(now, "weapon:")) {
             logf("weapon: player %u (%s) still holds 0x%08X, not 0x%08X, after %d draws: left so (WRONG weapon in its copy's hand)", id, rm.name.c_str(), held, shown,
                  rm.arm.redraws + 1);

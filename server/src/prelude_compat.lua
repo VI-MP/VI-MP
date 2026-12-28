@@ -565,6 +565,18 @@ if not IS_SERVER then
 	function SetDiscordRichPresenceAction(index, label, url)
 		if index == 0 or index == 1 then host.discord_presence(6 + 2 * index, label, url) end
 	end
+	-- A point of the screen (0 to 1 from the top left) in the world: where it lies on the camera's near plane, and the
+	-- direction from the camera through it. The camera is the one the game draws with; its angles are in radians here.
+	function GetWorldCoordFromScreenCoord(screenX, screenY)
+		local at, rot = GetFinalRenderedCamCoord(), GetFinalRenderedCamRot(2)
+		local cp, sp, cy, sy, cr, sr = math.cos(rot.x), math.sin(rot.x), math.cos(rot.z), math.sin(rot.z), math.cos(rot.y), math.sin(rot.y)
+		local forward, flat, up = vector3(-sy * cp, cy * cp, sp), vector3(cy, sy, 0.0), vector3(sy * sp, -cy * sp, cp)
+		local half = math.tan(math.rad(GetFinalRenderedCamFov()) / 2)
+		local x, y = (screenX * 2 - 1) * half * GetAspectRatio(), (1 - screenY * 2) * half
+		-- roll turns the picture around the way it looks
+		local ray = forward + flat * (x * cr + y * sr) + up * (y * cr - x * sr)
+		return at + ray * GetFinalRenderedCamNearClip(), ray / #ray
+	end
 end
 -- The profiler (docs/CONSOLE.md): a scope of the script's own in the recording. One left open ends with its thread's turn.
 function ProfilerIsRecording() return host.prof_on ~= nil and host.prof_on() end

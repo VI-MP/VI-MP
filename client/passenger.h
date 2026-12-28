@@ -559,7 +559,7 @@ bool enterNearest(Ped me, uint64_t now, const EnterOpts& o) {
     }
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     std::vector<std::pair<float, uintptr_t>> close;
-    for (uintptr_t p : poolEntries(2, 4096)) {
+    for (uintptr_t p : poolEntries(2, 8192)) {
         float x = 0, y = 0, z = 0;
         if (trainsync::isTrainAt(p) || !population::entityPos(p, x, y, z)) continue;
         float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
@@ -606,6 +606,65 @@ bool enterNearest(Ped me, uint64_t now, const EnterOpts& o) {
     logf("passenger: no car with a free passenger seat within %.0f m%s", kReachM, sawCar ? " (the near ones are full)" : "");
     kit::chatNote("seat", sawCar ? (why.empty() ? "no free passenger seat" : "no free seat: " + why).c_str() : "no car near", kit::kSun);
     return false;
+}
+
+// A free passenger seat of `v`, for who may not have the seat they went for (-3: none).
+int otherSeat(Ped me, Vehicle v) {
+    if (!ENTITY::DOES_ENTITY_EXIST(v) || ENTITY::IS_ENTITY_DEAD(v) || !pedOrdersOk(me)) return -3;
+    std::string why;
+    return freeSeat(v, why);
+}
+
+// Every frame: we sit in a seat that is another player's (seatclash.h). To a free one of the same car, else out.
+void yieldSeat(Ped me, uint64_t now) {
+    static seatclash::Clash clash;
+    seatclash::Now n;
+    Vehicle v;
+    if (g_srvVehicles && g_myId >= 0 && me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && pedread::read(me, pedread::State::in_any_vehicle))
+        v = PED::GET_VEHICLE_PED_IS_USING(me, FALSE);
+    if (v.valid()) n.car = netOfVehicle(v);
+    if (n.car) {
+        n.seat = pedInSeat(v, -1) == me ? -1 : passengerSeatOf(me, v);
+        if (n.seat < 0 && pedInSeat(v, -1) != me) n.seat = -3;
+    }
+    // Moved to the wheel by the game while we ride by G: stay() puts us back.
+    const bool rides = n.seat == -1 && g.car.valid() && g.car == v && g.seat >= 0;
+    if (n.seat >= -1 && !rides) {
+        if (const auto* srv = serverSeats(v))
+            if (auto f = srv->find(static_cast<int8_t>(n.seat)); f != srv->end()) n.holder = f->second;
+        n.me = static_cast<uint16_t>(g_myId);
+        if (auto r = g_remotes.find(n.holder); n.holder && r != g_remotes.end() && r->second.kind == ENTITY_PLAYER) {
+            n.holderHere = true;
+            n.holderSits = r->second.vehNet == n.car && r->second.seat == n.seat;
+        }
+        const bool asked = g_seatAsk.net == n.car && g_seatAsk.seat == n.seat && g_seatAsk.at;
+        n.refused = asked && g_seatAsk.refusedAt >= g_seatAsk.at;
+        n.asking = asked && !n.refused && now - g_seatAsk.at < 1500;
+        n.gettingOut = pedread::getting_out(me, v);
+        if (g_jacked.at && g_jacked.net == n.car && g_jacked.seat == n.seat && g_jacked.by == n.holder) n.jackedAt = g_jacked.at;
+    }
+    int to = -3;
+    if (n.holder && n.holder != n.me) to = otherSeat(me, v);
+    n.freeSeat = to >= 0;
+    static const seatclash::Params k;
+    const seatclash::Do what = clash.step(k, n, now);
+    if (what == seatclash::Do::NONE || !pedOrdersOk(me)) return;
+    const char* how = what == seatclash::Do::MOVE ? "to a free one" : what == seatclash::Do::LEAVE ? "told to get out" : "taken out at once";
+    logf("seat clash: seat %d of vehicle %u is #%u's (%s): we go, %s%s", n.seat, n.car, n.holder,
+         n.jackedAt ? "they took it from us" : n.refused ? "the server refused it to us" : "they say they sit there", how,
+         what == seatclash::Do::MOVE ? (", seat " + std::to_string(to)).c_str() : "");
+    noteEnterStop("yieldSeat: the seat is another player's");
+    if (what == seatclash::Do::LEAVE) {
+        noteLeaving(me, now, "another player's seat");
+        TASK::TASK_LEAVE_VEHICLE(me, v, 0, Entity{}, 0, 0);
+        return;
+    }
+    if (g.car.valid()) forget(me);
+    TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
+    if (what == seatclash::Do::EJECT) return;
+    PED::SET_PED_INTO_VEHICLE(me, v, to);  // the server is asked for it as for any seat, and holdScriptedSeat keeps us there
+    g_seatAsk = SeatAsk{n.car, static_cast<int8_t>(to), now, false, 0};
+    sendBlob(12, {static_cast<uint8_t>(n.car & 0xFF), static_cast<uint8_t>(n.car >> 8), static_cast<uint8_t>(static_cast<int8_t>(to)), 1});  // KIND_SEAT_REQUEST
 }
 
 void step(Ped me, uint64_t now) {

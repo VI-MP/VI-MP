@@ -236,7 +236,8 @@ zip_archive() {
   (
     cd "$tmp"
     # Stable member order and no ZIP extra timestamps/UIDs. Preserve executable modes and symlinks.
-    find VI-MP.app -print | LC_ALL=C sort | TZ=UTC ZIPOPT= zip -X -q -y -9 "$path" -@
+    # Options of the caller stay out: zip reads ZIPOPT and ZIP.
+    find VI-MP.app -print | LC_ALL=C sort | env -u ZIP -u ZIPOPT TZ=UTC zip -X -q -y -9 "$path" -@
   )
 }
 normalize_preview_times() {

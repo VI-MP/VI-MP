@@ -1,4 +1,4 @@
-//! FiveM's DUI (`CreateDui`): a page with a browser of its own, drawn nowhere on the screen, whose picture vimp.asi
+//! FiveM's DUI (`CreateDui`): a page with a browser of its own, drawn nowhere on the screen, whose picture vimp.dll
 //! puts in a texture of the game (client/dui_surface.h, client/page_texture.h).
 //!
 //! Each DUI is a WebView2 window like the resource pages' in in-game mode: off every monitor, never activated,
@@ -168,7 +168,7 @@ impl Mouse {
 }
 
 /// The callbacks the DUIs' pages wait for. Each root page counts its calls from 1, and so does the resource pages'
-/// root: vimp.asi gets a number of its own for a DUI's, from the upper half of theirs.
+/// root: vimp.dll gets a number of its own for a DUI's, from the upper half of theirs.
 #[derive(Default)]
 struct Calls {
     next: u32,
@@ -208,7 +208,7 @@ struct Dui {
     mouse: Mouse,
 }
 
-/// The DUIs open, by the number vimp.asi gave each.
+/// The DUIs open, by the number vimp.dll gave each.
 pub struct Duis {
     open: HashMap<u32, Dui>,
     calls: Rc<RefCell<Calls>>,
@@ -263,7 +263,7 @@ impl Duis {
         }
     }
 
-    /// vimp.asi says it in vimp.log, and the DUI is not available.
+    /// vimp.dll says it in vimp.log, and the DUI is not available.
     fn failed(&self, id: u32, why: &str) {
         eprintln!("vimp nui: dui {id}: {why}");
         send(&self.writer, FROM_DUI_FAILED, &[id.to_string().as_bytes(), why.as_bytes()]);

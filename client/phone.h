@@ -83,7 +83,7 @@ int patch(HMODULE m, HMODULE self) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
-// vimp.asi is unloaded while the game goes on (`reload` in the host's console): every import pointed at hook goes back to the real
+// vimp.dll is unloaded while the game goes on (`reload` in the host's console): every import pointed at hook goes back to the real
 // one, or the game would call into a module that is gone (or, kept, into the old copy's state).
 void restore() {
     if (!g_real) return;

@@ -344,9 +344,14 @@ int main() {
 
         // Falling back.
         std::string why;
-        check(initialMode(true, false, why) == Draw::Frame && why.empty(), "start: in the frame");
-        check(initialMode(false, false, why) == Draw::Overlay, "start: overlay asked for");
-        check(initialMode(true, true, why) == Draw::Overlay && !why.empty(), "start: a trial file left by a session that died: overlay");
+        check(initialMode(true, 0, why) == Draw::Frame && why.empty(), "start: in the frame");
+        check(initialMode(false, 0, why) == Draw::Overlay, "start: overlay asked for");
+        check(initialMode(true, 1, why) == Draw::Frame && initialMode(true, kFailedTrials - 1, why) == Draw::Frame && why.empty(),
+              "start: a session that died during its trial: tried again");
+        check(initialMode(true, kFailedTrials, why) == Draw::Overlay && !why.empty(), "start: too many in a row: overlay");
+        check(trialsIn("an older client's text. Session 1-2-3.") == 1, "trial file: of an older client");
+        check(trialsIn(std::string("text\r\n") + kTrialsLine + "2\r\nSession 1-2-3.\r\n") == 2, "trial file: counted");
+        check(trialsIn(std::string(kTrialsLine) + "x") == 1, "trial file: not a number");
 
         Fallback fb;
         Fallback::In in;

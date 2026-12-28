@@ -255,11 +255,12 @@ pub(crate) struct Host {
     callbacks: Option<Box<Callbacks>>,
 }
 
+/// The same limits as `viewport_ok` in experiments/nui-cef/viewport.h.
 fn valid_viewport(width: i32, height: i32, scale: f32) -> bool {
     (1..=8192).contains(&width) && (1..=8192).contains(&height)
-        && scale.is_finite() && (0.5..=8.0).contains(&scale)
-        && f64::from(width) * f64::from(height) * f64::from(scale).powi(2) * 4.0
-            <= MAX_FRAME as f64
+        && scale.is_finite() && (0.5..=4.0).contains(&scale)
+        && (f64::from(width) * f64::from(scale)).ceil() * (f64::from(height) * f64::from(scale)).ceil()
+            <= crate::nui_surface::MAX_DIRECT_PIXELS as f64
 }
 
 impl Host {
@@ -590,7 +591,14 @@ mod tests {
         res.headers[0].1 = "text/html\nOther: discarded".into();
         assert!(response_parts(&res).is_none());
         assert!(valid_viewport(1920, 1080, 1.25));
-        assert!(!valid_viewport(8192, 8192, 8.0));
+        assert!(valid_viewport(3840, 2400, 1.0)); // a 16:10 laptop
+        assert!(valid_viewport(1920, 1200, 2.0));
+        assert!(valid_viewport(1707, 960, 2.25)); // 4K at 225%: the rounded DIPs are a pixel over 3840
+        assert!(valid_viewport(2160, 3840, 1.0));
+        assert!(valid_viewport(5120, 1440, 1.0));
+        assert!(valid_viewport(8192, 4320, 1.0));
+        assert!(!valid_viewport(8192, 4321, 1.0));
+        assert!(!valid_viewport(8192, 8192, 4.0));
         assert!(!valid_viewport(1920, 1080, f32::INFINITY));
     }
 }

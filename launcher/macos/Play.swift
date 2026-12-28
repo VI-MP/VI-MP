@@ -5,8 +5,18 @@ enum MacPlay {
     /// ViceHook.dll: only a client up to 0.3.x needs it.
     static let optionalParts = ["ViceHook.dll", "vimp_stream.dll"]
     static let playerName = "VI-MP Mac"
+    /// proto's MAX_PASSWORD, in bytes.
+    static let maxPassword = 64
 
-    enum Failure: Error { case missingRuntime, missingGame, missingClient, badAddress, unsafeData }
+    /// The session's own copy of vimp.exe. Not in mods: a server that checks its players' game files takes only the
+    /// client's own there, and a server's own list of them (client-hashes) need not name the launcher.
+    static func sessionProgram(_ session: URL) -> URL { session.appendingPathComponent("client/vimp.exe") }
+
+    static func validPassword(_ password: String) -> Bool {
+        password.utf8.count <= maxPassword && !password.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    }
+
+    enum Failure: Error { case missingRuntime, missingGame, missingClient, badAddress, unsafeData, badPassword }
     enum Display: String, CaseIterable, Sendable {
         case windowed, borderless
     }
@@ -141,6 +151,10 @@ enum MacPlay {
                 try fm.copyItem(at: client.appendingPathComponent(name), to: mods.appendingPathComponent(name))
             }
         }
+        let program = sessionProgram(session)
+        try fm.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        try fm.moveItem(at: mods.appendingPathComponent("vimp.exe"), to: program)
         try fm.createDirectory(at: session.appendingPathComponent("cache", isDirectory: true),
                                withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         // Never let a save in a disposable session resolve back to the player's original files.
@@ -167,21 +181,24 @@ enum MacPlay {
     }
 
     static func make(runtime selectedRuntime: URL, gameRoot: URL, session: URL, address: String, name: String,
-                     options: Options = Options(),
+                     password: String = "", options: Options = Options(),
                      home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> Process {
         guard ServerAddress.make(host: address, port: "") == address else { throw Failure.badAddress }
+        guard validPassword(password) else { throw Failure.badPassword }
         guard let runtime = Self.runtime(selectedRuntime) else { throw Failure.missingRuntime }
         guard let executable = game(gameRoot) else { throw Failure.missingGame }
         let p = Process()
         p.executableURL = runtime.script
         p.currentDirectoryURL = runtime.root
-        // No shell interpolation, no credentials, and no ambient developer overrides.
+        // No shell interpolation and no ambient developer overrides. The one secret is the server's password, which the
+        // client reads from its environment, as on Windows: never an argument, a file or a log line.
         let allowed = Set(["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR"])
         var env = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
         env["VIMP_SERVER"] = address
         env["VIMP_NAME"] = name
+        if !password.isEmpty { env["VIMP_PASSWORD"] = password }
         env["VIMP_FREEROAM"] = "1"
-        env["VIMP_NUI_HOST"] = winePath(session.appendingPathComponent("mods/vimp.exe").resolvingSymlinksInPath())
+        env["VIMP_NUI_HOST"] = winePath(sessionProgram(session).resolvingSymlinksInPath())
         if runtime.kind == .winmac {
             let data = session.appendingPathComponent("data")
             // Where WinMac.app looks for tools; a build from its sources needs them.
@@ -218,7 +235,7 @@ enum MacPlay {
     }
 
     enum Observation: Equatable {
-        case noClient, waiting, deferring, connected, versionRejected(String?), refused, missingWine, runtimeCrash
+        case noClient, waiting, deferring, connected, versionRejected(String?), refused, passwordRefused, missingWine, runtimeCrash
     }
 
     static func release(_ input: String) -> String? {
@@ -257,8 +274,11 @@ enum MacPlay {
                 state = .waiting
             }
             if content.hasPrefix("refused: ") {
-                let needed = requiredRelease(String(content.dropFirst("refused: ".count)))
-                state = needed.matches ? .versionRejected(needed.version) : .refused
+                let reason = String(content.dropFirst("refused: ".count))
+                let needed = requiredRelease(reason)
+                // The server's two answers about sv_password (server/src/lib.rs).
+                let password = ["wrong password", "this server needs a password"].contains(reason)
+                state = needed.matches ? .versionRejected(needed.version) : password ? .passwordRefused : .refused
             }
         }
         if state == .noClient || state == .waiting || state == .deferring {

@@ -146,7 +146,7 @@ void refresh() {
 }
 
 // Starts a process that outlives this game (vimp play), with no window. What it prints goes to `logPath`
-// (vimp-switch.log beside vimp.asi): once this game has closed, nobody else sees why a start failed.
+// (vimp-switch.log beside vimp.ini): once this game has closed, nobody else sees why a start failed.
 HANDLE startDetached(const std::wstring& cmd, const std::string& logPath, DWORD& error) {
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE log = CreateFileA(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
@@ -231,7 +231,7 @@ void finishSwitch(uint64_t now) {
     else
         logf("lobby: could not confirm the launcher was still running; see vimp-switch.log");
     if (process) CloseHandle(process);
-    fail("The restart did not start. See vimp-switch.log beside vimp.asi.");
+    fail("The restart did not start. See vimp-switch.log in %APPDATA%\\ViMP\\client.");
 }
 
 // The server we are on now (not one we left: that one can be picked again).

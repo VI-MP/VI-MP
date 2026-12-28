@@ -48,7 +48,8 @@ jobs:
             echo "::error::the tag must be v<version>"
             exit 1
           fi
-          echo "ZIP=VI-MP-Launcher-${TAG}-macos-universal-preview.zip" >> "$GITHUB_ENV"
+          # Not "ZIP": zip takes its options from a variable of that name, and wrote every archive to this one.
+          echo "APP_ZIP=VI-MP-Launcher-${TAG}-macos-universal-preview.zip" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.tag }}
@@ -65,7 +66,7 @@ jobs:
           bash tools/package-macos-launcher.sh "$RUNNER_TEMP/mac-release"
           cd "$RUNNER_TEMP/mac-release"
           shasum -a 256 -c SHA256SUMS.txt
-          test -s "$ZIP"
+          test -s "$APP_ZIP"
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: ${{ runner.temp }}/mac-release/*.zip
@@ -77,15 +78,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd "$RUNNER_TEMP/mac-release"
-          gh release upload "$TAG" "$ZIP" --clobber
+          gh release upload "$TAG" "$APP_ZIP" --clobber
           gh release view "$TAG" --json body --jq .body > old.md
           grep -v '^SHA-256 of the Mac app: ' old.md > notes.md || true
           if ! grep -q '^\*\*Mac (experimental):\*\*' notes.md; then
             {
               echo
-              echo "**Mac (experimental):** \`$ZIP\` is the VI:MP launcher for macOS 13 or newer. To play you need an Apple silicon Mac, VODKA or WinMac already installed, and your own copy of the game; the launcher asks before it downloads the VI:MP client. On an Intel Mac it only shows the server list. Apple has not notarized the app, so macOS blocks it the first time: open it once, then go to System Settings > Privacy & Security and choose Open Anyway."
+              echo "**Mac (experimental):** \`$APP_ZIP\` is the VI:MP launcher for macOS 13 or newer. To play you need an Apple silicon Mac, VODKA or WinMac already installed, and your own copy of the game; the launcher asks before it downloads the VI:MP client. On an Intel Mac it only shows the server list. Apple has not notarized the app, so macOS blocks it the first time: open it once, then go to System Settings > Privacy & Security and choose Open Anyway."
               echo
             } >> notes.md
           fi
-          echo "SHA-256 of the Mac app: \`$(shasum -a 256 "$ZIP" | cut -d ' ' -f 1)\`" >> notes.md
+          echo "SHA-256 of the Mac app: \`$(shasum -a 256 "$APP_ZIP" | cut -d ' ' -f 1)\`" >> notes.md
           gh release edit "$TAG" --notes-file notes.md

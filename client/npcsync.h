@@ -115,6 +115,11 @@ bool local() { return !g.active && g_cfg.npcOwn && g_cfg.npcDensity > 0.0f; }  /
 bool damage() { return active() && g.damage; }
 constexpr uint8_t KIND_NPC_HIT = 28, KIND_NPC_HURT = 29;
 bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
+std::vector<Entity> minePeople() {
+    std::vector<Entity> all;
+    for (const auto& [local, m] : g.mine) all.push_back(m.ref);
+    return all;
+}
 bool full() { return static_cast<int>(g.mine.size()) >= g.max; }
 float radius() { return kShareRadius; }
 // The next CLAIM number none of ours has.
@@ -358,7 +363,7 @@ bool adoptAmbient(const Remote& rm, Ped& out) {
     if (rm.kind != ENTITY_PED || !rm.model || population::g.posAt < 0 || rm.samples.empty()) return false;
     const Pose& p = rm.samples.back().second;
     const float r2 = 2.5f * 2.5f;
-    for (uintptr_t ptr : poolEntries(3, 4096)) {
+    for (uintptr_t ptr : poolEntries(3, 8192)) {
         if (g.byPtr.count(ptr)) continue;
         float x = 0, y = 0, z = 0;
         if (!clearworld::personPos(ptr, x, y, z)) continue;

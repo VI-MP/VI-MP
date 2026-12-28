@@ -16,7 +16,7 @@
 // When another program is in front (alt-tab, a second monitor) it keeps
 // covering the game's window, no longer topmost but just above the game, so
 // what is drawn stays on the game and under whatever covers it. A file
-// named overlay-focus-only.txt beside vimp.asi brings back hiding it then.
+// named overlay-focus-only.txt in the client's data folder brings back hiding it then.
 //
 // A repaint touches only the part of the picture that changed (the boxes of
 // what was drawn before and of what is drawn now), and hands Windows only that
@@ -225,7 +225,7 @@ const char* whyText(Why w) {
 
 // Physical pixels, so the overlay covers the window exactly on any monitor and at any scaling: coordinates the
 // window reports to a DPI-unaware thread are scaled by the main monitor's setting, and on a second monitor with
-// another scaling they land somewhere else. A file named overlay-legacy-dpi.txt beside vimp.asi turns this off.
+// another scaling they land somewhere else. A file named overlay-legacy-dpi.txt in the client's data folder turns this off.
 bool setPerMonitorDpi() {
     if (GetFileAttributesW((hostDir() + L"\\overlay-legacy-dpi.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
         hostLog("overlay: overlay-legacy-dpi.txt found, the overlay keeps the old DPI handling");

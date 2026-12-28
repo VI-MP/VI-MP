@@ -154,6 +154,8 @@ void test_build_on_the_game() {
     check(count_text(root, "HashParameter", "VIMP_0_0") == 1 && count_text(root, "HashParameter", "VIMP_0_1") == 1 &&
               count_text(root, "HashParameter", "VIMP_0_2") == 1 && count_text(root, "HashParameter", "VIMP_1_0") == 1,
           "every entry sends its own event");
+    check(count_text(root, "Path", "pause_menu.DataProvider.SavingAvailable") == 1,
+          "only the game's own Save is off while the player cannot save");
     check(count_named(root, "TXT_Value") == 2 && count_named(root, "STORE_Value") == 2, "the two choices show a value");
     check(count_text(root, "Item", "On") == 1 && count_text(root, "Item", "10") == 1, "the choices' labels are in");
     check(count_text(root, "Path", "@.SCRN_PauseMenu.Children.SS_Vimp_Menu.Children.SS_Vimp_Page_1.Visible") == 1,

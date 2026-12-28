@@ -1,5 +1,5 @@
 ---
-description: C++ client (vimp.asi) safety, native verification, and client option rules.
+description: C++ client (vimp.dll) safety, native verification, and client option rules.
 ---
 
 # VI:MP C++ Client (`client/`) Rules

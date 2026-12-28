@@ -414,7 +414,7 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
     si.StartupInfo.lpDesktop = name.data();
     si.lpAttributeList = attributes.list;
     PROCESS_INFORMATION pi{};
-    // Without the backslash vimp.asi ends its folders in: before the closing quote it would make that part of the path.
+    // Without the backslash vimp.dll ends its folders in: before the closing quote it would make that part of the path.
     std::wstring folder = root.wstring();
     while (!folder.empty() && (folder.back() == L'\\' || folder.back() == L'/')) folder.pop_back();
     std::wstring command = L"\"" + exe.wstring() + L"\"" + number(handles[0]) + number(handles[1]) + number(handles[2]) + L" \"" +

@@ -133,7 +133,7 @@ fn is_program(name: &str) -> bool {
 }
 
 /// The folder where the client's F8 console keeps its binds, in `mods`. Ours as long as it holds only text.
-const CONSOLE_DIR: &str = "vimp-console";
+pub const CONSOLE_DIR: &str = "vimp-console";
 
 /// Whether there is anything in folder `d` that could bring code into a game: a program, or another folder.
 fn holds_program(d: &Path) -> bool {

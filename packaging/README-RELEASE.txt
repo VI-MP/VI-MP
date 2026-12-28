@@ -15,13 +15,13 @@ What you need
 What is in this zip
 -------------------
   vimp.exe          the VI:MP window and command line (installs the client, hosts, starts the game connected)
-  vimp.asi          the VI:MP client, loaded into the game
-  ViceHook.dll      only for older VI:MP launchers, which ask for a file of this name: it loads vimp.asi.
-                    This launcher does not use it
+  vimp.dll          the VI:MP client, loaded into the game: the only file VI:MP puts in the mods folder
+  vimp.asi, ViceHook.dll   only for older VI:MP launchers and the macOS app, which ask for files of these names
+                    (vimp.asi is the same file as vimp.dll). This launcher does not use them
   loader\           VI:MP's loader (xinput1_4.dll), only for game layers that load no mods by themselves,
                     such as VIctory forks (Raptor); vimp.exe puts it beside that layer's program
   nui-cef\          shows servers' pages with Chromium; VI:MP downloads the rest of it (190 MB) once, when it opens
-  vimp.ini.example  client settings; copied to larp\mods\vimp.ini on the first install
+  vimp.ini.example  client settings; copied to %APPDATA%\ViMP\client\vimp.ini on the first install
   vimp-server.exe   the server (the window's "Host server" runs it for you)
   server.cfg.example  every server setting with its default, commented: copy it to server.cfg
   vimp-bot.exe      test players for a server
@@ -38,8 +38,8 @@ Play (join a friend's server)
 3. The first time, a quick setup asks which build you play with (larp, VIctory or Darner), its folder,
    the game exe if the build does not know it, and your player name, with a tick on each one it finds.
    (Later: Settings > Run quick setup, or set the same fields in Settings and Save.)
-   The window then copies vimp.asi into larp\mods by itself (and vimp.ini the first time),
-   and updates it when this zip has a newer one. The footer shows their state. Close the game first
+   The window then copies vimp.dll into larp\mods by itself, and updates it when
+   this zip has a newer one. The footer shows its state. Close the game first
    if it is open, or it cannot replace it.
 4. Type the host's address (IP:7788, or just the IP) in "Direct connect" and press Enter, or select the
    server in the list. If the server is locked, type its password in the box that appears. Press Connect.
@@ -73,7 +73,7 @@ In game:
   G    get in a car as a passenger
   F8   the console
   F11  show/hide the debug panel, once "Debug panel" is turned on in F2 (off by default)
-Client settings: larp\mods\vimp.ini (also in the window's Settings, which a running game picks up).
+Client settings: %APPDATA%\ViMP\client\vimp.ini, with the client's logs beside it (also in the window's Settings, which a running game picks up).
 To take the client out of larp:  vimp remove
 
 Updates

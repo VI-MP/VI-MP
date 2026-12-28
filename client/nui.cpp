@@ -1,4 +1,4 @@
-// NUI (see nui.h): the vimp.asi side of resource pages.
+// NUI (see nui.h): the vimp.dll side of resource pages.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

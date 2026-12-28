@@ -4,9 +4,11 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -61,8 +63,25 @@ using StrFree = void (*)(void* s);
 using LockFn = void (*)(void* lock);
 using Rebuild = void (*)(void* prompt, int);
 
+// The game's own reading of a label (labelText): (table out, label, exact) -> utf-8 text or null, under the text lock, as
+// DOES_TEXT_LABEL_EXIST's body calls it at 0x1CD529F. That body also names the lock.
+const Check kTextChecks[] = {
+    {0x375D280, "label text", {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6, 0xE8, 0x3F, 0xAE, 0xFF, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x29}},
+    {0x1CD5270, "text lock", {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x3D, 0x3A, 0xF2, 0xE6, 0x08}},
+};
+constexpr uintptr_t kTextLock = 0xAB444B8;
+constexpr uint64_t kAnyTable = 0xFFFFFFFF00000000ull;
+using LabelText = const char* (*)(uint64_t* table, uint32_t label, bool exact);
+
+struct Street {
+    uint32_t code, label;
+};
+constexpr Street kStreets[] = {
+#include "street_labels.inc"
+};
+
 uintptr_t g_base = 0;
-bool g_ready = false, g_debug = false;
+bool g_ready = false, g_debug = false, g_textReady = false;
 LogFn g_log = nullptr;
 
 struct Tracked {
@@ -174,6 +193,29 @@ bool readGameString(const uint8_t* s, char* out, size_t cap) {
     }
 }
 
+// Copied under the lock: the game may drop a text table once it is let go. The length, or -1 when there is no text.
+int readLabel(uint32_t label, char* out, int cap) {
+    int n = -1;
+    void* lock = reinterpret_cast<void*>(g_base + kTextLock);
+    bool held = false;
+    __try {
+        fn<LockFn>(0x4B40)(lock);
+        held = true;
+        uint64_t table = kAnyTable;
+        if (const char* text = fn<LabelText>(0x375D280)(&table, label, true))
+            for (n = 0; n < cap && text[n]; ++n) out[n] = text[n];
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        n = -1;
+    }
+    if (held) {
+        __try {
+            fn<LockFn>(0x4D9DAB0)(lock);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    return n;
+}
+
 struct PromptState {
     uint32_t ui, group, types, textHash;
     uint64_t attrs;
@@ -276,7 +318,7 @@ bool init(uintptr_t gameBase, uint32_t build, LogFn log, bool debug) {
     g_log = log;
     g_debug = debug;
     g_base = gameBase;
-    g_ready = false;
+    g_ready = g_textReady = false;
     if (!gameBase) return false;
     if (build != kBuild) {
         logf("prompts: game build %u is not %u: the scripts' prompts will not be shown", build, kBuild);
@@ -290,11 +332,37 @@ bool init(uintptr_t gameBase, uint32_t build, LogFn log, bool debug) {
         }
     }
     g_ready = true;
+    g_textReady = true;  // the lock's two functions are checked above
+    for (const Check& c : kTextChecks) {
+        if (bytesMatch(c.rva, c.bytes.data(), c.bytes.size())) continue;
+        logf("prompts: the game's %s (+0x%llX) is not as expected: scripts cannot read its texts", c.what,
+             static_cast<unsigned long long>(c.rva));
+        g_textReady = false;
+    }
     logf("prompts: ready (group 0x%08X%s)", kGroup, debug ? ", debug" : "");
     return true;
 }
 
 bool ready() { return g_ready; }
+
+bool labelText(uint32_t label, std::string& out) {
+    static char text[4096];  // script thread only
+    if (!g_textReady || !label) return false;
+    int n = readLabel(label, text, sizeof text);
+    if (n < 0) return false;
+    if (n == static_cast<int>(sizeof text)) {  // cut: drop its last character, which may be half there
+        while (n > 0 && (static_cast<uint8_t>(text[n - 1]) & 0xC0) == 0x80) --n;
+        if (n > 0) --n;
+    }
+    out.assign(text, static_cast<size_t>(n));
+    return true;
+}
+
+uint32_t streetLabel(uint32_t code) {
+    const auto* end = std::end(kStreets);
+    const auto* it = std::lower_bound(std::begin(kStreets), end, code, [](const Street& s, uint32_t c) { return s.code < c; });
+    return it != end && it->code == code ? it->label : 0;
+}
 
 void track(int prompt, const std::string& owner) {
     if (!prompt) return;

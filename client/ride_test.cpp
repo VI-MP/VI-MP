@@ -1,5 +1,7 @@
-// ride_test: standing on something that moves (ride.h, F17 and X6), no game.
+// ride_test: standing on something that moves (ride.h, F17 and X6), and what a copy does until its car is here (nocar.h, V1),
+// no game.
 #include <cstdio>
+#include "nocar.h"
 #include "ride.h"
 
 static int g_checks = 0, g_failed = 0;
@@ -109,6 +111,22 @@ int main() {
         Copy far;
         far.start(k, here, to);
         CHECK(far.at.off[1] == 5.f);
+    }
+    {
+        nocar::Wait w;  // on foot, takes a car from a menu: stands there until it is made
+        CHECK(w.step(43, 0, 1.4f, 0.6f, 5000) == nocar::STANDS);  // its last step is still being drawn
+        CHECK(w.step(43, 0, 0.0f, 0.9f, 5016) == nocar::STANDS);
+        CHECK(w.step(44, 0, 0.0f, 0.9f, 7000) == nocar::STANDS);  // another car meanwhile
+        CHECK(w.step(44, 0, 6.0f, 1.5f, 7100) == nocar::HIDDEN);  // drives off
+        CHECK(w.step(44, 0, 0.0f, 1.5f, 7200) == nocar::HIDDEN);  // and does not blink
+        w.over();
+        CHECK(w.how == nocar::NONE);
+        CHECK(w.step(45, 9000, 0.0f, 0.0f, 9400) == nocar::HIDDEN);  // was in a car until now
+        w.over();
+        CHECK(w.step(45, 9000, 0.0f, 0.0f, 12000) == nocar::STANDS);  // got out a while ago
+        CHECK(w.step(45, 9000, 0.0f, 80.0f, 12016) == nocar::HIDDEN);  // is in one far away
+        w.over();
+        CHECK(w.step(46, 0, 25.0f, 1.0f, 20000) == nocar::HIDDEN);  // comes near in a car that moves
     }
     std::printf("ride_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;

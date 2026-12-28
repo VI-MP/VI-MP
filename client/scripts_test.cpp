@@ -25,6 +25,7 @@
 #include "blip_scale.h"
 #include "gameevents.h"
 #include "kvp_namespace.h"
+#include "map_text.h"
 #include "scripts.h"
 #include "scriptvehiclejobs.h"
 #include "voice.h"
@@ -499,6 +500,8 @@ int blipNameTest() {
             mapError("map_unavailable", SetMapCategoryIcon("shops", key))
             mapError("map_unavailable", CreateMapCategory("shops", "Shops", key))
         end
+        mapError("picture_missing", SetMapCategoryIcon("shops", "none.png"))
+        mapError("picture_missing", CreateMapCategory("shops", "Shops", "html/none.PNG"))
         mapError("invalid_highlight", SetMapCategoryHighlighted("shops", 1))
         mapError("map_unavailable", SetMapCategoryHighlighted("shops", true))
         mapError("map_unavailable", SetMapCategoryIcon("shops", 0xEF408E04))
@@ -520,6 +523,9 @@ int blipNameTest() {
         mapError("map_unavailable", AddMapHeading("shops", "Food"))
         mapError("map_unavailable", SetBlipMapGroup(pin, nil))
         mapError("map_unavailable", RemoveMapCategory("shops"))
+        mapError("unknown_element", SetMapElementVisible("clock", false))
+        mapError("invalid_visibility", SetMapElementVisible("cash", 1))
+        assert(SetMapElementVisible("cash", false) == true and SetMapElementVisible("cash", true) == true)
         mapError("invalid_handle", SetBlipDescription(0, "Opening hours"))
         mapError("not_owned", SetBlipDescription(102, "Opening hours"))
         mapError("invalid_text", SetBlipDescription(pin, false))
@@ -1007,17 +1013,13 @@ int drawingTest() {
         if (std::strstr(line, "shot answer: nil not drawn")) ++g_shotAnswers;
     };
     env.measureResourceText = [](const std::string& text, float size) { return static_cast<float>(text.size()) * size; };
-    env.enabled = false;
-    scripts::init(env, ".");
-    startTestResource("scripts_off", "DrawVimpRect(0, 0, 1, 1, 0, 1)");
-    if (scripts::running() != 0 || !scripts::drawCommands().empty()) ++g_errors;
-    scripts::reset();
-
-    env.enabled = true;
+    env.resourceDrawSize = [](float& width, float& height) { width = 2560; height = 1440; };  // 16:9 at ui_scale 0.75
     scripts::init(env, ".");
     scripts::beginDrawFrame();
     startTestResource("first", R"lua(
         assert(MeasureVimpText("abc", 10, "plain") == 30)
+        local drawW, drawH = GetVimpDrawSize()
+        assert(drawW == 2560 and drawH == 1440)
         assert(PressVimpPhoneButton() == false)  -- no game: nothing to press
         assert(not pcall(MeasureVimpText, "x", 10, "plain\0bad"))
         assert(not pcall(MeasureVimpText, string.rep("a", 257), 10, "plain"))
@@ -1025,6 +1027,8 @@ int drawingTest() {
         assert(not pcall(DrawVimpRect, 0/0, 0, 1, 1, 0, 1))
         assert(not pcall(DrawVimpRect, 0, 0, -1, 1, 0, 1))
         assert(not pcall(DrawVimpRect, 0, 0, 1, 1, 0, 2))
+        assert(not pcall(DrawVimpRect, 0, 0, 1, 1, 0x1000000, 1))
+        assert(not pcall(DrawVimpText, "a", 0, 0, 10, "plain", -1, 1, 0))
         assert(not pcall(DrawVimpPlate, 0/0, 0, 1, 1, 0, 1))
         assert(not pcall(DrawVimpPlate, 0, 0, -1, 1, 0, 1))
         assert(not pcall(DrawVimpPlate, 0, 0, 1, 1, 0x1000000, 1))
@@ -1119,9 +1123,19 @@ int pauseTest() {
         ActivateFrontendMenu(GetHashKey('FE_MENU_VERSION_LANDING_KEYMAPPING_MENU'), false, -1)
         ActivateFrontendMenu(GetHashKey('FE_MENU_VERSION_LANDING_MENU'), false, -1)
         ActivateFrontendMenu(GetHashKey('FE_MENU_VERSION_MP_PAUSE'), false, -1)
+        assert(SetGameInterfaceOption('compass', 'off'))
+        assert(SetGameInterfaceOption('hit_markers', false))
+        assert(SetGameInterfaceOption('minimap_size', 1))
+        assert(SetGameInterfaceOption('ammo', 'off') and SetGameInterfaceOption('ammo', nil))
+        local ok, why = SetGameInterfaceOption('radar', 'off')
+        assert(not ok and why == 'unknown option')
+        ok, why = SetGameInterfaceOption('minimap_size', 'off')
+        assert(not ok and why == 'invalid value')
     )lua");
+    if (scripts::interfaceAsks().all.size() != 3) ++g_errors;
     if (g_blocked != 2 || g_settings != 2 || g_pauses != 1) ++g_errors;
     scripts::reset();
+    if (!scripts::interfaceAsks().all.empty()) ++g_errors;  // they went with the resource
     std::printf(g_errors ? "pause test failed: %d (blocked %d, settings %d, pause %d)\n" : "pause test passed\n", g_errors,
                 g_blocked, g_settings, g_pauses);
     return g_errors ? 1 : 0;
@@ -1259,6 +1273,8 @@ int pedTest() {
         if (!e.valid()) ++g_errors;
         looks.push_back({visible, alpha});
     };
+    static int alarmsOn = 0, alarmsOff = 0;
+    env.alarmSet = [](Entity e, bool has) { !e.valid() ? ++g_errors : has ? ++alarmsOn : ++alarmsOff; };
     env.playPedAnim = [](Entity e, const scriptpeds::Anim& a) -> const char* {
         if (e.b != 7) return "not a ped CreatePed made";
         if (!a.dict || !a.clip || a.ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
@@ -1283,6 +1299,8 @@ int pedTest() {
         SetEntityAlpha(ped, 120, false)
         ResetEntityAlpha(ped)
         SetEntityVisible(ped, true, 0)
+        SetVehicleAlarm(ped, true)
+        SetVehicleAlarm(ped, false)
         isVehicle(0xffffffff7fffffff) -- just below signed int32
         isVehicle(-2147483648)       -- legacy signed JOAAT
         isVehicle(-1)                -- legacy signed JOAAT
@@ -1302,6 +1320,10 @@ int pedTest() {
         assert(not ok and err:find('outside a thread'))
     )lua");
     if (g_pedAsks) ++g_errors;
+    if (alarmsOn != 1 || alarmsOff != 1) {
+        printf("SetVehicleAlarm: both tell the client, once each (%d, %d)\n", alarmsOn, alarmsOff);
+        ++g_errors;
+    }
     if (looks != std::vector<std::array<int, 2>>{{0, -1}, {-1, 120}, {-1, 255}, {1, -1}}) {
         std::printf("FAIL: hiding or fading an entity was not told\n");
         ++g_errors;
@@ -1818,7 +1840,30 @@ struct TestShop {
     }
 };
 
+// The scripts' own texts for the game's labels: replaced, shared, taken back, and refused when they are not text.
+bool textEntriesWork() {
+    using namespace map_text;
+    if (given(0x1234) || !put(0x1234, "one") || std::string(given(0x1234)) != "one") return false;
+    const char* one = given(0x1234);
+    if (!put(0x1234, "two") || std::string(one) != "one" || std::string(given(0x1234)) != "two") return false;
+    if (!put(0x2234, "one") || given(0x2234) != one || std::string(given(0x1234)) != "two") return false;  // same place, next free one
+    drop(0x1234);
+    drop(0x9999);
+    if (given(0x1234) || given(0x2234) != one || !put(0x1234, "") || *given(0x1234)) return false;
+    if (put(0, "x") || put(0x564D0001, "x") || put(0x3234, "\xFF") || put(0x3234, std::string(5000, 'x')) || given(0x3234)) return false;
+    drop(0x1234);
+    drop(0x2234);
+    uint32_t n = 3;
+    while (n < 5000 && put(n * 7919, "many")) ++n;
+    return n == 2048 + 1;  // 2048 labels at most, two of them taken above
+}
+
 int tuningTest() {
+    // The streets' table is looked up by halves: every end of it is found, and a code between two is not.
+    if (native_prompts::streetLabel(0x00352E82) != 0x3ABE1031 || native_prompts::streetLabel(0x3F0915AD) == 0 ||
+        native_prompts::streetLabel(0xFFE5560C) != 0x02DD0428 || native_prompts::streetLabel(0x00352E83) != 0 || native_prompts::streetLabel(0) != 0)
+        return fprintf(stderr, "street labels\n"), 1;
+    if (!textEntriesWork()) return fprintf(stderr, "text entries\n"), 1;
     static TestShop shop;
     scripts::Env env;
     env.log = [](const char* line) {
@@ -1847,6 +1892,10 @@ int tuningTest() {
         if (shop.calls) shop.fitted = shop.pending;
         return error;
     };
+    env.getTuningKit = [](Entity, uint32_t& kit, uint32_t& preset) -> const char* {
+        kit = 0x80000001u, preset = 7;
+        return nullptr;
+    };
     env.tuningPartSlot = [](uint32_t item) { return item == 7 ? UINT32_MAX - 1 : 0u; };
     env.setTuningPart = [](Entity, uint32_t slot, uint32_t item) { return tuning::change(shop, slot, item); };
     scripts::init(env, ".");
@@ -1856,10 +1905,16 @@ int tuningTest() {
             assert(nothing == nil and reason == 'invalid vehicle')
             local empty, err = GetVehicleTuning(0)
             assert(empty == nil and err == 'invalid vehicle')
+            assert(AddTextEntry('MY_LABEL', 'text') == false and AddTextEntryByHash(7, 'text') == false) -- no game here
             local key = GetModelKey('thrax')
+            assert(GetLabelText('NO_GAME_HERE') == 'NULL' and GetLabelText(7) == 'NULL' and GetStreetNameFromHashKey(0x3F0915AD) == '')
             assert(key == 0x98616824B640027A)
             local car = CreateVehicle(key, 0, 0, 0, 0)
             local max = 0xFFFFFFFF
+            local kit, preset = GetVehicleTuningKit(car)
+            assert(kit == 0x80000001 and preset == 7)
+            kit, err = GetVehicleTuningKit(0)
+            assert(kit == nil and err == 'invalid vehicle')
             local d = assert(GetVehicleDrivetrain(car))
             assert(d.gear == -1 and d.nextGear == 1 and d.gears == 2 and #d.ratios == 2 and d.ratios[1] == 3.5 and d.turbo == nil)
             assert(d.hasReverse and not d.electric and d.temperature == 90 and d.maxRpm == 6500 and math.type(d.gear) == 'integer')
@@ -2150,6 +2205,35 @@ int networkTest() {
         assert(Entity(mine).state.location == 'other') -- documented network-ID semantics
         assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
         assert(GetStateBagValue(GetEntityStateBagNameFromHandle(mine), 'location') == 'mine')
+        do -- the middle of the screen is where the camera looks; its right edge half a picture to the right; roll turns both
+            local rot = vector3(0.0, 0.0, 0.0)
+            GetFinalRenderedCamCoord = function() return vector3(1.0, 2.0, 3.0) end
+            GetFinalRenderedCamRot = function() return rot end
+            GetFinalRenderedCamFov = function() return 90.0 end
+            GetFinalRenderedCamNearClip = function() return 0.5 end
+            GetAspectRatio = function() return 2.0 end
+            local function at(x, y, wx, wy, wz)
+                local world, dir = GetWorldCoordFromScreenCoord(x, y)
+                assert(#(world - vector3(wx, wy, wz)) < 0.001 and math.abs(#dir - 1.0) < 0.001, tostring(world))
+                assert(#(dir - (world - vector3(1.0, 2.0, 3.0)) / #(world - vector3(1.0, 2.0, 3.0))) < 0.001)
+            end
+            at(0.5, 0.5, 1.0, 2.5, 3.0)
+            at(1.0, 0.5, 2.0, 2.5, 3.0)
+            at(0.5, 0.0, 1.0, 2.5, 3.5)
+            rot = vector3(0.0, 0.0, math.pi / 2)
+            at(1.0, 0.0, 0.5, 3.0, 3.5)
+            rot = vector3(-math.pi / 2, 0.0, 0.0)
+            at(0.5, 0.0, 1.0, 2.5, 2.5)
+            rot = vector3(0.0, math.pi / 2, 0.0)
+            at(1.0, 0.5, 1.0, 2.5, 2.0)
+        end
+        Entity(300).state:set('anchor', true, false)
+        assert(table.concat(GetStateBagKeys('entity:300'), ' ') == 'anchor location' and #GetStateBagKeys('entity:999') == 0)
+        RegisterCommand('netb', function() end, false)
+        RegisterCommand('neta', function() end, false)
+        local own = GetResourceCommands('net')
+        assert(#own == 2 and own[1].name == 'neta' and own[2].name == 'netb' and own[1].resource == 'net' and own[1].arity == -1)
+        assert(#GetRegisteredCommands() == 2 and #GetResourceCommands('nobody') == 0)
         assert(GetEntityStateBagNameFromHandle(other) == 'entity:3')
         assert(GetEntityStateBagNameFromHandle(alone) == nil)
         assert(GetEntityStateBagNameFromHandle(tostring(mine)) == nil)
@@ -2466,7 +2550,7 @@ int main(int argc, char** argv) {
             Writer w(HELLO);
             w.put<uint16_t>(kVersion);
             w.str("scripts_test");
-            // As vimp.asi sends it: an empty install key, an empty password, a session number, then our version.
+            // As vimp.dll sends it: an empty install key, an empty password, a session number, then our version.
             // A server with vimp_min_client_version (its own version by default) turns a HELLO without one away.
             w.put<uint8_t>(0);
             w.put<uint8_t>(0);

@@ -133,7 +133,7 @@ bind
 - `a; b` runs two commands. `+name` runs on the press, and `-name` when you let go.
 - A bound key still does what it does in the game. Binds wait while the chat, this console, the settings menu or a page
   has the keyboard.
-- They are kept in `vimp-console\binds.cfg`, beside `vimp.asi`, for the next time.
+- They are kept in `vimp-console\binds.cfg`, in `%APPDATA%\ViMP\client`, for the next time.
 
 `exec mine.cfg` runs the commands of `vimp-console\mine.cfg`, one a line (`#` and `//` start a comment). It only opens
 `.cfg` files of that folder. As at the prompt, a command nobody knows here goes to the server.

@@ -33,6 +33,11 @@ std::vector<int> untrackOwner(const std::string& owner);
 // Our own text on a prompt (no game label needed): false if off or the prompt is not valid.
 bool setText(int prompt, const char* utf8);
 
+// The text of a game label, in the game's language (utf-8). False when the game has none, or on another build.
+bool labelText(uint32_t label, std::string& out);
+// The label of a street's name, from the code GET_STREET_NAME_AT_COORD gives; 0 for a code that is no street.
+uint32_t streetLabel(uint32_t code);
+
 // Every frame: the group, and the diagnostics.
 void tick();
 

@@ -30,7 +30,7 @@ void open(int index, const std::string& section, uint32_t w, uint32_t h, const s
 void close(int index);
 // pagetex::set() was called for its slot: the picture it has goes there again.
 void again(int index);
-// vimp.asi is being unloaded (DllMain): the thread ends. No lock, no allocation.
+// vimp.dll is being unloaded (DllMain): the thread ends. No lock, no allocation.
 void stop();
 
 }  // namespace duisurf

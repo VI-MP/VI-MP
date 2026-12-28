@@ -1,6 +1,6 @@
 //! `vimp nui --port P --hwnd H --pid PID`: resource web pages (FiveM's NUI) over the game.
 //!
-//! vimp.asi starts this when a resource with a `ui_page` starts (client/nui.cpp). It is a borderless,
+//! vimp.dll starts this when a resource with a `ui_page` starts (client/nui.cpp). It is a borderless,
 //! transparent, topmost WebView2 window kept on the game's client area. It has no owner (issue #83, as
 //! ViceHook 0.3.4 did with its overlay): a window of this process owned by the game's window ties the input
 //! of the two threads, and the game could be greyed out as "not responding" while the page window was busy.
@@ -39,9 +39,9 @@
 //! (ShellExecute, as the launcher's links), so a `https://discord.gg/...` invite opens the Discord app if it
 //! is installed, otherwise the browser; anything else is dropped. At most one address a second.
 //!
-//! In-game mode (`--surface`, always asked for by vimp.asi, cli/src/nui_surface.rs): the same window and pages,
-//! but the window is kept off every monitor and never activated. Its picture is captured and handed to vimp.asi
-//! through shared memory (announced with `FROM_SURFACE`), vimp.asi draws it in the game's window, and the game's
+//! In-game mode (`--surface`, always asked for by vimp.dll, cli/src/nui_surface.rs): the same window and pages,
+//! but the window is kept off every monitor and never activated. Its picture is captured and handed to vimp.dll
+//! through shared memory (announced with `FROM_SURFACE`), vimp.dll draws it in the game's window, and the game's
 //! keys and mouse come back through a second shared section and go to the page with the DevTools protocol. The
 //! game keeps the foreground the whole time.
 
@@ -96,9 +96,9 @@ const FROM_LOG: u8 = 13;
 const FROM_CONSOLE: u8 = 17;
 const TO_DEVTOOLS: u8 = 14;
 // In-game mode only (`--surface`): the picture's section and the input ring (nui_surface.rs). Fields: picture
-// section, width, height, frame event, input section, input event. An older vimp.asi never passes `--surface`.
+// section, width, height, frame event, input section, input event. An older client never passes `--surface`.
 const FROM_SURFACE: u8 = 15;
-// In-game mode only: vimp.asi cannot show the pictures or take the game's input (it says why in its log): back to
+// In-game mode only: vimp.dll cannot show the pictures or take the game's input (it says why in its log): back to
 // the window over the game. No fields.
 const TO_SURFACE_OFF: u8 = 16;
 const TO_PROFILE: u8 = 17;
@@ -123,7 +123,7 @@ const TO_MEDIA_ANSWER: u8 = 41;
 const FROM_MEDIA_LIVE: u8 = 42;
 const TO_MEDIA_REVOKE: u8 = 43;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
-/// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
+/// mode takes over (vimp.dll has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
 
 /// Maximum incoming TCP frame size (64 MiB): guards against a corrupt length field causing an OOM.
@@ -879,10 +879,10 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
         args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
     };
     let port: u16 = arg("--port").and_then(|p| p.parse().ok()).ok_or("nui: --port is needed")?;
-    // The window vimp.asi saw first; the one followed is looked for again while running (see `Ev::Tick`).
+    // The window vimp.dll saw first; the one followed is looked for again while running (see `Ev::Tick`).
     let mut game: isize = arg("--hwnd").and_then(|h| h.parse::<u64>().ok()).unwrap_or(0) as isize;
     let pid: u32 = arg("--pid").and_then(|p| p.parse().ok()).unwrap_or(0);
-    // In-game mode (see the header): vimp.asi draws the pages. An older vimp.asi never asks for it.
+    // In-game mode (see the header): vimp.dll draws the pages. An older client never asks for it.
     let surface_mode = args.iter().any(|a| a == "--surface");
 
     let stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("nui: cannot reach the game: {e}"))?;
@@ -1110,7 +1110,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
     let mut looked_at: Option<std::time::Instant> = None;
     // Nothing is shown until a page is open (and, in the window mode, the game is in front).
     let mut shown = false;
-    // Cleared if the capture cannot start: the window mode then takes over (vimp.asi never heard FROM_SURFACE, so it
+    // Cleared if the capture cannot start: the window mode then takes over (vimp.dll never heard FROM_SURFACE, so it
     // still works the window mode's way).
     let surface_on = std::cell::Cell::new(surface_mode);
     let mut shown_why: &'static str = "";
@@ -1118,7 +1118,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
     let mut capture: Option<crate::nui_surface::Capture> = None;
     let mut capture_failed = false;
     // When the capture started (the watchdog's), and the in-game mode's state between this thread and the capture's:
-    // SURF_WAITING (no picture announced yet), SURF_ANNOUNCED (vimp.asi heard FROM_SURFACE), SURF_OFF (given way to
+    // SURF_WAITING (no picture announced yet), SURF_ANNOUNCED (vimp.dll heard FROM_SURFACE), SURF_OFF (given way to
     // the window mode: nothing more is announced). One atomic, so the watchdog and a first picture cannot both win.
     let mut capture_since: Option<std::time::Instant> = None;
     const SURF_WAITING: u8 = 0;
@@ -1126,7 +1126,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
     const SURF_OFF: u8 = 2;
     let surf_state = Arc::new(std::sync::atomic::AtomicU8::new(SURF_WAITING));
     // Set when the in-game mode must give way to the window mode (applied on the next tick): why, and whether to say
-    // it in vimp.log (not when vimp.asi asked for it: it said so itself).
+    // it in vimp.log (not when vimp.dll asked for it: it said so itself).
     let mut fall_back: Option<(String, bool)> = None;
     let mut scale = 0.0f64; // the page's device pixel ratio: the game's monitor's (0: not set yet)
     let double_click_ms = unsafe { GetDoubleClickTime() } as u64;
@@ -1389,7 +1389,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                     });
                 });
                 // Which window is the game's is asked again once a second (or right away if the current
-                // handle disappeared, e.g. fullscreen/borderless toggle): the one vimp.asi passed can be
+                // handle disappeared, e.g. fullscreen/borderless toggle): the one vimp.dll passed can be
                 // another window of the game (larp's monitor-sized backdrop), or the game can remake its own.
                 let game_gone = game != 0 && unsafe { IsWindow(game) } == 0;
                 if game_gone || looked_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(1)) {
@@ -1415,7 +1415,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                     return;
                 }
                 if surface_on.get() {
-                    // The capture shows nothing after a while: vimp.asi never heard FROM_SURFACE, so it is still in
+                    // The capture shows nothing after a while: vimp.dll never heard FROM_SURFACE, so it is still in
                     // the window mode; this side follows.
                     if fall_back.is_none()
                         && capture_since.is_some_and(|t| t.elapsed() >= FIRST_PICTURE_WAIT)
@@ -1565,7 +1565,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                                 capture_since = Some(std::time::Instant::now());
                                 send(&writer, FROM_LOG, &[b"surface", b"capturing the page window"]);
                             }
-                            // vimp.asi has not heard FROM_SURFACE: it is still in the window mode too.
+                            // vimp.dll has not heard FROM_SURFACE: it is still in the window mode too.
                             Err(e) => fall_back = Some((format!("cannot capture the page window: {e}"), true)),
                         }
                     }
@@ -1701,7 +1701,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                         )));
                         let eff = focus.apply(&res, kb, cursor, keep_input);
                         if let Browser::Cef(host) = &webview { host.focus(kb || cursor); }
-                        // In-game mode the window never takes the foreground: vimp.asi routes the game's input to the page.
+                        // In-game mode the window never takes the foreground: vimp.dll routes the game's input to the page.
                         if !surface_on.get() {
                             apply_focus(&window, &webview, &eff, game, shown, &mut focus_dirty);
                         }
@@ -1794,7 +1794,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                     TO_SURFACE_OFF => {
                         game_refused_surface = true;
                         if surface_on.get() {
-                            fall_back = Some(("vimp.asi cannot show the pictures (vimp.log says why)".into(), false));
+                            fall_back = Some(("vimp.dll cannot show the pictures (vimp.log says why)".into(), false));
                         }
                     }
                     TO_RAW_ROUTE => {

@@ -25,9 +25,19 @@ bool say(EntityRef ped, std::uint32_t unfinished_context);
 EntityRef current_target(EntityRef ped);
 EntityRef local_ped();
 std::int32_t local_player_index();
+// A copy in a vehicle stays there: it is not knocked off a bike, and does not get out of a vehicle that no longer drives.
+void stay_seated(EntityRef ped);
+// Whether it is getting out of that vehicle.
+bool getting_out(EntityRef ped, EntityRef vehicle);
 // Sweat on its skin and clothes, 0 to 1.
 float sweat(EntityRef ped);
 void set_sweat(EntityRef ped, float amount);
+// How rested it is, and the most it can be (0 when the game keeps none for it); `rest` gives it all of it back.
+float stamina(EntityRef ped);
+void set_running(EntityRef ped, bool sprint);
+void set_walking(EntityRef ped);  // into the running motion in this frame; its order stays
+float most_stamina(EntityRef ped);
+void rest(EntityRef ped);
 
 // Our own player, as a server script asks (playerorders.h). `place` takes the point as SET_ENTITY_COORDS does.
 void place(EntityRef ped, float x, float y, float z);

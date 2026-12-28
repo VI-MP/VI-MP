@@ -1,6 +1,6 @@
 // NUI: resource web pages (FiveM's `ui_page`) over the game. The browser is not in the game: vimp.exe
 // (`vimp nui`, cli/src/nui.rs) shows the pages in a transparent WebView2 window kept over the game's
-// window, and talks to vimp.asi over a local TCP socket. scripts.cpp drives this; everything here runs
+// window, and talks to vimp.dll over a local TCP socket. scripts.cpp drives this; everything here runs
 // on the game's script thread, never blocks, and does nothing until a resource with a page starts.
 //
 // Frames on the socket (both ways): u32 length, then the body: u8 kind, then its fields, each a u32
@@ -32,11 +32,11 @@ private:
     ResourceStartup* previous_;
 };
 
-// The vimp.exe that shows the pages (empty: resource pages stay off) and the log. `ingame` (vimp.asi always
+// The vimp.exe that shows the pages (empty: resource pages stay off) and the log. `ingame` (vimp.dll always
 // asks for it): the pages are drawn in the game's window and get the game's input there (nui_surface.h), the
 // game keeps the foreground. Until the helper says it can (FROM_SURFACE), and with an older vimp.exe, the window
 // mode goes on as before.
-// `cursorMode`: nui_surface.h, setCursorMode (0 auto). `inFrame` (vimp.asi always asks for it):
+// `cursorMode`: nui_surface.h, setCursorMode (0 auto). `inFrame` (vimp.dll always asks for it):
 // in-game pages are drawn into the game's own frame (nui_frame.h), else (overlay) in a layered window over it.
 void init(const std::string& hostExe, void (*log)(const char*), bool ingame = false, int cursorMode = 0, bool inFrame = true,
           bool (*devtoolsOff)() = nullptr);
@@ -133,7 +133,7 @@ void suspendKeyboard(bool on);
 bool openDevTools();
 // Toggles a bounded native NUI timing trace. No effect when server diagnostics are disabled.
 bool toggleProfile();
-// vimp.asi is unloaded while the game goes on (`reload` in the host's console): the page window goes with it.
+// vimp.dll is unloaded while the game goes on (`reload` in the host's console): the page window goes with it.
 // Without this the old window stayed over the game beside the new one's (12-13: two speedometers, the old one
 // shown on foot). Takes no lock and allocates nothing: it runs in DllMain.
 void shutdown();

@@ -1,5 +1,5 @@
 // nui_game_test: in-game resource pages in a program that stands in for the game: a window with a Direct3D 12 swap chain,
-// presenting as the game does. nui_surface.cpp and nui_frame.cpp run in it as they do in vimp.asi; the test plays the
+// presenting as the game does. nui_surface.cpp and nui_frame.cpp run in it as they do in vimp.dll; the test plays the
 // page helper (cli/src/nui_surface.rs): it writes the pictures and reads the input ring. No game, no WebView2.
 // It moves the PC's real mouse and presses real keys for a few seconds, on its own windows.
 //   nui_game_test

@@ -98,7 +98,7 @@ Nodes:
 | 2 | APPEARANCE | u64 model key, u64 outfit (0: unknown) | the owner, when it changes |
 | 3 | WEAPON | u64 weapon (0: unarmed), u8 flags (bit 0 aiming); while aiming also f32 x, y, z (where it aims) | the owner, when it changes and the new weapon has lasted 200 ms (a passenger's game can flip it every frame; client/aim.h, OwnWeapon); the weapon is the game's item hash (low 32 bits; client/weaponsync.h maps an info hash back to its item and sends empty hands as 0) |
 | 4 | VEHICLE | u16 vehicle net (0: on foot), i8 seat (-1 driver) | the owner, when it changes |
-| 5 | HEALTH | i16 health, u8 dead; then, after 0.3.8, for a player u8 life (one more at each respawn, see [PvP](#pvp)) | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
+| 5 | HEALTH | i16 health, u8 dead; then, after 0.3.8, for a player u8 life (one more at each respawn, see [PvP](#pvp)); then, after 0.4.0-beta.1, i16 the most health they can have | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
 | 6 | MOTION | u8 motion, u8 bits, u16 vehicle net, i8 seat; then (0.2.8) u32 t | the owner, when it changes (at most 10 times a second) |
 | 7 | CONTROLS | i8 steering (-127..127), u8 throttle, u8 brake, u8 handbrake (0..255); then, after 0.3.9 and only while backing up, u8 how hard (0..255; the throttle is 0 then) | a vehicle's owner while driving it, when they change (at most 10 times a second) and once a second besides; versioned per vehicle; a receiver writes them into the car's copy |
 | 8 | VEHSTATE | u8 doors open, u8 doors broken, u8 tyres burst, u8 windows gone (bit = index), u8 body health x 250, u8 engine health x 250, u8 flags (see below), u32 preset (0: not known) | a vehicle's owner, when it changes |
@@ -129,7 +129,7 @@ handshake replay the latest plate. A blank plate goes only to clients that said 
 from them: another client keeps the last text it was sent, or the game's own, until the plate has text again. No game handles, encoded glyphs or pointers travel over the network.
 
 Event data: JUMP none; ENTER_VEHICLE u16 vehicle net, i8 seat; LEAVE_VEHICLE u16 vehicle net;
-SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one) (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, and keeps its weapon up at it for a moment; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
+SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one), then, after 0.4.0-beta.2 and only for a shot from a vehicle's own weapon, u32 that weapon and i16 x, y, z the way it fires as seen from the vehicle (right, ahead, up; x 32767): the copy of the vehicle fires that weapon from its own guns, that way from where it is by then (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, and keeps its weapon up at it for a moment; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
 target, 0 stops), u16 the target's net id (0: no one), u64 weapon, f32 x, y, z (where the fighter is), then, after
 0.3.5-beta.4, only in a MELEE sent when the fighter starts a move (the same one again right after it too), u32 that move
 (the game's melee action hash, as IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
@@ -402,7 +402,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 85 | DAMAGE | u16 victim (a player or a shared person), u16 attacker (0: nobody known), u16 damage, u8 flags (1: it died), u64 weapon (as in HIT) | Server to a client that said HELLO_DAMAGE. See [PvP](#pvp). |
 | 86 | HELLO_TRAINS | (none) | Both ways, after WELCOME. Client: I tell where my game's trains are and put them where I am told. Server: I pass TRAINS on. Answered only with `vimp_worldsync` on, as HELLO_NPCS; with no answer the game runs no trains, unless it has a traffic of its own (`vimp_traffic_dense`); an older client gets none. |
 | 87 | TRAINS | u32 when (server's clock, ms), u8 how many (at most 8), then for each: u8 slot, u64 the first car's model, u8 cars, 3 f32 its position, f32 heading (radians), f32 speed the way it faces (m/s) | Client to a server that answered HELLO_TRAINS, 4 times a second (once a second with no train), also with no other player in sight: followers can be further than the players it is shown. The server passes it on, with u16 the sender's id before it, to the players who follow the sender: each follows the lowest id of those in its routing bucket who said HELLO_TRAINS and are within 1500 m of it (1700 m to stop), so the lowest id near has its trains shown and follows nobody. More than 8 a second from one player are dropped. A game that follows moves its own trains there (client/trains.h); one not heard for 3 s is no longer followed |
-| 88 | DOOR | u64 the door's id, f32 x, y, z, u8 1 at rest / 0 moving, f32 how far open (-1 to 1, 0 shut) | Both ways, between sides that both said `OBJECTS_DOORS` in HELLO_OBJECTS: a door of the map that a player moved. Empty, from the server: shut them all. See [Doors of the map](#doors-of-the-map). |
+| 88 | DOOR | u64 the door's id, f32 x, y, z, u8 1 at rest / 0 moving, f32 how far open (-1 to 1, 0 shut), as the game reads it: the sign is the side it swings to, the same for everyone. The game opens a door away from its own player, so a receiver turns the number it orders over by the side of the door its player is on | Both ways, between sides that both said `OBJECTS_DOORS` in HELLO_OBJECTS: a door of the map that a player moved. Empty, from the server: shut them all. See [Doors of the map](#doors-of-the-map). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -667,8 +667,8 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
   on its ped or car, or that one of its shots passed by; elaaabozak's VI-MP filter; since 0.2.7
   also one on a copy within reach while its ped fights in melee). A blow with bare fists goes with the unarmed hash
   0xA2719263 (not 0), so the victim's game takes it as a blow (a cry and a small push). A blow that wounds or
-  knocks out sets the copy's health to a third of its most, or to 10, and may do it twice; it goes as one damage, down to
-  that health (100 from 150), and the health the game gives a copy that wakes up is no damage.
+  knocks out sets the copy's health to a third of its most, or to 10, and may do it twice; it goes as one hard
+  blow of 30 (a blow that kills the copy goes whole), and the health the game gives a copy that wakes up is no damage.
 - The stun gun (C17; `client/stun.h`) needs no message of its own. Its shot can take no health, or 1 point, which is not
   told as damage: the shooter's game then sends, once per shot, a HIT of damage 1 with the stun gun's hash
   (`weaponspec_special_stungun_default`) when the shot's line met the copy, or the game says the copy is being stunned.
@@ -856,7 +856,7 @@ A server checks which program files its players' games have loaded (`client/inte
 It is always on; an older client or server takes no part.
 
 - After WELCOME the client says HELLO_INTEGRITY. The server answers the same, and the client then sends INTEGRITY:
-  every `.asi`, `.dll` and `.exe` in the mods folder (where `vimp.asi` is, and one folder down), loaded or not,
+  every `.asi`, `.dll` and `.exe` in the mods folder (where `vimp.dll` is, and one folder down), loaded or not,
   and every module loaded into the game from outside Windows' own folder. It reads the list again about a second
   after a file comes into mods or a DLL is loaded, and every 30 s, and sends it again only when it changed.
 - A file is: its place (1 the mods folder, 2 the game layer's own folders, 3 anywhere else), its flags (bit 0
@@ -893,7 +893,7 @@ It is always on; an older client or server takes no part.
   that does not answer or does not send them.
 - A player whose address is the server's own machine (loopback) is never put out for its files: the log says what
   would have been refused.
-- The report is the client's word. It finds a trainer dropped in mods, a changed `vimp.asi` and a DLL injected into
+- The report is the client's word. It finds a trainer dropped in mods, a changed `vimp.dll` and a DLL injected into
   an unchanged game; a client changed to lie passes. What players may do is decided by the server's own checks.
 
 ## Per-server keys
@@ -930,8 +930,9 @@ choice of key was made before HELLO.
   a second thinned to 20 sends two of three), and every pose of what it aims at (its WEAPON node aims within 12 m of
   the entity). A pose held back goes at no tick either.
   Nothing changes on the wire: a receiver measures each sender's interval itself (the adaptive delay). A game sends its
-  pose 30 times a second, near or far, on foot or driving (fixed since 0.3.3; 0.3.3-beta.3 to beta.11 sent 30 near
-  another player on foot and `vimp_pose_hz` otherwise).
+  pose about 30 times a second, near or far, on foot or driving (since 0.3.3; 0.3.3-beta.3 to beta.11 sent 30 near
+  another player on foot and `vimp_pose_hz` otherwise), always a whole number of frames apart: every second frame at
+  60 fps, every frame up to 49 (so 38 a second at 38 fps, where 30 came out 26, 26 and 52 ms apart).
 - Corrections (after 0.3.3-beta.6, client/blend.h): a person's copy is carried past its newest pose for at most
   `vimp_ped_run_on_ms` (150; 250 before). The on-foot player target starts braking halfway through that horizon and
   supplies zero velocity at the end. Between player samples, gait can follow the closer sample but discrete flags stay
@@ -947,6 +948,13 @@ choice of key was made before HELLO.
   quiet and it brakes to a stop in 0.5 s. A new pose that moves the point it follows is eased in over
   `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m) puts it there. Until then a car aimed 80 ms
   past the time people are shown at, at most 60 ms past its newest pose. Nothing changes on the wire.
+- A car seen from outside (client/smoothride.h): within 60 m, on its wheels and an even road, its heading follows by a
+  small push every frame while it is under 9 degrees off; past that its angle is written every frame, letting out what
+  it was off. Anywhere else it is written when 2 degrees off, as before. Nothing changes on the wire.
+- A passenger's view (client/smoothride.h): while we ride in another player's car, all cars of others are drawn 50 ms
+  behind the time people are shown at instead, where there are poses on both sides, eased over 2 s in and out. The car we
+  ride in is turned by small pushes every frame, and where those cannot (off its wheels, far off) its angles are written
+  every frame, letting out what it was off. Bikes keep their own lean and turn. Nothing changes on the wire.
 - Range: players, vehicles and NPCs enter your view within 300 m by default (`--range`) and leave 50 m
   beyond the entry radius. A plane or a helicopter with a pilot (`AIRCRAFT`), and the players in it, enter within
   `vimp_aircraft_range` (1500 m), and its poses come 10 times a second past 150 m. The server uses `SetEntityDistanceCullingRadius` first, then the observer's
@@ -1050,8 +1058,8 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
 | 47 | `HELLO_CRIME` | empty | both ways (S17–S21) |
 | 48 | `CRIME_EVENT` | `u8 kind` (1..6 robbery/register/safe/alarm), `u32 loc_hash`, `f32 x, y, z`, `u8 state`, `u16 actor_net` | both ways (S17–S21). An alarm (6) is told by the game that has the car: `loc_hash` is its net id with `0xA1A00000` over it, `state` 1 as it starts and 0 as it ends. A receiver sounds that car's copy (START_VEHICLE_ALARM), also one made up to 30 s later. Who joins is told of the alarms that began less than 30 s ago |
 | 49 | `HELLO_KEYS` | `u8 state`: 0 a license of its own here, 1 its license from before, linked now, 2 its license, by the server key linked before | server -> client, after WELCOME, to a game whose HELLO ended with a server key ([Per-server keys](#per-server-keys)) |
-| 50 | `HELLO_JS` | empty | client -> server, before HELLO_SCRIPTS: it runs JavaScript client scripts (a vimp.asi built with `VIMP_JS`, `js=1` in its vimp.ini; docs/JAVASCRIPT.md). Its START then lists a resource's `.js` client scripts with the `.lua` ones, in the manifest's order. An older server ignores it and lists only the `.lua` ones |
-| 51 | `HELLO_CS` | empty | client -> server, before HELLO_SCRIPTS: it runs C# client scripts (a vimp.asi built with `VIMP_CSHARP`, with .NET and the box it runs in at hand; docs/CSHARP.md). Its START then lists a resource's `.net.dll` client scripts too, in the manifest's order. An older server ignores it and lists none of them |
+| 50 | `HELLO_JS` | empty | client -> server, before HELLO_SCRIPTS: it runs JavaScript client scripts (a vimp.dll built with `VIMP_JS`, `js=1` in its vimp.ini; docs/JAVASCRIPT.md). Its START then lists a resource's `.js` client scripts with the `.lua` ones, in the manifest's order. An older server ignores it and lists only the `.lua` ones |
+| 51 | `HELLO_CS` | empty | client -> server, before HELLO_SCRIPTS: it runs C# client scripts (a vimp.dll built with `VIMP_CSHARP`, with .NET and the box it runs in at hand; docs/CSHARP.md). Its START then lists a resource's `.net.dll` client scripts too, in the manifest's order. An older server ignores it and lists none of them |
 
 `HELLO_NPCS` (27) server flags byte adds bit 1 (`NPCS_HANDOVER = 2`) when `vimp_npc_handover` is enabled.
 
@@ -1079,7 +1087,10 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
   IS_VEHICLE_SEARCHLIGHT_ON; also after 0.3.9, bit 5: parts have come off, and `u16 parts` follows, one bit for each of
   the bones bumper_f, bumper_r, wing_lf, wing_rf, wing_lr, wing_rr, mirror_l, mirror_r, spoiler, exhaust, misc_a, misc_b
   and misc_c, in that order, whose piece is off; bit 6: `u8 windows` follows, after `u16 parts` when there is one: which of
-  the windows gone are only rolled down). A copy rolls those down and up instead of breaking them and being repaired. The same parts come off a copy; they are put back by the game's repair
+  the windows gone are only rolled down; after 0.4.0-beta.2, bit 7: `u8 mud` follows, after those: the mud on the
+  vehicle, 0..15 as the dirt; a copy whose driver never says it keeps its own; after
+  0.4.0-beta.2, a last `u8 flight` when it is not 0, after everything else: the lights a plane or a helicopter has for
+  flying, bit 0 the variable `0x7D431096`, bit 1 `0x46772250`; not there: both off). A copy rolls those down and up instead of breaking them and being repaired. The same parts come off a copy; they are put back by the game's repair
   once its driver's has them again and is whole. A copy takes its driver's dirt, lowers or raises its
   roof, and is set on fire (START_ENTITY_FIRE) while its driver's burns; a fire lit that way is put out when its
   driver's is. An older reader stops before them; a
@@ -1092,10 +1103,13 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
   (`IS_PED_SWIMMING_UNDER_WATER`). A receiver that knows it gives the copy the game's diving motion state and puts it
   at its player's depth; one that does not plays the swim alone, at the surface.
 - `MOTION` adds, after 0.3.5-beta.7, bit 6 (`MB_LEAVING`), with state 10 (in a vehicle): the player pressed the
-  leave key (F) while seated, with the keyboard the game's (not the chat, a menu, the console or a page). It stays
-  on until the player is out, or 3 s if they are still seated then. A receiver that knows it starts the copy getting out
+  leave key (F) while seated, with the keyboard the game's (not the chat, a menu, the console or a page), or, after
+  0.4.0-beta.3, the game says they are getting out (`IS_PED_EXITING_TRANSPORT`: a gamepad, another key). It stays
+  on until the player is out, or 5 s if they are still seated then. A receiver that knows it starts the copy getting out
   at once (`TASK_LEAVE_VEHICLE`), held out until the VEHICLE node says its player is out too, and seats it back the usual
   way if the bit goes off while its player still sits; one that does not waits for the VEHICLE node, as before.
+  The node is not sent again meanwhile, so what it says about getting in or out counts for as long as the player's poses
+  come (12 s at most), not for 3 s.
 - `EVENT_RELOAD` (8): `u64 weapon_hash` (S22). New senders use the canonical weapon item hash.
   An observer may map an older weapon-info hash through the copy's inventory. Unknown/empty payloads,
   missing copies, a different held item, or events more than 500 ms behind the observer's playout time

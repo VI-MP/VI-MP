@@ -2,6 +2,7 @@
 // (c) 2026 The modsdk authors, commit f969a7de; third_party/modsdk/LICENSE), written again for VI:MP: our pages
 // instead of its mods, the first bytes checked before hooking, and modsdk's own loader left alone.
 #include "pausemenu.h"
+#include "map_layout.h"
 
 #include <windows.h>
 
@@ -158,8 +159,33 @@ bool buildMenu(const uint8_t* data, int size, const uint8_t*& outData, int& outS
     }
 }
 
+// The map's own screen (map_layout.h), read on the same way.
+bool buildMap(const uint8_t* data, int size, const uint8_t*& outData, int& outSize) {
+    static std::vector<uint8_t> built[4];  // the game reads two of them in a row; each stays until it is needed again
+    static size_t next = 0;
+    static int maps = 0;
+    try {
+        std::lock_guard<std::mutex> hold(g_lock);
+        auto& out = built[next];
+        std::string error;
+        if (!map_layout::build(data, static_cast<size_t>(size), map_layout::hidden(), out, &error)) {
+            say("map screen: the game's own this time: %s", error.c_str());
+            return false;
+        }
+        next = (next + 1) % 4;
+        outData = out.data();
+        outSize = static_cast<int>(out.size());
+        if (++maps <= 4) say("map screen: built (%d bytes for the game's %d)", outSize, size);
+        return true;
+    } catch (...) {
+        say("map screen: building it failed: the game's own this time");
+        return false;
+    }
+}
+
 // This copy's side of the hub.
 bool ourBuild(const uint8_t* data, int size, const uint8_t** out, int* outSize) {
+    if (map_layout::which(data, static_cast<size_t>(size)) != map_layout::Screen::None) return buildMap(data, size, *out, *outSize);
     if (modsdkHere()) return false;
     return buildMenu(data, size, *out, *outSize);
 }
@@ -184,7 +210,7 @@ bool ourDecode(uint32_t channel, const uint32_t* payload) {
 
 // The hooks: in whichever copy made them, calling the live copy through the hub.
 void __fastcall readDocument(void* context, void* out, const uint8_t* data, int size, const char* ext, void* x) {
-    if (isPauseMenu(data, size)) {
+    if (isPauseMenu(data, size) || (size > 0 && map_layout::which(data, static_cast<size_t>(size)) != map_layout::Screen::None)) {
         BuildFn build = g_hub ? g_hub->build : nullptr;
         const uint8_t* built = nullptr;
         int builtSize = 0;
@@ -245,7 +271,7 @@ bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks) {
     bool made = false;
     Hub* hub = findHub(made);
     if (!hub || hub->magic != kHubMagic || hub->version != kHubVersion) {
-        say("pause menu: off: %s", hub ? "an older vimp.asi in this game holds the pause menu" : "no shared table");
+        say("pause menu: off: %s", hub ? "an older client in this game holds the pause menu" : "no shared table");
         return false;
     }
     if (!made && hub->owner) {

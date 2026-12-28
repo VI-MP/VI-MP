@@ -131,6 +131,7 @@ struct BoardState {
     uint16_t refused = 0;    // a vehicle we gave up animating into (no new boarding into it until the remote stops)
     bool leaveGaveUp = false;  // getting out timed out: the old way until its ped is out
     uint64_t bailAt = 0;       // when it was taken out of a car that goes fast (A_BAIL); 0 once it is out
+    uint64_t quietAt = 0;      // its player is out with nothing said before (BoardParams::quietMs); 0: not so
 };
 
 struct BoardIn {
@@ -147,6 +148,7 @@ struct BoardIn {
     bool leaving = false;    // the MOTION node: its player started to get out (MB_LEAVING), still seated there
     bool fast = false;       // the vehicle its ped is in here goes faster than kBailMps
     bool drawnSeated = false;  // the pose it is drawn at is still one in a vehicle (about 0.1 s behind the VEHICLE node)
+    float awayM = 0.f;         // its player, out already, is this far from it
 };
 
 // A copy still at the door while its player sits in the car and it drives off is seated at once: it ran after the car, up
@@ -350,6 +352,54 @@ constexpr uint64_t kFrozenRemakeMs = 10'000;  // at most once per player in this
 inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
     return struck && misses >= kFrozenMisses && sinceRemakeMs >= kFrozenRemakeMs;
 }
+
+// A copy told to climb (TASK_CLIMB) looks for the wall from where it stands. Its player is up to 0.1 s into the climb when that is
+// told, at the wall or already on the way up, and from there the copies of real players did not find it in 31 of 49 climbs
+// (0.3.8 to 0.4.0-beta.3; in view or not, 19 of 30 and 12 of 19), though a bot's did in 13 of 13. So it has a second try,
+// from kBackM further back and at the height its player had before.
+struct ClimbTry {
+    enum Do : uint8_t { WAIT, ORDER, AGAIN, TOOK, GIVE_UP };
+    static constexpr uint64_t kOrderMs = 40;  // the order in the frame of the placing found no wall (0 of 14)
+    static constexpr uint64_t kTryMs = 210;   // from the placing until it is seen not to climb
+    static constexpr float kBackM = 0.5f;
+    int tries = 0;
+    uint64_t at = 0;
+    bool given = false, over = true;
+    void begin(uint64_t now) { *this = {}, tries = 1, at = now, over = false; }
+    // Every frame until TOOK or GIVE_UP. AGAIN: put it at backTo's spot now.
+    Do step(bool climbs, bool playerClimbs, uint64_t now) {
+        if (over) return WAIT;
+        if (!given) return now - at >= kOrderMs ? given = true, ORDER : WAIT;
+        if (climbs) return over = true, TOOK;
+        if (now - at < kTryMs) return WAIT;
+        if (tries > 1 || !playerClimbs) return over = true, GIVE_UP;
+        ++tries, at = now, given = false;
+        return AGAIN;
+    }
+};
+// Where its player was a moment (0.15 to 0.3 s) before it climbs.
+struct TakeOff {
+    static constexpr uint64_t kStepMs = 150, kOldMs = 1000;
+    float last[3] = {}, before[3] = {};
+    uint64_t lastAt = 0, beforeAt = 0;
+    void note(const float pos[3], uint64_t now) {
+        if (lastAt && now - lastAt < kStepMs) return;
+        for (int i = 0; i < 3; ++i) before[i] = last[i], last[i] = pos[i];
+        beforeAt = lastAt, lastAt = now;
+    }
+    // The spot and the heading of the second try, for one who began to climb at `pos`, facing `heading`.
+    void backTo(const float pos[3], float heading, uint64_t now, float out[3], float& way) const {
+        way = heading;
+        const bool known = beforeAt && now - beforeAt < kOldMs;
+        if (known) {
+            const float dx = pos[0] - before[0], dy = pos[1] - before[1];
+            if (std::hypot(dx, dy) > 0.3f) way = std::atan2(-dx, dy);  // the way it went at the wall
+        }
+        out[0] = pos[0] + std::sin(way) * ClimbTry::kBackM;
+        out[1] = pos[1] - std::cos(way) * ClimbTry::kBackM;
+        out[2] = known && before[2] < pos[2] && pos[2] - before[2] < 2.0f ? before[2] : pos[2];
+    }
+};
 
 // A reaction ends by itself and the copy goes on with the order it had before the blow. Its player may stand by then, and
 // a standing copy with no order of ours known gets none: it walked on to the old order's far end, 2.3 m past its player
@@ -660,11 +710,28 @@ struct BoardParams {
     float farM = 15.f;       // and give up past this
     uint32_t enterMs = 6000, leaveMs = 4000;
     uint32_t settleMs = 600; // leaving: held this long after it is out, so the walk does not drag it off at once
+    // Still sitting after this long with its player this far off: taken out to them. An exit takes 2.1 to 2.3 s here; one
+    // that did not start left its copy in the seat for 6 s, then 11.6 m behind (2026-12-26).
+    uint32_t stuckMs = 2600;
+    float stuckM = 3.f;
+    // Its player is out and was never said to be getting out: it waits this long. One who takes another car from a menu is out
+    // for 0.13 to 0.21 s in between, and its copy opened the old car's door and was then put in the new one (31 of 54 exits
+    // that ended seated again, 2026-12-26).
+    uint32_t quietMs = 250;
 };
+
+// How long what a MOTION node says about getting in or out counts. The node is sent when something changes, so one that takes
+// long says nothing new: at 3 s the copy was put back in the car it had just got out of, or stopped on its way into one,
+// while its player went on (4 and 5 times in the logs of 2026-12-26). While its poses keep coming its player is there.
+constexpr uint64_t kMotionFreshMs = 3000, kMotionMostMs = 12000, kPosesComeMs = 1000;
+inline bool motionCounts(uint64_t sinceNodeMs, uint64_t sincePoseMs) {
+    return sinceNodeMs < kMotionFreshMs || (sinceNodeMs < kMotionMostMs && sincePoseMs < kPosesComeMs);
+}
 
 inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in, uint64_t now) {
     BoardOut o;
     if (!in.entering && !in.seatedNet) s.refused = 0;
+    if (!in.inAny || in.seatedNet) s.quietAt = 0;
     if (!in.inAny) {
         s.leaveGaveUp = false;
         s.bailAt = 0;
@@ -704,6 +771,14 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
         }
         // Out there, or getting out there (MB_LEAVING): the copy starts with its player, not a whole exit later.
         if ((!in.seatedNet || in.leaving) && !in.entering && in.inAny && !s.leaveGaveUp) {
+            if (!in.leaving && k.quietMs && !s.bailAt) {
+                if (!s.quietAt) s.quietAt = now;
+                if (now - s.quietAt < k.quietMs) {
+                    o.hold = true;
+                    return o;
+                }
+            }
+            s.quietAt = 0;
             s.phase = P_LEAVING;
             s.since = now;
             s.outAt = 0;
@@ -774,6 +849,13 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
             o.hold = true;
             return o;
         }
+        if (!in.seatedNet && !in.drawnSeated && !s.bailAt && now - s.since >= k.stuckMs && in.awayM > k.stuckM) {
+            s.phase = P_NONE;
+            s.bailAt = now;
+            o.act = A_BAIL;
+            o.why = "its player walked off";
+            return o;
+        }
         if (now - s.since >= k.leaveMs) {
             s.phase = P_NONE;
             s.leaveGaveUp = true;
@@ -797,16 +879,29 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
 // 5 s, measured in the game on 2026-12-18 (Montagne, standing still): out 1.4 s after the key with room by the door,
 // 3.5 s with the driver's door against a palm tree. With 3 s the copies got out, sat back down at 3 s and got out
 // again half a second later.
+// Only F told it, so whoever gets out with a gamepad, or with another key, was not announced: 61 of the 92 exits in the logs up
+// to 2026-12-26, whose copies began to get out when their player was out already. So the game's own word counts too
+// (`exiting`: IS_PED_EXITING_TRANSPORT, and nobody pulls us out). It may stop for a moment: only after stopMs did it not happen.
 struct LeaveSignal {
-    uint32_t holdMs = 5000;
-    uint64_t since = 0;  // when the key went down (0: not leaving)
+    uint32_t holdMs = 5000, stopMs = 1500;
+    uint64_t since = 0;  // when the key went down, or the game said it (0: not leaving)
+    uint64_t exitAt = 0;  // when the game last said it, this time
     bool keyWas = false;
-    bool step(uint64_t now, bool seated, bool keyDown, bool keyForGame) {
+    bool step(uint64_t now, bool seated, bool keyDown, bool keyForGame, bool exiting = false) {
         const bool edge = keyDown && !keyWas;
         keyWas = keyDown;
         if (!seated) {
-            since = 0;
+            since = exitAt = 0;
             return false;
+        }
+        if (exiting) {
+            if (!since) since = now;
+            exitAt = now;
+            return true;
+        }
+        if (exitAt) {
+            if (now - exitAt < stopMs) return true;
+            since = exitAt = 0;
         }
         if (edge && keyForGame && !since) since = now;
         if (since && now - since >= holdMs) since = 0;
@@ -844,7 +939,8 @@ constexpr uint8_t EVENT_MELEE = 5;
 // motion alone (a climb or a walk).
 // MB_UNDER (after 0.3.4, with M_SWIM): wholly under water (IS_PED_SWIMMING_UNDER_WATER). A receiver that does not
 // know it plays the swim alone (at the surface).
-// MB_LEAVING (after 0.3.5-beta.7, with M_VEHICLE): the player pressed the leave key while seated (LeaveSignal). A
+// MB_LEAVING (after 0.3.5-beta.7, with M_VEHICLE): the player pressed the leave key while seated, or the game says they are
+// getting out (LeaveSignal). A
 // receiver that knows it starts the copy getting out at once; one that does not waits for the VEHICLE node, as before.
 enum : uint8_t {
     MB_DUCK = 1, MB_ENTERING = 2, MB_INJURED = 4, MB_CHUTE_OPEN = 8, MB_LADDER = 16, MB_UNDER = 32, MB_LEAVING = 64

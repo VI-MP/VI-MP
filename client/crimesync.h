@@ -12,8 +12,8 @@ constexpr uint8_t CRIME_ROBBERY_START = 1, CRIME_ROBBERY_PROGRESS = 2, CRIME_ROB
 constexpr uint8_t CRIME_REGISTER_LOOTED = 4, CRIME_SAFE_CRACKED = 5, CRIME_ALARM = 6;
 constexpr uint64_t kGetWantedScore = 0xB7E09B7422A029FEull;         // GET_WANTED_SCORE
 constexpr uint64_t kIsVehAlarmActive = 0xBADBA0A62170658Bull;       // IS_VEHICLE_ALARM_ACTIVATED
-constexpr uint64_t kSetVehAlarm = 0xAF1B44ADE11A2AB3ull;            // SET_VEHICLE_ALARM
 constexpr uint64_t kStartVehAlarm = 0x8CE5AE8F25EDCFF7ull;          // START_VEHICLE_ALARM (alarm.h)
+constexpr uint64_t kSetVehAlarm = 0xAF1B44ADE11A2AB3ull;            // SET_VEHICLE_ALARM
 
 struct State {
     bool active = false, broken = false;
@@ -22,6 +22,7 @@ struct State {
     std::map<uint32_t, uint8_t> crimeStates;  // loc_hash -> state
     std::unordered_set<uint16_t> alarmSent;
     alarm::Alarms alarms;  // the others' cars whose alarm started or ended (alarm.h)
+    std::vector<std::pair<Vehicle, uint64_t>> ending;  // alarms a script ended, and when the car stops having one
     uint64_t stepAt = 0, sumAt = 0;
     uint32_t wantedTx = 0, wantedRx = 0, eventsTx = 0, eventsRx = 0, alarmsApplied = 0, starsSaid = 0;
 } g;
@@ -33,6 +34,7 @@ inline void reset() {
     g.crimeStates.clear();
     g.alarmSent.clear();
     g.alarms = {};
+    g.ending.clear();
 }
 
 // Wanted level, robberies and alarms are always on once the server answered HELLO_CRIME (an older server never
@@ -62,10 +64,55 @@ inline bool guardedIsAlarm(Vehicle v, bool& on) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-inline bool guardedSetAlarm(Vehicle v, bool on) {
+// No native ends an alarm that sounds: SET_VEHICLE_ALARM(false) only says the car has none, and it sounds on for its 60 s.
+// START_VEHICLE_ALARM asks the game for a time (vehicle, ms, no end, u8 0), but not for a car whose alarm sounds; the
+// same with no time ends it.
+const GameFn kAskAlarm = {0x570DE40, {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x85, 0xC9, 0x74, 0x6C, 0x89}, "alarm time"};
+
+inline bool endAlarm(Vehicle v) {
+    if (!carFnsReady() || !headMatches(g_carBase, kAskAlarm) || !scriptLock()) return false;
+    bool done = false;
     __try {
-        if (on) gta::invoke<void>(kStartVehAlarm, v);
-        else gta::invoke<void>(kSetVehAlarm, v, FALSE);
+        if (const uintptr_t car = carFn<uintptr_t (*)(const void*)>(2)(&v)) {
+            reinterpret_cast<void (*)(uintptr_t, uint32_t, uint8_t, uint32_t)>(g_carBase + kAskAlarm.rva)(car, 0, 0, 0);
+            done = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    scriptUnlock();
+    return done;
+}
+
+inline bool guardedHasAlarm(Vehicle v, bool has) {
+    __try {
+        gta::invoke<void>(kSetVehAlarm, v, has ? TRUE : FALSE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// A script's SetVehicleAlarm(vehicle, on), after the native. False on a car whose alarm sounds: the game takes the end
+// of an alarm a moment later and only for a car that has one, so the car gets it back until then (alarmsLeft).
+inline void alarmSet(Entity e, bool has) {
+    const Vehicle v{e.a, e.b};
+    g.ending.erase(std::remove_if(g.ending.begin(), g.ending.end(), [&](const auto& w) { return w.first.a == e.a && w.first.b == e.b; }), g.ending.end());  // its last word counts
+    bool on = false;
+    if (has || !guardedIsAlarm(v, on) || !on) return;
+    if (!guardedHasAlarm(v, true) || !endAlarm(v)) return;
+    g.ending.emplace_back(v, GetTickCount64() + 300);
+    logf("crime: a script ends the alarm that sounds");
+}
+
+inline void alarmsLeft(uint64_t now) {
+    g.ending.erase(std::remove_if(g.ending.begin(), g.ending.end(), [&](const auto& w) {
+        if (now < w.second) return false;
+        if (ENTITY::DOES_ENTITY_EXIST(w.first)) guardedHasAlarm(w.first, false);
+        return true;
+    }), g.ending.end());
+}
+
+inline bool guardedSetAlarm(Vehicle v, bool on) {
+    if (!on) return endAlarm(v);
+    __try {
+        gta::invoke<void>(kStartVehAlarm, v);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -143,6 +190,7 @@ inline void step(Ped me, uint64_t now) {
             logf("crime: wanted tx %u rx %u, events tx %u rx %u, alarms %u", g.wantedTx, g.wantedRx, g.eventsTx, g.eventsRx, g.alarmsApplied);
         g.sumAt = now;
     }
+    alarmsLeft(now);
     if (now - g.stepAt < 500) return;
     g.stepAt = now;
     if (wOn) {

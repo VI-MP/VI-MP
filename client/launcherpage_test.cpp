@@ -1,4 +1,4 @@
-// launcherpage_test: launcherline.h (the messages between vimp.asi and `vimp ingame`), no game. cli/src/ingame.rs has the
+// launcherpage_test: launcherline.h (the messages between vimp.dll and `vimp ingame`), no game. cli/src/ingame.rs has the
 // same cases.
 #include "launcherline.h"
 

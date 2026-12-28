@@ -3,9 +3,10 @@
 // Built as xinput1_4.dll and placed beside the layer's program. The program imports xinput1_4.dll and Windows
 // looks in the program's folder first, so this copy is loaded instead of the system's. It does two things:
 //   1. hands every XInput call, by name or by ordinal, to the system's xinput1_4.dll, unchanged;
-//   2. loads vimp.asi from the mods folder: <package>\mods (the folder above the program's), else
-//      <program folder>\mods. Without a vimp.asi there it only passes XInput through.
-// It writes one line to vimp-loader.log in that mods folder. Taking the file away undoes it.
+//   2. loads the client from the mods folder: <package>\mods (the folder above the program's), else
+//      <program folder>\mods. Without a client there it only passes XInput through. The client is vimp.dll, or the
+//      vimp.asi of a VI:MP up to 0.4.0-beta.1; with both there, vimp.asi, as vimp.dll itself has it (datadir.h).
+// It writes one line to vimp-loader.log in the client's data folder. Taking the file away undoes it.
 // Adapted from ViceHook's loader (MIT, see LICENSE-ViceHook), which loaded ViceHook.dll. Launchers up to 0.3.x know
 // their loader by that name being in the file: this comment is not in it, vimpLoaderIs is.
 #include <windows.h>
@@ -13,6 +14,8 @@
 
 #include <cstdio>
 #include <string>
+
+#include "../datadir.h"
 
 namespace {
 
@@ -62,19 +65,20 @@ bool isFile(const std::wstring& path) {
 extern "C" __declspec(dllexport) const wchar_t vimpLoaderIs[] = L"VimpLoader, formerly ViceHook.dll's";
 
 DWORD WINAPI loadClient(void*) {
-    if (GetModuleHandleW(L"vimp.asi")) return 0;  // already loaded some other way
+    if (GetModuleHandleW(L"vimp.dll") || GetModuleHandleW(L"vimp.asi")) return 0;  // already loaded some other way
     wchar_t self[MAX_PATH];
     DWORD n = GetModuleFileNameW(g_self, self, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) return 0;
-    std::wstring here = folderOf(self), mods;
+    std::wstring here = folderOf(self), dll;
     for (const std::wstring& dir : {folderOf(here) + L"\\mods", here + L"\\mods"})
-        if (!dir.empty() && isFile(dir + L"\\vimp.asi")) { mods = dir; break; }
-    if (mods.empty()) return 0;  // no client: XInput only
+        for (const wchar_t* name : {L"\\vimp.asi", L"\\vimp.dll"})
+            if (dll.empty() && isFile(dir + name)) dll = dir + name;
+    if (dll.empty()) return 0;  // no client: XInput only
 
-    std::wstring dll = mods + L"\\vimp.asi";
     HMODULE client = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     DWORD err = client ? 0 : GetLastError();
-    if (FILE* f = _wfsopen((mods + L"\\vimp-loader.log").c_str(), L"w", _SH_DENYNO)) {
+    const std::wstring logDir = client ? datadir::of(client) : folderOf(dll) + L"\\";
+    if (FILE* f = _wfsopen((logDir + L"vimp-loader.log").c_str(), L"w", _SH_DENYNO)) {
         if (client) fwprintf(f, L"loaded %ls into %ls\n", dll.c_str(), self);
         else fwprintf(f, L"could not load %ls (error %lu)\n", dll.c_str(), err);
         fclose(f);

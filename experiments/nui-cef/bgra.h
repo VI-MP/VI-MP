@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "viewport.h"
+
 namespace vimp::nui {
 
 struct BgraRect {
@@ -14,7 +16,7 @@ struct BgraRect {
 // top-down premultiplied BGRA buffers. Bounds are physical pixels.
 class BgraStaging {
 public:
-    explicit BgraStaging(std::size_t max_pixels = 3840u * 2160u);
+    explicit BgraStaging(std::size_t max_pixels = kMaxViewPixels);
 
     // True means the output should be republished. Invalid input is ignored.
     bool set_view(const void* data, int width, int height);

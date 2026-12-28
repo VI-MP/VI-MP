@@ -572,7 +572,7 @@
     {
       "name": "GetStateBagKeys",
       "category": "State Bags",
-      "side": "server",
+      "side": "shared",
       "origin": "fivem",
       "params": [
         {"name": "bagName", "type": "string", "desc": "Bag identifier."}
@@ -580,8 +580,8 @@
       "returns": [
         {"name": "keys", "type": "table", "desc": "Array of key strings stored in the bag."}
       ],
-      "summary": "Lists all keys currently present in a server state bag.",
-      "notes": "Server-only.",
+      "summary": "Lists all keys currently present in a state bag, sorted.",
+      "notes": "On the client, the keys this client knows: those the server or its owner replicated and those set locally.",
       "example": "for _, k in ipairs(GetStateBagKeys('global')) do print(k) end"
     },
     {
@@ -773,20 +773,20 @@
     {
       "name": "GetRegisteredCommands",
       "category": "Commands & ACE",
-      "side": "server",
+      "side": "shared",
       "origin": "fivem",
       "params": [],
       "returns": [
         {"name": "commands", "type": "table", "desc": "Array of { name = string, resource = string, arity = -1 }."}
       ],
-      "summary": "Returns all commands registered by server resources.",
-      "notes": "Server-only.",
+      "summary": "Returns all commands registered by resources on this side.",
+      "notes": "On the client, the commands of client scripts only.",
       "example": "for _, c in ipairs(GetRegisteredCommands()) do print(c.name, c.resource) end"
     },
     {
       "name": "GetResourceCommands",
       "category": "Commands & ACE",
-      "side": "server",
+      "side": "shared",
       "origin": "fivem",
       "params": [
         {"name": "resourceName", "type": "string", "desc": "Resource name to filter by."}
@@ -794,8 +794,8 @@
       "returns": [
         {"name": "commands", "type": "table", "desc": "Array of { name, resource, arity } registered by that resource."}
       ],
-      "summary": "Returns all commands registered by a specific server resource.",
-      "notes": "Server-only.",
+      "summary": "Returns all commands registered by one resource on this side.",
+      "notes": "On the client, the commands of its client scripts only.",
       "example": "local cmds = GetResourceCommands('admin')"
     },
     {
@@ -2100,6 +2100,23 @@
       "example": "SetNuiFocus(true, true)"
     },
     {
+      "name": "SetGameInterfaceOption",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "option", "type": "string", "desc": "The option, such as 'compass', 'minimap_size' or 'hit_markers' (docs/CLIENT-API.md lists them)."},
+        {"name": "value", "type": "string|boolean|integer|nil", "desc": "'on' or 'off' (or a boolean), or its number in the game (docs/CLIENT-API.md). nil lets go.", "optional": true}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once it is asked for."},
+        {"name": "reason", "type": "string|nil", "desc": "'unknown option', 'invalid value' or 'not available' when ok is false."}
+      ],
+      "summary": "Holds one option of the player's own Interface settings while the resource runs.",
+      "notes": "The player cannot change it meanwhile; their own choice comes back with nil, when the resource stops or when they leave. It comes before the server's vimp_game_* packs.",
+      "example": "SetGameInterfaceOption('compass', hasCompass and 'on' or 'off')"
+    },
+    {
       "name": "SetNuiZindex",
       "category": "NUI",
       "side": "client",
@@ -2150,6 +2167,22 @@
       "summary": "Returns whether NUI keep-input mode is currently enabled.",
       "notes": "",
       "example": "local keep = IsNuiFocusKeepingInput()"
+    },
+    {
+      "name": "GetWorldCoordFromScreenCoord",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "screenX", "type": "number", "desc": "From 0 (left) to 1 (right)."},
+        {"name": "screenY", "type": "number", "desc": "From 0 (top) to 1 (bottom)."}
+      ],
+      "returns": [
+        {"name": "world", "type": "vector3", "desc": "The point on the camera's near plane."},
+        {"name": "normal", "type": "vector3", "desc": "The direction from the camera through that point, of length 1."}
+      ],
+      "summary": "Turns a point of the screen into a place and a direction in the world.",
+      "example": "local from, dir = GetWorldCoordFromScreenCoord(0.5, 0.5)"
     },
     {
       "name": "GetNuiCursorPosition",
@@ -2216,7 +2249,7 @@
         {"name": "reason", "type": "string|nil", "desc": "Failure reason ('unknown weapon', 'refused', 'not allowed') when ok is false."}
       ],
       "summary": "Adds a GTA VI weapon item to the local player's inventory.",
-      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none.",
+      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none. It also gives the game's car tools, 'tool_slim_jim' and 'tool_key_cloner', one per call: the game then offers its own way into a locked car, with its minigame (game build 1.0.2.1).",
       "example": "local ok, err = GiveWeaponToPed(PlayerPedId(), 'WEAPONSPEC_PISTOL', 120)"
     },
     {
@@ -2268,6 +2301,34 @@
       "summary": "Takes every GTA VI weapon item but the hands out of the local player's inventory.",
       "notes": "FiveM's second argument is not used. As RemoveWeaponFromPed, the game keeps the weapons that came with the save.",
       "example": "RemoveAllPedWeapons(PlayerPedId())"
+    },
+    {
+      "name": "GetLabelText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "label", "type": "string|integer", "desc": "A game label's name, or its hash (such as the one GetEntityLabelHash gives)."}
+      ],
+      "returns": [
+        {"name": "text", "type": "string", "desc": "The text in the game's language, or 'NULL' when the game has none (as in FiveM)."}
+      ],
+      "summary": "Reads one of the game's own texts.",
+      "example": "print(GetLabelText('STREET_SHOREDRIVE_NAME'))"
+    },
+    {
+      "name": "GetStreetNameFromHashKey",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "code", "type": "integer", "desc": "A street or crossing code from GetStreetNameAtCoord."}
+      ],
+      "returns": [
+        {"name": "name", "type": "string", "desc": "The street's name, or '' for a code that is no street."}
+      ],
+      "summary": "Gives the name of a street from its code.",
+      "example": "local street = GetStreetNameAtCoord(coords, Citizen.PointerValueInt(), Citizen.PointerValueInt())\nprint(GetStreetNameFromHashKey(street))"
     },
     {
       "name": "SetPlayerActionLabelText",
@@ -3089,6 +3150,38 @@
       "notes": "Each slot has a hash, current item and options. Check pending before comparing installed parts."
     },
     {
+      "name": "AddTextEntry",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "label", "type": "string", "desc": "The label's name."},
+        {"name": "text", "type": "string", "desc": "UTF-8 text, up to 4,095 bytes."}
+      ],
+      "returns": [
+        {"name": "added", "type": "boolean", "desc": "False when the text was not taken."}
+      ],
+      "summary": "Gives one of the game's labels a text, in place of the game's own if it has one.",
+      "notes": "Undone when the resource stops. The game reads it the next time it asks for that label.",
+      "example": "AddTextEntry('MY_SHOP', 'Corner shop')"
+    },
+    {
+      "name": "AddTextEntryByHash",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "hash", "type": "integer", "desc": "The label's hash."},
+        {"name": "text", "type": "string", "desc": "UTF-8 text, up to 4,095 bytes."}
+      ],
+      "returns": [
+        {"name": "added", "type": "boolean", "desc": "False when the text was not taken."}
+      ],
+      "summary": "Gives one of the game's labels a text, in place of the game's own if it has one.",
+      "notes": "Undone when the resource stops. The game reads it the next time it asks for that label.",
+      "example": "AddTextEntryByHash(GetHashKey('MY_SHOP'), 'Corner shop')"
+    },
+    {
       "name": "GetVehicleTuningSlot",
       "category": "Game Helpers",
       "side": "client",
@@ -3102,6 +3195,20 @@
         {"name": "reason", "type": "string|nil", "desc": "Reason if the read failed."}
       ],
       "summary": "Reads one tuning slot without enumerating its options."
+    },
+    {
+      "name": "GetVehicleTuningKit",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "kit", "type": "integer|nil", "desc": "Mod kit hash, or nil on failure."},
+        {"name": "preset", "type": "integer|string", "desc": "Preset hash, or the reason if the read failed."}
+      ],
+      "summary": "Reads a vehicle's mod kit and preset, and no parts."
     },
     {
       "name": "SetVehicleTuningPart",
@@ -4994,16 +5101,16 @@
       "name": "DisableControlAction",
       "category": "Input & Keymaps",
       "side": "client",
-      "origin": "stub",
+      "origin": "wrapper",
       "params": [
         {"name": "padIndex", "type": "integer", "desc": "Pad index."},
-        {"name": "control", "type": "integer", "desc": "Control ID."},
+        {"name": "control", "type": "string|integer", "desc": "A GTA VI action ('INPUT_...' name or its joaat hash), or 199 / 200 for the pause key."},
         {"name": "disable", "type": "boolean", "desc": "Disable flag."}
       ],
       "returns": [],
-      "summary": "Compatibility no-op stub for FiveM scripts.",
-      "notes": "Use GTA VI's native DisableControlAction / PAD natives via Citizen.InvokeNative when available for specific inputs.",
-      "example": "DisableControlAction(0, 24, true)"
+      "summary": "Turns one of the game's actions off for this frame, with its prompt.",
+      "notes": "Call it every frame. 199 and 200 keep Escape from the game, for a pause menu of your own. FiveM's other control numbers do nothing.",
+      "example": "DisableControlAction(0, 'INPUT_TALK', true)"
     },
     {
       "name": "RegisterKeyMapping",
@@ -5301,7 +5408,7 @@
       ],
       "returns": [],
       "summary": "Places the local player into a voice channel.",
-      "notes": "Handed to vimp.asi's Opus voice engine once per frame when changed.",
+      "notes": "Handed to vimp.dll's Opus voice engine once per frame when changed.",
       "example": "MumbleSetVoiceChannel(10)"
     },
     {

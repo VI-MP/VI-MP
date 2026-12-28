@@ -237,9 +237,12 @@ void emptyWorld() {
     }
 }
 
-bool guardedVehicleRange() {
+// Its name says for this frame, but the value stays (exe 1.0.2.1: a global at game+0xA4A7D1C that nothing puts back by
+// itself, and the most the density of cars can be is that). So the 0 of a world with no traffic yet has to be taken back
+// when there is some, or the streets stay nearly empty whatever density the server asks for.
+bool guardedVehicleRange(float most) {
     __try {
-        gta::invoke<void>(0xFA3FF61B2CBDA50Cull, 0.0f);  // SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME
+        gta::invoke<void>(0xFA3FF61B2CBDA50Cull, most);  // SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -296,12 +299,15 @@ void step(Ped me, uint64_t now) {
         logf("population: traffic is made: DISABLE_AMBIENT_ROAD_POPULATION(FALSE) %s",
              guardedRoads(false) ? "called" : "failed (guarded)");
     }
-    if (!driven && !parked) {
-        static bool rangeOk = true;
-        if (rangeOk && !guardedVehicleRange()) {
-            rangeOk = false;
-            logf("population: SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME failed (guarded); not called again");
-        }
+    static bool rangeOk = true, rangeZero = false;
+    const bool none = !driven && !parked;
+    if (rangeOk && (none || rangeZero)) {
+        rangeOk = guardedVehicleRange(none ? 0.0f : 1.0f);
+        if (!rangeOk) logf("population: SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME failed (guarded); not called again");
+        else if (none != rangeZero) logf("population: the most cars the game may make: %s", none ? "none" : "its own again");
+        rangeZero = none;
+    }
+    if (none) {
         // Not under another player's street: when they go ours parks cars again (see roadsMayGo).
         if (!g.roadsOff && !carsTheirs() && roadsMayGo(now)) {
             g.roadsOff = true;

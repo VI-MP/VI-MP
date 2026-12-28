@@ -202,7 +202,8 @@ bool shot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     // (stance 9) stands too: it comes up to fire (coverFrame).
     const bool covered = rm.stance == 9;
     if (covered && throwable(arm::normalize(rm.weapon))) return false;  // no throw from cover (throwIt)
-    bool standing = covered || (rm.aimState.on ? !rm.aimState.walking : rm.follow.standing);
+    // Its player walks: its own shots would hold it where it is (aim.h staysPut).
+    bool standing = covered || (rm.follow.standing && !(rm.aimState.on && rm.aimState.walking));
     if (!standing || rm.aimPed != rm.ped || arm::normalize(rm.weapon) == 0 || g_meleeGuard.broken) return false;
     uint64_t until = now + aim::kFireMs + kShotGuardMs;
     if (g_meleeGuard.until < until) g_meleeGuard.until = until;
@@ -224,16 +225,17 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
         rm.aimPed = rm.ped;
         rm.aimState = aim::State{};
     }
+    const float leftM = std::hypot(pose[0] - cur[0], pose[1] - cur[1]);
+    const bool stands = aim::staysPut(rm.aimState.on ? !rm.aimState.walking : rm.follow.standing, rm.follow.standing, leftM);
     // Its player reloads (vimp.cpp plays EVENT_RELOAD): a standing copy's aim orders wait for its reload (aim.h).
     if (rm.throwAt) {
-        const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
-        if (throwing(rm, now) && throwsync::throwHolds(now - rm.throwAt, standing)) return true;
+        if (throwing(rm, now) && throwsync::throwHolds(now - rm.throwAt, stands)) return true;
         rm.throwAt = 0;
+        rm.aimCheckAt = now;  // the throw ended its aim: looked at now, not up to 2 s later with its gun down
     }
     if (rm.reloadPed != rm.ped || rm.dead) rm.reloadAt = 0;
     if (rm.reloadAt) {
         const uint64_t since = now - rm.reloadAt;
-        const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
         bool reloading = false;
         if (since >= aim::kReloadCheckMs) {
             guardedReloading(rm.ped, reloading);
@@ -241,11 +243,12 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
                 rm.reloadTook = reloading ? 1 : 0;
                 if (often(++g_n.reloads))
                     logf("aim: player %u (%s) reloads: its copy %s 400 ms on (%s; %u so far)", id, rm.name.c_str(),
-                         reloading ? "reloads" : "does NOT reload", standing ? "standing, aim orders held" : "walking", g_n.reloads);
+                         reloading ? "reloads" : "does NOT reload", stands ? "standing, aim orders held" : "walking", g_n.reloads);
             }
         }
-        if (aim::reloadHolds(since, standing, reloading)) return rm.aimState.on;
+        if (aim::reloadHolds(since, stands, reloading)) return rm.aimState.on;
         rm.reloadAt = 0;
+        rm.aimCheckAt = now;  // the same after a reload
     }
     aim::Input in;
     aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, in);
@@ -273,7 +276,7 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
                 rm.aimState.given = 0;
                 bb(id, "aim-miss");
             }
-            rm.aimCheckAt = now + 2000;  // looked at again while it aims
+            rm.aimCheckAt = now + (active ? 2000 : 500);  // looked at again while it aims, sooner when it did not
         }
     }
     // Walking while it aims: like walk_order=straight, one order far along its player's way (4 m past its pose) at the
@@ -284,6 +287,7 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
     bool walkOrder = o.task;
     float wgoal[3] = {};
     bool farGoal = moving && sp > aim::kRunStillMps;
+    const float own = farGoal ? ENTITY::GET_ENTITY_SPEED(rm.ped) : 0.0f;
     float aimMbr = mbr;
     uint8_t cls = 0;  // its movement class
     if (farGoal) {
@@ -297,17 +301,21 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
         wgoal[2] = pose[2];
         float cosA = dx * rm.aimWalkDir[0] + dy * rm.aimWalkDir[1];
         float left = std::hypot(rm.aimWalkGoal[0] - cur[0], rm.aimWalkGoal[1] - cur[1]);
-        // Not again within 300 ms (an order given the frame after another one did not take: the copy stood 2 s), but
-        // again when it still stands 300 ms after one (the first one after the standing aim seldom takes).
+        // Not again within 300 ms (an order given the frame after another one did not take: the copy stood 2 s), and one
+        // that does not go yet is left the time to set off (aim.h walkAgain).
         uint64_t since = now - rm.aimWalkAt;
-        bool stuck = since > 300 && ENTITY::GET_ENTITY_SPEED(rm.ped) < 0.3f;
-        walkOrder = !rm.aimWalkAt || stuck || aim::runOrderDue(cls, rm.aimWalkClass, cosA, left < 2.0f, since);
+        if (own >= aim::kGoesMps || !rm.aimWalkAt) rm.aimWalkTries = 0;
+        walkOrder = !rm.aimWalkAt || aim::walkAgain(own, since, rm.aimWalkTries, cosA, aim::runOrderDue(cls, rm.aimWalkClass, cosA, left < 2.0f, since));
+        if (walkOrder && rm.aimWalkAt) ++rm.aimWalkTries;
+    } else if (walkOrder && moving && rm.aimState.on && rm.aimState.walking) {
+        // To the spot its player stands at: not the same one 5 times a second (settle.h).
+        walkOrder = settle::aimWalkAgain(rm.aimSpotAt != 0, now - rm.aimSpotAt, std::hypot(o.goal[0] - rm.aimSpot[0], o.goal[1] - rm.aimSpot[1]));
     }
     bool wasOn = rm.aimState.on;
     // A walking aim order is renewed for a 20 degree turn of the aim after 6 frames; a standing one for ~3 degrees after 300 ms.
     const bool runTune = moving;
     switch (aim::decide(rm.aimState, want, at, moving, walkOrder, cur, now, runTune ? aim::kRunAimTurn : aim::kRetaskTurn,
-                        runTune ? aim::kRunMinMs : aim::kRetaskMinMs)) {
+                        farGoal ? aim::aimTurnMinMs(own) : runTune ? aim::kRunMinMs : aim::kRetaskMinMs)) {
     case aim::AIM_STAND: {
         rm.aimWalkAt = 0;
         bb(id, "aim-stand", at);
@@ -343,6 +351,9 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
             rm.aimState.given = 0;
             break;
         }
+        rm.aimSpotAt = farGoal ? 0 : now;
+        rm.aimSpot[0] = goal[0];
+        rm.aimSpot[1] = goal[1];
         bb(id, "aim-walk", goal, blend);
         bool ok = walkAimTask(rm.ped, goal, at, blend);
         ++rm.sync.aimOrders;

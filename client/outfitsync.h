@@ -135,6 +135,8 @@ struct Copy {
     uint32_t fold = 0;      // of `list` (0: none yet)
     Ped ped;                // the copy it is for
     uint64_t pedSince = 0;  // when we first saw that ped
+    uint64_t askAt = 0;     // when its body may be asked for again (outfit::Early)
+    uint64_t dressAge = 0;  // how long it had been there when its dressing began
     uint32_t dressedFold = 0;  // the list it was last dressed from (done or given up)
     uint64_t modelSaid = 0;    // the copy's model we said is not its player's
     uint64_t waitsSince = 0;  // since when it needs dressing (0: it does not, or it is being dressed)
@@ -164,7 +166,8 @@ struct Copy {
     Loose loose;  // a player's copy: what its outfit left off
 };
 std::map<uint16_t, Copy> g_copies;
-uint16_t g_active = 0;  // the copy whose turn it is: its outfit is loaded, put on and read back (0: none)
+uint16_t g_active = 0;  // the copy whose turn it is: its outfit is loaded and put on (0: none)
+outfit::Early g_early;
 bool g_activeSet = false;
 int g_dressed = 0, g_partial = 0, g_failed = 0;
 
@@ -307,6 +310,18 @@ bool wears(Ped p, outfit::List& out) {
     uint32_t h = 0;
     if (!nCreate(h)) return false;
     bool ok = nCapture(p, h) && items(h, out);
+    nRelease(h);
+    return ok;
+}
+
+// Whether the body of a copy made a moment ago can be read already, as its dressing needs.
+bool bodyReady(Ped p) {
+    outfit::List worn;
+    if (!wears(p, worn) || worn.empty()) return false;
+    if (!g_body) return true;
+    uint32_t h = 0;
+    if (!nCreate(h)) return false;
+    const bool ok = nBody(p, h);
     nRelease(h);
     return ok;
 }
@@ -1080,8 +1095,8 @@ void work(uint16_t id, Remote& rm, Copy& c, uint64_t now) {
                 if (c.refused) more += ", " + std::to_string(c.refused) + " refused by the game";
                 if (c.left) more += ", " + std::to_string(c.left) + " left off by the body step";
             }
-            logf("outfit: player %u (%s): dressing from %zu items, pass %d attempt %d%s", id, rm.name.c_str(), l->size(), c.job.pass + 1,
-                 c.job.attempts + 1, more.c_str());
+            logf("outfit: player %u (%s): dressing from %zu items, pass %d attempt %d%s; its copy is %llu ms old", id, rm.name.c_str(), l->size(),
+                 c.job.pass + 1, c.job.attempts + 1, more.c_str(), (unsigned long long)(now - c.pedSince));
         }
         break;
     }
@@ -1103,6 +1118,9 @@ void work(uint16_t id, Remote& rm, Copy& c, uint64_t now) {
         int miss = read ? outfit::missingStrict(*l, worn) : -1;
         if (read && rm.kind == ENTITY_PLAYER) startLoose(c.loose, rm.ped, *l, worn, now);
         if (miss < 0 && wears(rm.ped, worn)) miss = outfit::missing(c.put, worn);
+        if (read && c.job.pass == 1 && g_early.failed(c.dressAge, outfit::missing(c.put, worn)))
+            logf("outfit: player %u (%s): dressed %llu ms after its copy appeared, it does not wear all of it: copies wait 1 s again", id,
+                 rm.name.c_str(), (unsigned long long)c.dressAge);
         c.job.verified(miss);
         rm.sync.outfitWant = static_cast<uint32_t>(l->size());
         rm.sync.outfitHave = miss >= 0 ? static_cast<uint32_t>(outfit::itemsOn(l->size(), miss)) : 0;
@@ -1214,7 +1232,7 @@ void step(Ped me, uint64_t now) {
     }
     stepRefs(now);
     if (g_remotes.count(kMirrorId) && !g_copies.count(kMirrorId)) g_copies[kMirrorId];
-    // The copies with a dressing under way. The one whose turn it is loads its outfit, puts it on and reads it back; from
+    // The copies with a dressing under way. The one whose turn it is loads its outfit and puts it on; from
     // then on the outfit is only kept for a while, and the next copy has the turn (12-22, 25 players: each copy held the
     // turn for those 8 s too, so the last ones wore other clothes for three minutes and then changed in plain sight).
     if (g_activeSet && !g_copies.count(g_active)) g_activeSet = false;
@@ -1235,7 +1253,7 @@ void step(Ped me, uint64_t now) {
             g_activeSet = true;
         }
         work(id, r->second, c, now);
-        // Read back, ended, or waiting to try again after a failed attempt: the turn is the next copy's.
+        // Put on, ended, or waiting to try again after a failed attempt: the turn is the next copy's.
         if (!c.busy || c.job.settled() || (c.job.waits() && now < c.job.at)) freeTurn(id);
         if (c.holding) ++kept;
     }
@@ -1259,7 +1277,8 @@ void step(Ped me, uint64_t now) {
                 c.waitsSince = 0;
                 continue;
             }
-            if (now - c.pedSince < 1000) continue;  // the copy just appeared
+            const uint64_t age = now - c.pedSince;
+            if (!g_early.ask(age, kind == ENTITY_PLAYER)) continue;  // the copy just appeared
             // A shared person sent with no items (12-12 test: the game's capture gave none for most people, and their
             // copies were stripped to nothing): left in what its model picked.
             if (kind == ENTITY_PED && l->empty()) continue;
@@ -1274,6 +1293,11 @@ void step(Ped me, uint64_t now) {
                 continue;
             }
             if (!pedOrdersOk(rm.ped) || !hasClothes(rm.ped)) continue;
+            if (age < outfit::Early::kWait) {
+                if (now < c.askAt) continue;
+                c.askAt = now + outfit::Early::kAskEvery;
+                if (!bodyReady(rm.ped)) continue;
+            }
             if (!c.waitsSince) c.waitsSince = now;
             const Vector3 p = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             const float dist = std::hypot(p.x - at.x, p.y - at.y, p.z - at.z);
@@ -1289,6 +1313,7 @@ void step(Ped me, uint64_t now) {
         best->waitsSince = 0;
         best->job = outfit::Dress(now);
         best->jobFold = bestFold;
+        best->dressAge = now - best->pedSince;
         g_active = bestId;
         g_activeSet = true;
         work(bestId, g_remotes.find(bestId)->second, *best, now);

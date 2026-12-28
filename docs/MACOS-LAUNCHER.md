@@ -12,7 +12,7 @@ list from the real masterlist and marks the advertised counts separately from a 
 | Add and remove addresses, favorites, copy address, language | Native bridge; saved locally |
 | Server banners, icons, descriptions, region, mode and resources | Real public server metadata and PNGs from the same endpoints as Windows |
 | Direct UDP status/ping, player names and LAN discovery | Not ported |
-| Play with VODKA or WinMac | Optional Apple Silicon preview for unlocked public servers |
+| Play with VODKA or WinMac | Optional Apple Silicon preview: public servers and ones added by address, with or without a password |
 | Hosting, resource installs, news and self-updates | Not available in this build |
 
 ## Play with VODKA (preview)
@@ -32,6 +32,14 @@ session without the save games, as on Windows (a save made in the prologue would
 does not save over the original, and marks the session in-game only after
 the client logs a server welcome. A compatible server must advertise a valid spawn for
 freeroam to start at the intended location.
+
+Play works on every server of the list and on the ones you add by address. A server the public list marks as locked asks
+for its password. One that is not on the list gets a password box to leave empty when it has none, since only the list
+says so. The password goes to that one game in its environment (`VIMP_PASSWORD`, as on Windows) and is not saved.
+
+The session's `mods` folder holds the game's client files only. `vimp.exe`, which the page helper needs, is beside it in
+`client`: a server that checks its players' game files takes nothing else in `mods`, and an owner's own list
+(`client-hashes`) need not name it.
 
 ### Play with WinMac
 
@@ -92,8 +100,8 @@ Windows client from existing local files, explicitly provide all three inputs:
 The versioned path accepts only pinned releases. It checks the ZIP name, its exact pinned
 SHA-256, and one matching manifest entry, then checks each bundled Win64 component against
 the same manifest. The preview filename identifies both the launcher source version and the
-bundled client version. It does not download anything. No automatic install or update of VODKA,
-no password-protected server support, and no production stability claim.
+bundled client version. It does not download anything. No automatic install or update of VODKA
+and no production stability claim.
 
 ## Build and test
 

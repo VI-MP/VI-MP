@@ -251,6 +251,15 @@ const char* get(Entity vehicle, tuning::Snapshot& out) {
     return nullptr;
 }
 
+const char* getKit(Entity vehicle, uint32_t& kit, uint32_t& preset) {
+    Shop shop{vehicle};
+    if (auto error = shop.open()) return error;
+    tuning::Snapshot now;
+    if (auto error = shop.identity(now)) return error;
+    kit = now.kit, preset = now.preset;
+    return nullptr;
+}
+
 const char* getSlot(Entity vehicle, uint32_t slot, uint32_t& item) {
     Shop shop{vehicle};
     if (auto error = shop.open()) return error;

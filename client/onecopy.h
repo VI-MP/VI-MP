@@ -1,5 +1,5 @@
 // One VI:MP to a game. A game layer that loads mods by itself, a mod that does too and VI:MP's loader could each load a
-// vimp.asi of another folder: Windows then runs both, both join as the same player, and the server takes each one's join for
+// VI:MP of another folder: Windows then runs both, both join as the same player, and the server takes each one's join for
 // the other coming back. They put each other out every 8 s until neither was in the game (0.3.9 and older).
 // The first to come has the game; a later one does nothing at all. onecopy_test.exe checks it.
 #pragma once

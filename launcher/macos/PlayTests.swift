@@ -52,10 +52,22 @@ enum PlayTests {
             _ = try MacPlay.make(runtime: runtime, gameRoot: game, session: session, address: "bad; command", name: "Mac Test")
             fatalError("invalid address accepted")
         } catch MacPlay.Failure.badAddress {}
+        for bad in ["two\nlines", String(repeating: "x", count: MacPlay.maxPassword + 1)] {
+            do {
+                _ = try MacPlay.make(runtime: runtime, gameRoot: game, session: session, address: "example.test:7789",
+                                     name: "Mac Test", password: bad)
+                fatalError("invalid password accepted")
+            } catch MacPlay.Failure.badPassword {}
+        }
+        let locked = try MacPlay.make(runtime: runtime, gameRoot: game, session: session, address: "example.test:7789",
+                                      name: "Mac Test", password: "a pass$word")
+        precondition(locked.environment?["VIMP_PASSWORD"] == "a pass$word")
+        precondition(locked.arguments?.contains { $0.contains("pass$word") } == false)
         let p = try MacPlay.make(runtime: runtime, gameRoot: game, session: session, address: "example.test:7789", name: "Mac Test")
+        precondition(p.environment?.keys.contains("VIMP_PASSWORD") == false)
         precondition(p.executableURL == exe && p.arguments?.first == game.appendingPathComponent("game_scarlett_master.exe").path)
         precondition(p.environment?["VIMP_SERVER"] == "example.test:7789")
-        precondition(p.environment?["VIMP_NUI_HOST"]?.hasSuffix("\\mods\\vimp.exe") == true)
+        precondition(p.environment?["VIMP_NUI_HOST"]?.hasSuffix("\\client\\vimp.exe") == true)
         precondition(p.environment?["LARP_UPSCALER"] == "off")
         precondition(p.environment?["LARP_FRAME_RATE"] == "30")
         precondition(p.environment?["LARP_DISPLAY_MODE"] == "windowed")
@@ -71,6 +83,8 @@ enum PlayTests {
         let mods = session.appendingPathComponent("mods")
         precondition(fm.fileExists(atPath: mods.appendingPathComponent("vimp_stream.dll").path))
         precondition(!fm.fileExists(atPath: mods.appendingPathComponent("arbitrary.dll").path))
+        precondition(!fm.fileExists(atPath: mods.appendingPathComponent("vimp.exe").path))
+        precondition(fm.fileExists(atPath: MacPlay.sessionProgram(session).path))
         precondition(MacPlay.observe(session: session) == .noClient)
         let log = mods.appendingPathComponent("vimp-VI-MPMac.log")
         let welcome = "[12:00:00.020 s5.031] welcome: we are player 42"
@@ -93,6 +107,10 @@ enum PlayTests {
         precondition(MacPlay.observe(session: session) == .versionRejected(nil))
         try report([build, "[12:00:00.002] refused: This server is full"])
         precondition(MacPlay.observe(session: session) == .refused)
+        for reason in ["wrong password", "this server needs a password"] {
+            try report([build, "[12:00:00.002] refused: " + reason])
+            precondition(MacPlay.observe(session: session) == .passwordRefused)
+        }
         try report([build, refused, welcome])
         precondition(MacPlay.observe(session: session) == .connected)
         try report([build, welcome, "[12:00:11.010] the server has sent nothing for 10 s: joining again"])
@@ -172,7 +190,7 @@ enum PlayTests {
         precondition(p.arguments == [game.appendingPathComponent("game_scarlett_master.exe").path, "--", "-skipToIIS"])
         precondition(env["VIMP_SERVER"] == "example.test:7789" && env["VIMP_FREEROAM"] == "1")
         for (key, end) in [("WINMAC_MODS_DIR", "\\winmac session\\mods"), ("WINMAC_DATA_DIR", "\\winmac session\\data"),
-                           ("WINMAC_CONTROLS_FILE", "\\data\\controls.ini"), ("VIMP_NUI_HOST", "\\mods\\vimp.exe")] {
+                           ("WINMAC_CONTROLS_FILE", "\\data\\controls.ini"), ("VIMP_NUI_HOST", "\\client\\vimp.exe")] {
             precondition(env[key]?.hasPrefix("Z:\\") == true && env[key]?.hasSuffix(end) == true)
         }
         precondition(env["WINMAC_CROWD_DENSITY"] == "" && env["WINMAC_TRAFFIC_DENSITY"] == "")

@@ -105,6 +105,17 @@ int main() {
         old.out.onAck(1, 0);
         CHECK(old.out.roundTrip() < 0 && old.out.pending.empty() && old.out.firstSent.empty());
     }
+    // The "net:" line's count: only what is new, and a lane begun again on a rejoin counts from 0, not from below it.
+    {
+        wire::RelSend lane;
+        lane.push(gone());
+        for (uint64_t now = 1000; now <= 3000; now += 250) lane.due(now, 1, [](const wire::Writer&) {});
+        const uint32_t first = lane.resentSince();
+        CHECK(first > 0 && first == lane.resent);
+        CHECK(lane.resentSince() == 0);
+        lane = wire::RelSend{};
+        CHECK(lane.resentSince() == 0);
+    }
     std::printf("roundtrip_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

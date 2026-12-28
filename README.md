@@ -104,14 +104,14 @@ blips, admin...) live in [server-data](https://github.com/VI-MP/server-data).
                 v                                    | UDP 7788    v
  +-----------------------------+                     |    +----------------------+
  | GTA VI under larp           |<====================+    | masterlist.vimp.app  |
- |  mods\vimp.asi  (client/)   |  poses, events,          | (the Public tab)     |
+ |  mods\vimp.dll  (client/)   |  poses, events,          | (the Public tab)     |
  |                             |  chat, voice             +----------------------+
  +-----------------------------+
 ```
 
 | Folder | What it is | Language |
 |---|---|---|
-| [`client/`](client/) | `vimp.asi`, the in-game client | C++ |
+| [`client/`](client/) | `vimp.dll`, the in-game client | C++ |
 | [`server/`](server/) | `vimp-server`, the dedicated server and its scripting hosts | Rust |
 | [`proto/`](proto/) | The wire protocol both sides share ([docs/PROTOCOL.md](docs/PROTOCOL.md)) | Rust |
 | [`cli/`](cli/) | `vimp.exe`: the launcher window, the `vimp` command line and the updater | Rust |

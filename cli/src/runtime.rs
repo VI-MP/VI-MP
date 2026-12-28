@@ -1,7 +1,7 @@
 //! The game layers ("builds") VI:MP can start the game with, and what differs between them.
 //!
 //! Every layer here runs the same game (Xbox Series 1.0.2.1, `game_scarlett_master.exe`), and the client finds
-//! it under each one (by its PDB name, or a `<layer>-image-*` module), so vimp.asi is the same everywhere. What
+//! it under each one (by its PDB name, or a `<layer>-image-*` module), so vimp.dll is the same everywhere. What
 //! differs is the program, the prefix of its variables, where it loads mods from and where it keeps its files:
 //!
 //! | family  | program (in the folder)        | variables  | mods                                              |
@@ -27,7 +27,7 @@
 //! `LARP_DATA_DIR` is larp, `DARNER_DATA_DIR` Darner, `BOGDY_DATA_DIR` VIctory Bogdy, `SUSPECT_DATA_DIR` VIctory Suspect, `VICTORY_DATA_DIR` VIctory
 //! (`family_by_signature`), so a new fork plays without a VI:MP release; the names above are only the quick way.
 //! All programs start the game the same way: `<exe> run <game> --console series-x --execute`.
-//! Their networks only cut the game's own connections; vimp.asi's Winsock is the host's and goes out.
+//! Their networks only cut the game's own connections; vimp.dll's Winsock is the host's and goes out.
 //!
 //! config.ini: `larp` is the layer's folder (the key keeps its old name), `runtime` = auto (default) | larp |
 //! victory | bogdy | suspect | darner | custom; for custom, `runtime_command` (`{game}` stands for the game exe) and `runtime_mods`.
@@ -157,7 +157,7 @@ pub struct Runtime {
     pub root: PathBuf,
     /// The program (custom: the first word of the command).
     pub exe: PathBuf,
-    /// Where vimp.asi and vimp.ini go.
+    /// Where vimp.dll and vimp.ini go.
     pub mods: PathBuf,
     /// VI:MP's loader (`xinput1_4.dll`) goes beside the program: the layer has no mods loader of its own.
     pub loader: bool,

@@ -1,4 +1,4 @@
-//! `vimp ingame`: the launcher's own page, drawn inside the game (F2). vimp.asi starts it on the first F2
+//! `vimp ingame`: the launcher's own page, drawn inside the game (F2). vimp.dll starts it on the first F2
 //! (client/launcherpage.cpp) and keeps it for the next ones. It is the page of window.rs, served by the same code and
 //! answered by the same `Host`, in a window off the screen whose picture goes to the game the way the server's pages do
 //! (nui_surface.rs).

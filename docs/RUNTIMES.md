@@ -1,7 +1,7 @@
 # Game layers ("builds")
 
 VI:MP runs on the game layers of the VIctory family. They all run the same game, the Xbox Series build 1.0.2.1
-(`game_scarlett_master.exe`, PE stamp 1794606036), and the client finds the game under each one, so `vimp.asi` is
+(`game_scarlett_master.exe`, PE stamp 1794606036), and the client finds the game under each one, so `vimp.dll` is
 the same everywhere. Only `vimp.exe` needs to know which layer it starts (`cli/src/runtime.rs`).
 
 | Build | Program | Variables | Where VI:MP puts the client | Tested |
@@ -69,7 +69,7 @@ in the launcher and remove story-only mods from the load paths before playing mu
   auto|larp|victory|bogdy|suspect|darner|custom`, or `--larp` and `--runtime` on `install`, `status`, `remove` and `play`.
 - Custom: `vimp config runtime custom`, `vimp config runtime_command "C:\X\x.exe run {game} --execute"` (`{game}`
   is the game exe) and `vimp config runtime_mods C:\X\mods` (where that layer, or VI:MP's loader, loads
-  `vimp.asi` from). VI:MP only adds its own `VIMP_*` variables there.
+  `vimp.dll` from). VI:MP only adds its own `VIMP_*` variables there.
 
 ## What differs
 
@@ -95,14 +95,33 @@ in the launcher and remove story-only mods from the load paths before playing mu
   `%LOCALAPPDATA%\AmericasLauncher`).
 - **VI:MP's loader** (`xinput1_4.dll`): for a layer that loads no mods by itself. The layer's program imports
   `xinput1_4.dll` and Windows takes the copy beside it first; the loader hands XInput on to the system's and loads
-  `vimp.asi` from the `mods` folder above the program, else beside it. VI:MP brings it in `loader\` beside
+  `vimp.dll` from the `mods` folder above the program, else beside it. VI:MP brings it in `loader\` beside
   `vimp.exe` (built from `client/host/loader.cpp`) and never overwrites another mod's `xinput1_4.dll`.
 - **Another mod's `ViceHook.dll`** in the same `mods`: larp and its forks leave every `.asi` there to it, and the game
   would have two bases hooking the same places. VI:MP sets it aside while its game runs and puts it back after. The one
-  VI:MP itself installed up to 0.3.x is removed on the next Connect: what it did is inside `vimp.asi` now.
+  VI:MP itself installed up to 0.3.x is removed on the next Connect: what it did is inside `vimp.dll` now.
+- **[The client's files](#the-clients-files)** are the same under every layer.
 - **Keys**: larp uses F5-F10, Darner F1; VI:MP uses F2 (menu), F11 (debug) and Enter (chat).
-- **Network**: every layer here cuts the game's own connections (loopback only); `vimp.asi` uses the host's Winsock,
+- **Network**: every layer here cuts the game's own connections (loopback only); `vimp.dll` uses the host's Winsock,
   which goes out under all of them.
 
-A game build other than 1.0.2.1 is not supported: the client binds natives by id for that build, and `vimp.asi` reads
+A game build other than 1.0.2.1 is not supported: the client binds natives by id for that build, and `vimp.dll` reads
 a few of its addresses.
+
+## The client's files
+
+`vimp.dll` is the only file VI:MP puts in a layer's `mods` folder. What the client writes (`vimp.ini`, its logs, the
+resources' storage) is in `%APPDATA%\ViMP\client`, one folder for every layer, which `client/datadir.h` and
+`cli/src/clientdata.rs` work out the same way. `VIMP_DATA_DIR` names another one: for a test, or for two games that must
+not share their settings.
+
+- **Coming from 0.4.0-beta.1 or older**, which had `vimp.asi`, `vimp_stream.dll`, `vimp.ini` and the logs in `mods`: the next
+  Connect or `vimp install` takes the two programs out and moves the rest to the data folder. With VI:MP in two layers,
+  the settings changed last are used, and the others are kept in the data folder's `old`. While a game with the older
+  client is open nothing moves.
+- **Going back** to such a version from this one (Settings, or `vimp update --to`) copies the settings back to `mods`.
+- **`vimp.asi` still works**: a client under that name keeps its files beside itself, as before. VI:MP's macOS app and
+  older launchers install the release's `vimp.asi`, which is the same file as `vimp.dll`. With both in one `mods`,
+  `vimp.dll` stays off and `vimp.asi` plays.
+- **A Windows user name the system's code page cannot write**, on a disk without short names: the client cannot open that
+  folder, so both sides use `mods` as before.

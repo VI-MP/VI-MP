@@ -174,17 +174,6 @@ function GetPlayerWantedLevel(player) end
 ---@return table #Array of connected player server IDs as strings (e.g. {'1', '2'}).
 function GetPlayers() end
 
---- Returns all commands registered by server resources.
---- Server-only.
----@return table #Array of { name = string, resource = string, arity = -1 }.
-function GetRegisteredCommands() end
-
---- Returns all commands registered by a specific server resource.
---- Server-only.
----@param resourceName string #Resource name to filter by.
----@return table #Array of { name, resource, arity } registered by that resource.
-function GetResourceCommands(resourceName) end
-
 --- Reads a metadata entry from a resource's fxmanifest.lua.
 --- Server-only.
 ---@param resourceName string #Resource name.
@@ -192,12 +181,6 @@ function GetResourceCommands(resourceName) end
 ---@param index integer #Zero-based index.
 ---@return string|nil #Metadata string value, or nil if absent.
 function GetResourceMetadata(resourceName, metadataKey, index) end
-
---- Lists all keys currently present in a server state bag.
---- Server-only.
----@param bagName string #Bag identifier.
----@return table #Array of key strings stored in the bag.
-function GetStateBagKeys(bagName) end
 
 --- Reads the parts fitted on a vehicle, as its owner's game reported them.
 --- An owner's report is untrusted: check what a player bought on the server.

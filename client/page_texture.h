@@ -97,7 +97,7 @@ void picture(const uint8_t* page, uint32_t w, uint32_t h, const nuisurf::Rect& d
 // nothing: after set(), the picture is to be given again.
 void feed(int slot, const uint8_t* bits, uint32_t w, uint32_t h);
 
-// vimp.asi is being unloaded: every method of ours is taken out of the tables again.
+// vimp.dll is being unloaded: every method of ours is taken out of the tables again.
 void stop();
 
 #ifdef VIMP_NUI_TEST

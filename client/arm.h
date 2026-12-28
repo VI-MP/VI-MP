@@ -8,7 +8,8 @@
 // (https://github.com/Geckomacabre/vimp, commit c4a47fe), crates/vimp-asi/src/game.rs, GPL-3.0-or-later.
 // Changed: written in C++ as a state machine fed with what the game says; no stand-in pistol for a weapon this game
 // does not define (it is logged and left alone); the drawn weapon is read back once and drawn again at most twice.
-// The second way of giving (`backupDue`, `backupGiven`; weaponsync.h's giveInternal) is VI:MP's.
+// The second way of giving (`backupDue`, `backupGiven`; weaponsync.h's giveInternal) is VI:MP's, and so is what is done
+// for a copy that lies on the ground (`lies`, `goneAtCheck`) and for one still without its weapon after the draws (kStuckLook).
 #pragma once
 #include <cstdint>
 
@@ -29,6 +30,13 @@ constexpr uint64_t kRetryEvery = 10000, kSlowRetry = 60000;
 constexpr int kQuickRetries = 6;
 // An armed copy's hand is read this often (ms): the game may have put its weapon away or taken it.
 constexpr uint64_t kVerifyEvery = 5000;
+// A copy that falls can lose its weapon, out of its inventory too, and does not take one in hand while it lies: its three
+// draws were spent there, and it was left unarmed until its player held another (15 to 23 s, 4 of 5 times in the logs of
+// real players, 0.4.0-beta.3). Draws made while it lies do not count, and its hand is read this soon after it is up (ms).
+constexpr uint64_t kUpLook = 300;
+// Drawn three times on its feet and it still holds another: its hand is read again this often (ms), kQuickRetries times,
+// then every kSlowRetry.
+constexpr uint64_t kStuckLook = 10000;
 // A weapon given up on that the second way of giving (weaponsync.h's giveInternal) took: looked for again this soon (ms).
 constexpr uint64_t kBackupLook = 1000;
 // What a give asks for, in order, until the inventory takes one: the rounds, then no ammo (-1, as the title's scripts
@@ -86,6 +94,9 @@ struct State {
     uint64_t verifyAt = 0;    // when the hand is read next (0: not armed)
     bool backupTried = false; // the second way of giving was tried for target (once per weapon)
     bool lookSoon = false;    // ... and took it: tried again after kBackupLook, not kRetryEvery
+    bool lay = false;         // it lay on the ground at the last lies()
+    int stuckLooks = 0;       // how often its hand was read since it was left without
+    int spent = 0;            // the draws that count on for a weapon given again (goneAtCheck)
 
     // The copy does not hold what its player does, and the last try to make it failed.
     bool wrong() const { return failed || unknown || stuck; }
@@ -111,11 +122,17 @@ struct State {
     }
 
     // An armed copy at rest: whether its hand is due a look, and the look. true: it holds something else, draw again.
-    bool verifyDue(uint64_t now) const { return shown && !arming && !wrong() && !checkAt && verifyAt && now >= verifyAt; }
+    bool verifyDue(uint64_t now) const {
+        return shown && !arming && !failed && !unknown && !checkAt && verifyAt && now >= verifyAt;
+    }
     bool verify(uint32_t held, uint64_t now) {
         verifyAt = now + kVerifyEvery;
-        if (held == shown) return false;
-        redraws = 0;
+        if (held == shown) {
+            stuck = false;
+            return false;
+        }
+        // One left without its weapon gets one draw a look, not three.
+        redraws = stuck ? kRedraws : 0;
         checkAt = now + kCheckAfter;
         return true;
     }
@@ -124,6 +141,25 @@ struct State {
         shown = 0;
         checkAt = 0;
         verifyAt = 0;
+        spent = 0;
+    }
+    // The same, found at a check after a draw. The draws so far count on: one taken each time it is given ends too.
+    void goneAtCheck() {
+        const int n = redraws;
+        lost();
+        spent = n;
+    }
+
+    // Whether the copy lies on the ground or gets up, told every frame it is armed.
+    void lies(bool now_, uint64_t now) {
+        if (lay && !now_ && shown && !arming && !failed && !unknown) {
+            redraws = 0;
+            stuckLooks = 0;
+            stuck = false;
+            checkAt = 0;
+            verifyAt = now + kUpLook;
+        }
+        lay = now_;
     }
 
     // Whether step() has anything to do for `want` (normalized): the facts are only asked then.
@@ -137,6 +173,7 @@ struct State {
             retries = 0;
             failed = unknown = stuck = false;
             backupTried = lookSoon = false;
+            stuckLooks = spent = 0;
         }
         if (want == 0) {
             shown = 0;
@@ -170,7 +207,8 @@ struct State {
             arming = 0;
             shown = want;
             checkAt = now + kCheckAfter;
-            redraws = 0;
+            redraws = spent;
+            spent = 0;
             failed = stuck = false;
             verifyAt = now + kVerifyEvery;
             return DRAW;
@@ -185,13 +223,14 @@ struct State {
     bool checkDue(uint64_t now) const { return checkAt && now >= checkAt; }
     bool check(uint32_t held, uint64_t now) {
         if (!checkDue(now)) return false;
-        if (held == shown || redraws >= kRedraws) {
+        if (held == shown || (!lay && redraws >= kRedraws)) {
             checkAt = 0;
             stuck = held != shown;
-            verifyAt = now + kVerifyEvery;
+            if (!stuck) stuckLooks = 0;
+            verifyAt = now + (!stuck ? kVerifyEvery : ++stuckLooks <= kQuickRetries ? kStuckLook : kSlowRetry);
             return false;
         }
-        ++redraws;
+        if (!lay) ++redraws;
         checkAt = now + kCheckAfter;
         return true;
     }

@@ -5,21 +5,21 @@ GTA VI 1.0.2.1 has about 6,830 natives. The NativeDB (`client/host/data/natives-
 `IS_PED_GOING_INTO_COVER` and `IS_PED_AIMING_FROM_COVER` always answer 0.
 
 The game's own scripts call these natives all the time. Watching which ones an action uses, and with what arguments,
-is the quickest way to tell what one does. `vimp.asi` can hook every handler for this. `tools/native_hunt.py` reads
+is the quickest way to tell what one does. `vimp.dll` can hook every handler for this. `tools/native_hunt.py` reads
 what it logs.
 
 ## 1. Count while doing the action
 
 The native console works in a server on your own PC (join `127.0.0.1`), or in one that sets `vimp_dev_tools on`. It is
-shut everywhere else, also before you join: a `vimp-natives.run` left beside `vimp.asi` waits until then.
+shut everywhere else, also before you join: a `vimp-natives.run` left in `%APPDATA%\ViMP\client` waits until then.
 
 In game, open the native console with the key left of 1 (\`). VI:MP's F8 console is a different one.
 
 1. Stand still somewhere quiet and type `trace count 10`. This is the **base**: what the scripts call anyway.
 2. Type `trace count 10` again, and do the action during those 10 seconds: take cover, crouch, open a door, start
    a car. Do only that action.
-3. A notification says when each count is done. Both counts go to `vimp-trace.log`, beside `vimp.asi` (in the
-   game layer's `mods` folder).
+3. A notification says when each count is done. Both counts go to `vimp-trace.log`, in the client's data
+   folder (`%APPDATA%\ViMP\client`).
 
 ## 2. Compare the two counts
 
@@ -38,7 +38,7 @@ native called once or twice during the action is usually the one that matters.
 
 ## 3. Log their arguments
 
-1. Put that `vimp-natives.run` beside `vimp.asi`. The console runs the file each time it changes, even with the
+1. Put that `vimp-natives.run` in that folder. The console runs the file each time it changes, even with the
    console closed.
 2. Do the action again.
 3. Type `untrace` in the console.
@@ -72,7 +72,7 @@ Parameters the NativeDB has wrong go under `param_types` and a second name for a
 
 ## Notes
 
-- Calls made by `vimp.asi` are left out. Only the game's own scripts are seen,
+- Calls made by `vimp.dll` are left out. Only the game's own scripts are seen,
   so with other players nearby, the natives VI:MP calls on their copies do not show up.
 - The tracer takes at most 1,000 natives at once and logs 40 distinct calls of each.
 - `tools/native_hunt.py` takes names and parameters from `client/host/data` (`--data` to point

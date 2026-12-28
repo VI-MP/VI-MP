@@ -308,6 +308,8 @@ inline void injuredRemote(uint16_t net, Ped copy, bool injured) {
         return;
     }
     if (injured) ++g.injuredRx;
+    static int lines = 0;
+    if (lines < 40) logf("polish: player %u %s: its copy too%s", net, injured ? "limps" : "limps no more", ++lines == 40 ? " (last such line)" : "");
 }
 
 inline bool guardedDriveBy(Ped copy, const float at[3]) {
@@ -609,7 +611,9 @@ inline void step(Ped me, uint64_t now) {
     int hp = ENTITY::IS_ENTITY_DEAD(me) ? 0 : ENTITY::GET_ENTITY_HEALTH(me);
     int mx = guardedMaxHealth(me);
     if (mx <= 0) mx = 200;
-    bool inj = hp > 0 && hp * 100 < mx * 30;
+    // The game's own answer when it can be read; the 30 % is only a guess at it.
+    const int hurt = csync::readHurt(me);
+    bool inj = hp > 0 && (hurt >= 0 ? combat::limps(hurt) : hp * 100 < mx * 30);
     if (inj && !g.wasInjured) ++g.injuredCount;
     g.wasInjured = inj;
 

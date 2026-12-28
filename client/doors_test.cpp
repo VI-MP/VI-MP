@@ -85,6 +85,17 @@ int main() {
     CHECK(ourDoing(k, true, false, 8, 1e9f));
     CHECK(ourDoing(k, false, true, 15, 10) && !ourDoing(k, false, true, 15, 2) && !ourDoing(k, false, true, 30, 1e9f));
 
+    Swing w;
+    const float hinge[3] = {10, 20, 3}, front[3] = {10, 22, 3}, behind[3] = {11, 18, 3}, beside[3] = {12, 20.1f, 3};
+    CHECK(w.order(0.8f, front) == 0.8f);  // not known yet which way it faces: seen as it moves
+    CHECK(w.wrong(0, 0.8f, -0.2f) && w.sent == -0.8f);
+    CHECK(!w.wrong(0, 0.8f, 0.05f) && !w.wrong(0, 0.8f, 0.3f) && !w.wrong(-1, 0.8f, -0.5f) && !w.wrong(0, 0, -0.5f));
+    w.shut(hinge, 0);
+    CHECK(w.order(0.8f, front) == -0.8f && w.order(-0.8f, front) == 0.8f && w.order(0, front) == 0);
+    CHECK(w.order(0.8f, behind) == 0.8f && w.order(0.8f, beside) == 0.8f);
+    w.shut(hinge, 3.14159265f);
+    CHECK(w.order(0.8f, front) == 0.8f && w.order(0.8f, behind) == -0.8f);
+
     std::printf("doors_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

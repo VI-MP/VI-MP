@@ -512,12 +512,27 @@ struct Dress {
         again = false;
         phase = FINISHED;
     }
-    // Its outfit is on and was read back: all that is left is to keep it (kKeep), so the next copy can have the turn.
-    bool settled() const { return phase == APPLIED && checked; }
+    // Its outfit is on: all that is left is to read it back and to keep it (kKeep), so the next copy can have the turn.
+    bool settled() const { return phase == APPLIED; }
     // Waiting for the turn: it starts, or has a pass left once the outfit of the pass before was released.
     bool waits() const { return phase == START; }
     // After DONE: whether every item was put on (or, if it could not be read, the outfit was applied).
     bool ok() const { return succeeded; }
+};
+
+// When a copy that just appeared may be dressed. It stood for a fixed second in the clothes its model picks, in plain sight, though
+// its player's outfit was known before the copy was made 243 times of 256 (logs of real players). A player's copy is dressed
+// as soon as its body can be read. If one dressed so early turns out not to wear what was put on it, the others wait
+// the second again, for the session.
+struct Early {
+    static constexpr uint64_t kWait = 1000, kSoonest = 300, kAskEvery = 100;  // ms
+    bool off = false;
+    bool ask(uint64_t since, bool player) const { return since >= kWait || (player && !off && since >= kSoonest); }
+    // One dressed `since` ms after it appeared misses `missing` of the items put on it. True: from now on they wait.
+    bool failed(uint64_t since, int missing) {
+        if (off || since >= kWait || missing <= 0) return false;
+        return off = true;
+    }
 };
 
 // How many copies keep an outfit of the game's pool at once: the one being put on and those only kept.

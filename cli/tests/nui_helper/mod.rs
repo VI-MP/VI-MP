@@ -1,4 +1,4 @@
-//! The game's side of a real `vimp nui` (WebView2, or CEF with VIMP_TEST_NUI_EXE): the socket vimp.asi has with it
+//! The game's side of a real `vimp nui` (WebView2, or CEF with VIMP_TEST_NUI_EXE): the socket vimp.dll has with it
 //! (client/nui.cpp).
 
 use std::io::{Read, Write};

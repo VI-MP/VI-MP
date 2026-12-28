@@ -4,7 +4,11 @@
 #include "map_hooks.h"
 
 #include <windows.h>
+#include <atomic>
 #include <cstring>
+#include <map>
+#include <memory>
+#include <string>
 
 namespace map_text {
 namespace {
@@ -30,6 +34,25 @@ std::atomic<uint32_t> published{0};
 std::atomic<void*> original{nullptr};
 Exists exists = nullptr;  // Script thread only.
 
+// The scripts' own texts by label. The title keeps what lookup() gave it for as long as it likes, so a text is never changed
+// or freed: a label's new text is a new one, and one that was used before is used again.
+constexpr uint32_t kEntries = 4096, kMaxLabels = kEntries / 2, kEntryBytes = 4095, kTextBytes = 4u << 20;
+struct Named {
+    std::atomic<uint32_t> label{0};  // 0: free. A label keeps its place once it has one.
+    std::atomic<Entry*> entry{nullptr};
+};
+Named named[kEntries];
+std::atomic<uint32_t> namedLabels{0};
+std::map<std::string, std::unique_ptr<Entry>, std::less<>> texts;  // script thread only
+size_t textBytes = 0;
+
+// The label's place, or the free one where it would go.
+Named& place(uint32_t label) noexcept {
+    uint32_t i = label & (kEntries - 1);
+    for (uint32_t have; (have = named[i].label.load(std::memory_order_acquire)) != 0 && have != label;) i = (i + 1) & (kEntries - 1);
+    return named[i];
+}
+
 bool readText(void* self, int, void* record) noexcept {
     if (!self || !record) return false;
     __try {
@@ -47,11 +70,14 @@ const Method methods[]{unused, readText, unused, unused, unused, unused};
 // This also runs on UI threads. Only read immutable slots already published by the script.
 void* lookup(void* table, uint32_t key, uint8_t exact, void* found) noexcept {
     const uint32_t i = key - kFirst;
-    if (i < kCapacity && i < published.load(std::memory_order_acquire) && labels[i].entry.text) {
+    Entry* entry = nullptr;
+    if (i < kCapacity && i < published.load(std::memory_order_acquire) && labels[i].entry.text) entry = &labels[i].entry;
+    else if (key && namedLabels.load(std::memory_order_acquire)) entry = place(key).entry.load(std::memory_order_acquire);
+    if (entry) {
         __try {
             if (table) std::memcpy(table, &kAnyTable, sizeof kAnyTable);
             if (found) std::memcpy(found, &kAnyTable, sizeof kAnyTable);
-            return &labels[i].entry;
+            return entry;
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             return nullptr;
         }
@@ -118,5 +144,45 @@ uint32_t add(std::string_view text) noexcept {
     slot.entry = {methods, slot.bytes};
     published.store(i + 1, std::memory_order_release);
     return kFirst + i;
+}
+
+bool ready() noexcept { return original.load(std::memory_order_acquire) != nullptr; }
+
+bool put(uint32_t label, std::string_view text) noexcept {
+    if (!label || label - kFirst < kCapacity || text.size() > kEntryBytes || text.find('\0') != text.npos) return false;
+    if (!text.empty() &&
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0))
+        return false;
+    try {
+        auto have = texts.find(text);
+        Named& slot = place(label);
+        const bool fresh = slot.label.load(std::memory_order_relaxed) == 0;
+        if (fresh && namedLabels.load(std::memory_order_relaxed) >= kMaxLabels) return false;
+        if (have == texts.end()) {
+            if (textBytes + text.size() + 1 > kTextBytes) return false;
+            have = texts.emplace(std::string(text), std::make_unique<Entry>()).first;
+            *have->second = {methods, have->first.c_str()};
+            textBytes += text.size() + 1;
+        }
+        slot.entry.store(have->second.get(), std::memory_order_release);
+        if (fresh) {
+            slot.label.store(label, std::memory_order_release);
+            namedLabels.fetch_add(1, std::memory_order_release);
+        }
+        return true;
+    } catch (...) {  // out of memory
+        return false;
+    }
+}
+
+void drop(uint32_t label) noexcept {
+    if (!label) return;
+    Named& slot = place(label);
+    if (slot.label.load(std::memory_order_relaxed) == label) slot.entry.store(nullptr, std::memory_order_release);
+}
+
+const char* given(uint32_t label) noexcept {
+    const Entry* entry = label ? place(label).entry.load(std::memory_order_acquire) : nullptr;
+    return entry ? entry->text : nullptr;
 }
 }  // namespace map_text

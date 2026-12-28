@@ -14,6 +14,7 @@ mod activities;
 mod check;
 mod firetest;
 mod jumptest;
+mod looks;
 
 mod propstest;
 mod ramtest;
@@ -61,6 +62,10 @@ struct Cfg {
     /// Ghost mode: replay this player's poses `delay` seconds later.
     ghost: Option<String>,
     delay: f32,
+    /// --copy-look: the bots dress as this player does (looks.rs).
+    copy_look: Option<String>,
+    /// --fights NAME: the lanes that fight a neighbour (melee, brawl, rival, grab) fight that player instead.
+    fights: Option<String>,
     offset: [f32; 2],
     /// Replay mode: one bot that plays a recording in a loop: the server's `record` (recordings/<file>.vrec, its
     /// player and the cars it drove) or the client's record=1 CSV (vimp-rec-<name>.csv, on foot). docs/RECORDING.md.
@@ -138,6 +143,8 @@ fn usage() -> ! {
          \x20        [--open-doors]   (with --synctest: the doors lane's bot opens and shuts the trunk of players' cars near it)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n\
+         \x20        [--copy-look <player name>]   (the bots dress as that player does, the second as they did before that...)\n\
+         \x20        [--fights <player name>]   (with --synctest: the melee, brawl, rival and grab lanes fight that player)\n\
          \x20        [--replay recordings/<file>.vrec [--offset 1.5,0]]   (one bot that plays a `record` of the server, its car too, in a loop)\n\
          \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]\n\
          \x20        --scenario ram   (pairs of bots: one drives into the other's parked car; says when the car became the driver's)\n\
@@ -165,6 +172,8 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         wander: false,
         seconds: None,
         ghost: None,
+        copy_look: None,
+        fights: None,
         delay: 3.0,
         offset: [1.5, 0.0],
         replay: None,
@@ -267,7 +276,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
                     usage();
                 }
                 lanes_given = true;
-                c.lanes = synctest::select_lanes(&v).unwrap_or_else(|e| {
+                c.lanes = synctest::select_lanes_for(&v, std::env::args().any(|a| a == "--fights")).unwrap_or_else(|e| {
                     eprintln!("{e}; use --list-lanes to see the names");
                     usage()
                 });
@@ -283,6 +292,8 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
                 c.ghost = Some(v);
                 c.count = 1;
             }
+            "--copy-look" => c.copy_look = Some(v),
+            "--fights" => c.fights = Some(v),
             "--delay" => c.delay = v.parse().unwrap_or_else(|_| usage()),
             "--offset" => {
                 let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
@@ -396,6 +407,8 @@ struct Bot {
     phase: f32,
     prev: Option<[f32; 3]>,
     model_set: bool,
+    /// --copy-look: how many looks had been taken when it last changed.
+    looks_worn: u32,
     latent_sent: bool,
     shown: (i16, bool, u64, bool),
     last_show: u64,
@@ -578,6 +591,7 @@ fn main() {
                 phase,
                 prev: None,
                 model_set: false,
+                looks_worn: 0,
                 latent_sent: false,
                 shown: (i16::MIN, false, u64::MAX, false),
                 last_show: 0,
@@ -603,6 +617,9 @@ fn main() {
     let mut center = c.center;
     let mut walk_start: Option<u64> = None;
     let mut ghost_net: Option<u16> = None;
+    let mut looks = looks::Looks::default();
+    // The look each bot has on, counted as they are taken.
+    let mut looks_taken = 0u32;
     let period = Duration::from_millis(1000 / SEND_HZ);
     let mut next_send = Instant::now();
     let mut next_status = 0u64;
@@ -652,6 +669,14 @@ fn main() {
                 println!("activities: {}", by.iter().map(|(k, n)| format!("{n} {k}")).collect::<Vec<_>>().join(", "));
             }
         }
+        if let Some(want) = &c.copy_look {
+            let cl = &bots[0].cl;
+            let nodes = cl.remotes.values().map(|r| &r.nodes).find(|n| n.get(&NODE_IDENTITY).is_some_and(|d| d.1 == want.as_bytes()));
+            if nodes.is_some_and(|n| looks.watch(n, n_bots, now)) {
+                looks_taken += 1;
+                println!("look {looks_taken} of {want} taken ({} kept)", looks.len());
+            }
+        }
         for (bi, b) in bots.iter_mut().enumerate() {
             let layout = |f| c.suite.map_or(f, |s| s.field(bi, c.count, f));
             while let Ok((n, _)) = b.sock.recv_from(&mut buf) {
@@ -681,6 +706,10 @@ fn main() {
                 }
                 continue;
             };
+            if b.model_set && b.looks_worn != looks_taken {
+                b.looks_worn = looks_taken;
+                looks.wear(&mut b.cl, id, bi);
+            }
             if !b.model_set {
                 b.cl.set_node(id, NODE_APPEARANCE, appearance(c.model, 0));
                 b.model_set = true;
@@ -912,6 +941,7 @@ fn main() {
             if c.synctest {
                 // In a suite the preceding lane is its paired partner.
                 let paired = (c.suite.is_some() && b.lane.kind == synctest::Kind::Melee).then(|| c.names[bi - 1].as_str());
+                let paired = paired.or_else(|| c.fights.as_deref().filter(|_| b.lane.kind.partner().is_some()));
                 if let Some(want) = b.lane.find_partner(&b.cl, paired) {
                     println!("{}: its partner is {want} (#{})", b.cl.name, b.lane.partner);
                 }

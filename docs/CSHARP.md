@@ -7,7 +7,7 @@ resource's Lua and JavaScript and talks to them. It runs in .NET 10 instead of M
 - [Server C#](#server-c): always on. It needs the .NET 10 runtime.
 - [Client C#](#client-c): always on. It needs the .NET 10 runtime, and runs in a process that Windows locks up.
 
-VI:MP's main zip carries the C# API (a `cs` folder) and the `vimp.asi` built for it. The .NET 10 runtime (a
+VI:MP's main zip carries the C# API (a `cs` folder) and the `vimp.dll` built for it. The .NET 10 runtime (a
 `dotnet` folder) is in the release's [runtimes zip](JAVASCRIPT.md#the-runtimes-zip): extract it once into the VI:MP
 folder, on the server and on each player's PC that runs C#.
 
@@ -189,9 +189,9 @@ keyboard ([SECURITY.md](SECURITY.md)). What a script does goes through `API.*`, 
 
 ### What it needs
 
-1. **VI:MP's release** has it: its `vimp.asi` is built with `-DVIMP_CSHARP=ON`, and beside `vimp.exe` is the C#
+1. **VI:MP's release** has it: its `vimp.dll` is built with `-DVIMP_CSHARP=ON`, and beside `vimp.exe` is the C#
    API (`cs`: `CitizenFX.Core.Client.dll`, its `runtimeconfig.json` and `vimp-cs.exe`). The .NET 10 runtime (`dotnet`) comes in the
-   [runtimes zip](JAVASCRIPT.md#the-runtimes-zip), extracted once into the VI:MP folder. To build it yourself (no .NET files are needed to build `vimp.asi`; the .NET SDK builds
+   [runtimes zip](JAVASCRIPT.md#the-runtimes-zip), extracted once into the VI:MP folder. To build it yourself (no .NET files are needed to build `vimp.dll`; the .NET SDK builds
    the API beside it when it is found):
 
    ```
@@ -199,8 +199,8 @@ keyboard ([SECURITY.md](SECURITY.md)). What a script does goes through `API.*`, 
    cmake --build build\client --config Release
    ```
 
-   `vimp.asi` takes the `dotnet` and `cs` folders beside the `vimp.exe` that started the game, else the ones beside
-   `vimp.asi`. Without a `dotnet` folder, it takes the .NET 10 runtime installed on the machine.
+   `vimp.dll` takes the `dotnet` and `cs` folders beside the `vimp.exe` that started the game, else the ones beside
+   `vimp.dll`. Without a `dotnet` folder, it takes the .NET 10 runtime installed on the machine.
 2. **Windows.** Under Wine, Proton or CrossOver there is no such box, so no C# runs there.
 
 When the game starts, its log says `scripts: C# ready (.NET 10.0.16)`, or `scripts: no C#: ` and why (.NET not found,
@@ -270,7 +270,7 @@ What the server's has ([above](#what-a-script-has)), and the game's side of it:
 
 ### How it works
 
-- `vimp.asi` starts `vimp-cs.exe` when the game starts (`client/cs.cpp`), which starts .NET through `hostfxr`
+- `vimp.dll` starts `vimp-cs.exe` when the game starts (`client/cs.cpp`), which starts .NET through `hostfxr`
   (`client/cs_host.cpp`): the runtime of the `dotnet` folder (else the one installed on the machine), with the API from
   the `cs` folder (`dotnet/CitizenFX.Core.Client`). Each resource gets its own load context, with its own copy of the
   API, and it unloads when the resource stops.

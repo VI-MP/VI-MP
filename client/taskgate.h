@@ -28,16 +28,22 @@ const char* block(Ask ask, bool fallOk = false) {
 // go of from a hold (its reaction 0xE99AA567), and then for 3.1 to 4.3 s. Its player ran 2 m off meanwhile, and the next
 // blow was not seen (2026-12-23). Its player is on its feet, so it is cut, but only for something to do: its player goes, or
 // a blow of theirs is due. The get-ups of our own player, after a ragdoll, took 1.5 s (3.3 at most) and are not looked at.
+// Out of a fight too: a copy knocked over here only (a car's door, a push) got up for up to 2.4 s with its player on their
+// feet, who walked off or got into a car meanwhile, and was 2 to 6 m behind (5 of 9 get-ups in four sessions, 0.4.0-beta.2
+// and beta.3, 2026-12-26). There one far off is cut as well, after longer: its player may only have landed hard.
 struct UpCut {
     static constexpr unsigned long long kMs = 300;     // half of those with nothing before them last 120 ms
     static constexpr unsigned long long kAgainMs = 1000;
     static constexpr float kGoesMps = 1.0f;
+    static constexpr unsigned long long kLeftMs = 1000;
+    static constexpr float kLeftM = 1.5f;
     unsigned long long since = 0, seenAt = 0, cutAt = 0;
-    // Every frame it is getting up. `upright`: it fights and its player is on its feet.
-    bool due(bool upright, float playerMps, bool blowDue, unsigned long long now) {
+    // Every frame it is getting up. `upright`: its player is on its feet. `offM`: how far from its player, out of a fight.
+    bool due(bool upright, float playerMps, bool blowDue, unsigned long long now, float offM = 0.0f) {
         if (!since || now - seenAt > 100) since = now;
         seenAt = now;
-        if (!upright || now - since < kMs || (cutAt && now - cutAt < kAgainMs) || !(blowDue || playerMps >= kGoesMps)) return false;
+        if (!upright || now - since < kMs || (cutAt && now - cutAt < kAgainMs) || !(blowDue || playerMps >= kGoesMps || (offM > kLeftM && now - since >= kLeftMs)))
+            return false;
         cutAt = now;
         return true;
     }

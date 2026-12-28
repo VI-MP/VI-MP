@@ -199,7 +199,7 @@ or resource shutdown.
 | `GetStateBagValue(bag, key)` | Shared | `bag: string`, `key: string` | `any \| nil` | Reads and unpacks a bag key. |
 | `SetStateBagValue(bag, key, payload, len, replicated)` | Shared | `bag`, `key`, `payload`, `len` (**bytes**), `replicated: boolean` | — | Low-level pre-packed setter. |
 | `StateBagHasKey(bag, key)` | Shared | `bag: string`, `key: string` | `boolean` | Checks key presence without unpacking. |
-| `GetStateBagKeys(bag)` | Server | `bag: string` | `string[]` | Lists all keys in the bag. |
+| `GetStateBagKeys(bag)` | Shared | `bag: string` | `string[]` | Lists all keys in the bag, sorted. A client lists the ones it knows. |
 | `AddStateBagChangeHandler(keyFilter, bagFilter, fn)` | Shared | `keyFilter: string \| nil`, `bagFilter: string \| nil`, `fn(bag, key, val, reserved, replicated)` | `cookie: integer` | `nil` or `''` matches any key/bag. |
 | `RemoveStateBagChangeHandler(cookie)` | Shared | `cookie: integer` | — | Removes state bag listener. |
 | `GetPlayerFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Extracts `id` from `'player:<id>'`, or `0`. |
@@ -342,8 +342,8 @@ end)
 | `RegisterCommand(name, fn [, restricted])` | Shared | `name: string`, `fn(src, args, raw)`, `restricted?: boolean` | — | If `restricted`, requires ACE `command.<name>`. Published in `/info.json` for client Tab completion. |
 | `ExecuteCommand(line)` | Shared | `line: string` | — | Runs as `resource.<name>` (requires ACE) after current script yields/returns. |
 | `ExecutePlayerCommand(playerId, line)` | Server | `playerId: integer`, `line: string` | `boolean` | **VI:MP extension:** runs a command as `playerId` with their ACE permissions (for custom chat resources). |
-| `GetRegisteredCommands()` | Server | — | `{name, resource, arity}[]` | All resource-registered commands. |
-| `GetResourceCommands(res)` | Server | `res: string` | `{name, resource, arity}[]` | Commands registered by `res`. |
+| `GetRegisteredCommands()` | Shared | — | `{name, resource, arity}[]` | All resource-registered commands. A client lists those of the client scripts. |
+| `GetResourceCommands(res)` | Shared | `res: string` | `{name, resource, arity}[]` | Commands registered by `res`. |
 | `IsPrincipalAceAllowed(principal, object)` | Server | `principal: string`, `object: string` | `boolean` | Evaluates ACE rules for a principal. |
 | `IsPlayerAceAllowed(playerId, object)` | Server | `playerId: integer`, `object: string` | `boolean` | Evaluates ACE rules for a player. |
 | `IsAceAllowed(object)` | Server | `object: string` | `boolean` | Checks active `source` player (`> 0`) or `resource.<name>`. |
@@ -665,7 +665,7 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 
 | | `vimp_worldsync` off | `vimp_worldsync` on |
 |---|---|---|
-| Both at 0 | Players and their vehicles only (the default) | The same |
+| Both at 0 | Players and their vehicles only (the default); four of the game's street scripts lose their people and cars too | The same |
 | Over 0 | Each player's game makes its own, and the others do not see them | Everyone sees the same ones, up to the limits below |
 
 Not shared, two players on one street see different people and cars, and one can be hit by a car the other cannot see.
@@ -725,8 +725,8 @@ only the players near it get them all. Once a minute the console says how many p
 - Poses are sent once (a lost one is not sent again); aim, controls and motion are nodes, sent reliably, so they stop
   at 60.
 - Clients before 0.3.1 read only `vimp_pose_hz`, up to 60; the rest stay at their defaults there. Since 0.3.3 a
-  client sends its pose 30 times a second whatever the server says (20 vs 30 vs 60 measured: 30 the least error, 60 no
-  better for twice the upload).
+  client sends its pose about 30 times a second whatever the server says (20 vs 30 vs 60 measured: 30 the least error,
+  60 no better for twice the upload), a whole number of frames apart: up to 49 a second at 49 fps.
 - What it costs, per player (with its IP and UDP headers, ~80 bytes a pose): 128 poses a second are ~80 kbit/s up;
   each player near you adds as much down, so 32 players at 128 Hz are ~1.4 Mbit/s down each and ~44 Mbit/s out of
   the server. 24 shared people at 60 Hz are ~900 kbit/s up per player. `tools/netbench` (`--pose-hz`) measures it.

@@ -21,6 +21,8 @@
 #include <cstring>
 #include <limits>
 
+#include "gait.h"
+
 namespace aim {
 
 constexpr uint32_t kModeAim = 0, kModeFire = 1;
@@ -96,6 +98,21 @@ inline bool runOrderDue(uint8_t cls, uint8_t lastCls, float cosMove, bool endNea
     if (sinceMs < kRunMinMs) return false;
     return cls != lastCls || cosMove < kRunMoveCos || endNear || sinceMs > 2500;
 }
+
+// Whether that order is given again to a copy that goes `ownMps` and was last told to `sinceMs` ago. `due`: runOrderDue.
+// One that does not go yet is told again once after 300 ms (the first one after the standing aim seldom takes), and from
+// then on it has the time to set off that any other order has (gait.h kSetOffMs): told every 300 ms, and at each turn of the
+// aim, it began again each time and stood in 35 % of the seconds its player walked aiming (Freeroam, 0.4.0-beta.3,
+// 2026-12-26; 4 % without aiming).
+constexpr uint64_t kFirstAgainMs = 300;
+constexpr float kGoesMps = 0.3f;
+inline bool walkAgain(float ownMps, uint64_t sinceMs, int tries, float cosMove, bool due) {
+    if (!(ownMps < kGoesMps)) return due;
+    if (sinceMs > (tries > 0 ? gait::kSetOffMs : kFirstAgainMs)) return true;
+    return due && cosMove <= gait::kSetOffTurn;
+}
+// The same for a turn of the aim alone: how long after the last order at the soonest.
+inline uint64_t aimTurnMinMs(float ownMps) { return ownMps < kGoesMps ? gait::kSetOffMs : kRunMinMs; }
 
 // Where a bullet starts when the muzzle bone is not found: `back` m from the weapon's origin toward the target.
 inline void aheadOf(const float origin[3], const float to[3], float back, float out[3]) {
@@ -198,6 +215,13 @@ inline bool reloadHolds(uint64_t sinceMs, bool standing, bool reloading) {
     return standing && sinceMs < kReloadHoldMs && (sinceMs < kReloadCheckMs || reloading);
 }
 
+// Whether a copy keeps to what it does standing (its reload, its throw, its own shots): not once its player has walked off
+// from it. Kept to it whatever its player did, it stood in 15 of the 17 seconds its player walked after a reload, and in
+// 9 of 9 while it fired (each shot put the next order off 400 ms), up to 6 m behind (the same session and the one before).
+constexpr float kLeftM = 0.8f;
+inline bool staysPut(bool standing, bool playerStands, float offM) { return standing && (playerStands || !(offM > kLeftM)); }
+constexpr uint64_t kFireLeaveMs = 150;  // a shot of its own has left by then: its player walks, it goes after it
+
 struct State {
     bool on = false;       // the copy has an aim order
     bool walking = false;  // ... the walking one
@@ -223,7 +247,7 @@ inline Action decide(State& s, bool want, const float at[3], bool moving, bool w
         return END;
     }
     if (s.fired) {
-        if (now - s.fired < kFireHoldMs) return NONE;  // let the shot play
+        if (now - s.fired < (moving ? kFireLeaveMs : kFireHoldMs)) return NONE;  // let the shot play
         s.fired = 0;
         s.given = 0;  // the fire task replaced the aim: given again now
     }

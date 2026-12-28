@@ -4,7 +4,7 @@
 Sources (no binary RVAs or game code are ever emitted):
   - client/host/data/natives-<build>.json (ScriptHook VI NativeDB, CC BY 4.0)
   - tools/natives_vimp_names.json (names discovered or corrected by VI:MP, applied by tools/natives_vimp.py)
-  - client/natives_fivem.inc (cross-check against what vimp.asi actually exposes)
+  - client/natives_fivem.inc (cross-check against what vimp.dll actually exposes)
   - tools/vimp_api_docs.json (curated CFX / VI:MP server+client+shared API, events & key native notes)
   - server/src/prelude.lua & prelude_compat.lua (completeness check against all Lua globals)
 
@@ -284,7 +284,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "## How GTA VI natives work in VI:MP",
         "",
         "1. **Direct PascalCase globals:** Every game native in `client/natives_fivem.inc` is lazily resolved through `_G`'s metatable on first call (`GetEntityCoords(ped, true, false)`). GTA VI names and argument lists are exposed as-is — no GTA V aliases are faked.",
-        "2. **128-bit entity handles -> integers:** GTA VI uses 128-bit entity GUIDs internally. `vimp.asi` translates them transparently to small integer handles (`1, 2, ...`, `0` = invalid) just like FiveM.",
+        "2. **128-bit entity handles -> integers:** GTA VI uses 128-bit entity GUIDs internally. `vimp.dll` translates them transparently to small integer handles (`1, 2, ...`, `0` = invalid) just like FiveM.",
         "3. **Vectors:** CfxLua native `vector3(x, y, z)` is supported everywhere. Where a native expects a `vector3`, you may pass either a `vector3`, a `{x, y, z}` table, or three separate floats (`x, y, z`).",
         "4. **64-bit model & weapon keys:** Unlike GTA V's 32-bit hashes, GTA VI model keys are 64 bits wide. Pass them as `'0x'` + 16 hex digits (e.g. `'0x32EDCFD0174003E8'`) or as a 64-bit Lua integer. For 32-bit JOAAT hashes, pass a string (auto-hashed), `GetHashKey('...')`, or a backtick literal `` `INPUT_ENTER` ``.",
         "5. **Pointers & `Citizen.InvokeNative`:** `Citizen.InvokeNative(hash, ...)` only accepts known IDs from `client/natives_fivem.inc` (unknown IDs raise an error). Use `Citizen.PointerValueInt()`, `PointerValueIntInitialized(v)`, `PointerValueFloat()`, `PointerValueFloatInitialized(v)`, `PointerValueVector()`, or `PointerValueEntity()` (an entity written through a pointer, given back as a handle) for output pointer parameters (returned as extra Lua values), and `Citizen.ResultAsString()` for untyped string returns.",
@@ -304,7 +304,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "",
         "## VI:MP wrappers & extensions over raw GTA VI natives",
         "",
-        "Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory weapons, MetaPed outfits, or prompt group registration), `vimp.asi` provides clean Lua APIs:",
+        "Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory weapons, MetaPed outfits, or prompt group registration), `vimp.dll` provides clean Lua APIs:",
         "",
         "| Function | Why VI:MP wraps/extends it |",
         "|---|---|",
@@ -314,7 +314,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
             lines.append(f"| `{item['name']}` | {item['summary']} |")
 
     lines += [
-        "| `UiPromptSetText` | Named by VI:MP (`0x62CFE87AB90C8339`). Accepts either a game label hash **or** a plain Lua string (`UiPromptSetText(p, 'Open shop')`). `vimp.asi` also registers script prompts into its frame-drawn group automatically. |",
+        "| `UiPromptSetText` | Named by VI:MP (`0x62CFE87AB90C8339`). Accepts either a game label hash **or** a plain Lua string (`UiPromptSetText(p, 'Open shop')`). `vimp.dll` also registers script prompts into its frame-drawn group automatically. |",
         "",
         "## GTA VI namespaces",
         "",

@@ -39,9 +39,12 @@ class CompatibilityTest(unittest.TestCase):
 
     def test_host_guards(self):
         self.assertEqual(self.lua["CancelEvent"], {"client", "server"})
-        for name in ("GetResourceMetadata", "GetRegisteredCommands", "GetStateBagKeys", "IsAceAllowed"):
+        for name in ("GetResourceMetadata", "IsAceAllowed"):
             with self.subTest(name=name):
                 self.assertEqual(self.lua[name], {"server"})
+        for name in ("GetRegisteredCommands", "GetResourceCommands", "GetStateBagKeys"):
+            with self.subTest(name=name):
+                self.assertEqual(self.lua[name], {"client", "server"})
 
     def test_compound_guard(self):
         hosts = {"client": {"read"}, "server": {"read", "write"}}

@@ -63,6 +63,33 @@ inline bool ourDoing(const Params& k, bool driving, bool last, float us, float n
     return us <= (driving ? k.byCarM : k.onFootM) && us <= nearestOther;
 }
 
+// SET_DOOR_OPEN_RATIO opens a door away from our own player: the same 0.8 reads 0.8 with us behind the door and -0.8 with us
+// on the side it faces (seen in the game, 2026-12-26, four doors from both sides). What a door reads is the same for
+// everyone, so the number is turned over by the side we are on, or two players would see one door open two ways.
+struct Swing {
+    bool known = false;         // which way it faces, read while it was shut
+    float at[2] = {}, faces[2] = {};
+    float sent = 0;             // what the game was last given
+    static constexpr float kEdgeM = 0.3f;  // nearer its plane than this, the side is a guess
+
+    void shut(const float pos[3], float headingRad) {
+        known = true;
+        at[0] = pos[0], at[1] = pos[1];
+        faces[0] = -std::sin(headingRad), faces[1] = std::cos(headingRad);
+    }
+    // What to give the game for the door to read `ratio`, with us at `us`.
+    float order(float ratio, const float us[3]) {
+        const float side = known ? (us[0] - at[0]) * faces[0] + (us[1] - at[1]) * faces[1] : 0.f;
+        return sent = side > kEdgeM ? -ratio : ratio;
+    }
+    // `from`: how it stood; `want`: how it should read. True: it goes the wrong way, and `sent` is what to give it now.
+    bool wrong(float from, float want, float now) {
+        if (std::fabs(from) > 0.1f || std::fabs(want) < 0.2f || std::fabs(now) < 0.1f || (now > 0) == (want > 0)) return false;
+        sent = -sent;
+        return true;
+    }
+};
+
 enum class Phase : uint8_t { Stands, Ours, Theirs };
 enum class Say : uint8_t { Nothing, Moves, Rests };
 

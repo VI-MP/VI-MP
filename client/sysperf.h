@@ -19,7 +19,7 @@ struct Reading {
 
 // The newest reading; starts the thread when it is not running.
 Reading latest();
-// vimp.asi is being unloaded while the game goes on (DllMain): waits for the thread's end, a second at most.
+// vimp.dll is being unloaded while the game goes on (DllMain): waits for the thread's end, a second at most.
 void stop();
 
 }  // namespace sysperf

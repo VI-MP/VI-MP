@@ -33,7 +33,10 @@
 #include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
+#include "map_text.h"
+#include "map_picture.h"
 #include "map_tooltip.h"
+#include "map_layout.h"
 #include "blip_scale.h"
 #include "voice.h"
 #include "rawkeys.h"
@@ -199,7 +202,6 @@ void charge(Vm* vm, int64_t t0) {
 
 Env g_env;
 std::string g_dataDir;
-bool g_enabled = true;
 // Latent events (latent.h): in pieces once the server said it puts them together.
 bool g_latent = false;
 latent::Outbox g_latentOut;
@@ -225,6 +227,7 @@ struct KeyMap {
     keyheld::Motion movement{};
 };
 std::vector<KeyMap> g_keys;
+gamehud::Asks g_interfaceAsks;  // SetGameInterfaceOption
 std::string g_lastError;
 uint64_t g_start = GetTickCount64();
 std::deque<std::string> g_joinLog;
@@ -1181,6 +1184,7 @@ constexpr uint64_t kAttachEntity = 0x54F86920946442C7ull;  // ATTACH_ENTITY_TO_E
 constexpr uint64_t kSetEntityHealth = 0x742054EA53D89812ull;  // SET_ENTITY_HEALTH
 constexpr uint64_t kSetVisible = 0x37B27ED0E86B4B03ull;     // SET_ENTITY_VISIBLE
 constexpr uint64_t kSetAlpha = 0xE2618458F20896D4ull;       // SET_ENTITY_ALPHA
+constexpr uint64_t kSetAlarm = 0xAF1B44ADE11A2AB3ull;       // SET_VEHICLE_ALARM
 constexpr uint64_t kResetAlpha = 0xB88626548BB4610Bull;     // RESET_ENTITY_ALPHA
 constexpr uint64_t kIntoVehicle = 0x61E3F9C208A4F29Dull;   // SET_PED_INTO_VEHICLE
 constexpr uint64_t kWarpIntoVehicle = 0xEE3A097B6582F6EBull;  // TASK_WARP_PED_INTO_VEHICLE
@@ -1366,6 +1370,7 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         if (d->id == kSetVisible) g_env.looked(e, lua_toboolean(L, first + 1) ? 1 : 0, -1);
         else g_env.looked(e, -1, d->id == kSetAlpha ? std::clamp(static_cast<int>(argInt(L, first + 1)), 0, 255) : 255);
     }
+    if (g_env.alarmSet && d->id == kSetAlarm) g_env.alarmSet(entityOf(lua_tointeger(L, first)), argInt(L, first + 1) != 0);
     if (removed > 0) {
         int remaining;
         memcpy(&remaining, slots[0].bytes, sizeof remaining);
@@ -1851,6 +1856,35 @@ int l_remove_npc_piece(lua_State* L) {
     return 2;
 }
 
+// Bad arguments raise with longjmp. A function that raises keeps no object with a destructor: MSVC may run that
+// destructor on one not built yet, and the game closed on a colour out of range (12-26, scripts_test --draw-test). So
+// what is drawn is built apart, once every argument is known to be good.
+__declspec(noinline) void addText(lua_State* L, const char* text, size_t n, double x, double y, double size,
+                                  lua_Integer colour, double alpha, lua_Integer align) {
+    resource_draw::Command c;
+    c.kind = resource_draw::Command::Text;
+    c.resource = vmOf(L)->name;
+    c.text.assign(text, n);
+    c.x = static_cast<float>(x); c.y = static_cast<float>(y); c.size = static_cast<float>(size);
+    c.colour = static_cast<uint32_t>(colour); c.alpha = static_cast<float>(alpha); c.align = static_cast<int>(align);
+    g_drawFrame.add(std::move(c));
+}
+
+__declspec(noinline) void addBox(lua_State* L, resource_draw::Command::Kind kind, double x, double y, double w, double h,
+                                 lua_Integer colour, double alpha) {
+    resource_draw::Command c;
+    c.kind = kind;
+    c.resource = vmOf(L)->name;
+    c.x = static_cast<float>(x); c.y = static_cast<float>(y);
+    c.width = static_cast<float>(w); c.height = static_cast<float>(h);
+    c.colour = static_cast<uint32_t>(colour); c.alpha = static_cast<float>(alpha);
+    g_drawFrame.add(std::move(c));
+}
+
+__declspec(noinline) float measureText(const char* text, size_t n, double size) {
+    return g_env.measureResourceText(std::string(text, n), static_cast<float>(size));
+}
+
 int l_draw_text(lua_State* L) {
     size_t n;
     const char* text = drawTextArg(L, n);
@@ -1863,13 +1897,7 @@ int l_draw_text(lua_State* L) {
     const lua_Integer align = luaL_checkinteger(L, 8);
     if (align < 0 || align > 2) return luaL_argerror(L, 8, "alignment must be 0, 1 or 2");
     drawReserve(L);
-    resource_draw::Command c;
-    c.kind = resource_draw::Command::Text;
-    c.resource = vmOf(L)->name;
-    c.text.assign(text, n);
-    c.x = static_cast<float>(x); c.y = static_cast<float>(y); c.size = static_cast<float>(size);
-    c.colour = static_cast<uint32_t>(colour); c.alpha = static_cast<float>(alpha); c.align = static_cast<int>(align);
-    g_drawFrame.add(std::move(c));
+    addText(L, text, n, x, y, size, colour, alpha, align);
     return 0;
 }
 
@@ -1880,8 +1908,18 @@ int l_measure_text(lua_State* L) {
     drawFont(L, 3);
     if (!g_env.measureResourceText) return luaL_error(L, "resource text measurement is unavailable");
     drawReserve(L);
-    lua_pushnumber(L, g_env.measureResourceText(std::string(text, n), static_cast<float>(size)));
+    lua_pushnumber(L, measureText(text, n, size));
     return 1;
+}
+
+// GetVimpDrawSize(): where the right and bottom edges are for the calls below. 1920x1080 only on a 16:9 window at
+// ui_scale 1.
+int l_draw_size(lua_State* L) {
+    float w = 1920, h = 1080;
+    if (g_env.resourceDrawSize) g_env.resourceDrawSize(w, h);
+    lua_pushnumber(L, w);
+    lua_pushnumber(L, h);
+    return 2;
 }
 
 int draw_box(lua_State* L, resource_draw::Command::Kind kind) {
@@ -1891,13 +1929,7 @@ int draw_box(lua_State* L, resource_draw::Command::Kind kind) {
     if (colour < 0 || colour > 0xFFFFFF) return luaL_argerror(L, 5, "colour must be 0x000000..0xFFFFFF");
     const double alpha = drawNumber(L, 6, 0, 1);
     drawReserve(L);
-    resource_draw::Command c;
-    c.kind = kind;
-    c.resource = vmOf(L)->name;
-    c.x = static_cast<float>(x); c.y = static_cast<float>(y);
-    c.width = static_cast<float>(w); c.height = static_cast<float>(h);
-    c.colour = static_cast<uint32_t>(colour); c.alpha = static_cast<float>(alpha);
-    g_drawFrame.add(std::move(c));
+    addBox(L, kind, x, y, w, h, colour, alpha);
     return 0;
 }
 
@@ -1991,6 +2023,20 @@ int h_call_ref(lua_State* L) {
 }
 
 int h_register_command(lua_State* L) { g_commands[luaL_checkstring(L, 1)] = vmOf(L)->name; return 0; }
+// Every command a client script registered, sorted by name: { {name, resource}, ... }, as the server's host gives its own.
+int h_commands(lua_State* L) {
+    lua_createtable(L, static_cast<int>(g_commands.size()), 0);
+    lua_Integer i = 0;
+    for (auto& [name, res] : g_commands) {
+        lua_createtable(L, 2, 0);
+        lua_pushlstring(L, name.data(), name.size());
+        lua_rawseti(L, -2, 1);
+        lua_pushlstring(L, res.data(), res.size());
+        lua_rawseti(L, -2, 2);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
 int h_execute(lua_State* L) { runCommand(luaL_checkstring(L, 1)); return 0; }
 
 int h_get_convar(lua_State* L) {
@@ -2013,6 +2059,19 @@ int h_state_get(lua_State* L) {
     auto k = b->second.find(luaL_checkstring(L, 2));
     if (k == b->second.end()) { lua_pushnil(L); return 1; }
     lua_pushlstring(L, k->second.data(), k->second.size());
+    return 1;
+}
+
+// The keys this client knows of a bag, sorted. An empty list for a bag it does not know.
+int h_state_keys(lua_State* L) {
+    lua_newtable(L);
+    auto b = g_states.find(luaL_checkstring(L, 1));
+    if (b == g_states.end()) return 1;
+    lua_Integer i = 0;
+    for (auto& [key, value] : b->second) {
+        lua_pushlstring(L, key.data(), key.size());
+        lua_rawseti(L, -2, ++i);
+    }
     return 1;
 }
 
@@ -2185,6 +2244,15 @@ std::string_view mapString(lua_State* L, int arg) {
     return {str, n};
 }
 
+// A picture among the resource's own files. Null on success.
+const char* mapFile(const std::string& resource, std::string_view path, uint64_t& key) {
+    const auto files = g_files.find(resource);
+    if (files == g_files.end()) return "picture_missing";
+    const auto file = files->second.find(std::string(path));
+    if (file == files->second.end()) return "picture_missing";
+    return map_picture::add({file->second.data(), file->second.size()}, key);
+}
+
 // A short key names a stock filter. A full key or asset name can also
 // address an image that is never used by a stock tab.
 bool mapPicture(lua_State* L, int arg, uint64_t& key) {
@@ -2217,7 +2285,9 @@ int l_map_edit(lua_State* L) {
             r.id = mapString(L, 1);
             const int arg = r.action == Action::Icon ? 2 : 3;
             if (r.action == Action::Tab) r.text = mapString(L, 2);
-            if ((r.action == Action::Icon || !lua_isnoneornil(L, arg)) && !mapPicture(L, arg, r.icon))
+            if (const auto path = mapString(L, arg); map_picture::isFile(path)) {
+                if (const char* error = mapFile(owner->name, path, r.icon)) return blipResult(L, error);
+            } else if ((r.action == Action::Icon || !lua_isnoneornil(L, arg)) && !mapPicture(L, arg, r.icon))
                 return blipResult(L, "invalid_icon");
             break;
         }
@@ -2266,6 +2336,11 @@ int l_map_edit(lua_State* L) {
             break;
     }
     return blipResult(L, map_categories::edit(r));
+}
+
+int l_map_element(lua_State* L) {
+    if (!lua_isboolean(L, 2)) return blipResult(L, "invalid_visibility");
+    return blipResult(L, map_layout::setVisible(vmOf(L), mapString(L, 1), lua_toboolean(L, 2) != 0));
 }
 
 int l_blip_description(lua_State* L) {
@@ -2392,6 +2467,38 @@ int l_prompt_set_text(lua_State* L) {
         return 0;
     }
     return callTyped(L, upNative(L), 1);
+}
+
+// GetLabelText(label): a label's name (hashed, as in FiveM) or its hash. "NULL" when the game has no such text, as in FiveM.
+int l_get_label_text(lua_State* L) {
+    std::string text;
+    const uint32_t label = lua_type(L, 1) == LUA_TSTRING ? joaat(lua_tostring(L, 1)) : static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    if (!native_prompts::labelText(label, text)) text = "NULL";
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
+// GetStreetNameFromHashKey(code): the name of a street GetStreetNameAtCoord gave. "" for a code that is no street.
+int l_get_street_name(lua_State* L) {
+    std::string text;
+    native_prompts::labelText(native_prompts::streetLabel(static_cast<uint32_t>(luaL_checkinteger(L, 1))), text);
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
+// The labels each resource gave a text (AddTextEntry): label -> resource, the last one that set it.
+std::map<uint32_t, std::string> g_textEntries;
+
+// AddTextEntry(key, text), AddTextEntryByHash(hash, text): the game's text for a label, its own ones too. Undone when the
+// resource stops. FiveM's return nothing; these say whether the text was taken.
+int l_add_text_entry(lua_State* L) {
+    const uint32_t label = lua_type(L, 1) == LUA_TSTRING ? joaat(lua_tostring(L, 1)) : static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    size_t n;
+    const char* text = luaL_checklstring(L, 2, &n);
+    const bool ok = map_text::ready() && map_text::put(label, {text, n});
+    if (ok) g_textEntries[label] = vmOf(L)->name;
+    lua_pushboolean(L, ok);
+    return 1;
 }
 
 // DeleteScenarioPoint(scenarioPoint): _DELETE_SCENARIO_POINT takes a pointer to a 16-byte Entity handle.
@@ -3000,6 +3107,16 @@ int l_get_vehicle_tuning_slot(lua_State* L) {
         return tuningError(L, error);
     lua_pushinteger(L, item);
     return 1;
+}
+
+int l_get_vehicle_tuning_kit(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    uint32_t kit = 0, preset = 0;
+    if (const char* error = g_env.getTuningKit ? g_env.getTuningKit(v, kit, preset) : "not available") return tuningError(L, error);
+    lua_pushinteger(L, kit);
+    lua_pushinteger(L, preset);
+    return 2;
 }
 
 int l_get_tuning_part_slot(lua_State* L) {
@@ -3851,7 +3968,16 @@ bool gameFocused();
 // FiveM's IsRawKey* functions (rawkeys.h): read once a frame by the tick, from a script's first ask on.
 rawkeys::State g_raw;
 bool g_rawFocused = false;  // whether keys counted at the latest tick
-bool asyncHeld(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+// From win32u: user32's GetAsyncKeyState answers "up" for every key, to us too, while the host keeps the keyboard from
+// the game (host/input.cpp), and SetGameKeyboardBlocked takes the keys from the game only.
+bool asyncHeld(int vk) {
+    using KeyFn = SHORT(WINAPI*)(int);
+    static const KeyFn direct = [] {
+        const HMODULE m = GetModuleHandleW(L"win32u.dll");
+        return m ? reinterpret_cast<KeyFn>(GetProcAddress(m, "NtUserGetAsyncKeyState")) : nullptr;
+    }();
+    return ((direct ? direct(vk) : GetAsyncKeyState(vk)) & 0x8000) != 0;
+}
 
 // raw_key(vk, ask, evenDisabled): ask 0 down, 1 pressed, 2 released, 3 up.
 int h_raw_key(lua_State* L) {
@@ -3904,6 +4030,34 @@ int h_pad_axes(lua_State* L) {
 int h_block_mouse(lua_State* L) {
     vmOf(L)->blockMouse = lua_toboolean(L, 1) != 0;
     return 0;
+}
+
+// interface_option(name, value): value nil lets go. True, or false and why not.
+int h_interface_option(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    const std::string& who = vmOf(L)->name;
+    const size_t i = gamehud::Asks::find(name);
+    const char* why = nullptr;
+    if (i == gamehud::kCount) {
+        why = "unknown option";
+    } else if (lua_isnoneornil(L, 2)) {
+        g_interfaceAsks.drop(who, i);
+    } else {
+        long long value = -1;
+        if (lua_type(L, 2) == LUA_TSTRING) {
+            const std::string word = lua_tostring(L, 2);
+            const uint8_t v = word == "on" ? gamehud::kSettings[i].on : word == "off" ? gamehud::kSettings[i].off : gamehud::kNo;
+            if (v != gamehud::kNo) value = v;
+        } else if (lua_isinteger(L, 2)) {
+            value = lua_tointeger(L, 2);
+        }
+        if (gamehud::Asks::allowed(i, value)) g_interfaceAsks.set(who, i, static_cast<uint8_t>(value));
+        else why = "invalid value";
+    }
+    lua_pushboolean(L, why == nullptr);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
 }
 
 int h_raw_keymap(lua_State* L) {
@@ -4180,10 +4334,10 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"error", h_error}, {"trigger_local", h_trigger_local}, {"trigger_server", h_trigger_server},
         {"cancel_event", h_cancel_event}, {"was_canceled", h_was_canceled},
         {"trigger_server_latent", h_trigger_server_latent},
-        {"call_export", h_call_export}, {"call_ref", h_call_ref}, {"register_command", h_register_command},
+        {"call_export", h_call_export}, {"call_ref", h_call_ref}, {"register_command", h_register_command}, {"commands", h_commands},
         {"next_callback_id", h_next_callback_id},
         {"execute", h_execute}, {"get_convar", h_get_convar}, {"set_convar", h_set_convar},
-        {"state_get", h_state_get}, {"state_set", h_state_set}, {"players", h_players},
+        {"state_get", h_state_get}, {"state_keys", h_state_keys}, {"state_set", h_state_set}, {"players", h_players},
         {"player_name", h_player_name}, {"player_ped", h_player_ped}, {"native", h_native},
         {"net_of", h_net_of}, {"net_entity", h_net_entity}, {"net_owner", h_net_owner}, {"net_ask", h_net_ask},
         {"entity_pool", h_entity_pool},
@@ -4196,7 +4350,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys},
         {"pad_buttons", h_pad_buttons}, {"pad_axes", h_pad_axes},
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
-        {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
+        {"block_mouse", h_block_mouse}, {"interface_option", h_interface_option}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_zindex", h_nui_zindex}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
@@ -4285,6 +4439,9 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushcclosure(L, l_blip_description, 1);
     lua_setglobal(L, "SetBlipDescription");
     lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_map_element, 1);
+    lua_setglobal(L, "SetMapElementVisible");
+    lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_scale, 1);
     lua_setglobal(L, "SetBlipIconScale");
     lua_pushlightuserdata(L, raw);
@@ -4308,14 +4465,19 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"GetSharedNpcs", l_shared_npcs}, {"GetSharedNpcOutfit", l_npc_outfit},
         {"RemoveSharedNpcOutfitPiece", l_remove_npc_piece},
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
-        {"DrawVimpPlate", l_draw_plate},
+        {"DrawVimpPlate", l_draw_plate}, {"GetVimpDrawSize", l_draw_size},
         {"RegisterVimpSetting", l_register_setting}, {"GetVimpSetting", l_get_setting},
         {"VimpBuildingDoor", l_building_door},
         {"GetVehicleTuning", l_get_vehicle_tuning},
         {"CaptureVehicleTuning", l_capture_vehicle_tuning},
         {"RestoreVehicleTuning", l_restore_vehicle_tuning},
         {"ReleaseVehicleTuning", l_release_vehicle_tuning},
+        {"GetLabelText", l_get_label_text},
+        {"GetStreetNameFromHashKey", l_get_street_name},
+        {"AddTextEntry", l_add_text_entry},
+        {"AddTextEntryByHash", l_add_text_entry},
         {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
+        {"GetVehicleTuningKit", l_get_vehicle_tuning_kit},
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetTuningPartSlot", l_get_tuning_part_slot},
         {"GetVehicleDrivetrain", l_get_vehicle_drivetrain},
@@ -4458,6 +4620,7 @@ void stopResource(const std::string& nameIn) {
     }
     deletePrompts(name);
     map_categories::release(it->get());
+    map_layout::release(it->get());
     while (!(*it)->blips.empty()) forgetBlip(it->get(), (*it)->blips.begin()->first);
     if (!(*it)->markers.empty()) {
         for (auto& m : (*it)->markers)
@@ -4488,6 +4651,7 @@ void stopResource(const std::string& nameIn) {
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
     native_interactions::resourceStopped(name.c_str());
+    g_interfaceAsks.ownerStopped(name);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);
     if (g_env.effectsResourceStopped) g_env.effectsResourceStopped(name);
@@ -4496,6 +4660,11 @@ void stopResource(const std::string& nameIn) {
     if (name == g_voiceOwner) {  // its voice goes with it: no resource drives voice, the microphone closes
         voice::scripted() = voice::Scripted{};
         g_voiceOwner.clear();
+    }
+    for (auto t = g_textEntries.begin(); t != g_textEntries.end();) {
+        if (t->second != name) { ++t; continue; }
+        map_text::drop(t->first);
+        t = g_textEntries.erase(t);
     }
     for (auto c = g_commands.begin(); c != g_commands.end();) c = c->second == name ? g_commands.erase(c) : std::next(c);
     g_keys.erase(std::remove_if(g_keys.begin(), g_keys.end(), [&](const KeyMap& k) { return k.res == name; }), g_keys.end());
@@ -4588,7 +4757,6 @@ void arrived(const std::string& res, const std::string& path) {
 void init(const Env& env, const std::string& dataDir) {
     g_env = env;
     g_dataDir = dataDir;
-    g_enabled = env.enabled;
     nui::init(env.nuiHost, env.log, env.nuiIngame, env.nuiCursor, env.nuiFrame, env.devtoolsOff);
     nui::mediaInit(dataDir + "vimp-nui-media.txt", env.serverAddress);  // no resource's data folder: the dot is in no name
     nui::onConsole([](const std::string& res, int level, const std::string& text) {
@@ -4596,7 +4764,7 @@ void init(const Env& env, const std::string& dataDir) {
         if (g_env.say) g_env.say(line, level == 2 ? concore::ERR : level == 1 ? concore::WARN : concore::INFO);
         else if (g_env.log) g_env.log(line.c_str());
     });
-    if (g_enabled && env.js) {
+    if (env.js) {
         js::Env je;
         je.lua = runtimeLua;
         je.print = [](const std::string& res, const std::string& line) { logLine("[" + res + "] " + line); };
@@ -4606,7 +4774,7 @@ void init(const Env& env, const std::string& dataDir) {
         if (js::init(env.jsDir, je, why)) logLine("scripts: JavaScript ready (V8 " + js::version() + ")");
         else logLine("scripts: no JavaScript: " + why);
     }
-    if (g_enabled && env.cs) {
+    if (env.cs) {
         cs::Env ce;
         ce.lua = runtimeLua;
         ce.file = csFile;
@@ -4623,7 +4791,7 @@ void init(const Env& env, const std::string& dataDir) {
     g_cacheDir = got > 0 && got < sizeof buf / sizeof buf[0] ? std::filesystem::path(std::wstring(buf, got)) : std::filesystem::path();
     // The server's loading screen, which the launcher downloaded (cli/src/loadscreen.rs): shown now, before we are let in.
     got = GetEnvironmentVariableW(L"VIMP_LOADSCREEN_DIR", buf, sizeof buf / sizeof buf[0]);
-    if (g_enabled && got > 0 && got < sizeof buf / sizeof buf[0]) {
+    if (got > 0 && got < sizeof buf / sizeof buf[0]) {
         loadscreen::Folder f;
         std::string why;
         if (loadscreen::readFolder(std::filesystem::path(std::wstring(buf, got)), f, why))
@@ -4637,7 +4805,7 @@ void onOwnPage(const std::string& page, void (*called)(const std::string&, const
     g_ownPageCalled = called;
 }
 
-bool caching() { return g_enabled && !g_cacheDir.empty(); }
+bool caching() { return !g_cacheDir.empty(); }
 
 std::vector<uint8_t> sealHello() {
     g_sealAsked = g_hasSession = false;
@@ -4647,12 +4815,12 @@ std::vector<uint8_t> sealHello() {
     return std::vector<uint8_t>(g_sealPub.begin(), g_sealPub.end());
 }
 
-bool javascript() { return g_enabled && js::ready(); }
+bool javascript() { return js::ready(); }
 
-bool csharp() { return g_enabled && cs::ready(); }
+bool csharp() { return cs::ready(); }
 
 void onBlob(uint8_t kind, const std::vector<uint8_t>& body) {
-    if (!script_guard::acceptBlob(kind, g_enabled)) return;
+    if (!script_guard::isScriptBlob(kind)) return;
     forgetLists();
     const uint8_t* p = body.data();
     size_t n = body.size();
@@ -4914,7 +5082,7 @@ void tick() {
     rawkeys::frame(g_raw, focused, asyncHeld);
     for (size_t i = 0; i < g_keys.size(); ++i) {
         KeyMap k = g_keys[i];
-        const bool held = (GetAsyncKeyState(k.vk) & 0x8000) != 0;
+        const bool held = asyncHeld(k.vk);
         bool down = keyheld::down(held, focused, g_keys[i].stale);
         const int index = k.raw ? keyheld::movementIndex(k.vk) : -1;
         if (index >= 0) {
@@ -5029,6 +5197,8 @@ std::string gameMouseBlockedBy() {
         if (v->blockMouse) return v->name;
     return "";
 }
+
+const gamehud::Asks& interfaceAsks() { return g_interfaceAsks; }
 
 std::vector<Usage> usage() {
     std::vector<Usage> out;
@@ -5182,7 +5352,6 @@ void loadscreenClose(const char* why) {
 }
 
 bool joinBusy() {
-    if (!g_enabled) return false;
     const uint64_t now = GetTickCount64();
     const size_t resN = g_files.size();
     if (g_scriptsHelloAt && now - g_scriptsHelloAt < 60000) {

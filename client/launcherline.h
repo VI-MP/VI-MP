@@ -1,4 +1,4 @@
-// launcherline.h: one message between vimp.asi and `vimp ingame` (launcherpage.h) as a line of text. The same in Rust:
+// launcherline.h: one message between vimp.dll and `vimp ingame` (launcherpage.h) as a line of text. The same in Rust:
 // cli/src/ingame.rs (`line`, `parse`). `VIMP1`, the command and its fields, with tabs between them; what is not such a
 // line is something the program printed, and no message.
 #pragma once

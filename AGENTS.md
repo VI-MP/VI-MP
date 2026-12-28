@@ -4,7 +4,7 @@ The rules of this repository for AI coding agents (Claude Code, Codex, Cursor, A
 start at [CONTRIBUTING.md](CONTRIBUTING.md), which says the same in fewer words; when the two differ, this file
 wins and the other one has a bug.
 
-VI:MP is a community multiplayer for GTA VI on PC: a dedicated server, a client plugin in each game (`vimp.asi`),
+VI:MP is a community multiplayer for GTA VI on PC: a dedicated server, a client plugin in each game (`vimp.dll`),
 and a launcher (`vimp.exe`). Scripts are resources in FiveM's model (`fxmanifest.lua`, `server.cfg`, events,
 exports). It is a fan project: never add game files, dumped game code or Rockstar / Take-Two assets.
 
@@ -45,7 +45,7 @@ branch, so a merge there is live for players within minutes.
 
 | Folder | What it is |
 |---|---|
-| `client/` | `vimp.asi`, the in-game client in C++ (MSVC), with VI:MP's own host for the game in `client/host/`. Windows only |
+| `client/` | `vimp.dll`, the in-game client in C++ (MSVC), with VI:MP's own host for the game in `client/host/`. Windows only |
 | `server/` | `vimp-server` (Rust): players, culling, snapshots, the Lua / JS / C# hosts |
 | `proto/` | The wire protocol (Rust). `client/wire.h` is the same protocol in C++: they change together |
 | `cli/` | `vimp.exe` (Rust): the launcher window, the `vimp` command line, the updater. Windows only |

@@ -655,7 +655,7 @@ void draw() {
     }
 }
 
-// vimp-natives.run beside vimp.asi: its lines run whenever the file changes, as if typed, for
+// vimp-natives.run in the client's data folder: its lines run whenever the file changes, as if typed, for
 // scripted tests and experiments. "wait MS" pauses between lines. Output goes to vimp-natives.log.
 // Not read while the console is shut: a file left there runs once a server allows it.
 FILETIME g_runStamp;

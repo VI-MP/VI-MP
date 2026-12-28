@@ -40,12 +40,13 @@ while ((Test-Path $lock) -or (Test-Path ($lock -replace '\.txt$', '2.txt')) -or 
 }
 "ViMP autotest with two games, thread sincronizacion - $(Get-Date -Format s)" | Set-Content $lock
 
-# Our vimp.asi: another thread may have installed its own. With the lock taken, this checkout's goes in.
-$own = "$repo\build\client\Release\vimp.asi"; $inst = 'C:\Projects\VIctory-runs\larp-runtime\mods\vimp.asi'
+# Our vimp.dll: another thread may have installed its own. With the lock taken, this checkout's goes in.
+$own = "$repo\build\client\Release\vimp.dll"; $inst = 'C:\Projects\VIctory-runs\larp-runtime\mods\vimp.dll'
 if ((Test-Path $own) -and ((-not (Test-Path $inst)) -or (Get-FileHash $own).Hash -ne (Get-FileHash $inst).Hash)) {
-    Copy-Item $own $inst -Force; Note 'vimp.asi installed (the one in mods was not this checkout''s)'
+    Copy-Item $own $inst -Force; Note 'vimp.dll installed (the one in mods was not this checkout''s)'
 }
-Note ("vimp.asi " + (Get-FileHash $inst).Hash.Substring(0, 12))
+Remove-Item (Join-Path (Split-Path $inst) 'vimp.asi') -ErrorAction SilentlyContinue  # an older VI:MP's: vimp.dll leaves the game to it
+Note ("vimp.dll " + (Get-FileHash $inst).Hash.Substring(0, 12))
 
 # Our own vimp-server on $Server, unless one already answers there (stopped at the end only if we started it).
 $srvHost, $srvPort = $Server.Split(':')
@@ -79,6 +80,7 @@ function Start-Larp($name, $data, $cache, $more) {
     if ($p.Controls -eq 'mnk' -and (Test-Path "$runner\controls.ini")) { $envs.LARP_CONTROLS_INI = "$runner\controls.ini" }
     foreach ($line in ("$($p.ExtraEnv)" -split "`n")) { $t = $line.Trim(); $i = $t.IndexOf('='); if ($i -gt 0 -and -not $t.StartsWith('#')) { $envs[$t.Substring(0, $i).Trim()] = $t.Substring($i + 1).Trim() } }
     $envs.VIMP_SERVER = $Server; $envs.VIMP_NAME = $name; $envs.VIMP_DEV = '1'
+    $envs.VIMP_DATA_DIR = $mods  # vimp.ini and the logs, where this script looks for them (client\datadir.h)
     foreach ($k in $more.Keys) { $envs[$k] = $more[$k] }
     $safe = $name -replace '[^A-Za-z0-9]', ''
     $envs.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" } | Set-Content "$out\entorno-$safe.txt"

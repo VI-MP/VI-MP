@@ -1,6 +1,6 @@
 //! The game's goodbye to its server, said by `vimp nui` once the game's process is gone. A game that is closed, killed or
 //! crashes runs nothing of VI:MP on its way out, so the others saw that player stand still until the server gave up on them
-//! 20 s later. vimp.asi says beforehand what to send, where, and from which port (frame TO_GOODBYE): from the port the
+//! 20 s later. vimp.dll says beforehand what to send, where, and from which port (frame TO_GOODBYE): from the port the
 //! game had, which its end set free, the server takes it for the player's own.
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};

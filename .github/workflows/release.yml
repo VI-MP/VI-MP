@@ -287,7 +287,7 @@ jobs:
           cargo test --release --locked -q
           if ($LASTEXITCODE) { throw 'cargo test failed' }
 
-  # vimp.asi and its loader, and the C# API (client and server).
+  # vimp.dll and its loader, and the C# API (client and server).
   windows-client:
     needs: version
     if: needs.version.outputs.skip != 'true'
@@ -318,28 +318,28 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build vimp.asi
+      - name: Build vimp.dll
         env:
           # cl.exe compiles a project's files side by side (/MP), and --parallel builds independent projects (lua54,
           # opus) side by side too.
           CL: /MP
         run: |
           cmake -S client -B build/client -A x64 -DVIMP_JS=ON -DVIMP_CSHARP=ON
-          if ($LASTEXITCODE) { throw 'vimp.asi configure failed' }
-          cmake --build build/client --config Release --parallel --target vimp vimp_stream vimp_loader vimp_compat
-          if ($LASTEXITCODE) { throw 'vimp.asi build failed' }
+          if ($LASTEXITCODE) { throw 'vimp.dll configure failed' }
+          cmake --build build/client --config Release --parallel --target vimp vimp_loader vimp_compat
+          if ($LASTEXITCODE) { throw 'vimp.dll build failed' }
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll)) { throw 'the client C# API was not built' }
           if (-not (Test-Path build/client/Release/cs/vimp-cs.exe)) { throw 'the box client C# runs in was not built' }
           dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -v q -o target/release/cs
           if ($LASTEXITCODE) { throw 'the server C# host build failed' }
 
-      # What the windows job packs from this one: vimp.asi and vimp_stream.dll with the v8 and cs folders, the server's
+      # What the windows job packs from this one: vimp.dll with the v8 and cs folders, the server's
       # C# host, the loader (xinput1_4.dll) and the ViceHook.dll for older launchers.
       - name: Gather the client files
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'client-out'
           New-Item -ItemType Directory -Force "$out/client", "$out/server-cs" | Out-Null
-          Copy-Item build/client/Release/vimp.asi, build/client/Release/vimp_stream.dll, build/client/Release/loader, build/client/Release/compat, build/client/Release/v8, build/client/Release/cs "$out/client" -Recurse
+          Copy-Item build/client/Release/vimp.dll, build/client/Release/loader, build/client/Release/compat, build/client/Release/v8, build/client/Release/cs "$out/client" -Recurse
           Copy-Item target/release/cs/* "$out/server-cs" -Recurse
           "CLIENT_OUT=$out" >> $env:GITHUB_ENV
 
@@ -411,7 +411,7 @@ jobs:
         run: |
           $files = @(
             'target/release/vimp.exe', 'target/release/vimp-server.exe', 'target/release/vimp-bot.exe',
-            'build/client/Release/vimp.asi', 'build/client/Release/vimp_stream.dll',
+            'build/client/Release/vimp.dll',
             "$env:RUNNER_TEMP/nui-cef/vimp_nui_game.dll", "$env:RUNNER_TEMP/nui-cef/vimp_nui_backend.dll",
             'build/client/Release/cs/vimp-cs.exe',
             'build/client/Release/loader/xinput1_4.dll', 'build/client/Release/compat/ViceHook.dll'

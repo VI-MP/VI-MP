@@ -272,6 +272,17 @@ inline float bikeRise(float vz, float pitch, float dz, float targetVz) {
     return std::max(vz, std::min(2.5f, targetVz + 2.0f * dz));
 }
 
+// Writing a car's angles takes away what its springs hold it up with in that frame, so one whose angles are written frame
+// after frame sinks: 0 cm under its driver's height in the seconds with none, 6 in those with half, 15.5 in those with nearly
+// all (1,826 seconds of players' logs, on all wheels, going over 3 m/s). There it stayed, as it was lifted from 15 cm on only; and from 12 cm
+// on it is no longer turned by a push, so its angles were written all the more. It gets the height back as it loses it.
+// dz: its pose's height less its own.
+constexpr float kSinkFromM = 0.02f, kSinkMostM = 0.6f;
+inline float unsink(float vz, float dz) {
+    if (!(dz > kSinkFromM && dz < kSinkMostM)) return vz;
+    return std::max(vz, std::min(1.2f, 8.0f * (dz - kSinkFromM)));
+}
+
 // Project onto the rider's direction. Ignore sideways movement and
 // small differences while the bike is being advanced by hand.
 inline bool bikeOverspeed(float dot, float speed) {
@@ -313,6 +324,16 @@ inline float bendPull(float base, float gap, float rate, uint64_t frameMs, int a
 // Whether a copy that does not move by itself may be carried: over 20 m from us, height counted. Seen from 60 m above, a car
 // 4 m aside was taken for one next to us: it stood for 2 s while its driver drove off, then jumped 15 m (2026-12-24).
 inline bool farToCarry(float dx, float dy, float dz) { return dx * dx + dy * dy + dz * dz > 20.0f * 20.0f; }
+
+// How long a copy may stand while its driver goes at `speed` before it is taken for one that does not move by itself: until
+// it is kStandsM behind, 100 ms at most. It was 100 ms at any speed: at 120 m/s and 34 frames a second a jet's copy was past
+// car_snap before that, was put at its pose and began again: it stood and jumped 15 to 18 m, 7 or 8 times a second, for
+// 68 of the 266 s it was seen flying fast (2026-12-26).
+constexpr float kStandsM = 4.0f;
+inline uint64_t standsMs(float speed) {
+    if (!(speed > kStandsM / 0.1f)) return 100;
+    return static_cast<uint64_t>(std::max(30.0f, 1000.0f * kStandsM / speed));
+}
 
 // A distant copy can also travel its last placement step when physics wakes up.
 // Limit the extra distance to avoid a second jump when it starts moving again.

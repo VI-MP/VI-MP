@@ -64,6 +64,35 @@ void step(Ped me, uint64_t now) {
              g_said.clip, g_said.ms);
 }
 
+// Hands up (TASK_HANDS_UP): in this build the task runs and the arms stay down, on a player's ped and on a copy (2026-12-26,
+// seven ways of asking). The game's own clip of an arrest, over the upper body, raises them, and the task goes on under it.
+const Hash kArmsDict = joaatName("gameplay@locomotion@male_type@arrest@handsup@unarmed@normal"), kArmsClip = joaatName("loop");
+void arms(Ped p, ArmsUp& a, bool up, uint64_t now) {
+    if (!up) {
+        if (a.on && p.valid()) gearsync::stopAnim(p, kArmsDict, kArmsClip);
+        a = ArmsUp{};
+        return;
+    }
+    if (now < a.next) return;
+    a.next = now + 250;
+    if (!gearsync::dictLoaded(kArmsDict)) {
+        gearsync::requestDict(kArmsDict);
+        return;
+    }
+    if (gearsync::playingAnim(p, kArmsDict, kArmsClip) == 1) return;
+    if (a.tries >= 20) return;  // a ped that cannot play it
+    ++a.tries;
+    scriptpeds::Anim c;
+    c.dict = kArmsDict, c.clip = kArmsClip, c.flags = 49;  // repeats, the upper body, beside its task
+    a.on = playOn(p, c) || a.on;
+    if (a.tries == 1) logf("activity: hands up: the arms go up with the game's arrest clip");
+}
+// Our own, each frame.
+void ownArms(Ped me, bool up, uint64_t now) {
+    static ArmsUp mine;
+    arms(me, mine, up && able(me) && !g_mine.now.any(), now);
+}
+
 // An EMOTE node from a player. false: not one.
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d) {
     if (node != emote::NODE_EMOTE) return false;

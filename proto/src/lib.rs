@@ -1932,6 +1932,15 @@ pub fn shot_group(target: [f32; 3], count: u8) -> Vec<u8> {
     data
 }
 
+/// A SHOOT from a vehicle's own weapon: after the count, u32 its name and i16 x, y, z the way it fires as seen from the
+/// vehicle (right, ahead, up), times 32767.
+pub fn shot_vehicle(target: [f32; 3], count: u8, weapon: u32, way: [f32; 3]) -> Vec<u8> {
+    let mut data = shot_group(target, count);
+    data.extend_from_slice(&weapon.to_le_bytes());
+    way.iter().for_each(|v| data.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()));
+    data
+}
+
 pub fn read_shot(d: &[u8]) -> Option<[f32; 3]> {
     let f = |i: usize| -> Option<f32> { Some(f32::from_le_bytes(d.get(i * 4..i * 4 + 4)?.try_into().ok()?)) };
     Some([f(0)?, f(1)?, f(2)?])

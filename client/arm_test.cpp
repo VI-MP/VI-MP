@@ -118,11 +118,72 @@ int main() {
         k.step(kPistol, 16, facts(true, true, true));
         k.check(0, 1616);
         k.check(0, 3200);
-        check(k.check(0, 4800) == false && k.stuck && k.wrong() && !k.verifyDue(99999), "never held after 3 draws: stuck, left alone");
+        check(k.check(0, 4800) == false && k.stuck && k.wrong() && !k.verifyDue(14799) && k.verifyDue(14800),
+              "never held after 3 draws: left without, its hand read again 10 s later");
+        check(k.verify(0, 14800) && k.checkDue(16300) && !k.check(0, 16300) && k.stuck && k.verifyDue(26300), "one draw each time");
+        {
+            State late = k;
+            check(late.verify(0, 26300) && !late.check(kPistol, 27800) && !late.wrong(), "and it is armed again if that one takes");
+            uint64_t t = 26300;
+            State slow = k;
+            for (int i = 0; i < 20; ++i) {
+                while (!slow.verifyDue(t)) t += 100;
+                slow.verify(0, t);
+                slow.check(0, t += kCheckAfter);
+            }
+            check(!slow.verifyDue(t + kSlowRetry - 100) && slow.verifyDue(t + kSlowRetry), "later only once a minute");
+        }
         check(k.step(kRifle, 5000, facts(true, true, true)) == WAIT && !k.stuck, "until its player holds another");
         State n;
         n.step(0xDEADBEEFu, 0, facts(false, true, false));
         check(n.wrong() && !n.verifyDue(99999) && !n.retry(0xDEADBEEFu, 99999), "an unknown weapon is wrong and left alone");
+    }
+    {
+        // A copy that falls: 21:09:50 and 21:15:07 in a real player's log. Its item is gone, and it takes nothing in hand
+        // while it lies.
+        State s;
+        s.step(kPistol, 0, facts(true, true, true));
+        s.step(kPistol, 16, facts(true, true, true));
+        s.lies(true, 500);
+        check(s.check(0, 1516), "it lies, its hand is empty: drawn again");
+        s.goneAtCheck();
+        check(s.busy(kPistol) && s.step(kPistol, 1516, facts(true, true, false)) == GIVE, "its item is gone: given again at once");
+        check(s.step(kPistol, 1532, facts(true, true, true)) == DRAW, "and drawn");
+        int draws = 0;
+        for (uint64_t t = 1600; t < 9000; t += 100) {
+            s.lies(true, t);
+            if (s.checkDue(t)) draws += s.check(0, t);
+        }
+        check(draws == 4 && s.redraws == 0 && !s.stuck, "drawn every 1.5 s while it lies, none of them counted");
+        s.lies(false, 9000);
+        check(!s.verifyDue(9200) && s.verifyDue(9300) && !s.checkDue(9300), "up: its hand is read 0.3 s later");
+        check(s.verify(0, 9300) && !s.check(kPistol, 10800) && !s.wrong(), "still empty: drawn, and now it takes it");
+        s.lies(false, 10900);
+        check(s.verifyAt == 10800 + kVerifyEvery, "one that did not lie is read as before");
+        // One left without that falls is tried anew.
+        State f;
+        f.step(kPistol, 0, facts(true, true, true));
+        f.step(kPistol, 16, facts(true, true, true));
+        f.check(0, 1516);
+        f.check(0, 3016);
+        f.check(0, 4516);
+        check(f.stuck, "left without");
+        f.lies(true, 5000);
+        f.lies(false, 6000);
+        check(!f.stuck && f.verify(0, 6300) && f.check(0, 7800) && f.check(0, 9300) && !f.check(0, 10800) && f.stuck, "three draws again");
+        // One whose weapon goes each time it is given, on its feet: it ends after as many draws as before.
+        State g;
+        uint64_t t = 0;
+        int gives = 0;
+        for (int i = 0; i < 40 && !g.stuck; ++i) {
+            if (g.busy(kPistol)) {
+                g.step(kPistol, t, facts(true, true, false));
+                g.step(kPistol, t += 16, facts(true, true, true));
+                ++gives;
+            }
+            if (g.check(0, t += kCheckAfter)) g.goneAtCheck();
+        }
+        check(g.stuck && gives == 3, "given three times, then left");
     }
     {
         // The second way of giving: once given up on, the second way of giving is due once per weapon; if it took, the

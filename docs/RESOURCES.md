@@ -286,7 +286,7 @@ The command runs once the script that asked has returned, so a resource may rest
 | ACE permissions | done (`server/src/ace.rs`) |
 | FiveM's limits on events from clients (`rateLimiter_netEvent*`) | done (`server/src/ratelimit.rs`) |
 | Kick and ban: console, chat commands with ACE, `bans.json`, TempBanPlayer (10 minutes) | done (`server/src/bans.rs`, `admin.rs`) |
-| Client scripts in vimp.asi | done (`client/scripts.cpp`) |
+| Client scripts in vimp.dll | done (`client/scripts.cpp`) |
 | JS scripts | no (skipped with a warning) |
 | Voice (Mumble* functions) | state only, no audio yet |
 | NUI (resource HTML pages) | done: a WebView2 window over the game (`docs/NUI.md`) |
@@ -468,9 +468,15 @@ setr vimp_game_controls off
 
 A pack set to `off` turns those options of the player's own Interface settings (Settings > UI) to Off while they
 play on that server. Not set, or `on`: the player's own choice. Their own options come back when the convar says
-`on` again, when they leave, or when VI:MP is unloaded. Only game build 1.0.2.1 is known: on another build, or when
-the game's settings are not where 1.0.2.1 keeps them, nothing is changed and `vimp.log` says why in one `gamehud:`
-line (`docs/ENGINE-ADDRESSES.md`). Clients older than this ignore the convars.
+`on` again, when they leave, or when VI:MP is unloaded. The game can save its settings while they are held, so VI:MP
+keeps the player's own in `vimp-gamehud.txt` (beside `vimp.log`) and gives them back at the next start. Only game build
+1.0.2.1 is known: on another build, or when the game's settings are not where 1.0.2.1 keeps them, nothing is changed
+and `vimp.log` says why in one `gamehud:` line (`docs/ENGINE-ADDRESSES.md`). Clients older than this ignore the
+convars.
+
+A script holds a single option instead, for one player and at any value it has, with `SetGameInterfaceOption`
+(`docs/CLIENT-API.md`). It comes before the packs: with `vimp_game_navigation off`, a resource can still give the
+compass to the players who bought one.
 
 ### A server with a pause menu of its own
 
@@ -618,7 +624,7 @@ end)
 ## On the wire
 
 Client files, events, state bags and replicated convars travel as *blobs* (`docs/PROTOCOL.md`). The server only
-sends them to a vimp.asi that said HELLO_SCRIPTS.
+sends them to a vimp.dll that said HELLO_SCRIPTS.
 
 On the client, `vimp_client_player_blips` is gone (the playerblips resource has no script now): `GetConvar` gives
 the default you pass.

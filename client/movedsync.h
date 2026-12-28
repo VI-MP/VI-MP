@@ -157,16 +157,16 @@ void look(Ped me, uint64_t now) {
         }
     }
     int moving = 0;
-    for (uintptr_t p : poolEntries(4, 2048)) {
-        float at[3];
-        if (!population::entityPos(p, at[0], at[1], at[2])) continue;
+    for (const clearworld::ObjectAt& o : clearworld::objectsByDistance(us)) {
+        const uintptr_t p = o.ptr;
+        const float* at = o.at;
         const float d = apart(at, us);
         auto f = g.seen.find(p);
         if (f == g.seen.end()) {
             if (d > kShowM) continue;
             Seen s;
             bool mission = false, door = false;
-            if (!clearworld::refOf(p, s.ref)) continue;
+            if (!clearworld::refOf(p, s.ref, refbudget::For::Objects)) continue;
             if (!clearworld::guardedBool(kIsMission, s.ref, mission)) return fault("IS_ENTITY_A_MISSION_ENTITY");
             if (!isDoor(s.ref, door)) return fault("GET_DOOR_FROM_ENTITY");
             s.model = static_cast<uint32_t>(modelOf(s.ref));
@@ -199,6 +199,8 @@ void look(Ped me, uint64_t now) {
         }, g.budget, now);
         moving += s.t.phase == Phase::Ours;
         if (say == Say::Nothing) continue;
+        if (!isDoor(s.ref, s.skip)) return fault("GET_DOOR_FROM_ENTITY");
+        if (s.skip) continue;  // a door just made was none yet when first asked: doorsync.h has it
         Msg m;
         m.model = s.model;
         std::memcpy(m.home, s.t.home, 12);

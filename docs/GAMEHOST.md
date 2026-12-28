@@ -7,7 +7,7 @@ plugins, a new wire protocol, or a replacement for the resource scripting API.
 
 The default path remains the existing launcher, the existing game runtime,
 and the VI:MP client. The boundary is **inside** that client, over VI:MP's own
-host ([`client/host/`](../client/host/host.h)): the part of `vimp.asi` that finds the game, runs
+host ([`client/host/`](../client/host/host.h)): the part of `vimp.dll` that finds the game, runs
 its scripts on the game's thread, calls natives, reads the keys and draws the overlay.
 It does not change a player's installation, or make a Windows renderer work on macOS.
 

@@ -41,6 +41,10 @@ still copying. The game says which it wants in `STATE`: 1 textures, 2 pixels (an
 not be opened, or pages drawn in parts). With pixels the helper reads the picture back into the same section
 slots as before. Both log which way the pictures come.
 
+A picture can be up to 8192 x 4320 pixels in area, whatever its shape (16:10, ultrawide, portrait), at a Windows
+scale of 50% to 400%. The limit is written twice and both must agree: `experiments/nui-cef/viewport.h` for the CEF
+host, `MAX_DIRECT_PIXELS` in `cli/src/nui_surface.rs` for the launcher. A larger game window falls back to WebView2.
+
 `client/nui_bench.cpp` measures it without the game: a stand-in D3D12 window, a page that paints its frame number
 and the time of its last paint, and simulated mouse and keys (it never moves the real mouse). It runs one helper
 (`vimp.exe` with or without `nui-cef\`) at a size, with a still or a busy page, and writes the mouse delay, the

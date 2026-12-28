@@ -444,10 +444,21 @@ GetPlayerToken = function(...) end
 ---@type function
 GetPlayerTokens = function(...) end
 
+--- Returns all commands registered by resources on this side.
+--- On the client, the commands of client scripts only.
+---@return table #Array of { name = string, resource = string, arity = -1 }.
+function GetRegisteredCommands() end
+
 --- Returns a resource name by 0-based index.
 ---@param index integer #Zero-based index (0 .. GetNumResources() - 1).
 ---@return string|nil #Resource name at index, or nil.
 function GetResourceByFindIndex(index) end
+
+--- Returns all commands registered by one resource on this side.
+--- On the client, the commands of its client scripts only.
+---@param resourceName string #Resource name to filter by.
+---@return table #Array of { name, resource, arity } registered by that resource.
+function GetResourceCommands(resourceName) end
 
 --- Reads a float KVP value for the current resource.
 ---@param key string #Key name.
@@ -473,6 +484,12 @@ function GetResourcePath(resourceName) end
 ---@param resourceName string #Resource name to query.
 ---@return string #'started', 'stopped', or 'missing'.
 function GetResourceState(resourceName) end
+
+--- Lists all keys currently present in a state bag, sorted.
+--- On the client, the keys this client knows: those the server or its owner replicated and those set locally.
+---@param bagName string #Bag identifier.
+---@return table #Array of key strings stored in the bag.
+function GetStateBagKeys(bagName) end
 
 --- Reads a value directly from a named state bag.
 --- Unpacks the stored msgpack value.
