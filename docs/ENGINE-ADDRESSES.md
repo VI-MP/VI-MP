@@ -1154,3 +1154,15 @@ signature mismatch or SEH fault leaves the cinematic contexts untouched.
 | Where | What it is | Status |
 |---|---|---|
 | byte at `entity + 0xFA` of a vehicle in the vehicle pool | What kind of vehicle it is: 12, 13 and 14 are the cars of a train. The handlers of `GET_TRAIN_CAR`, `SET_TRAIN_SPEED`, `SET_MISSION_TRAIN_COORDS` and `SET_TRAIN_STOPS_FOR_STATIONS` check it that way before they do anything. Only read, guarded, and only on build `1794606036` | source: read in the exe, build 1.0.2.1 |
+
+## Places for what scripts make (`client/host/script_slots.h`)
+
+Every entity a script makes takes a place in the pool `CScriptEntityExtension`, made once at start with the size the
+game's config gives (400, for every resource together). With none left the next `CreateObject`, `CreatePed` or
+`CreateVehicle` stops the game. VI:MP gives the pool 2048 places, before the game makes it.
+
+| RVA | Use and check | Status |
+| --- | --- | --- |
+| 0x05B49F90 | `call` the config's lookup for the pool's size, replaced by `mov eax, 2048` (same 5 bytes, one 8-byte compare-exchange). Written only if the 19 bytes before it (`mov r8d, 0xEF7129CB`, `mov r9d, 1`, `mov rcx, [rax+8]`, `mov edx, [rax+0x10]`) and the 8 there match, and the pool is not made yet. | seen, develop 9f9668c0: 2048 places, 339 in use with an interior of 607 objects |
+| 0x07BC4FD8 | The pool once made: +0x0C how many fit, +0x10 how many are in use. Read only, to say in the log whether the game made it first. | seen, develop 9f9668c0 |
+| 0x00CB5A5B | The `int3` reached when no place is left, in the function that gives an entity its extension (0x00CB5900). Not used: where the game stopped, 2026-12-28. | seen |

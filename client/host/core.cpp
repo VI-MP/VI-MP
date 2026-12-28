@@ -19,6 +19,7 @@
 #include "MinHook.h"
 #include "../datadir.h"
 #include "door_list.h"
+#include "script_slots.h"
 #include "internal.h"
 #include "native_lock.h"
 #include "host.h"
@@ -520,6 +521,32 @@ void openLog() {
         if ((g_log = _wfsopen((g_dir + L"\\" + name).c_str(), L"w", _SH_DENYWR)) != nullptr) return;
 }
 
+// More places for what scripts make (script_slots.h), before the game makes the pool: the first thing once the image is
+// there. Said in vimp-host.log, with the size the pool has if it was made already.
+void widenScriptSlots() {
+    using namespace script_slots;
+    const uint32_t size = ntOf(g_base)->OptionalHeader.SizeOfImage;
+    if (g_build != kKnownBuild || kPoolRva + 8 > size || kCallRva + 8 > size) {
+        hostLog("script entities: not build 1.0.2.1: the game's %u places stay", kGameSlots);
+        return;
+    }
+    auto* site = reinterpret_cast<volatile LONG64*>(g_base + kCallRva);
+    const uint8_t* pool = *reinterpret_cast<const uint8_t* const*>(g_base + kPoolRva);
+    const State st = look(g_base + kCallRva - sizeof kBefore, static_cast<uint64_t>(*site));
+    if (st == State::AlreadyWide) return hostLog("script entities: %u places (already)", kSlots);
+    if (st == State::Unknown) return hostLog("script entities: the code is not what 1.0.2.1 has there: the game's %u places stay", kGameSlots);
+    if (pool) return hostLog("script entities: the game made its pool first (%u places)", fit(pool));
+    DWORD old = 0;
+    if (!VirtualProtect(const_cast<LONG64*>(site), 8, PAGE_EXECUTE_READWRITE, &old))
+        return hostLog("script entities: the code cannot be written: the game's %u places stay", kGameSlots);
+    const bool done = InterlockedCompareExchange64(site, static_cast<LONG64>(widened()), static_cast<LONG64>(original())) ==
+                      static_cast<LONG64>(original());
+    VirtualProtect(const_cast<LONG64*>(site), 8, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), const_cast<LONG64*>(site), 8);
+    hostLog(done ? "script entities: %u places (the game has %u)" : "script entities: the code changed while it was written: %u places not set, the game has %u",
+            kSlots, kGameSlots);
+}
+
 DWORD WINAPI startThread(void*) {
     for (int i = 0; (g_base = findGameImage()) == nullptr; i++) {
         if (i == 6000) {
@@ -527,9 +554,10 @@ DWORD WINAPI startThread(void*) {
                   "after 10 minutes: VI:MP stays off");
             return 0;
         }
-        Sleep(100);
+        Sleep(i < 600 ? 5 : 100);  // soon, at first: the pools are made a little after the image is there
     }
     g_build = ntOf(g_base)->FileHeader.TimeDateStamp;
+    widenScriptSlots();
     hostLog("game image at %p (%ls), build %u%s", g_base, g_imageName, g_build,
           g_build == kKnownBuild ? " (Xbox Series 1.0.2.1)" : " (UNKNOWN build: natives bind by id, may still work)");
     hostLog("natives bound: %zu", scanNatives());
