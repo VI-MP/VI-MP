@@ -504,7 +504,9 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    (`Input.dispatchKeyEvent` / `Input.dispatchMouseEvent`, with `Emulation.setFocusEmulationEnabled` so the page
    acts focused). While a page has the keyboard without `SetNuiFocusKeepInput`, the game's own keys are blocked
    every frame (as `SetGameKeyboardBlocked`), key mappings and voice PTT wait, and the chat, console and settings
-   menu ignore keys. When the raw mouse reader is filtered, the game window still receives `WM_INPUT`
+   menu ignore keys. The game reads its messages once a frame, so while the page follows Windows' cursor its moves do not
+   come from there: the surface thread looks where the cursor is every 8 ms and sends them (`followPointer`).
+   When the raw mouse reader is filtered, the game window still receives `WM_INPUT`
    for normal message cleanup. The filter blocks mouse motion and clicks at the reader. Without that
    filter, the window hook continues to consume mouse input when the page owns it exclusively.
    A layer can read the raw mouse on a window and a thread of its own, which the game window's hook never sees:

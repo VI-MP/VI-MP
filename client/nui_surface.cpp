@@ -137,6 +137,9 @@ HHOOK g_hook = nullptr;
 DWORD g_hookThread = 0;
 bool g_heldKey[256] = {};    // keys that went down to the page (their up follows them)
 bool g_heldButton[5] = {};   // the same for mouse buttons
+// Windows' cursor is the page's and our thread follows it (followPointer): the window's own moves are not sent then.
+std::atomic<bool> g_following{false};
+std::atomic<bool> g_followAgain{false};  // a button or the wheel took the page's mouse to its own, older point
 std::atomic<bool> g_anyHeld{false};  // one of them, for our thread
 ConsoleKeys g_consoleKeys;
 
@@ -434,6 +437,10 @@ void onMessage(MSG& m) {
             if (f.cursor) m.message = WM_NULL;
             return;  // the raw steps move it
         }
+        if (g_following.load(std::memory_order_relaxed)) {  // older than what our thread sent
+            if (f.cursor) m.message = WM_NULL;
+            return;
+        }
         e.kind = EV_MOVE;
     } else if (m.message == WM_MOUSEWHEEL || m.message == WM_MOUSEHWHEEL) {
         e.kind = EV_WHEEL;
@@ -445,6 +452,7 @@ void onMessage(MSG& m) {
         g_heldButton[button] = !up;
     }
     send(e);
+    if (e.kind != EV_MOVE) g_followAgain.store(true, std::memory_order_relaxed);
     if (f.cursor) m.message = WM_NULL;
 }
 
@@ -553,6 +561,36 @@ void setMouseHook(bool on) {
     } else if (failedBefore) {
         say("in-game pages: mouse hook recovered");
     }
+}
+
+// Windows moves its cursor at once, but the game's window hears of it when the game reads its messages: once a frame. At 20
+// frames a second what a page drags jumps far behind the cursor. So while Windows' cursor is the page's, our thread looks
+// where it is on every turn (8 ms) and tells the page. The buttons stay the window's: `down` are those the page was told of,
+// or a drag would see its button up before the page hears of it.
+void followPointer(HWND game, bool on, POINT& last) {
+    g_following.store(on, std::memory_order_relaxed);
+    if (!on) {
+        last = POINT{INT_MIN, INT_MIN};
+        return;
+    }
+    POINT p{};
+    if (!GetCursorPos(&p) || !ScreenToClient(game, &p)) return;
+    Event e;
+    {
+        Locked l;
+        g_cur.absolute(p.x, p.y);
+        e.x = g_cur.x;
+        e.y = g_cur.y;
+    }
+    const bool again = g_followAgain.exchange(false, std::memory_order_relaxed);
+    if (!again && e.x == last.x && e.y == last.y) return;
+    last = POINT{e.x, e.y};
+    e.kind = EV_MOVE;
+    uint16_t down = 0;
+    for (int b = 0; b < 5; ++b)
+        if (g_heldButton[b]) down |= static_cast<uint16_t>(1 << (8 + b));
+    e.mods = static_cast<uint16_t>((modsNow(GetAsyncKeyState) & 0xFF) | down);
+    send(e);
 }
 
 HMODULE selfModule() {
@@ -883,6 +921,7 @@ DWORD WINAPI surfaceMain(void*) {
     POINT lastPos{INT_MIN, INT_MIN}, lastCur{INT_MIN, INT_MIN};
     uint64_t nextLook = 0, nextStack = 0, nextMode = 0;
     bool wasCursor = false, wasActive = false;
+    POINT lastFollowed{INT_MIN, INT_MIN};
     uint64_t cursorSince = 0, nextWake = 0, nextHeld = 0;  // the page may have the cursor since then; the next message to the game
     int unseen = 0;                          // looks in a row that found Windows' cursor hidden
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
@@ -997,6 +1036,7 @@ DWORD WINAPI surfaceMain(void*) {
         const bool ours = active && g_relative.load(std::memory_order_relaxed);
         g_drawCursor.store(ours, std::memory_order_relaxed);
         setMouseHook(ours);
+        followPointer(game, active && !ours, lastFollowed);
 
         if (frameMode) {
             // The game's renderer draws the pages; this thread only watches it.

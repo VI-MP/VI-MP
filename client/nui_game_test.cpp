@@ -340,6 +340,29 @@ int main() {
     settle();
     expect(count(EV_BUTTON_UP, 0) == 1 && count(EV_KEY_UP, 'A') == 1, "each release once");
 
+    // A game that stands still between two frames: the page hears of the mouse all the same, with the button it holds.
+    mouseTo(100, 100);
+    settle();
+    mouseButton(MOUSEEVENTF_LEFTDOWN);
+    expect(comes(EV_BUTTON_DOWN, 0), "a button held for a drag");
+    settle();
+    g_got.clear();
+    for (int i = 1; i <= 25; ++i) {  // no message of the window is read here
+        POINT p{100 + i * 4, 100};
+        ClientToScreen(g_game.window, &p);
+        SetCursorPos(p.x, p.y);
+        Sleep(20);
+    }
+    const int moves = count(EV_MOVE, 0);
+    std::printf("     %d moves in half a second without a frame\n", moves);
+    expect(moves >= 15, "the page follows the mouse without the game's frames");
+    expect(std::all_of(g_got.begin(), g_got.end(), [](const Event& e) { return e.kind != EV_MOVE || (e.mods & (1 << 8)); }), "with the button down");
+    expect(!g_got.empty() && std::abs(g_got.back().x - 200) <= 4, "up to where it is");
+    mouseButton(MOUSEEVENTF_LEFTUP);
+    expect(comes(EV_BUTTON_UP, 0), "let go");
+    settle();
+    g_got.clear();
+
     // Dragged out of the window and let go there.
     g_got.clear();
     mouseButton(MOUSEEVENTF_LEFTDOWN);
