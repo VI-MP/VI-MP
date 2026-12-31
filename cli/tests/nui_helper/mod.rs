@@ -53,6 +53,12 @@ impl Helper {
         Helper { child, game, data, waiting: Vec::new() }
     }
 
+    /// The helper's process: its browser's processes are its descendants.
+    #[allow(dead_code)] // not every test file asks
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn send(&mut self, kind: u8, fields: &[&str]) {
         let mut body = vec![kind];
         for f in fields {

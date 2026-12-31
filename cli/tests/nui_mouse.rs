@@ -54,26 +54,61 @@ fn drag(h: &mut Helper, from: (i32, i32), to: (i32, i32)) {
     h.send(TO_DUI_MOUSE, &["1", "up", "left", "0"]);
 }
 
+/// `root` and the processes it started, theirs too.
+fn family(root: u32) -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut all = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).expect("the list of processes");
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            all.push((e.th32ProcessID, e.th32ParentProcessID));
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    let mut ours = vec![root];
+    let mut i = 0;
+    while i < ours.len() {
+        for &(pid, parent) in &all {
+            if parent == ours[i] && !ours.contains(&pid) {
+                ours.push(pid);
+            }
+        }
+        i += 1;
+    }
+    ours
+}
+
 /// The windows on screen of the WebView2 `vimp nui` started, by class: the list Windows draws for a <select> is one.
-fn windows_shown() -> Vec<String> {
+/// Only its own: the PC's other Chromium windows (a browser, a chat app) come and go while the test runs.
+fn windows_shown(helper: u32) -> Vec<String> {
     #[link(name = "user32")]
     extern "system" {
         fn EnumWindows(each: extern "system" fn(isize, isize) -> i32, to: isize) -> i32;
         fn IsWindowVisible(w: isize) -> i32;
         fn GetClassNameW(w: isize, name: *mut u16, max: i32) -> i32;
+        fn GetWindowThreadProcessId(w: isize, pid: *mut u32) -> u32;
     }
     extern "system" fn each(w: isize, to: isize) -> i32 {
         let mut name = [0u16; 128];
         let n = unsafe { GetClassNameW(w, name.as_mut_ptr(), 128) }.max(0) as usize;
         let name = String::from_utf16_lossy(&name[..n]);
         if unsafe { IsWindowVisible(w) } != 0 && name.starts_with("Chrome_WidgetWin") {
-            unsafe { &mut *(to as *mut Vec<String>) }.push(name);
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(w, &mut pid) };
+            unsafe { &mut *(to as *mut Vec<(u32, String)>) }.push((pid, name));
         }
         1
     }
-    let mut all = Vec::new();
-    unsafe { EnumWindows(each, &mut all as *mut Vec<String> as isize) };
-    all
+    let mut all = Vec::<(u32, String)>::new();
+    unsafe { EnumWindows(each, &mut all as *mut Vec<(u32, String)> as isize) };
+    let ours = family(helper);
+    all.into_iter().filter(|(pid, _)| ours.contains(pid)).map(|(_, name)| name).collect()
 }
 
 #[test]
@@ -103,12 +138,12 @@ fn a_pages_mouse_drags_and_chooses() {
     drag(&mut h, (50, 330), (340, 340));
     ask(&mut h, "dropped", "bread end");
 
-    let before = windows_shown();
+    let before = windows_shown(h.pid());
     h.send(TO_DUI_MOUSE, &["1", "move", "60", "115"]);
     h.send(TO_DUI_MOUSE, &["1", "down", "left", "0"]);
     h.send(TO_DUI_MOUSE, &["1", "up", "left", "0"]);
     std::thread::sleep(Duration::from_secs(1));
-    let open = windows_shown();
+    let open = windows_shown(h.pid());
     println!("windows before the list: {before:?}, with it: {open:?}");
     h.send(TO_DUI_MOUSE, &["1", "move", "60", "165"]); // the second of three rows under it
     h.send(TO_DUI_MOUSE, &["1", "down", "left", "0"]);
