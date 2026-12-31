@@ -759,7 +759,10 @@ impl Runtime {
         }
         // Last: the game chosen in AmericasLauncher, which hands it to each build at start and writes no note beside it.
         let beside = self.root.parent().and_then(Path::parent).map(|h| h.join("config.json"));
-        let local = std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("AmericasLauncher").join("config.json"));
+        // Not the PC's own one in tests: they make up their folders, and a game installed here must not answer for them.
+        let local = std::env::var_os("LOCALAPPDATA")
+            .filter(|_| !cfg!(test))
+            .map(|l| PathBuf::from(l).join("AmericasLauncher").join("config.json"));
         [beside, local].into_iter().flatten().find_map(|cfg| {
             let text = std::fs::read_to_string(cfg).ok()?;
             ["GameExe", "GameFolder"].iter().find_map(|k| from_entry(&json_string(&text, k)?))

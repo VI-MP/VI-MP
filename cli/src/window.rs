@@ -1257,7 +1257,7 @@ fn setup_check_json(ctx: &Ctx, msg: &str) -> String {
             };
             check_json(true, text, &[("path", jstr(&game)), ("auto", "false".into()), ("warn", (!named).to_string())])
         }
-        Ok(rt) => match rt.known_game().or_else(|| std::env::var_os("VIMP_GAME").map(PathBuf::from).filter(|p| p.is_file())) {
+        Ok(rt) => match rt.known_game().or_else(|| std::env::var_os("VIMP_GAME").filter(|_| !cfg!(test)).map(PathBuf::from).filter(|p| p.is_file())) {
             Some(p) => check_json(
                 true,
                 &format!("Found by itself: {}", p.display()),
