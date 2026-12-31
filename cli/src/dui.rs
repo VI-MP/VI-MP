@@ -208,27 +208,6 @@ struct Dui {
     mouse: Mouse,
 }
 
-/// Windows 10 refuses to capture a window already taken out of the taskbar (`ITaskbarList::DeleteTab`): there
-/// `CreateForWindow` fails with 0x80070057 (#916). Taken out after the capture started, its pictures keep coming.
-/// Seen on build 19045; Windows 11 (22000 and later) keeps the builder's way.
-fn hide_after_capture() -> bool {
-    #[repr(C)]
-    struct OsVersion {
-        size: u32,
-        major: u32,
-        minor: u32,
-        build: u32,
-        platform: u32,
-        csd: [u16; 128],
-    }
-    #[link(name = "ntdll")]
-    extern "system" {
-        fn RtlGetVersion(v: *mut OsVersion) -> i32;
-    }
-    let mut v = OsVersion { size: std::mem::size_of::<OsVersion>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
-    unsafe { RtlGetVersion(&mut v) == 0 && v.build < 22000 }
-}
-
 /// The DUIs open, by the number vimp.dll gave each.
 pub struct Duis {
     open: HashMap<u32, Dui>,
@@ -430,12 +409,7 @@ impl Duis {
             .map_err(|e| format!("cannot capture its picture: {e}"))?;
             capture = Some(c);
             if late_skip {
-                use tao::platform::windows::WindowExtWindows;
-                // Its pictures already come: a button left in the taskbar is no reason to lose the DUI. tao takes the
-                // window out again when Explorer restarts.
-                if let Err(e) = window.set_skip_taskbar(true) {
-                    eprintln!("vimp nui: a DUI window stays in the taskbar: {e}");
-                }
+                leave_taskbar(&window);
             }
         }
         Ok(Dui {
@@ -569,6 +543,9 @@ impl Duis {
         for d in self.open.values() {
             if d.window.inner_size() != d.size {
                 d.window.set_inner_size(d.size);
+            }
+            if let Some(Err(e)) = d.capture.as_ref().map(|c| c.follow_size()) {
+                eprintln!("vimp nui: a DUI's capture: {e}");
             }
         }
     }

@@ -135,6 +135,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     std::env::remove_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    // On Windows 10 the window leaves the taskbar once its capture runs.
+    let late_skip = nui::hide_after_capture();
     let window = WindowBuilder::new()
         .with_title("VI:MP launcher (in game)")
         .with_decorations(false)
@@ -142,13 +144,17 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         .with_resizable(false)
         .with_focused(false)
         .with_focusable(false)
-        .with_skip_taskbar(true)
+        .with_skip_taskbar(!late_skip)
         .with_undecorated_shadow(false)
         .with_visible(false)
         .with_inner_size(PhysicalSize::new(1280u32, 720u32))
         .with_position(PhysicalPosition::new(nui::off_screen_x(), 0))
         .build(&event_loop)
         .map_err(|e| format!("cannot open the page's window: {e}"))?;
+    // tao drops a position that is on no monitor when it creates a window: move it off screen afterwards.
+    if late_skip {
+        window.set_outer_position(PhysicalPosition::new(nui::off_screen_x(), 0));
+    }
     let me = window.hwnd() as isize;
     nui::click_through(&window, true);
     nui::set_no_activate(me, true);
@@ -246,7 +252,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                     open = cmd == "open";
                     // A page that is not shown draws nothing, so it costs the game nothing.
                     let _ = webview.set_visible(open);
-                    unsafe { ShowWindow(me, if open { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+                    // Windows 10 sends no more pictures of a window hidden and shown again: off screen, it can stay shown.
+                    if open || !late_skip || capture.is_none() {
+                        unsafe { ShowWindow(me, if open { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+                    }
                     host.game_open(open);
                 }
                 "join_failed" => host.join_failed(said.get(1).map(String::as_str).unwrap_or("The game could not restart.")),
@@ -290,14 +299,23 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                         let log = |m: String| say("log", &[&m]);
                         let prefix = format!("Local\\vimp-launcher-surface-{id}");
                         match Capture::start(me, prefix, frame_event.clone(), MIN_PICTURE_INTERVAL_100NS, announce, log) {
-                            Ok(c) => capture = Some((c, Instant::now())),
+                            Ok(c) => {
+                                capture = Some((c, Instant::now()));
+                                if late_skip {
+                                    nui::leave_taskbar(&window);
+                                }
+                            }
                             Err(e) => fail(e),
                         }
                     }
                     Some((_, since)) if since.elapsed() >= FIRST_PICTURE_WAIT && !pictured.load(std::sync::atomic::Ordering::Acquire) => {
                         fail(format!("no picture of the page in {} s", FIRST_PICTURE_WAIT.as_secs()));
                     }
-                    Some(_) => {}
+                    Some((c, _)) => {
+                        if let Err(e) = c.follow_size() {
+                            say("log", &[&format!("capture: {e}")]);
+                        }
+                    }
                 }
             }
         }

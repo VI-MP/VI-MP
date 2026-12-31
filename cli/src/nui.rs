@@ -182,10 +182,39 @@ pub(crate) fn game_monitor_scale(game: isize) -> f64 {
     if ok && x >= 48 { x as f64 / 96.0 } else { 1.0 }
 }
 
+/// After `hide_after_capture`. tao takes the window out again when Explorer restarts. A button left in the taskbar is
+/// no reason to lose the page.
+pub(crate) fn leave_taskbar(window: &tao::window::Window) {
+    if let Err(e) = window.set_skip_taskbar(true) {
+        eprintln!("vimp: a page's window stays in the taskbar: {e}");
+    }
+}
+
 /// In-game mode: where the page window waits, right of every monitor (Windows.Graphics.Capture reads it there).
 pub(crate) fn off_screen_x() -> i32 {
     // SM_XVIRTUALSCREEN + SM_CXVIRTUALSCREEN: the right edge of the desktop.
     unsafe { GetSystemMetrics(76) + GetSystemMetrics(78) + 64 }
+}
+
+/// Windows 10 refuses to capture a window already taken out of the taskbar (`ITaskbarList::DeleteTab`): there
+/// `CreateForWindow` fails with 0x80070057 (#916). Taken out after the capture started, its pictures keep coming.
+/// Seen on build 19045; Windows 11 (22000 and later) keeps the builder's way.
+pub(crate) fn hide_after_capture() -> bool {
+    #[repr(C)]
+    struct OsVersion {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        csd: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(v: *mut OsVersion) -> i32;
+    }
+    let mut v = OsVersion { size: std::mem::size_of::<OsVersion>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
+    unsafe { RtlGetVersion(&mut v) == 0 && v.build < 22000 }
 }
 
 #[link(name = "dwmapi")]
@@ -893,6 +922,8 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
         socket: stream.try_clone().map_err(|e| e.to_string())?, joins: Vec::new() };
 
     let mut event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
+    // In-game mode on Windows 10: the window leaves the taskbar once its capture runs, or the window mode takes over.
+    let late_skip = surface_mode && hide_after_capture();
     let builder = WindowBuilder::new()
         .with_title("VI:MP pages")
         .with_decorations(false)
@@ -900,7 +931,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
         .with_resizable(false)
         .with_focused(false)
         .with_focusable(false)
-        .with_skip_taskbar(true)
+        .with_skip_taskbar(!late_skip)
         .with_undecorated_shadow(false)
         .with_always_on_top(false)
         .with_visible(false)
@@ -913,6 +944,10 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
     };
     // No owner window (#83): see the header.
     let window = builder.build(&event_loop).map_err(|e| format!("nui: cannot open the window: {e}"))?;
+    // tao drops a position that is on no monitor when it creates a window: move it off screen afterwards.
+    if late_skip {
+        window.set_outer_position(PhysicalPosition::new(off_screen_x(), 0));
+    }
     click_through(&window, true);
     set_no_activate(window.hwnd() as isize, true);
 
@@ -1441,6 +1476,9 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                         surf_state.store(if try_wgc { SURF_WAITING } else { SURF_OFF }, Ordering::Release);
                         capture_failed = !try_wgc;
                         surface_on.set(try_wgc);
+                        if late_skip && !try_wgc {
+                            leave_taskbar(&window);
+                        }
                         if was_cef {
                             call_ids.lock().unwrap().pending.clear();
                             match make_webview(&mut web, try_wgc) {
@@ -1511,7 +1549,10 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                     if any_page != shown {
                         shown = any_page;
                         let _ = webview.set_visible(any_page); // made hidden; a hidden page draws nothing to capture
-                        unsafe { ShowWindow(me, if any_page { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+                        // Windows 10 sends no more pictures of a window hidden and shown again: off screen, it can stay shown.
+                        if any_page || !late_skip || capture.is_none() {
+                            unsafe { ShowWindow(me, if any_page { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+                        }
                         let msg = if any_page { "page window drawing off-screen" } else { "page window idle: no page is open" };
                         send(&writer, FROM_LOG, &[b"window", msg.as_bytes()]);
                     }
@@ -1562,12 +1603,18 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                         ) {
                             Ok(c) => {
                                 capture = Some(c);
+                                if late_skip {
+                                    leave_taskbar(&window);
+                                }
                                 capture_since = Some(std::time::Instant::now());
                                 send(&writer, FROM_LOG, &[b"surface", b"capturing the page window"]);
                             }
                             // vimp.dll has not heard FROM_SURFACE: it is still in the window mode too.
                             Err(e) => fall_back = Some((format!("cannot capture the page window: {e}"), true)),
                         }
+                    }
+                    if let Some(Err(e)) = capture.as_ref().map(|c| c.follow_size()) {
+                        send(&writer, FROM_LOG, &[b"surface", format!("capture: {e}").as_bytes()]);
                     }
                     return;
                 }
