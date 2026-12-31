@@ -294,6 +294,7 @@ impl Duis {
         let scale = fit(w, h, unsafe { GetSystemMetrics(SM_CXMAXTRACK) }, unsafe { GetSystemMetrics(SM_CYMAXTRACK) });
         let px = |n: u32| ((f64::from(n) * scale).round() as u32).max(1);
         let size = PhysicalSize::new(px(w), px(h));
+        let late_skip = self.pictures && hide_after_capture();
         let window = WindowBuilder::new()
             .with_title("VI:MP screen")
             .with_decorations(false)
@@ -301,13 +302,18 @@ impl Duis {
             .with_resizable(false)
             .with_focused(false)
             .with_focusable(false)
-            .with_skip_taskbar(true)
+            // On Windows 10 the window leaves the taskbar once its capture runs (below): see `hide_after_capture`.
+            .with_skip_taskbar(!late_skip)
             .with_undecorated_shadow(false)
             .with_visible(false)
             .with_position(PhysicalPosition::new(off_screen_x(), 0))
             .with_inner_size(size)
             .build(at)
             .map_err(|e| format!("cannot open its window: {e}"))?;
+        // tao drops a position that is on no monitor when it creates a window: move it off screen afterwards.
+        if late_skip {
+            window.set_outer_position(PhysicalPosition::new(off_screen_x(), 0));
+        }
         click_through(&window, true);
         set_no_activate(window.hwnd() as isize, true);
 
@@ -402,6 +408,9 @@ impl Duis {
             )
             .map_err(|e| format!("cannot capture its picture: {e}"))?;
             capture = Some(c);
+            if late_skip {
+                leave_taskbar(&window);
+            }
         }
         Ok(Dui {
             window,
@@ -534,6 +543,9 @@ impl Duis {
         for d in self.open.values() {
             if d.window.inner_size() != d.size {
                 d.window.set_inner_size(d.size);
+            }
+            if let Some(Err(e)) = d.capture.as_ref().map(|c| c.follow_size()) {
+                eprintln!("vimp nui: a DUI's capture: {e}");
             }
         }
     }

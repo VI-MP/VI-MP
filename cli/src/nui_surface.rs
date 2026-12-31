@@ -623,7 +623,7 @@ mod platform {
     use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
     use windows::Graphics::DirectX::DirectXPixelFormat;
     use windows::Graphics::SizeInt32;
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, INVALID_HANDLE_VALUE};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, INVALID_HANDLE_VALUE, RPC_E_WRONG_THREAD};
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
     use windows::Win32::Graphics::Direct3D11::{
         D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_FLAG, D3D11_CPU_ACCESS_READ,
@@ -1179,22 +1179,30 @@ mod platform {
         staging: Option<(ID3D11Texture2D, u32, u32)>,
         publisher: BgraPublisher,
         pool_size: SizeInt32,
+        /// `pool_size` waits for `Capture::follow_size`; no picture until then.
+        pool_behind: bool,
     }
     // The D3D11 device is free-threaded; the immediate context is not, and is only used under the Mutex around this.
     unsafe impl Send for CaptureState {}
 
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowRect(hwnd: isize, rect: *mut crate::nui::Rect) -> i32;
+    }
+
     /// Captures one window with Windows.Graphics.Capture into picture sections.
     pub struct Capture {
         _session: GraphicsCaptureSession,
-        _pool: Direct3D11CaptureFramePool,
+        pool: Direct3D11CaptureFramePool,
         _item: GraphicsCaptureItem,
+        state: Arc<Mutex<CaptureState>>,
     }
 
     impl Drop for Capture {
         /// Stops the capture (the in-game mode gave way to the window mode): no more pictures, no more FROM_SURFACE.
         fn drop(&mut self) {
             let _ = self._session.Close();
-            let _ = self._pool.Close();
+            let _ = self.pool.Close();
         }
     }
 
@@ -1236,7 +1244,14 @@ mod platform {
                 let item: GraphicsCaptureItem = interop
                     .CreateForWindow(HWND(hwnd as *mut c_void))
                     .map_err(|e| format!("cannot capture the page window: {e}"))?;
-                let size = item.Size().map_err(|e| e.to_string())?;
+                let mut size = item.Size().map_err(|e| e.to_string())?;
+                if size.Width <= 0 || size.Height <= 0 {
+                    // Windows 10 reports 0x0 for a window off every monitor, and the pool refuses that size.
+                    let mut r = crate::nui::Rect::default();
+                    if GetWindowRect(hwnd, &mut r) != 0 {
+                        size = SizeInt32 { Width: r.right - r.left, Height: r.bottom - r.top };
+                    }
+                }
                 let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                     &rt_device,
                     DirectXPixelFormat::B8G8R8A8UIntNormalized,
@@ -1260,11 +1275,13 @@ mod platform {
                     staging: None,
                     publisher: BgraPublisher::new(prefix, frame_event),
                     pool_size: size,
+                    pool_behind: false,
                 }));
+                let on_state = state.clone();
                 let handler = windows::Foundation::TypedEventHandler::<Direct3D11CaptureFramePool, windows::core::IInspectable>::new(
                     move |pool, _| {
                         let Some(pool) = pool.as_ref() else { return Ok(()) };
-                        let mut st = state.lock().unwrap();
+                        let mut st = on_state.lock().unwrap();
                         if let Err(e) = on_frame(&mut st, pool, &announce) {
                             log(format!("capture: {e}"));
                         }
@@ -1273,8 +1290,26 @@ mod platform {
                 );
                 pool.FrameArrived(&handler).map_err(|e| e.to_string())?;
                 session.StartCapture().map_err(|e| format!("cannot start the capture: {e}"))?;
-                Ok(Capture { _session: session, _pool: pool, _item: item })
+                Ok(Capture { _session: session, pool, _item: item, state })
             }
+        }
+
+        /// To call now and then, on the thread that called `start`, when the window can change size: Windows 10 lets
+        /// no other thread recreate the pool (seen on build 19045), so the pictures' thread leaves it to this one.
+        pub fn follow_size(&self) -> Result<(), String> {
+            let (device, size) = {
+                let st = self.state.lock().unwrap();
+                if !st.pool_behind {
+                    return Ok(());
+                }
+                (st.rt_device.clone(), st.pool_size)
+            };
+            // Not under the lock: the pictures' thread may be waiting for it.
+            let done = self.pool.Recreate(&device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size);
+            let mut st = self.state.lock().unwrap();
+            // Still behind if the window changed size again meanwhile.
+            st.pool_behind = done.is_ok() && st.pool_size != size;
+            done.map_err(|e| e.to_string())
         }
     }
 
@@ -1299,7 +1334,15 @@ mod platform {
         if size != st.pool_size {
             // The window changed size: the pool follows, and this picture (the old size) is dropped.
             st.pool_size = size;
-            pool.Recreate(&st.rt_device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size).map_err(e)?;
+            return match pool.Recreate(&st.rt_device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size) {
+                Err(err) if err.code() == RPC_E_WRONG_THREAD => {
+                    st.pool_behind = true;
+                    Ok(())
+                }
+                done => done.map_err(e),
+            };
+        }
+        if st.pool_behind {
             return Ok(());
         }
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface().map_err(e)?.cast().map_err(e)?;

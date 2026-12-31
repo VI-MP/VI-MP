@@ -1,8 +1,10 @@
 //! The launcher's page in the game (cli/src/ingame.rs) in a real WebView2, with this test as the game: what they say to
-//! each other over the pipes. No picture: this "game" has no window, and Windows' capture refuses every window on GitHub's
-//! machines. Windows only.
+//! each other over the pipes. The test of its picture is ignored: Windows' capture refuses every window on GitHub's
+//! machines (on a PC: `cargo test -p vimp --test ingame -- --ignored`). Windows only.
 #![cfg(windows)]
 
+mod game_window;
+use game_window::GameWindow;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -103,4 +105,31 @@ fn it_ends_with_the_game() {
         std::thread::sleep(Duration::from_millis(100));
     }
     panic!("vimp ingame is still there without its game");
+}
+
+/// The size of the page's next picture. Panics if the page gives up.
+fn pictured(page: &mut Launcher, size: &str) {
+    loop {
+        let line = page.hears("VIMP1\t");
+        assert!(!line.starts_with("VIMP1\tfail"), "{line}");
+        if line.starts_with("VIMP1\tsurface\t") && line.contains(size) {
+            return;
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Windows' capture"]
+fn the_page_is_captured_and_stays_so() {
+    let game = GameWindow::open(1280, 720);
+    let mut page = Launcher::start("capture", "");
+    page.hears("VIMP1\thello");
+    page.say("VIMP1\topen");
+    pictured(&mut page, "\t1280\t720\t");
+    // The pictures keep coming once the window has left the taskbar, also when the page is closed and opened again.
+    page.say("VIMP1\tclose");
+    std::thread::sleep(Duration::from_millis(500));
+    game.resize(960, 540);
+    page.say("VIMP1\topen");
+    pictured(&mut page, "\t960\t540\t");
 }
