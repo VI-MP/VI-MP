@@ -127,6 +127,11 @@ inline bool isMouseMsg(UINT m) {
            (m >= WM_XBUTTONDOWN && m <= WM_XBUTTONDBLCLK);
 }
 
+// The key that closes the launcher's page is also the one that opened it. The open is heard from the keyboard's state,
+// which can be before the game's window has taken that press from its queue: a press no newer than the page is the
+// opening one. Times of GetTickCount(), which wraps.
+inline bool closesLauncher(DWORD pressedAt, DWORD shownAt) { return static_cast<LONG>(pressedAt - shownAt) > 0; }
+
 // The window's own frame. A press on the title bar, a border or a frame button makes Windows run a message loop of its
 // own on the window's thread (move, size, menu) that ends with the button's release. A message hook sees that release
 // too: taken for a page, the loop never ends and the game stands still until its window loses the focus.

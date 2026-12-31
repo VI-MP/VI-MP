@@ -666,7 +666,7 @@ void onKey(const vimp::gamehost::input::KeyEvent& event) {
         const uint64_t now = GetTickCount64();
         if (launcherpage::state() != launcherpage::State::Closed) launcherpage::close();  // pressed again before it came
         else if ((GetKeyState(VK_SHIFT) & 0x8000) || nui::media().asking(now).id) openMenu(lobby::g_on ? kServers : 0);
-        else openLauncher(now);
+        else openLauncher(nowMs());  // the clock step() compares with, not GetTickCount64()
         return;
     }
     int n = g_page == kServers ? static_cast<int>(serverRows().size()) + 1 : static_cast<int>(rows(g_page).size());
