@@ -155,6 +155,9 @@ int main() {
         check(takeRaw(false, kb) && !takeRaw(false, kbKeep) && !takeRaw(false, cursor), "raw keyboard: only with the keyboard");
     }
     {
+        check(!closesLauncher(1000, 1016) && !closesLauncher(1000, 1000), "the press that opened the launcher does not close it");
+        check(closesLauncher(1200, 1016), "a later press closes it");
+        check(closesLauncher(5, 0xFFFFFFF0u) && !closesLauncher(0xFFFFFFF0u, 5), "also across the wrap of the clock");
         const LPARAM first = 1, again = 1 | (1 << 30);
         ConsoleKeys k;
         check(k.take(WM_KEYDOWN, VK_F8, first, VK_F8, false) && k.take(WM_KEYDOWN, VK_F8, again, VK_F8, true) &&

@@ -58,6 +58,7 @@ std::atomic<int> g_active{0};  // the Source shown, which is to get the input
 int g_sendTo = 0;              // the one send() writes to: follows g_active on the game window's thread. Under g_sendLock
 std::atomic<int> g_closeKey{0};
 std::atomic<bool> g_closePressed{false};
+std::atomic<DWORD> g_launcherShownAt{0};
 std::atomic<HWND> g_game{nullptr};
 HANDLE g_thread = nullptr;
 
@@ -307,7 +308,8 @@ void onMessage(MSG& m) {
         static_cast<int>(m.wParam) == g_closeKey.load(std::memory_order_relaxed)) {
         // Never the page's: it closes also when the page hangs. Held down since it opened the page, it does nothing.
         const bool down = m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN;
-        if (down && !(m.lParam & (1LL << 30))) g_closePressed.store(true, std::memory_order_release);
+        if (down && !(m.lParam & (1LL << 30)) && closesLauncher(m.time, g_launcherShownAt.load(std::memory_order_relaxed)))
+            g_closePressed.store(true, std::memory_order_release);
         m.message = WM_NULL;
         return;
     }
@@ -1272,6 +1274,7 @@ void showLauncher(bool on, int closeKey) {
     }
     g_shown.store(on || g_pagesShown, std::memory_order_relaxed);
     g_closePressed.store(false, std::memory_order_relaxed);
+    g_launcherShownAt.store(GetTickCount(), std::memory_order_relaxed);  // before the focus: see onMessage
     if (on) applyFocus(Focus{true, true, false}, "launcher");
     else applyFocus(g_pagesFocus, g_pagesPage);
 }
