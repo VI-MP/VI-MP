@@ -790,6 +790,14 @@ uint32_t* register_streaming_file_detour(uint32_t* out_str_index, uint32_t handl
 
 } // namespace
 
+std::uintptr_t game_image_base() noexcept {
+#if VISE_VFS_STREAM_WIN64
+    return find_scarlett_game_base();
+#else
+    return 0;
+#endif
+}
+
 StreamHook::~StreamHook() noexcept {
     (void)uninstall();
 }

@@ -8,6 +8,9 @@
 // strPackfileManager::RegisterStreamingFile of game build 1.0.2.1, checked byte for byte before it is written. Any
 // other build, or no VIMP_STREAM_DIR, and nothing is hooked. Files found before the hook binds go in at the next
 // mount; what loads later is bound from the script fiber, which calls sync() every frame.
+//
+// Two kinds of files are not the game's and go their own way: .interior (interiors.cpp, which makes a server's own
+// interiors) and .dgtex (VISE's vise-textures, third_party/vise_textures: textures added to the game's pools).
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -25,10 +28,12 @@
 #include <thread>
 #include <vector>
 
+#include "interiors.h"
 #include "vimp_stream.h"
 
 #include "stream_hook.hpp"
 #include "stream_index.hpp"
+#include "vise_textures/runtime.hpp"
 
 namespace {
 
@@ -36,13 +41,17 @@ vise_vfs::StreamIndex* g_index = nullptr;
 vise_vfs::StreamHook* g_hook = nullptr;
 std::atomic<int> g_state{0};  // 0 nothing to do, 1 waiting for the game, 2 hooked, -1 failed
 std::atomic<uint64_t> g_frames{0};
+std::atomic<bool> g_textures{false};  // vise-textures runs
+std::atomic<uint8_t*> g_game{nullptr};  // the game's image, once the watcher found it
+std::filesystem::path g_textureDir;  // empty: no .dgtex files
 std::mutex g_logLock;
 std::wstring g_logPath;
 char g_last[512] = {};
 
-void logLine(const std::string& s) {
+// `summary`: also the line status() gives.
+void logLine(const std::string& s, bool summary = true) {
     std::lock_guard<std::mutex> l(g_logLock);
-    snprintf(g_last, sizeof g_last, "%s", s.c_str());
+    if (summary) snprintf(g_last, sizeof g_last, "%s", s.c_str());
     if (g_logPath.empty()) return;
     FILE* f = _wfopen(g_logPath.c_str(), L"a");
     if (!f) return;
@@ -69,6 +78,38 @@ std::wstring envW(const wchar_t* name) {
     return n && n < 1024 ? std::wstring(buf, n) : std::wstring();
 }
 
+void logNote(const std::string& s) { logLine(s, false); }
+
+// Whether the folder has a file for vise-textures.
+bool hasTextures(const std::filesystem::path& root) {
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+        if (_wcsicmp(it->path().extension().c_str(), L".dgtex") == 0) return true;
+    return false;
+}
+
+// As soon as the game's image is there: the textures go in with the game's own first DirectStorage call. The image is
+// the build the stream hook knows, 1.0.2.1.
+void startTextures(uint8_t* game) noexcept {
+    try {
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(game + reinterpret_cast<const IMAGE_DOS_HEADER*>(game)->e_lfanew);
+        vise_textures::TargetImage image;
+        image.available = true;
+        image.base = reinterpret_cast<uintptr_t>(game);
+        image.image_size = nt->OptionalHeader.SizeOfImage;
+        image.timestamp = nt->FileHeader.TimeDateStamp;
+        image.build = "1.0.2.1";
+        wchar_t exe[1024];
+        const DWORD n = GetModuleFileNameW(nullptr, exe, 1024);
+        const auto runner = std::filesystem::path(std::wstring(exe, n < 1024 ? n : 0)).parent_path();
+        vise_textures::start(runner, g_textureDir, image, true);
+        vise_textures::start(runner, g_textureDir, image);  // says why, when the first one did not start; nothing otherwise
+        g_textures = true;
+    } catch (...) {
+        logNote("textures: could not start");
+    }
+}
+
 void watcher() {
     // Polls for the game's RawStreamer from load on: the hook must be in before the game reads its archetypes.
     const auto t0 = std::chrono::steady_clock::now();
@@ -76,6 +117,10 @@ void watcher() {
         std::string detail;
         auto r = g_hook->install(g_index, &onEvent, nullptr, &detail);
         using R = vise_vfs::StreamHookInstallResult;
+        if (!g_game && r != R::GameImageNotFound) {
+            g_game = reinterpret_cast<uint8_t*>(vise_vfs::game_image_base());
+            if (g_game && !g_textureDir.empty()) startTextures(g_game);
+        }
         if (r == R::Installed || r == R::AlreadyInstalled) {
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
             logLine("stream: hooked " + std::to_string(ms) + " ms after load: " + detail);
@@ -117,7 +162,9 @@ void begin() {
     logLine("stream: " + std::to_string(st.file_count) + " files (" + std::to_string(st.total_bytes / 1024) + " KB) in " +
             root.string() + (st.skipped_long_paths ? ", " + std::to_string(st.skipped_long_paths) + " with too long a path left out" : "") +
             (st.skipped_symlinks ? ", " + std::to_string(st.skipped_symlinks) + " links left out" : ""));
-    if (!st.file_count) return;
+    const size_t lists = interiors::load(root, &logNote);
+    if (hasTextures(root)) g_textureDir = root;
+    if (!st.file_count && !lists && g_textureDir.empty()) return;
     g_hook->register_addons_at_next_mount();
     g_state = 1;
     std::thread(watcher).detach();
@@ -126,6 +173,15 @@ void begin() {
 }  // namespace
 
 int streamfiles::sync() {
+    if (g_textures) {
+        vise_textures::tick();
+        static std::vector<std::string> lines;
+        vise_textures::drain_logs(lines);
+        // Not the lines of single textures: hundreds of them, every start.
+        for (const auto& l : lines)
+            if (l.rfind("  ", 0) != 0 && l.find("of its data") == l.npos) logNote("textures: " + l);
+        lines.clear();
+    }
     const int s = g_state.load();
     if (s != 2) return s;
     const uint64_t f = g_frames.fetch_add(1) + 1;
@@ -144,6 +200,7 @@ int streamfiles::sync() {
                         " already loaded (kept the game's), " + std::to_string(r.failures) + " failed");
         }
     }
+    interiors::tick(g_game);
     return 2;
 }
 
@@ -193,6 +250,16 @@ int streamfiles::add(const char* dir, char* out, int outLen) {
         for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
             const auto rel = it->path().filename();
+            // Interiors and textures are read once, as the game starts.
+            const auto own = rel.extension().wstring();
+            if (_wcsicmp(own.c_str(), L".interior") == 0 || _wcsicmp(own.c_str(), L".dgtex") == 0) {
+                const auto was = std::filesystem::path(envW(L"VIMP_STREAM_DIR")) / std::filesystem::relative(it->path(), root, ec);
+                if (std::filesystem::is_regular_file(was, ec) && sameBytes(was, it->path())) continue;
+                const auto u8 = rel.u8string();
+                ++changed;
+                addTo(rejoinNames, std::string(reinterpret_cast<const char*>(u8.data()), u8.size()));
+                continue;
+            }
             std::string stem, ext;
             if (!vise_vfs::parse_stream_relative_path(rel, stem, ext) || vise_vfs::is_ignored_stream_file(stem, ext)) continue;
             const std::string name = stem + "." + ext;

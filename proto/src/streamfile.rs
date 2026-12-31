@@ -5,7 +5,8 @@
 //! streamed file's type is its extension. Taken here: every type the game has a store for (so it can load one),
 //! except its scripts. Left out: `zscript` (compiled game scripts: a server's scripts are its resources, which run
 //! in VI:MP's sandbox, not the game's script machine), the types the game names but has no store for (`zmf`, `zbd`,
-//! `zpd`, `zbs`, `zsd`, `zsc`, `zcs`, `zpl`, `znd`...), and nested archives (`rpf`).
+//! `zpd`, `zbs`, `zsd`, `zsc`, `zcs`, `zpl`, `znd`...), and nested archives (`rpf`). Two types are not the game's: the
+//! client reads them itself (client/interiors.cpp, client/third_party/vise_textures).
 
 /// Lower case, without the dot.
 pub const EXTENSIONS: &[&str] = &[
@@ -19,6 +20,8 @@ pub const EXTENSIONS: &[&str] = &[
     "zad", "zas", "zasd", "zascd", "zpm", "zpmd", "zmmd", "zrd", "zjd", "zfd", "zsmam", "mrf",
     // interface movies
     "gfx",
+    // not the game's: a list of an interior for the client's loader, and a texture to add (docs/MAPS.md, "Interiors")
+    "interior", "dgtex",
 ];
 
 /// The longest path of a file under `stream/`, and the longest file name: the game's own path buffer is 250 bytes,
@@ -85,6 +88,7 @@ mod tests {
         assert!(path_allowed("cars/adder+hi.ztd"));
         assert!(path_allowed("anim@heists.zcd"));
         assert!(path_allowed("ui/hud.gfx"));
+        assert!(path_allowed("station.interior") && path_allowed("textures/brick_ab.dgtex"));
         for bad in ["../x.zdr", "a/../x.zdr", "/x.zdr", "a//x.zdr", "x.dll", "x.asi", "x", ".zdr", "a\\b.zdr", "C:/x.zdr", "x.zdr.", "a b.zdr", "x.zscript", "x.zsc", "x.rpf", "pack.rpf/x.zdr."] {
             assert!(!path_allowed(bad), "{bad}");
         }

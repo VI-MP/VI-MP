@@ -21,6 +21,9 @@ enum class StreamHookInstallResult : uint8_t {
 
 [[nodiscard]] const char* stream_hook_result_name(StreamHookInstallResult r) noexcept;
 
+// VI:MP: where the game's image is, 0 when it is not there (yet) or is another build.
+[[nodiscard]] std::uintptr_t game_image_base() noexcept;
+
 // Runtime inline hook on GTA VI 1.0.2.1 `strPackfileManager::RegisterStreamingFile`
 // (RVA 0x0258E220, exact 16-byte position-independent prologue) paired with
 // `RawStreamer::sm_Instance` (RVA 0x07BC7FC0, collection 0).

@@ -174,6 +174,7 @@ What is taken is every file type GTA VI has a store for, by the extension its ow
 | Metadata | `zmt` `zdatb` `zldbmt` `zfc` `zlfc` |
 | Animation and movement | `zad` `zas` `zasd` `zascd` `zpm` `zpmd` `zmmd` `zrd` `zjd` `zfd` `zsmam` `mrf` |
 | Interface movies | `gfx` |
+| Read by the client, not by the game ([Interiors](#interiors-mlo)) | `interior` a list of an interior, `dgtex` a texture to add |
 
 Left out, and said in the server's log: game scripts (`zscript`; a server's scripts are its resources), nested
 archives (`.rpf`), the extensions the game names but cannot load (`zpl`, `znd`, `zsc`...), and anything else. Tested in
@@ -207,6 +208,72 @@ New models are only read while the game starts, so the files go before it opens:
 The launcher refuses to join, saying why, when the list holds a file it will not take (a type it does not know, a
 name that is not allowed, two files of one name): it never starts a game with part of a server's files.
 
+### Interiors (MLO)
+
+A server can stream an interior of its own: rooms, portals, doors, lights and collision, one the game itself knows
+the player is in. It works as in FiveM. Of an interior the game reads two things from its archive's table and not
+from the files: which collision it has, and where its map file streams in. Loose files have no table, so FiveM gives a
+resource's `_manifest.ymf` to the game's own functions. GTA VI has no such file; a small text file, `<name>.interior`,
+takes its place, and the client (`client/interiors.cpp`) gives it to the same functions of the game that take the table
+of an archive. Nothing of the game's is replaced.
+
+The resource's `stream/` folder holds:
+
+| File | What it is |
+|---|---|
+| `my_types.ztyp` | The interior's archetype (`CMloArchetypeDef`: rooms, portals, entity sets) and those of its models |
+| `my_room_map.zmap` | The placement: one instance of the interior |
+| `my_room.zmt` | The shape of its rooms, under the interior's name: the game finds it by that |
+| `my_room.zbn` | Its collision, in the interior's own coordinates |
+| `*.zft`, `*.zdr` | The models |
+| `my_room.interior` | The list below |
+| `*.dgtex` | Its own textures, if it has any |
+
+```
+interior 1
+map my_room_map
+name my_room
+world 1691811576
+flags 9
+outside 2
+id 17258592727235535
+near -6341.15 2991.25 -95.88
+far -6134.85 3197.75 109.06
+lo -6241.15 3091.25 4.12
+hi -6234.85 3097.75 9.06
+at -6238.0 3096.4 5.24
+rot 0 0 0 1
+types my_types
+solid my_room 0 -2.15 -4.15 -0.12 2.15 0.35 2.82
+```
+
+| Word | What it says |
+|---|---|
+| `interior` | The version of this list: 1 |
+| `map`, `name` | The `zmap` and the interior's archetype, without an extension |
+| `world`, `id` | As in the `zmap`: the hash of its world and the id of the interior's entity |
+| `flags` | 9: a map with nothing but an interior |
+| `outside` | How many portals lead outside |
+| `near`, `far` | The box the map streams in from: two corners, world coordinates |
+| `lo`, `hi` | The interior's box: two corners, world coordinates |
+| `at`, `rot` | Where it stands: position and quaternion (x y z w), as in the `zmap` |
+| `types` | An archetype file the map needs, one a line or several; up to 31 |
+| `solid` | A collision file, its kind (0; 1 for the detailed `hi@` one) and its box, in the interior's coordinates; up to 8 |
+
+A list with nothing but `types` keeps those archetype files loaded. Streamed models placed by one of the game's own
+maps (a changed `zmap` of a house) need it: no map of the game asks for a server's archetypes, and what the game does
+not know when a map comes in stays out for good. Their models and archetypes go in `stream/addon`.
+
+A `dgtex` is a texture of one's own, in the format of VISE's vise-textures (its `scripts/stream-texture` makes them;
+https://github.com/letilav0/VISE). The game finds textures in its own pools and not in streamed files, so each is
+added to a pool, or put in the place of one of the game's, as the game reads it. At most 4096 files and 2 GB together,
+which stay in memory while the game runs.
+
+What was added, and why something was not, is in `vimp_stream.log` (`interiors:` and `textures:`). Both are read once,
+as the game starts: a new or changed one waits for the next join, and the chat says so. Both are for game build
+1.0.2.1; on another the log says so and nothing is touched. A launcher older than this refuses to join a server that
+streams these two types, as it does with any type it does not know.
+
 ### Changing them while players are in
 
 Starting, stopping or restarting a resource with a `stream/` folder (`ensure`, `start`, `restart`, after `refresh` for
@@ -227,6 +294,7 @@ An archetype file (`ztyp`) of a new name is registered the same way, but the gam
 starts: if its models do not appear, join again. Older games, and games that started without streamed files (no hook
 in the game), are told nothing and get the new files at their next join.
 
-The streaming layer is VISE's vise-vfs (MIT, https://github.com/letilav0/VISE), in `client/third_party/vise_vfs`.
+The streaming layer is VISE's vise-vfs (MIT, https://github.com/letilav0/VISE), in `client/third_party/vise_vfs`; its
+vise-textures, in `client/third_party/vise_textures`, adds the textures.
 OpenVI (https://github.com/TheoBIET/OpenVI) reads the game's RPF9 archives and helps find the names and files to
 work from; files exported or made with any tool can go in `stream/`.
