@@ -1183,6 +1183,11 @@ mod platform {
     // The D3D11 device is free-threaded; the immediate context is not, and is only used under the Mutex around this.
     unsafe impl Send for CaptureState {}
 
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowRect(hwnd: isize, rect: *mut crate::nui::Rect) -> i32;
+    }
+
     /// Captures one window with Windows.Graphics.Capture into picture sections.
     pub struct Capture {
         _session: GraphicsCaptureSession,
@@ -1236,7 +1241,14 @@ mod platform {
                 let item: GraphicsCaptureItem = interop
                     .CreateForWindow(HWND(hwnd as *mut c_void))
                     .map_err(|e| format!("cannot capture the page window: {e}"))?;
-                let size = item.Size().map_err(|e| e.to_string())?;
+                let mut size = item.Size().map_err(|e| e.to_string())?;
+                if size.Width <= 0 || size.Height <= 0 {
+                    // Windows 10 reports 0x0 for a window off every monitor, and the pool refuses that size.
+                    let mut r = crate::nui::Rect::default();
+                    if GetWindowRect(hwnd, &mut r) != 0 {
+                        size = SizeInt32 { Width: r.right - r.left, Height: r.bottom - r.top };
+                    }
+                }
                 let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                     &rt_device,
                     DirectXPixelFormat::B8G8R8A8UIntNormalized,

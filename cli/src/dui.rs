@@ -208,6 +208,27 @@ struct Dui {
     mouse: Mouse,
 }
 
+/// Windows 10 refuses to capture a window already taken out of the taskbar (`ITaskbarList::DeleteTab`): there
+/// `CreateForWindow` fails with 0x80070057 (#916). Taken out after the capture started, its pictures keep coming.
+/// Seen on build 19045; Windows 11 (22000 and later) keeps the builder's way.
+fn hide_after_capture() -> bool {
+    #[repr(C)]
+    struct OsVersion {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        csd: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(v: *mut OsVersion) -> i32;
+    }
+    let mut v = OsVersion { size: std::mem::size_of::<OsVersion>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
+    unsafe { RtlGetVersion(&mut v) == 0 && v.build < 22000 }
+}
+
 /// The DUIs open, by the number vimp.dll gave each.
 pub struct Duis {
     open: HashMap<u32, Dui>,
@@ -294,6 +315,7 @@ impl Duis {
         let scale = fit(w, h, unsafe { GetSystemMetrics(SM_CXMAXTRACK) }, unsafe { GetSystemMetrics(SM_CYMAXTRACK) });
         let px = |n: u32| ((f64::from(n) * scale).round() as u32).max(1);
         let size = PhysicalSize::new(px(w), px(h));
+        let late_skip = self.pictures && hide_after_capture();
         let window = WindowBuilder::new()
             .with_title("VI:MP screen")
             .with_decorations(false)
@@ -301,13 +323,18 @@ impl Duis {
             .with_resizable(false)
             .with_focused(false)
             .with_focusable(false)
-            .with_skip_taskbar(true)
+            // On Windows 10 the window leaves the taskbar once its capture runs (below): see `hide_after_capture`.
+            .with_skip_taskbar(!late_skip)
             .with_undecorated_shadow(false)
             .with_visible(false)
             .with_position(PhysicalPosition::new(off_screen_x(), 0))
             .with_inner_size(size)
             .build(at)
             .map_err(|e| format!("cannot open its window: {e}"))?;
+        // tao drops a position that is on no monitor when it creates a window: move it off screen afterwards.
+        if late_skip {
+            window.set_outer_position(PhysicalPosition::new(off_screen_x(), 0));
+        }
         click_through(&window, true);
         set_no_activate(window.hwnd() as isize, true);
 
@@ -402,6 +429,14 @@ impl Duis {
             )
             .map_err(|e| format!("cannot capture its picture: {e}"))?;
             capture = Some(c);
+            if late_skip {
+                use tao::platform::windows::WindowExtWindows;
+                // Its pictures already come: a button left in the taskbar is no reason to lose the DUI. tao takes the
+                // window out again when Explorer restarts.
+                if let Err(e) = window.set_skip_taskbar(true) {
+                    eprintln!("vimp nui: a DUI window stays in the taskbar: {e}");
+                }
+            }
         }
         Ok(Dui {
             window,
