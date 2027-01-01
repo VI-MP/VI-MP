@@ -329,6 +329,8 @@ jobs:
           if ($LASTEXITCODE) { throw "Client idle camera API test failed" }
           & "build/client/Release/scripts_test.exe" --game-event-test
           if ($LASTEXITCODE) { throw "Client gameEventTriggered test failed" }
+          & "build/client/Release/scripts_test.exe" --rope-test
+          if ($LASTEXITCODE) { throw "Client rope API test failed" }
 
       # To try a pull request's client in the game before it is merged. Not a release, and gone after 3 days.
       - uses: actions/upload-artifact@v4

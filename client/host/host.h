@@ -32,6 +32,7 @@ void waitScript(DWORD ms);
 void beginNative(uint64_t id);
 void pushCell(uint64_t cell);
 uint64_t* runNative();
+int nativeLastFault();             // the exception code of the last runNative, 0 when it returned
 // TRUE when the id was found in the running game.
 BOOL hasNative(uint64_t id);
 

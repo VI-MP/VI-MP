@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "host.h"
 #include "internal.h"
 #include "invoke.h"
 
