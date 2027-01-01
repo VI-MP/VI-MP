@@ -277,7 +277,8 @@ inline void add_bytes_saturating(std::uintmax_t& total, std::uintmax_t delta) no
         ext.remove_prefix(1u);
     }
     const std::string ext_lower = stream_detail::to_lower_ascii(ext);
-    if (ext_lower == "txt" || ext_lower == "md" || ext_lower == "ini") {
+    // VI:MP: .interior and .dgtex are read by our interior loader (client/interiors.cpp) and vise-textures, not by the game.
+    if (ext_lower == "txt" || ext_lower == "md" || ext_lower == "ini" || ext_lower == "interior" || ext_lower == "dgtex") {
         return true;
     }
     const std::string stem_lower = stream_detail::to_lower_ascii(stem);

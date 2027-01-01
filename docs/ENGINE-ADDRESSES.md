@@ -1154,3 +1154,52 @@ signature mismatch or SEH fault leaves the cinematic contexts untouched.
 | Where | What it is | Status |
 |---|---|---|
 | byte at `entity + 0xFA` of a vehicle in the vehicle pool | What kind of vehicle it is: 12, 13 and 14 are the cars of a train. The handlers of `GET_TRAIN_CAR`, `SET_TRAIN_SPEED`, `SET_MISSION_TRAIN_COORDS` and `SET_TRAIN_STOPS_FOR_STATIONS` check it that way before they do anything. Only read, guarded, and only on build `1794606036` | source: read in the exe, build 1.0.2.1 |
+
+## Interiors (`client/interiors.cpp`)
+
+Gives the game a server's own interiors by the functions that take the table of an archive (docs/MAPS.md, "Interiors").
+Called on the script thread, each call guarded; one signature that differs turns the loader off, and so does a fault.
+Found by reading the exe; status *seen* on 2027-01-01 under VODKA with 19 interiors.
+
+| RVA | Name in the client | What it is | Signature in 1.0.2.1 |
+|---|---|---|---|
+| `0x03E5CA90` | `solidBox` | `void (u64 name, const float box[6] + u8 kind)`: the box of a collision file, by name | `48 83 EC 48 44 8B 15 9D 73 C7 06 4C 8B 0D 8E 73` |
+| `0x03E5C570` | `solids` | `void (u64 interior, const {u32 offset, u32 count, u64 names[]}*)`: which collision files an interior has | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48` |
+| `0x03E5CB50` | `map` | `void (const MapRecord*, const u32* places)`: a map file: its boxes, flags and the archetype files it needs | `41 57 41 56 56 57 53 48 83 EC 70 4C 8B 01 44 8B` |
+| `0x01717990` | `placed` | `void (u32 count, const PlacedRecord*)`: an interior placed by a map | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 58` |
+| `0x01702E30` | `make` | `void ()`: makes the placed interiors it was told of | `41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC B8` |
+| `0x055B0430` | `proxy` | `void* (u32 map)`: the interior a map places, or null; its collision at `+0xA4` | `41 57 41 56 56 57 55 53 48 8B 15 89 72 8A 04 44` |
+| `0x01744930` | `solidify` | `void (u32 which)`: gives every interior without one its own copy of its collision, at its place; `~0` refreshes no loaded one | `41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC A8` |
+| `0x054832E0` | `streamBox` | `void (void* boxes, u32 map, const float near[8], const float far[8])`: where a map file streams in; empty boxes keep one the game refused from loading | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 78` |
+| `0x04EFC9F0` | `archive` | `void* (void* archives, u32 0)`: the archive of loose files (vtable `0x0631CDD0`; `+0x2B8` name of a file, `+0x2C0` its type) | `48 83 EC 28 E8 37 00 00 00 48 85 C0 74 26 48 8B` |
+| `0x04DA24A0` | `slot` | `u8* (void* store, u32 index)`: the record of a file in a store; `+0xC` bit 0: always loaded | `89 D0 25 FF FF 3F 00 3D FF FF 3F 00 74 26 48 8B` |
+| `0x01A24810` | `keep` | `void (out, const u32* index, const u32* file, const u16* flags)`: holds a file loaded | `41 56 56 57 53 48 83 EC 28 49 89 CE 48 89 D3 4C` |
+| `0x0258E220` | `register` | `void (u32* index, u32 file)`: `RegisterStreamingFile`, which the stream hook sits on: entered past its first 12 bytes, checked from the 13th | `48 83 EC 48 49 89 CE 48 8B 0D F6 68 34 07 89 D6 E8 AF E7 96 02 48 89 C7 48 8B 00 89 F2 48 89 F9` |
+
+| RVA | What it is |
+|---|---|
+| `0x0A0242C0`, `0x0A0242C8`, `0x0A0242B0`; store `0x0A024230` | Map files by 64-bit name: buckets, their number, entries (name, slot, next). Of a store: `+0x8` first file, `+0xC` its number, `+0x38` records, `+0x40` their size, `+0x58` the free slot (`0xFFFFFFFE`: full) |
+| `0x0AAD3E30`, `0x0AAD3E38`, `0x0AAD3E20`; store `0x0AAD3DA0` | The same for collision files |
+| `0x07C21B58`, `0x07C21B60`, `0x07C21B48`; store `0x07C21AC8` | The same for archetype files, by 32-bit name |
+| `0x0ABCC548`, `0x0ABCC550`, `0x0ABCC538` | The shapes of rooms (`zmt`) by 32-bit name (only read) |
+| `0x0A0242F8` | The boxes map files stream in from |
+| `0x098D4B30` | Pointer to the archives |
+
+A new `.zmap` or `.zbn` (types 73 and 6) is entered in the game's list of its kind first; the stream hook does that for
+the other types. An archetype file's mark "always loaded" is taken off while `map` runs, because a map leaves marked
+files out of what it needs, and one that needs none gets no interior (`0x0124D761`).
+
+## Textures added to the game's pools (`client/third_party/vise_textures`)
+
+VISE's vise-textures, for a server's `.dgtex` files. The build is checked by its timestamp and size first. It answers
+the game's DirectStorage reads of a texture pool from memory, so no file of the game is changed. Status *seen* on
+2027-01-01 under VODKA with 397 textures.
+
+| RVA | What it is | Check |
+|---|---|---|
+| `0x06793FB8` | The game's import of `DStorageGetFactory`: ours for the first call, then put back. The factory's `OpenFile` (slot 4) and `CreateQueue` (slot 10) and the queue's `EnqueueRequest` (slot 3) stay hooked | readable, points at code |
+| `0x04F66960` | `const void* (u64 key)`: a texture by its key | its first 23 bytes, or a jump of another mod's hook on the first 5 |
+| `0x002EAEB0` | `void (u32* handle, const {u64* keys, u32 count}*, u8, u8, u8)`: asks for the smallest mips of textures | `41 56 56 57 55 53 48 83` |
+| `0x04E3EE00` | `bool (u32 handle)`: whether they are in | `48 8B 05 C1 D4 A8 04 48` |
+| `0x04E3AF50` | `void (u32* handle)`: lets them go | `56 48 83 EC 20 8B 11 4C` |
+| `0x098CC208`, `0x098CC210`, `0x098D26A0`, `0x098CC258`, `0x098CC2C8`, `0x098CC2D8` | The pools and the queue of those requests: only read, to see that there is room | not null |

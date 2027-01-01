@@ -253,10 +253,14 @@ add_executable(map_catalog_test map_catalog_test.cpp)
 target_compile_features(map_catalog_test PRIVATE cxx_std_20)
 target_compile_options(map_catalog_test PRIVATE /W4 /EHsc /utf-8)
 # The server's streamed files (stream/ folders of resources), C++20 as VISE's code. hook_memory is in map_categories.
-add_library(vimp_stream STATIC vimp_stream.cpp "${VISE_VFS_DIR}/stream_hook.cpp")
+# Beside them the interior loader (interiors.cpp) and VISE's vise-textures, MIT, which adds the server's textures.
+set(VISE_TEXTURES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vise_textures")
+set(VISE_TEXTURES_PLAN "${VISE_TEXTURES_DIR}/dgtex.cpp" "${VISE_TEXTURES_DIR}/planner.cpp" "${VISE_TEXTURES_DIR}/pool_io.cpp")
+add_library(vimp_stream STATIC vimp_stream.cpp interiors.cpp "${VISE_VFS_DIR}/stream_hook.cpp" ${VISE_TEXTURES_PLAN}
+            "${VISE_TEXTURES_DIR}/runner_files.cpp" "${VISE_TEXTURES_DIR}/runtime.cpp")
 target_link_libraries(vimp_stream PRIVATE map_categories)
 target_link_libraries(vimp PRIVATE vimp_stream)
-target_include_directories(vimp_stream PRIVATE "${VISE_VFS_DIR}" "${VISE_VFS_DIR}/include")
+target_include_directories(vimp_stream PRIVATE "${VISE_VFS_DIR}" "${VISE_VFS_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 target_compile_definitions(vimp_stream PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_features(vimp_stream PRIVATE cxx_std_20)
 target_compile_options(vimp_stream PRIVATE /W4 /permissive- /EHsc /utf-8)
@@ -338,6 +342,18 @@ target_compile_options(signtext_test PRIVATE /W4 /EHsc /utf-8)
 # mapper_test: mapper.h (map files of resources: .rmp and IMZ, props made and removed by distance), no game.
 add_executable(mapper_test mapper_test.cpp)
 target_compile_options(mapper_test PRIVATE /W4 /EHsc /utf-8)
+
+# interiors_test: interiors.cpp (.interior files, and what the game's functions are given for one) on a stand-in for the
+# game's image, no game.
+add_executable(interiors_test interiors_test.cpp)
+target_compile_features(interiors_test PRIVATE cxx_std_20)
+target_compile_options(interiors_test PRIVATE /W4 /EHsc /utf-8)
+
+# vise_textures_test: VISE's own tests of the texture files and of the pools made with them, no game.
+add_executable(vise_textures_test third_party/vise_textures/texture_tests.cpp ${VISE_TEXTURES_PLAN})
+target_compile_features(vise_textures_test PRIVATE cxx_std_20)
+target_compile_definitions(vise_textures_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(vise_textures_test PRIVATE /W4 /permissive- /EHsc /utf-8)
 
 # Standalone inspection of authored RMP layouts: no GTA, hooks or asset archives.
 add_executable(map_preview EXCLUDE_FROM_ALL ../tools/map_preview.cpp)
