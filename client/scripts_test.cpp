@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -51,6 +52,25 @@ uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
 float g_fuelLevel = 15.0f;
 int g_fuelWrites = 0;
 uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (its first half)
+uint8_t g_ropeSpec[0x100], g_ropeEnds[0x30 + 2 * 0xE0];  // what the last _ROPE_CREATE was given
+int g_ropesMade = 0, g_ropesRemoved = 0, g_ropesReleased = 0;
+int g_ropeCalls = 0, g_ropeDeletes = 0, g_ropesUnknown = 0;  // all four; _ROPE_DELETE alone; for a rope that is not there
+bool g_ropeRefused = false, g_ropeAligned = true;
+std::set<uint64_t> g_ropesLive, g_ropesLoose;  // by the first half of their identity; loose: the first end was let go
+uint64_t g_ropeYes = 0;               // what _ROPE_IS_BROKEN and _IS_ROPE_INTERSECTING_SEGMENT leave in their cell
+uint64_t g_missingNative = 0;         // hasNative says no to this one
+uint64_t g_faultNative = 0;           // this one raises an exception in the game: zeros, and a fault code
+uint64_t g_zeroNative = 0;            // the host does not run this one (off the script fiber): zeros, and no fault
+int g_nativeFault = 0;
+constexpr uint64_t kRopeCreate = 0x30732038B243CD3Bull, kRopeDelete = 0xCF5F787E2ABF6876ull;
+constexpr uint64_t kRopeAttached = 0x735F65F2E91F7748ull, kRopeRelease = 0x1DB5772CAD83C547ull;
+constexpr uint64_t kRopeBroken = 0x54AFC416209EDBECull, kRopeCrosses = 0x3F58ACB10483A19Dull, kRopeReleaseEnd = 0x32616B30FE2E8248ull;
+constexpr uint64_t kRopeBreak = 0x22EEEF23623D1351ull;
+std::set<uint64_t> g_ropesCut;        // _ROPE_BREAK was called on these
+uint8_t g_ropeCutAt[0x18];            // where, for the last one
+int g_ropeCuts = 0;
+bool g_ropeCutRefused = false;
+std::vector<std::vector<uint64_t>> g_ropeAsked;  // every cell those three were given, after their id
 std::vector<uint64_t> g_modelArgs;    // IS_MODEL_A_VEHICLE sees one hash cell per call
 }  // namespace
 
@@ -64,6 +84,19 @@ void vimp::host::pushCell(uint64_t v) {
 }
 uint64_t* vimp::host::runNative() {
     memset(g_cells, 0, sizeof g_cells);
+    g_nativeFault = 0;
+    if (g_nativeId == kRopeCreate || g_nativeId == kRopeDelete || g_nativeId == kRopeAttached || g_nativeId == kRopeRelease) ++g_ropeCalls;
+    if (g_nativeId == kRopeBroken || g_nativeId == kRopeCrosses || g_nativeId == kRopeReleaseEnd) {
+        g_ropeAsked.push_back({g_nativeId});
+        g_ropeAsked.back().insert(g_ropeAsked.back().end(), g_pushed, g_pushed + g_pushedN);
+    }
+    if (g_nativeId == kRopeDelete) ++g_ropeDeletes;
+    if (g_nativeId == kRopeBreak) ++g_ropeCuts;
+    if (g_nativeId == g_faultNative) {
+        g_nativeFault = static_cast<int>(0xC0000005);
+        return g_cells;
+    }
+    if (g_nativeId == g_zeroNative) return g_cells;
     if (g_nativeId == 0x6471F11FF69D8A77ull) {  // PLAYER_PED_ID
         g_cells[0] = 0x1111;
         g_cells[1] = 0x2222;
@@ -81,6 +114,45 @@ uint64_t* vimp::host::runNative() {
         }
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
         g_cells[0] = !g_goneEntity || g_pushed[0] != g_goneEntity;
+    } else if (g_nativeId == kRopeCreate && g_pushedN == 1) {
+        uint64_t ends;
+        memcpy(g_ropeSpec, reinterpret_cast<void*>(g_pushed[0]), sizeof g_ropeSpec);
+        memcpy(&ends, g_ropeSpec + 8, sizeof ends);
+        g_ropeAligned = g_ropeAligned && !(g_pushed[0] & 15) && !((ends - 8) & 15);
+        memcpy(g_ropeEnds, reinterpret_cast<void*>(ends - 8), sizeof g_ropeEnds);
+        if (!g_ropeRefused) {
+            g_cells[0] = 0x9000 + static_cast<uint64_t>(++g_ropesMade);
+            g_cells[1] = 3;
+            g_ropesLive.insert(g_cells[0]);
+        }
+    } else if (g_nativeId == kRopeDelete && g_pushedN == 1) {
+        uint64_t* at = reinterpret_cast<uint64_t*>(g_pushed[0]);
+        g_ropeAligned = g_ropeAligned && !(g_pushed[0] & 15);
+        if (at[1] == 3 && g_ropesLive.erase(at[0])) ++g_ropesRemoved;
+        else ++g_ropesUnknown;
+        at[0] = at[1] = 0;
+    } else if (g_nativeId == kRopeAttached && g_pushedN == 4) {
+        const bool first = g_pushed[2] == 0x1111 && g_pushed[3] == 0x2222, second = g_pushed[2] == 0x5001 && g_pushed[3] == 7;
+        g_cells[0] = g_pushed[1] == 3 && g_ropesLive.count(g_pushed[0]) && (second || (first && !g_ropesLoose.count(g_pushed[0])));
+    } else if (g_nativeId == kRopeRelease && g_pushedN == 4) {
+        if (g_pushed[1] == 3 && g_ropesLive.count(g_pushed[0]) && g_pushed[2] == 0x1111 && g_pushed[3] == 0x2222) {
+            g_ropesLoose.insert(g_pushed[0]);
+            ++g_ropesReleased;
+        }
+    } else if (g_nativeId == kRopeBreak && g_pushedN == 3) {
+        g_ropeAligned = g_ropeAligned && !(g_pushed[2] & 15);
+        memcpy(g_ropeCutAt, reinterpret_cast<void*>(g_pushed[2]), sizeof g_ropeCutAt);
+        if (!g_ropesLive.count(g_pushed[0]) || g_pushed[1] != 3) {
+            ++g_ropesUnknown;
+        } else if (!g_ropeCutRefused) {
+            g_ropesCut.insert(g_pushed[0]);
+            g_cells[0] = 0x9000 + static_cast<uint64_t>(++g_ropesMade);
+            g_cells[1] = 3;
+            g_ropesLive.insert(g_cells[0]);
+            g_ropesCut.insert(g_cells[0]);  // as in the game
+        }
+    } else if (g_nativeId == kRopeBroken || g_nativeId == kRopeCrosses) {
+        g_cells[0] = g_nativeId == kRopeBroken && g_ropesCut.count(g_pushed[0]) ? 1 : g_ropeYes;
     } else if (g_nativeId == 0xD21824F5CAB09D98ull && g_pushedN == 1) {  // IS_MODEL_A_VEHICLE
         g_modelArgs.push_back(g_pushed[0]);
     } else if (g_nativeId == 0x6DEF2C9A2589560Cull && g_pushedN == 2) {  // GET_ENTITY_MODEL
@@ -143,7 +215,8 @@ uint64_t* vimp::host::runNative() {
     }
     return g_cells;
 }
-BOOL vimp::host::hasNative(uint64_t) { return TRUE; }
+BOOL vimp::host::hasNative(uint64_t id) { return id != g_missingNative; }
+int vimp::host::nativeLastFault() { return g_nativeFault; }
 // SetGameKeyboardBlocked asks the host to block the game's keys each frame; nothing to block here.
 void vimp::host::blockInput(uint32_t) {}
 BOOL vimp::host::readPads(PadState*) { return FALSE; }
@@ -1462,6 +1535,383 @@ int markerTest() {
     return g_errors ? 1 : 0;
 }
 
+void stopTestResource(const std::string& name) {
+    scripts::onBlob(5, std::vector<uint8_t>(name.begin(), name.end()));
+}
+
+// CreateRope: what the game is given, what is refused before it, what a call that fails leaves, and that a stopped
+// resource leaves no rope. What the game does with the descriptor is not tested here: the natives are stubs.
+int ropeTest() {
+    static int failedRemovals = 0;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "failed to remove a rope")) ++failedRemovals;
+    };
+    scripts::init(env, ".");
+    auto expect = [](bool ok, const char* what) {
+        if (ok) return;
+        std::printf("FAIL: %s\n", what);
+        ++g_errors;
+    };
+    const std::string common = R"lua(
+        me = PlayerPedId()
+        _, other = GetEntityPlayerIsFreeAimingAt(PlayerId())
+        assert(other ~= 0 and other ~= me)
+        function bad(want, ...)
+            local r, why = CreateRope(...)
+            assert(r == false and why == want, tostring(r) .. ' ' .. tostring(why) .. ' for ' .. want)
+        end
+        function tie(...) return CreateRope(me, 0, 0, 0, other, 0, 0, 0, 5, ...) end
+        function badTie(want, ...) bad(want, me, 0, 0, 0, other, 0, 0, 0, 5, ...) end
+    )lua";
+    startTestResource("ropes", common + R"lua(
+        local nan, inf = 0/0, 1/0
+        bad('bad argument')
+        bad('bad argument', me, 0, 0, 0, me, 0, 0, 0, 5)
+        for _, e in ipairs({'x', tostring(me), 1.5, true, {}}) do
+            bad('bad argument', e, 0, 0, 0, other, 0, 0, 0, 5)
+            bad('bad argument', me, 0, 0, 0, e, 0, 0, 0, 5)
+        end
+        for _, v in ipairs({nan, inf, -inf, 50.001, -50.001, '1', true}) do
+            for at = 1, 6 do
+                local p = {0, 0, 0, 0, 0, 0}
+                p[at] = v
+                bad('bad argument', me, p[1], p[2], p[3], other, p[4], p[5], p[6], 5)
+            end
+        end
+        for _, v in ipairs({0, -1, 0.199, 30.001, nan, inf, -inf, '5', true}) do
+            bad('bad argument', me, 0, 0, 0, other, 0, 0, 0, v)
+        end
+        bad('bad argument', me, 0, 0, 0, other, 0, 0, 0)
+        for _, v in ipairs({-0.001, 1.001, nan, inf, '1', true}) do
+            badTie('bad argument', v)
+            badTie('bad argument', nil, v)
+            badTie('bad argument', nil, nil, v)
+        end
+        for _, v in ipairs({0, 0x100000000, 0x1AE435F73, -0x80000001, math.mininteger, math.maxinteger, 1.5, 'x', '1', true}) do
+            badTie('bad argument', 0, 0, 0, v)
+        end
+        bad('no entity', me, 0, 0, 0, 987654, 0, 0, 0, 5)
+        bad('no entity', 0, 0, 0, 0, other, 0, 0, 0, 5)
+        for _, h in ipairs({1, 0, -1, 'x', '1', 1.5, nan, inf, 0x100000001, math.mininteger, true}) do
+            assert(DeleteRope(h) == false and IsRopeAttached(h, me) == false and ReleaseRopeEntity(h, me) == false)
+        end
+        assert(DeleteRope() == false and IsRopeAttached() == false and ReleaseRopeEntity() == false)
+        p, q = vector3(1.5, -2.5, 3.5), vector3(-4.0, 5.0, -6.0)
+        for _, h in ipairs({1, 0, -1, 'x', '1', 1.5, nan, inf, 0x100000001, math.mininteger, true}) do
+            assert(IsRopeBroken(h) == false and ReleaseRopeFromEnd(h, 0) == false and IsRopeIntersectingSegment(h, p, q) == false)
+        end
+        assert(IsRopeBroken() == false and ReleaseRopeFromEnd() == false and IsRopeIntersectingSegment() == false)
+        function badCut(want, ...)
+            local r, why = BreakRope(...)
+            assert(r == false and why == want, tostring(r) .. ' ' .. tostring(why) .. ' for ' .. want)
+        end
+        for _, h in ipairs({1, 0, -1, 'x', '1', 1.5, nan, inf, 0x100000001, math.mininteger, true}) do
+            badCut('bad argument', h, 1.0)
+        end
+        badCut('bad argument')
+        RegisterCommand('wrongCut', function()
+            for _, d in ipairs({0, -1, 0.099, 4.901, 5, 6, nan, inf, -inf, '1', true, {}}) do badCut('bad argument', last, d) end
+            badCut('bad argument', last)
+        end, false)
+        RegisterCommand('noCut', function() badCut('refused', last, 2.0) end, false)
+        RegisterCommand('cut', function()
+            piece = BreakRope(last, 2)
+            assert(math.type(piece) == 'integer' and piece ~= last, tostring(piece))
+            assert(IsRopeBroken(last) == true and IsRopeBroken(piece) == true)
+            badCut('bad argument', last, 2)  -- 2 m are left of the first, 3 m of the second
+            badCut('bad argument', piece, 3)
+        end, false)
+        RegisterCommand('cutPiece', function() third = assert(BreakRope(piece, 2.9)) assert(DeleteRope(third) == true) end, false)
+        RegisterCommand('dropOld', function() assert(DeleteRope(last) and not IsRopeBroken(last) and DeleteRope(piece)) end, false)
+        RegisterCommand('dropNew', function() assert(DeleteRope(piece) and IsRopeBroken(last) and DeleteRope(last)) end, false)
+        RegisterCommand('fullCut', function() badCut('too many', 1 + last, 2.0) end, false)
+        RegisterCommand('refused', function() badTie('refused') end, false)
+        RegisterCommand('gone', function() badTie('no entity') end, false)
+        RegisterCommand('tie', function()
+            local a = CreateRope(me, 0.5, -0.25, 0.75, other, 1.0, 2.0, 3.0, 4.5)
+            assert(a == 1, tostring(a))
+            assert(IsRopeAttached(a, me) == true and IsRopeAttached(a, other) == true)
+            for _, h in ipairs({0x100000000 + a, a - 0x100000000, tostring(a), a + 0.5}) do
+                assert(IsRopeAttached(h, me) == false and ReleaseRopeEntity(h, me) == false and DeleteRope(h) == false)
+            end
+            assert(IsRopeAttached(a, tostring(me)) == false and IsRopeAttached(a, 987654) == false and IsRopeAttached(a) == false)
+            assert(ReleaseRopeEntity(a, me) == true)
+            assert(IsRopeAttached(a, me) == false and ReleaseRopeEntity(a, me) == false and IsRopeAttached(a, other) == true)
+            assert(DeleteRope(a) == true and DeleteRope(a) == false and IsRopeAttached(a, other) == false)
+        end, false)
+        RegisterCommand('edges', function()
+            local low = CreateRope(me, -50, -50, -50, other, -50, -50, -50, 0.2, 0, 0, 0, -1)
+            local high = CreateRope(me, 50, 50, 50, other, 50, 50, 50, 30, 1, 1, 1, 0xFFFFFFFF)
+            assert(low and high and DeleteRope(low) and DeleteRope(high))
+        end, false)
+        RegisterCommand('colour', function() assert(DeleteRope(tie(nil, 0.5))) end, false)
+        RegisterCommand('type', function() assert(DeleteRope(tie(nil, nil, nil, -0x80000000))) end, false)
+        RegisterCommand('make', function() last = assert(tie()) end, false)
+        RegisterCommand('unmake', function() assert(DeleteRope(last) == true and DeleteRope(last) == false) end, false)
+        RegisterCommand('silent', function()
+            assert(IsRopeAttached(last, me) == false and ReleaseRopeEntity(last, me) == false)
+        end, false)
+        RegisterCommand('letgo', function() assert(ReleaseRopeEntity(last, me) == true) end, false)
+        RegisterCommand('wrong', function()
+            for _, e in ipairs({-1, 2, 0x100000000, 0x100000001, 0.5, nan, inf, '0', '1', true, {}}) do
+                assert(ReleaseRopeFromEnd(last, e) == false, tostring(e))
+            end
+            assert(ReleaseRopeFromEnd(last) == false)
+            for _, v in ipairs({nan, inf, -inf, 1e300, 100001.0, -100001.0}) do
+                for at = 1, 3 do
+                    local c = {0.0, 0.0, 0.0}
+                    c[at] = v
+                    local w = vector3(c[1], c[2], c[3])
+                    assert(IsRopeIntersectingSegment(last, w, q) == false and IsRopeIntersectingSegment(last, p, w) == false)
+                end
+            end
+            for _, w in ipairs({1, 'x', true, {}, {1.0, 2.0, 3.0}, vector2(1.0, 2.0), vector4(1.0, 2.0, 3.0, 4.0)}) do
+                assert(IsRopeIntersectingSegment(last, w, q) == false and IsRopeIntersectingSegment(last, p, w) == false)
+            end
+            assert(IsRopeIntersectingSegment(last, p) == false and IsRopeIntersectingSegment(last, 1.0, 2.0, 3.0) == false)
+        end, false)
+        RegisterCommand('ask', function()
+            local b, c, d = IsRopeBroken(last), IsRopeIntersectingSegment(last, p, q), IsRopeIntersectingSegment(last, p, p)
+            asked = (b and 1 or 0) + (c and 2 or 0) + (d and 4 or 0)
+            assert(type(b) == 'boolean' and type(c) == 'boolean')
+        end, false)
+        RegisterCommand('yes', function() assert(asked == 7, tostring(asked)) end, false)
+        RegisterCommand('no', function() assert(asked == 0, tostring(asked)) end, false)
+        RegisterCommand('crossesOnly', function() assert(asked == 6, tostring(asked)) end, false)
+        RegisterCommand('brokenOnly', function() assert(asked == 1, tostring(asked)) end, false)
+        RegisterCommand('ends', function() assert(ReleaseRopeFromEnd(last, 0) == true and ReleaseRopeFromEnd(last, 1) == true) end, false)
+        RegisterCommand('noends', function() assert(ReleaseRopeFromEnd(last, 0) == false) end, false)
+        RegisterCommand('fill', function()
+            for _ = 1, 16 do assert(tie()) end
+            badTie('too many')
+            bad('too many')  -- asked before the arguments
+        end, false)
+    )lua");
+    expect(g_ropeCalls == 0, "nothing refused reaches the game's ropes");
+
+    // Refused by the game, by the host, by a build without one of the natives, and by an exception in the game.
+    g_ropeRefused = true;
+    scripts::command("refused");
+    g_ropeRefused = false;
+    g_zeroNative = kRopeCreate;
+    scripts::command("refused");
+    g_zeroNative = 0;
+    g_faultNative = kRopeCreate;
+    scripts::command("refused");
+    g_faultNative = 0;
+    const int before = g_ropeCalls;
+    for (uint64_t id : {kRopeCreate, kRopeDelete, kRopeAttached, kRopeRelease}) {
+        g_missingNative = id;
+        scripts::command("refused");
+    }
+    g_missingNative = 0;
+    g_goneEntity = 0x5001;
+    scripts::command("gone");
+    g_goneEntity = 0;
+    g_zeroNative = 0xD1F0E9882BD42914ull;
+    scripts::command("gone");
+    g_zeroNative = 0;
+    expect(g_ropeCalls == before && g_ropesMade == 0, "no call without all four natives, nor to an entity that is gone");
+
+    scripts::command("tie");
+    expect(g_ropesMade == 1 && g_ropesRemoved == 1, "one made, one removed, and no handle used up by a refusal");
+    expect(g_ropesReleased == 1, "let go once, and only the end that is held");
+    auto number = [](const uint8_t* from, size_t at) { float v; memcpy(&v, from + at, sizeof v); return v; };
+    auto whole = [](const uint8_t* from, size_t at) { uint32_t v; memcpy(&v, from + at, sizeof v); return v; };
+    auto wide = [](const uint8_t* from, size_t at) { uint64_t v; memcpy(&v, from + at, sizeof v); return v; };
+    expect(g_ropeSpec[0] == 1 && whole(g_ropeSpec, 4) == 0xAE435F73u && g_ropeSpec[0x10] == 1 && number(g_ropeSpec, 0x14) == 4.5f, "type and length");
+    expect(g_ropeSpec[0x30] == 1 && number(g_ropeSpec, 0x40) == 0.12f && number(g_ropeSpec, 0x4C) == 1.0f, "colour");
+    expect(whole(g_ropeEnds, 0x10) == 2 && whole(g_ropeEnds, 0x18) == 0xE0, "two attachments");
+    const uint8_t *one = g_ropeEnds + 0x30, *two = one + 0xE0;
+    expect(wide(one, 0x80) == 0x1111 && wide(one, 0x88) == 0x2222 && one[0xA0] == 1 && one[0xD0] == 1, "the first entity");
+    expect(number(one, 0xB0) == 0.5f && number(one, 0xB4) == -0.25f && number(one, 0xB8) == 0.75f, "where on it");
+    expect(wide(two, 0x80) == 0x5001 && wide(two, 0x88) == 7 && number(two, 0xB0) == 1.0f && number(two, 0xB8) == 3.0f, "the second");
+
+    scripts::command("edges");
+    expect(whole(g_ropeSpec, 4) == 0xFFFFFFFFu && number(g_ropeSpec, 0x14) == 30.0f && number(two, 0xB8) == 50.0f, "the limits are allowed");
+    scripts::command("colour");
+    expect(number(g_ropeSpec, 0x40) == 0.12f && number(g_ropeSpec, 0x44) == 0.5f && number(g_ropeSpec, 0x48) == 0.12f, "each colour has its default");
+    scripts::command("type");
+    expect(whole(g_ropeSpec, 4) == 0x80000000u, "a signed hash is the same type");
+    expect(g_ropesLive.empty(), "none left so far");
+
+    // The three that a rope can do without: what reaches the game, and what its answers become.
+    expect(g_ropeAsked.empty(), "no question about a rope that is not there");
+    for (uint64_t id : {kRopeBroken, kRopeCrosses, kRopeReleaseEnd}) {
+        g_missingNative = id;
+        scripts::command("make");  // made all the same
+        scripts::command("unmake");
+    }
+    g_missingNative = 0;
+    scripts::command("make");
+    scripts::command("wrong");
+    expect(g_ropeAsked.empty(), "a wrong end or point does not reach the game");
+    g_ropeYes = 1;
+    scripts::command("ask");
+    scripts::command("yes");
+    const uint64_t ropeA = *g_ropesLive.begin();
+    auto cell = [](float low, float high) { uint64_t v; const float f[2] = {low, high}; memcpy(&v, f, sizeof v); return v; };
+    const uint64_t from[2] = {cell(1.5f, -2.5f), cell(3.5f, 0)}, to[2] = {cell(-4.0f, 5.0f), cell(-6.0f, 0)};
+    expect(g_ropeAsked.size() == 3 && g_ropeAsked[0] == std::vector<uint64_t>{kRopeBroken, ropeA, 3}, "the rope, in two cells");
+    expect(g_ropeAsked.size() == 3 && g_ropeAsked[1] == std::vector<uint64_t>{kRopeCrosses, ropeA, 3, from[0], from[1], to[0], to[1]}, "six cells for a segment");
+    expect(g_ropeAsked.size() == 3 && g_ropeAsked[2] == std::vector<uint64_t>{kRopeCrosses, ropeA, 3, from[0], from[1], from[0], from[1]}, "a segment of no length is asked too");
+    g_ropeYes = 0xFFFFFF00;  // a BOOL is its low byte
+    scripts::command("ask");
+    scripts::command("no");
+    g_ropeYes = 1;
+    g_ropeAsked.clear();
+    scripts::command("ends");
+    expect(g_ropeAsked.size() == 2 && g_ropeAsked[0] == std::vector<uint64_t>{kRopeReleaseEnd, ropeA, 3, 0} &&
+           g_ropeAsked[1] == std::vector<uint64_t>{kRopeReleaseEnd, ropeA, 3, 1}, "the first end, then the last");
+    for (uint64_t id : {kRopeBroken, kRopeCrosses}) {
+        for (uint64_t* how : {&g_faultNative, &g_zeroNative}) {
+            *how = id;
+            scripts::command("ask");
+            scripts::command(id == kRopeBroken ? "crossesOnly" : "brokenOnly");
+            *how = 0;
+        }
+    }
+    for (uint64_t id : {kRopeBroken, kRopeCrosses, kRopeReleaseEnd}) {
+        g_ropeAsked.clear();
+        g_missingNative = id;
+        scripts::command(id == kRopeReleaseEnd ? "noends" : "ask");
+        for (const auto& call : g_ropeAsked) expect(call[0] != id, "not called on a build without it");
+    }
+    g_missingNative = 0;
+    g_faultNative = kRopeReleaseEnd;
+    scripts::command("noends");
+    g_faultNative = 0;
+    scripts::command("unmake");
+    g_ropeAsked.clear();
+    scripts::command("ask");
+    scripts::command("no");
+    scripts::command("noends");
+    expect(g_ropeAsked.empty() && g_ropesLive.empty(), "nor about one that was deleted");
+
+    // A cut: what the game is given, two ropes of this resource afterwards, and nothing lost when it fails.
+    g_ropeYes = 0;
+    scripts::command("make");
+    scripts::command("wrongCut");
+    expect(g_ropeCuts == 0, "a wrong place does not reach the game");
+    g_missingNative = kRopeBreak;
+    scripts::command("noCut");
+    g_missingNative = 0;
+    expect(g_ropeCuts == 0, "not called on a build without it");
+    for (uint64_t* how : {&g_faultNative, &g_zeroNative}) {
+        *how = kRopeBreak;
+        scripts::command("noCut");
+        *how = 0;
+    }
+    g_ropeCutRefused = true;
+    scripts::command("noCut");
+    g_ropeCutRefused = false;
+    expect(g_ropeCuts == 3 && g_ropesLive.size() == 1, "a cut that fails leaves the one rope, still this resource's");
+    scripts::command("cut");
+    expect(number(g_ropeCutAt, 0) == 2.0f && whole(g_ropeCutAt, 4) == 1 && whole(g_ropeCutAt, 0x10) == 2, "a distance");
+    expect(wide(g_ropeCutAt, 8) == 0 && whole(g_ropeCutAt, 0x14) == 0, "and nothing else");
+    expect(g_ropesLive.size() == 2, "two pieces");
+    scripts::command("cutPiece");
+    scripts::command("dropOld");
+    expect(g_ropesLive.empty(), "the first piece, then the second");
+    scripts::command("make");
+    scripts::command("cut");
+    scripts::command("dropNew");
+    expect(g_ropesLive.empty(), "the second piece, then the first");
+
+    // The other natives fail on a rope that is there.
+    scripts::command("make");
+    for (uint64_t id : {kRopeAttached, uint64_t{0xD1F0E9882BD42914ull}}) {
+        g_faultNative = id;
+        scripts::command("silent");
+        g_faultNative = 0;
+        g_zeroNative = id;
+        scripts::command("silent");
+        g_zeroNative = 0;
+    }
+    g_faultNative = kRopeRelease;
+    scripts::command("letgo");  // the state before the call: the native says nothing
+    g_faultNative = kRopeDelete;
+    int deletes = g_ropeDeletes;
+    scripts::command("unmake");
+    g_faultNative = 0;
+    expect(g_ropeDeletes == deletes + 1 && failedRemovals == 1, "a removal that faults is said, and not tried again");
+    g_ropesLive.clear();  // the one the game kept
+
+    // Sixteen each, 32 in all, and the same handles in two resources.
+    g_ropesMade = g_ropesRemoved = 0;
+    scripts::command("fill");
+    expect(g_ropesMade == 16 && g_ropesLive.size() == 16, "sixteen at once; the failed ones do not count");
+    const int cuts = g_ropeCuts;
+    scripts::command("fullCut");
+    expect(g_ropeCuts == cuts, "no cut without room for the piece");
+    startTestResource("second", common + R"lua(
+        RegisterCommand('fill2', function()
+            for i = 1, 16 do assert(tie() == i) end
+            badTie('too many')
+        end, false)
+        RegisterCommand('swap2', function() assert(DeleteRope(1) == true and tie() == 17) end, false)
+    )lua");
+    startTestResource("third", common + R"lua(
+        RegisterCommand('full3', function() badTie('too many') end, false)
+        RegisterCommand('tie3', function() assert(tie() == 1) end, false)
+        RegisterCommand('drop3', function() assert(DeleteRope(1) == true) end, false)
+        assert(DeleteRope(1) == false)
+    )lua");
+    scripts::command("fill2");
+    expect(g_ropesMade == 32, "32 in all");
+    scripts::command("full3");
+    const uint64_t firstOfSecond = 0x9000 + 17;
+    scripts::command("swap2");
+    expect(!g_ropesLive.count(firstOfSecond) && g_ropesLive.size() == 32, "handle 1 is the rope of the resource that asks");
+    deletes = g_ropeDeletes;
+    stopTestResource("ropes");
+    expect(g_ropeDeletes == deletes + 16 && g_ropesLive.size() == 16, "only its own go with a resource");
+    expect(g_ropesLive.count(firstOfSecond + 1) == 1, "the other resource keeps its own");
+    scripts::command("tie3");
+    scripts::command("drop3");
+    stopTestResource("second");
+    stopTestResource("third");
+    expect(g_ropesLive.empty(), "none left with the resources");
+
+    // A resource that makes ropes while it stops: gone before its handlers run, and none after.
+    startTestResource("stubborn", common + R"lua(
+        local rope = assert(tie())
+        AddEventHandler('onResourceStop', function(name)
+            if name ~= GetCurrentResourceName() then return end
+            assert(IsRopeAttached(rope, me) == false and DeleteRope(rope) == false)
+            assert(tie())
+        end)
+        assert(BreakRope(assert(tie()), 2.0))
+        keep = setmetatable({}, {__gc = function() tie() end})
+    )lua");
+    const int made = g_ropesMade;
+    deletes = g_ropeDeletes;
+    stopTestResource("stubborn");
+    expect(g_ropesMade == made + 1 && g_ropeDeletes == deletes + 4 && g_ropesLive.empty(), "one cleanup before its handlers, with both pieces of a cut one, and one after");
+
+    // The end of the session, with an entity that is already gone, and a game that fails to remove.
+    startTestResource("last", common + "assert(tie()) assert(tie())");
+    startTestResource("faulty", common + "assert(tie())");
+    g_goneEntity = 0x5001;
+    deletes = g_ropeDeletes;
+    scripts::reset();
+    g_goneEntity = 0;
+    expect(g_ropeDeletes == deletes + 3 && g_ropesLive.empty(), "all go at the end, once each");
+    startTestResource("faulty", common + "assert(tie())");
+    g_faultNative = kRopeDelete;
+    deletes = g_ropeDeletes;
+    scripts::reset();
+    g_faultNative = 0;
+    expect(g_ropeDeletes == deletes + 1, "once each, even when it fails");
+    expect(g_ropesUnknown == 0, "no rope removed twice");
+    expect(g_ropeAligned, "what the game reads is 16-byte aligned");
+    std::printf(g_errors ? "rope test failed: %d\n" : "rope test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 std::vector<std::string> g_shownLines, g_fileLines;
 
 int countLines(const std::vector<std::string>& lines, const char* text) {
@@ -2461,6 +2911,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--outfit-test") == 0) return outfitReadTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
+    if (argc > 1 && std::strcmp(argv[1], "--rope-test") == 0) return ropeTest();
     if (argc > 1 && std::strcmp(argv[1], "--tuning-test") == 0) return tuningTest();
     if (argc > 1 && std::strcmp(argv[1], "--plate-test") == 0) return plateTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();

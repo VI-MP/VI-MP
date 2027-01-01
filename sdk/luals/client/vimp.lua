@@ -19,6 +19,14 @@ function AddTextEntry(label, text) end
 ---@return boolean #False when the text was not taken.
 function AddTextEntryByHash(hash, text) end
 
+--- Cuts a rope made with CreateRope in two.
+--- The rope of the handle keeps the first end. IsRopeBroken is then true for both pieces. The new piece counts in the limits of CreateRope and needs its own DeleteRope; both go when the resource stops.
+---@param handle integer #The rope, from CreateRope.
+---@param distance number #Where to cut, from the first end. At least 0.1 from both ends of the rope.
+---@return integer|boolean #The handle of the piece at the last end, a rope of its own. False when nothing came of it.
+---@return string #Why not: 'bad argument', 'too many' (nothing was cut) or 'refused'.
+function BreakRope(handle, distance) end
+
 --- Captures settled equipment for RestoreVehicleTuning.
 --- The resource can hold eight captures. Editing the returned table leaves the capture unchanged.
 ---@param vehicle integer #Local vehicle handle.
@@ -99,6 +107,25 @@ function CreateAudioSubmix(name) end
 ---@return integer #The DUI, or 0 when it could not be made (the reason is in vimp.log).
 function CreateDui(url, width, height) end
 
+--- Ties one of the game's own ropes between two entities.
+--- The game draws and simulates it, for this player only: have each client make its own. At most 16 per resource and 32 in all. Removed when the resource stops. Done in the client because the game takes a descriptor with addresses, which Lua arguments cannot hold. Not FiveM's AddRope. nil on a client older than this function.
+---@param entityA integer #The first entity (object, ped or vehicle).
+---@param ax number #Where the rope is tied to it, from its origin, in metres (-50 to 50).
+---@param ay number #Same, Y.
+---@param az number #Same, Z.
+---@param entityB integer #The second entity; not the first one.
+---@param bx number #Where the rope is tied to it, from its origin, in metres (-50 to 50).
+---@param by number #Same, Y.
+---@param bz number #Same, Z.
+---@param length number #Length in metres (0.2 to 30).
+---@param red? number #0 to 1 (default 0.12).
+---@param green? number #0 to 1 (default 0.12).
+---@param blue? number #0 to 1 (default 0.12).
+---@param type? integer #Hash of the game's rope type, 32 bits, signed or not, and not 0. Only the default (0xAE435F73) has been tried in the game.
+---@return integer|boolean #The rope, for IsRopeAttached and DeleteRope; false when it was not made.
+---@return string #Why not: 'bad argument', 'no entity', 'too many' or 'refused' (by the game, or this build lacks one of the natives).
+function CreateRope(entityA, ax, ay, az, entityB, bx, by, bz, length, red, green, blue, type) end
+
 --- Spawns a GTA VI vehicle asynchronously and yields the script thread until ready.
 --- Call from a thread that can yield. Both (model, x, y, z, heading, plate) and (model, vector3, heading, plate) accept an optional plate. FiveM's networking booleans after heading are ignored. A vehicle without plate support still spawns. Check the result with GetVehicleNumberPlateText.
 ---@overload fun(model: VimpModelKey|string, pos: VimpVector3, heading?: number, plate?: string): integer
@@ -127,6 +154,12 @@ function DeleteObject(entity) end
 --- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_ENTITY so scripts can pass the handle by value.
 ---@param entity integer #Entity handle to delete.
 function DeletePed(entity) end
+
+--- Removes a rope made with CreateRope.
+--- Only ropes from CreateRope, not those of AddRope. Delete the rope before the entities it is tied to.
+---@param handle integer #The rope, from CreateRope.
+---@return boolean #True when it was a rope of this resource. The handle is no good from then on.
+function DeleteRope(handle) end
 
 --- Marks an entity as a mission entity and deletes it cleanly.
 --- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_ENTITY so scripts can pass the handle by value.
@@ -483,6 +516,27 @@ function IsRawKeyReleased(vkCode) end
 ---@return boolean #Whether the key is not held.
 function IsRawKeyUp(vkCode) end
 
+--- Whether a rope made with CreateRope still holds to an entity.
+--- False for a rope of another resource.
+---@param handle integer #The rope, from CreateRope.
+---@param entity integer #One of the entities it was tied to.
+---@return boolean #True while the game holds the rope to the entity.
+function IsRopeAttached(handle, entity) end
+
+--- Whether the game says a rope made with CreateRope is broken.
+--- A cut (BreakRope) makes it true. Distance and pistol fire did not when tried: for a rope that gives way, measure the distance and cut it.
+---@param handle integer #The rope, from CreateRope.
+---@return boolean #The game's own flag. False too for a handle that is not a rope of this resource.
+function IsRopeBroken(handle) end
+
+--- Whether a rope made with CreateRope crosses the line between two points.
+--- Not a collision: a rope that crosses a line stops nothing there.
+---@param handle integer #The rope, from CreateRope.
+---@param start VimpVector3 #One end of the line, in the world.
+---@param finish VimpVector3 #The other end.
+---@return boolean #True when the game finds the rope across the line. False too for anything but two finite vector3.
+function IsRopeIntersectingSegment(handle, start, finish) end
+
 --- Shorthand for Player(-1) on the client, exposing LocalPlayer.state.
 ---@type VimpStateOwner
 LocalPlayer = {}
@@ -727,6 +781,20 @@ function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 ---@param name string #Callback type or first path segment.
 ---@param cb function #Handler called with the raw request and a response callback.
 function RegisterRawNuiCallback(name, cb) end
+
+--- Unties one end of a rope made with CreateRope.
+--- The rope itself stays, tied to the other entity, until DeleteRope or the resource stops.
+---@param handle integer #The rope, from CreateRope.
+---@param entity integer #The entity to let go of.
+---@return boolean #True when the game held the rope to the entity before the call, and was told to let go. Ask IsRopeAttached for what came of it.
+function ReleaseRopeEntity(handle, entity) end
+
+--- Lets go of a rope made with CreateRope at one of its ends, whatever holds it there.
+--- The rope itself stays until DeleteRope or the resource stops. ReleaseRopeEntity names the entity instead, and says whether it was held.
+---@param handle integer #The rope, from CreateRope.
+---@param endIndex integer #0 for the first end, 1 for the last. Anything else is refused.
+---@return boolean #True when the game was asked. It does not say whether something was let go.
+function ReleaseRopeFromEnd(handle, endIndex) end
 
 --- Frees a tuning capture without changing the vehicle.
 ---@param token integer #Token from CaptureVehicleTuning in this resource instance.

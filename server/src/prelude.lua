@@ -1172,6 +1172,20 @@ if not IS_SERVER then
 		if not host.entity_screen then return false end
 		return host.entity_screen(entity, nameHash & 0xFFFFFFFF, a, b, flagA, flagB)
 	end
+	-- VI:MP extension: the game's own rope between two entities, which the game draws and simulates. Only this player
+	-- sees it. The points are from each entity's origin; length in metres, colour 0..1. -> handle, or false and a reason.
+	-- Not there on a client that cannot make them.
+	if host.create_rope then
+		function CreateRope(...) return host.create_rope(...) end
+		function IsRopeAttached(handle, entity) return host.rope_attached(handle, entity) end
+		function ReleaseRopeEntity(handle, entity) return host.release_rope(handle, entity) end
+		function ReleaseRopeFromEnd(handle, endIndex) return host.release_rope_end(handle, endIndex) end
+		-- Cuts it that many metres from the first end. -> handle of the piece at the last end, or false and a reason.
+		function BreakRope(handle, distance) return host.break_rope(handle, distance) end
+		function IsRopeBroken(handle) return host.rope_broken(handle) end
+		function IsRopeIntersectingSegment(handle, start, finish) return host.rope_crosses(handle, start, finish) end
+		function DeleteRope(handle) return host.delete_rope(handle) end
+	end
 	-- DUI, as FiveM's: a page in a browser of its own, for a texture of the game. The page is a resource's
 	-- (nui://<resource>/<file>, with its callbacks) or any http(s) address. 0 and why when refused (8 at once at most).
 	function CreateDui(url, width, height)

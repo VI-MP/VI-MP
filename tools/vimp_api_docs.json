@@ -4979,6 +4979,146 @@
       "example": "PressVimpGameKey(0x52) -- R"
     },
     {
+      "name": "CreateRope",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "entityA", "type": "integer", "desc": "The first entity (object, ped or vehicle)."},
+        {"name": "ax", "type": "number", "desc": "Where the rope is tied to it, from its origin, in metres (-50 to 50)."},
+        {"name": "ay", "type": "number", "desc": "Same, Y."},
+        {"name": "az", "type": "number", "desc": "Same, Z."},
+        {"name": "entityB", "type": "integer", "desc": "The second entity; not the first one."},
+        {"name": "bx", "type": "number", "desc": "Where the rope is tied to it, from its origin, in metres (-50 to 50)."},
+        {"name": "by", "type": "number", "desc": "Same, Y."},
+        {"name": "bz", "type": "number", "desc": "Same, Z."},
+        {"name": "length", "type": "number", "desc": "Length in metres (0.2 to 30)."},
+        {"name": "red", "type": "number", "optional": true, "desc": "0 to 1 (default 0.12)."},
+        {"name": "green", "type": "number", "optional": true, "desc": "0 to 1 (default 0.12)."},
+        {"name": "blue", "type": "number", "optional": true, "desc": "0 to 1 (default 0.12)."},
+        {"name": "type", "type": "integer", "optional": true, "desc": "Hash of the game's rope type, 32 bits, signed or not, and not 0. Only the default (0xAE435F73) has been tried in the game."}
+      ],
+      "returns": [
+        {"name": "handle", "type": "integer|boolean", "desc": "The rope, for IsRopeAttached and DeleteRope; false when it was not made."},
+        {"name": "error", "type": "string", "desc": "Why not: 'bad argument', 'no entity', 'too many' or 'refused' (by the game, or this build lacks one of the natives)."}
+      ],
+      "summary": "Ties one of the game's own ropes between two entities.",
+      "notes": "The game draws and simulates it, for this player only: have each client make its own. At most 16 per resource and 32 in all. Removed when the resource stops. Done in the client because the game takes a descriptor with addresses, which Lua arguments cannot hold. Not FiveM's AddRope. nil on a client older than this function.",
+      "example": "local rope, why = CreateRope(entityA, 0.6, 0.0, 1.9, entityB, 0.0, 0.0, 0.0, 5.0)"
+    },
+    {
+      "name": "IsRopeAttached",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "handle", "type": "integer", "desc": "The rope, from CreateRope."},
+        {"name": "entity", "type": "integer", "desc": "One of the entities it was tied to."}
+      ],
+      "returns": [
+        {"name": "attached", "type": "boolean", "desc": "True while the game holds the rope to the entity."}
+      ],
+      "summary": "Whether a rope made with CreateRope still holds to an entity.",
+      "notes": "False for a rope of another resource.",
+      "example": "if not IsRopeAttached(rope, nozzle) then DeleteRope(rope) end"
+    },
+    {
+      "name": "ReleaseRopeEntity",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "handle", "type": "integer", "desc": "The rope, from CreateRope."},
+        {"name": "entity", "type": "integer", "desc": "The entity to let go of."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the game held the rope to the entity before the call, and was told to let go. Ask IsRopeAttached for what came of it."}
+      ],
+      "summary": "Unties one end of a rope made with CreateRope.",
+      "notes": "The rope itself stays, tied to the other entity, until DeleteRope or the resource stops.",
+      "example": "ReleaseRopeEntity(rope, nozzle)"
+    },
+    {
+      "name": "ReleaseRopeFromEnd",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "handle", "type": "integer", "desc": "The rope, from CreateRope."},
+        {"name": "endIndex", "type": "integer", "desc": "0 for the first end, 1 for the last. Anything else is refused."}
+      ],
+      "returns": [
+        {"name": "asked", "type": "boolean", "desc": "True when the game was asked. It does not say whether something was let go."}
+      ],
+      "summary": "Lets go of a rope made with CreateRope at one of its ends, whatever holds it there.",
+      "notes": "The rope itself stays until DeleteRope or the resource stops. ReleaseRopeEntity names the entity instead, and says whether it was held.",
+      "example": "ReleaseRopeFromEnd(rope, 1)"
+    },
+    {
+      "name": "BreakRope",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "handle", "type": "integer", "desc": "The rope, from CreateRope."},
+        {"name": "distance", "type": "number", "units": "meters", "desc": "Where to cut, from the first end. At least 0.1 from both ends of the rope."}
+      ],
+      "returns": [
+        {"name": "piece", "type": "integer|boolean", "desc": "The handle of the piece at the last end, a rope of its own. False when nothing came of it."},
+        {"name": "error", "type": "string", "desc": "Why not: 'bad argument', 'too many' (nothing was cut) or 'refused'."}
+      ],
+      "summary": "Cuts a rope made with CreateRope in two.",
+      "notes": "The rope of the handle keeps the first end. IsRopeBroken is then true for both pieces. The new piece counts in the limits of CreateRope and needs its own DeleteRope; both go when the resource stops.",
+      "example": "local piece, why = BreakRope(rope, 2.5)"
+    },
+    {
+      "name": "IsRopeBroken",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "handle", "type": "integer", "desc": "The rope, from CreateRope."}
+      ],
+      "returns": [
+        {"name": "broken", "type": "boolean", "desc": "The game's own flag. False too for a handle that is not a rope of this resource."}
+      ],
+      "summary": "Whether the game says a rope made with CreateRope is broken.",
+      "notes": "A cut (BreakRope) makes it true. Distance and pistol fire did not when tried: for a rope that gives way, measure the distance and cut it.",
+      "example": "if IsRopeBroken(rope) then DeleteRope(rope) end"
+    },
+    {
+      "name": "IsRopeIntersectingSegment",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "handle", "type": "integer", "desc": "The rope, from CreateRope."},
+        {"name": "start", "type": "vector3", "units": "meters", "desc": "One end of the line, in the world."},
+        {"name": "finish", "type": "vector3", "units": "meters", "desc": "The other end."}
+      ],
+      "returns": [
+        {"name": "crosses", "type": "boolean", "desc": "True when the game finds the rope across the line. False too for anything but two finite vector3."}
+      ],
+      "summary": "Whether a rope made with CreateRope crosses the line between two points.",
+      "notes": "Not a collision: a rope that crosses a line stops nothing there.",
+      "example": "local cut = IsRopeIntersectingSegment(rope, vector3(0.0, 0.0, 70.0), vector3(2.0, 0.0, 70.0))"
+    },
+    {
+      "name": "DeleteRope",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "handle", "type": "integer", "desc": "The rope, from CreateRope."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when it was a rope of this resource. The handle is no good from then on."}
+      ],
+      "summary": "Removes a rope made with CreateRope.",
+      "notes": "Only ropes from CreateRope, not those of AddRope. Delete the rope before the entities it is tied to.",
+      "example": "DeleteRope(rope)"
+    },
+    {
       "name": "SetVimpPhonePose",
       "category": "Game Helpers",
       "side": "client",

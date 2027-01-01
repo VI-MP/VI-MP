@@ -48,8 +48,6 @@ WORD padButtonsRaw();      // XINPUT_GAMEPAD_* of every pad (XInput and the laye
 uint8_t padTriggersRaw();  // bit 0 left, bit 1 right trigger pressed
 void inputEndFrame();
 
-int nativeLastFault();             // the exception code of the last runNative, 0 when it returned
-
 // console.cpp
 void consoleStart();
 bool consoleOpen();
