@@ -5004,7 +5004,7 @@
       ],
       "summary": "Ties one of the game's own ropes between two entities.",
       "notes": "The game draws and simulates it, for this player only: have each client make its own. At most 16 per resource and 32 in all. Removed when the resource stops. Done in the client because the game takes a descriptor with addresses, which Lua arguments cannot hold. Not FiveM's AddRope. nil on a client older than this function.",
-      "example": "local rope, why = CreateRope(pump, 0.6, 0.0, 1.9, nozzle, 0.0, 0.0, 0.0, 5.0)"
+      "example": "local rope, why = CreateRope(entityA, 0.6, 0.0, 1.9, entityB, 0.0, 0.0, 0.0, 5.0)"
     },
     {
       "name": "IsRopeAttached",
