@@ -1180,6 +1180,8 @@ if not IS_SERVER then
 		function IsRopeAttached(handle, entity) return host.rope_attached(handle, entity) end
 		function ReleaseRopeEntity(handle, entity) return host.release_rope(handle, entity) end
 		function ReleaseRopeFromEnd(handle, endIndex) return host.release_rope_end(handle, endIndex) end
+		-- Cuts it that many metres from the first end. -> handle of the piece at the last end, or false and a reason.
+		function BreakRope(handle, distance) return host.break_rope(handle, distance) end
 		function IsRopeBroken(handle) return host.rope_broken(handle) end
 		function IsRopeIntersectingSegment(handle, start, finish) return host.rope_crosses(handle, start, finish) end
 		function DeleteRope(handle) return host.delete_rope(handle) end

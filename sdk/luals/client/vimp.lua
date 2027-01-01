@@ -19,6 +19,14 @@ function AddTextEntry(label, text) end
 ---@return boolean #False when the text was not taken.
 function AddTextEntryByHash(hash, text) end
 
+--- Cuts a rope made with CreateRope in two.
+--- The rope of the handle keeps the first end. IsRopeBroken is then true for both pieces. The new piece counts in the limits of CreateRope and needs its own DeleteRope; both go when the resource stops.
+---@param handle integer #The rope, from CreateRope.
+---@param distance number #Where to cut, from the first end. At least 0.1 from both ends of the rope.
+---@return integer|boolean #The handle of the piece at the last end, a rope of its own. False when nothing came of it.
+---@return string #Why not: 'bad argument', 'too many' (nothing was cut) or 'refused'.
+function BreakRope(handle, distance) end
+
 --- Captures settled equipment for RestoreVehicleTuning.
 --- The resource can hold eight captures. Editing the returned table leaves the capture unchanged.
 ---@param vehicle integer #Local vehicle handle.
@@ -516,7 +524,7 @@ function IsRawKeyUp(vkCode) end
 function IsRopeAttached(handle, entity) end
 
 --- Whether the game says a rope made with CreateRope is broken.
---- A rope that was deleted or let go is not reported as broken by VI:MP itself: the answer is the game's.
+--- A cut (BreakRope) makes it true. Distance and pistol fire did not when tried: for a rope that gives way, measure the distance and cut it.
 ---@param handle integer #The rope, from CreateRope.
 ---@return boolean #The game's own flag. False too for a handle that is not a rope of this resource.
 function IsRopeBroken(handle) end

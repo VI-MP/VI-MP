@@ -157,7 +157,11 @@ struct Vm {
     int nextMarker = 1;
     // CreateRope: the handles this resource was given (ours, 1, 2, ...) and the game's rope behind each. Removed
     // with the resource (stopResource), before its own stop handlers delete what the ropes are tied to.
-    std::map<lua_Integer, Entity> ropes;
+    struct Rope {
+        Entity entity;
+        float length;  // metres
+    };
+    std::map<lua_Integer, Rope> ropes;
     lua_Integer nextRope = 1;
     bool ropesClosed = false;  // the last of them went: what its finalizers still run makes no other
 };
@@ -3840,7 +3844,7 @@ int h_entity_screen(lua_State* L) {
     return 1;
 }
 // The game's own ropes: one between two entities, drawn and simulated by the game on this PC only. Here and not from
-// Lua: _ROPE_CREATE takes a descriptor that holds addresses. Seven natives the header leaves unnamed (host/natives.h
+// Lua: _ROPE_CREATE takes a descriptor that holds addresses. Eight natives the header leaves unnamed (host/natives.h
 // has their ids and parameter types). What is in the descriptor was seen to work in the game, not read in a public header.
 constexpr uint64_t kRopeCreate = 0x30732038B243CD3Bull;    // (Any* descriptor) -> Entity
 constexpr uint64_t kRopeDelete = 0xCF5F787E2ABF6876ull;    // (Any* rope)
@@ -3849,9 +3853,11 @@ constexpr uint64_t kRopeRelease = 0x1DB5772CAD83C547ull;   // (Entity rope, Enti
 constexpr uint64_t kRopeBroken = 0x54AFC416209EDBECull;    // (Entity rope) -> BOOL
 constexpr uint64_t kRopeCrosses = 0x3F58ACB10483A19Dull;   // (Entity rope, Vector3, Vector3) -> BOOL
 constexpr uint64_t kRopeReleaseEnd = 0x32616B30FE2E8248ull;  // (Entity rope, int end)
+constexpr uint64_t kRopeBreak = 0x22EEEF23623D1351ull;  // (Entity rope, Any* where) -> Entity, the second piece
 constexpr size_t kMaxRopesPerResource = 16;
 constexpr size_t kMaxRopesAll = 32;
 constexpr uint32_t kRopeType = 0xAE435F73;  // the only type seen to make a rope
+constexpr double kShortestPiece = 0.1;  // metres left on each side of a cut
 constexpr size_t kRopeEnd = 0xE0;           // one attachment in the array
 struct alignas(16) RopeEnds {               // a script array: count at +0x10, stride at +0x18, elements from +0x30
     uint8_t b[0x30 + 2 * kRopeEnd] = {};
@@ -3891,9 +3897,9 @@ void deleteRope(const Entity& rope) {
     if (remove.faulted()) logLine("scripts: the game failed to remove a rope: not tried again");
 }
 size_t deleteRopes(Vm* vm) {
-    std::map<lua_Integer, Entity> ropes;
+    std::map<lua_Integer, Vm::Rope> ropes;
     ropes.swap(vm->ropes);
-    for (auto& r : ropes) deleteRope(r.second);
+    for (auto& r : ropes) deleteRope(r.second.entity);
     return ropes.size();
 }
 // Only numbers: a handle in a string, or one past the integers, is none of ours.
@@ -3905,13 +3911,22 @@ bool ropeInteger(lua_State* L, int i, lua_Integer& out) {
 bool ropeNumber(lua_State* L, int i, double lo, double hi, float& out) {
     return lua_type(L, i) == LUA_TNUMBER && markerNumber(L, i, lo, hi, 0, false, out);
 }
+bool ropeRoom(const Vm* vm) {
+    size_t all = 0;
+    for (auto& v : g_vms) all += v->ropes.size();
+    return vm->ropes.size() < kMaxRopesPerResource && all < kMaxRopesAll;
+}
+int pushRope(lua_State* L, Vm* vm, const Entity& rope, float length) {
+    const lua_Integer handle = vm->nextRope++;
+    vm->ropes[handle] = {rope, length};
+    lua_pushinteger(L, handle);
+    return 1;
+}
 // CreateRope(entityA, ax, ay, az, entityB, bx, by, bz, length[, red, green, blue[, type]]): a handle, or false and
 // a reason ("bad argument", "no entity", "too many", "refused"). The points are from each entity's origin, in metres.
 int h_create_rope(lua_State* L) {
     Vm* vm = vmOf(L);
-    size_t all = 0;
-    for (auto& v : g_vms) all += v->ropes.size();
-    if (vm->ropes.size() >= kMaxRopesPerResource || all >= kMaxRopesAll) return markerFail(L, "too many");
+    if (!ropeRoom(vm)) return markerFail(L, "too many");
     lua_Integer ids[2];
     float at[2][3], length = 0, colour[3] = {0.12f, 0.12f, 0.12f};
     for (int i = 0; i < 2; i++) {
@@ -3932,7 +3947,7 @@ int h_create_rope(lua_State* L) {
     if (ends[0].valid() && ends[0] == ends[1]) return markerFail(L, "bad argument");
     if (!entityThere(ends[0]) || !entityThere(ends[1])) return markerFail(L, "no entity");
     // These four, or none: a rope that could not be removed again is not made. Nor one for a resource that is gone.
-    // The other three only ask about a rope, or let go of it: each answers false on a build without it.
+    // The others only ask about a rope, cut it or let go of it: each answers false on a build without it.
     for (uint64_t id : {kRopeCreate, kRopeDelete, kRopeAttached, kRopeRelease})
         if (!vimp::gamehost::has_native({id})) return markerFail(L, "refused");
     if (vm->ropesClosed) return markerFail(L, "refused");
@@ -3963,10 +3978,7 @@ int h_create_rope(lua_State* L) {
     Entity rope{};
     if (r && !create.faulted()) memcpy(&rope, r, sizeof rope);
     if (!rope.valid()) return markerFail(L, "refused");
-    const lua_Integer handle = vm->nextRope++;
-    vm->ropes[handle] = rope;
-    lua_pushinteger(L, handle);
-    return 1;
+    return pushRope(L, vm, rope, length);
 }
 // The rope and the entity of (handle, entity), when the rope is this resource's and the game holds it to the entity.
 bool heldRope(lua_State* L, Entity& rope, Entity& e) {
@@ -3976,7 +3988,7 @@ bool heldRope(lua_State* L, Entity& rope, Entity& e) {
     auto it = vm->ropes.find(handle);
     e = entityOf(entity);
     if (it == vm->ropes.end() || !entityThere(e)) return false;
-    rope = it->second;
+    rope = it->second.entity;
     return ropeHolds(rope, e);
 }
 // IsRopeAttached(handle, entity): whether the game still holds this rope to the entity.
@@ -4007,7 +4019,7 @@ bool ownRope(lua_State* L, uint64_t native, Entity& rope) {
     lua_Integer handle = 0;
     auto it = ropeInteger(L, 1, handle) ? vm->ropes.find(handle) : vm->ropes.end();
     if (it == vm->ropes.end() || !vimp::gamehost::has_native({native})) return false;
-    rope = it->second;
+    rope = it->second.entity;
     return true;
 }
 bool ropePoint(lua_State* L, int i, float (&p)[4]) {
@@ -4016,7 +4028,8 @@ bool ropePoint(lua_State* L, int i, float (&p)[4]) {
         if (!std::isfinite(p[k]) || std::fabs(p[k]) > 100000.0f) return false;
     return true;
 }
-// IsRopeBroken(handle): the game's own flag. False for a handle that is no rope of this resource: that is not a break.
+// IsRopeBroken(handle): the game's own flag, true after a cut (BreakRope). False for a handle that is no rope of this
+// resource: that is not a break.
 int h_rope_broken(lua_State* L) {
     Entity rope{};
     bool broken = false;
@@ -4063,6 +4076,38 @@ int h_release_rope_end(lua_State* L) {
     lua_pushboolean(L, asked);
     return 1;
 }
+// BreakRope(handle, distance): cuts the rope that far from its first end, in metres. The rope of the handle keeps its
+// first end; the rest, up to the last end, is a rope of its own. The game calls both broken. Gives the handle of the
+// second, or false and a reason ("bad argument", "too many", "refused"). Room for it is asked first: a piece nobody
+// could remove is not made.
+int h_break_rope(lua_State* L) {
+    Vm* vm = vmOf(L);
+    lua_Integer handle = 0;
+    auto it = ropeInteger(L, 1, handle) ? vm->ropes.find(handle) : vm->ropes.end();
+    if (it == vm->ropes.end()) return markerFail(L, "bad argument");
+    Vm::Rope& whole = it->second;
+    float distance = 0;
+    if (!ropeNumber(L, 2, kShortestPiece, whole.length - kShortestPiece, distance)) return markerFail(L, "bad argument");
+    if (!ropeRoom(vm)) return markerFail(L, "too many");
+    if (!vimp::gamehost::has_native({kRopeBreak}) || vm->ropesClosed) return markerFail(L, "refused");
+    struct alignas(16) Where {  // 0x18 bytes for the game
+        uint8_t b[0x20] = {};
+    } where;
+    putAt(where.b, 0x00, distance);
+    putAt(where.b, 0x04, uint32_t{1});
+    putAt(where.b, 0x10, uint32_t{2});  // the point is a distance
+    vimp::gamehost::detail::ScriptCells cut(kRopeBreak);
+    cut.push(whole.entity.a);
+    cut.push(whole.entity.b);
+    cut.push(reinterpret_cast<uint64_t>(&where));
+    const uint64_t* r = cut.finish();
+    Entity rest{};
+    if (r && !cut.faulted()) memcpy(&rest, r, sizeof rest);
+    if (!rest.valid() || rest == whole.entity) return markerFail(L, "refused");
+    const float left = whole.length - distance;
+    whole.length = distance;
+    return pushRope(L, vm, rest, left);
+}
 // DeleteRope(handle): true when it was this resource's; the handle is no good from then on.
 int h_delete_rope(lua_State* L) {
     Vm* vm = vmOf(L);
@@ -4070,7 +4115,7 @@ int h_delete_rope(lua_State* L) {
     auto it = ropeInteger(L, 1, handle) ? vm->ropes.find(handle) : vm->ropes.end();
     const bool mine = it != vm->ropes.end();
     if (mine) {
-        const Entity rope = it->second;
+        const Entity rope = it->second.entity;
         vm->ropes.erase(it);
         deleteRope(rope);
     }
@@ -4612,7 +4657,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"vehicle_sign", h_vehicle_sign},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"start_effect", h_start_effect}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"draw_weapon", h_draw_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
-        {"delete_entity", h_delete_entity}, {"create_rope", h_create_rope}, {"rope_attached", h_rope_attached}, {"release_rope", h_release_rope}, {"release_rope_end", h_release_rope_end}, {"rope_broken", h_rope_broken}, {"rope_crosses", h_rope_crosses}, {"delete_rope", h_delete_rope}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"dui_create", h_dui_create}, {"dui_destroy", h_dui_destroy}, {"dui_available", h_dui_available}, {"dui_url", h_dui_url}, {"dui_message", h_dui_message}, {"dui_mouse", h_dui_mouse}, {"dui_texture", h_dui_texture}, {"dui_texture_clear", h_dui_texture_clear}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
+        {"delete_entity", h_delete_entity}, {"create_rope", h_create_rope}, {"rope_attached", h_rope_attached}, {"release_rope", h_release_rope}, {"release_rope_end", h_release_rope_end}, {"break_rope", h_break_rope}, {"rope_broken", h_rope_broken}, {"rope_crosses", h_rope_crosses}, {"delete_rope", h_delete_rope}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"dui_create", h_dui_create}, {"dui_destroy", h_dui_destroy}, {"dui_available", h_dui_available}, {"dui_url", h_dui_url}, {"dui_message", h_dui_message}, {"dui_mouse", h_dui_mouse}, {"dui_texture", h_dui_texture}, {"dui_texture_clear", h_dui_texture_clear}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},

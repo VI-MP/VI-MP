@@ -5055,6 +5055,23 @@
       "example": "ReleaseRopeFromEnd(rope, 1)"
     },
     {
+      "name": "BreakRope",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "handle", "type": "integer", "desc": "The rope, from CreateRope."},
+        {"name": "distance", "type": "number", "units": "meters", "desc": "Where to cut, from the first end. At least 0.1 from both ends of the rope."}
+      ],
+      "returns": [
+        {"name": "piece", "type": "integer|boolean", "desc": "The handle of the piece at the last end, a rope of its own. False when nothing came of it."},
+        {"name": "error", "type": "string", "desc": "Why not: 'bad argument', 'too many' (nothing was cut) or 'refused'."}
+      ],
+      "summary": "Cuts a rope made with CreateRope in two.",
+      "notes": "The rope of the handle keeps the first end. IsRopeBroken is then true for both pieces. The new piece counts in the limits of CreateRope and needs its own DeleteRope; both go when the resource stops.",
+      "example": "local piece, why = BreakRope(rope, 2.5)"
+    },
+    {
       "name": "IsRopeBroken",
       "category": "Game Helpers",
       "side": "client",
@@ -5066,7 +5083,7 @@
         {"name": "broken", "type": "boolean", "desc": "The game's own flag. False too for a handle that is not a rope of this resource."}
       ],
       "summary": "Whether the game says a rope made with CreateRope is broken.",
-      "notes": "A rope that was deleted or let go is not reported as broken by VI:MP itself: the answer is the game's.",
+      "notes": "A cut (BreakRope) makes it true. Distance and pistol fire did not when tried: for a rope that gives way, measure the distance and cut it.",
       "example": "if IsRopeBroken(rope) then DeleteRope(rope) end"
     },
     {
