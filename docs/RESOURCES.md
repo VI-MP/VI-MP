@@ -211,6 +211,29 @@ Edit a script and restart its resource from the server window; the server keeps 
 | `stop <resource>` | Stops it, and first the started resources that depend on it |
 | `refresh` | Scans `resources\` again, updates the server script catalog, and fires `onResourceListRefresh` |
 
+### A whole category folder: `ensure [category]`
+
+A folder between brackets (`[category]`) groups resources and is not one itself. In `server.cfg` or in the
+console, `ensure [category]`, `start [category]` and `stop [category]` are for every resource inside it:
+
+```
+ensure [SYSYEM]     # every resource in resources\[SYSYEM], and in the [category] folders inside it
+```
+
+The names come out sorted, so the start order does not depend on how the folders are called. `ensure [category]`
+restarts what already runs, as `ensure` does for one resource; `start [category]` leaves the running ones alone;
+`stop [category]` stops them. A category with nothing in it, or one that does not exist, is said in the console and
+nothing else happens. `refresh` is not needed first: the folder is read each time, so a resource added to it while
+the server runs starts with the next `ensure [category]`.
+
+The name is looked for in `resources\` and, like any resource, inside the `[category]` folders there, so
+`[GAME]\[PLAYER]` and `[PLAYER]` name the same category. The name is the folder's own name, brackets included: if a
+resource is called `plain`, `ensure plain` is for that resource and `ensure [plain]` is for the folder. A folder whose
+name has brackets but no resource in it is not a resource, so it is never started by a plain `ensure`.
+
+The same works in the launcher's Host server screen (`ensure [category]` in its resources list) and in a
+`server.cfg` the window hosts.
+
 Each explicit refresh fires the server-side `onResourceListRefresh()` event once, with no arguments, after the
 catalog has been updated. Refresh does not start or stop resources. Server scripts can enumerate installed resources
 (including stopped ones) with `GetNumResources` and `GetResourceByFindIndex`; a running resource remains listed even

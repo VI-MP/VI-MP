@@ -226,7 +226,8 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #setr vimp_callback_timeout_ms 5000
 
 # Resources to start, in this order. Each is a folder in the resources folder with an fxmanifest.lua.
-# "[category]" folders may group them. `stop <name>` here removes one from the list.
+# "[category]" folders may group them: `ensure [category]` starts every resource inside that folder (and inside
+# the [category] folders in it), sorted by name. `stop <name>` here removes one from the list.
 # The loading screen first, so it covers the game while the others start (its config.lua: title, tips, links, a
 # picture of your own). A server with a loading screen of its own starts that one instead (docs/NUI.md).
 ensure vimp-loadscreen

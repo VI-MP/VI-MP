@@ -645,6 +645,79 @@ impl ServerCfg {
     }
 }
 
+/// A folder between brackets: `[category]`, how servers group their resources. It holds resources, not
+/// one itself, so a name of that form in server.cfg names the resources inside it.
+pub fn is_category(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() > 2 && b[0] == b'[' && b[b.len() - 1] == b']'
+}
+
+/// Every resource inside a category folder of `root`, by name: a `[category]` folder holds only resources
+/// and other `[category]` folders, and one too deep is not followed (the limit of `MAX_CATEGORY_DEPTH`).
+pub fn category_resources(root: &Path, name: &str) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    if name.is_empty() {
+        return out;
+    }
+    for p in category_dirs(root, name) {
+        walk_category(&p, &mut out, 0);
+    }
+    // By resource name, whatever the folders are called: the order does not change when a folder is renamed.
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// The `[category]` folders of `root` called `name`. They live inside other `[category]` folders
+/// (`[GAME]\[PLAYER]`), and a category may hold resources as well as categories.
+fn category_dirs(root: &Path, name: &str) -> Vec<PathBuf> {
+    fn walk(dir: &Path, name: &str, out: &mut Vec<PathBuf>, depth: u32) {
+        const MAX_CATEGORY_DEPTH: u32 = 8;
+        if depth > MAX_CATEGORY_DEPTH {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().filter(|e| e.path().is_dir()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let n = e.file_name().to_string_lossy().to_string();
+            if !is_category(&n) {
+                continue;
+            }
+            let p = e.path();
+            if n == name {
+                out.push(p);
+            } else {
+                walk(&p, name, out, depth + 1);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, name, &mut out, 0);
+    out
+}
+
+/// The resources of a category folder: its subfolders that hold a manifest, and those of the
+/// `[category]` folders inside it.
+fn walk_category(dir: &Path, out: &mut Vec<(String, PathBuf)>, depth: u32) {
+    const MAX_CATEGORY_DEPTH: u32 = 8;
+    if depth > MAX_CATEGORY_DEPTH {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.flatten().filter(|e| e.path().is_dir()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let n = e.file_name().to_string_lossy().to_string();
+        let p = e.path();
+        if is_category(&n) {
+            walk_category(&p, out, depth + 1);
+        } else if p.join("fxmanifest.lua").is_file() || p.join("__resource.lua").is_file() {
+            out.push((n, p));
+        }
+    }
+}
+
 /// Finds a resource folder by name under `root`: FiveM allows `[category]` folders to group them.
 pub fn find_resource(root: &Path, name: &str) -> Option<PathBuf> {
     let direct = root.join(name);
@@ -828,6 +901,20 @@ fn resolve(cfg: &ServerCfg, root: &Path, quiet: bool, issue: &mut dyn FnMut(&str
         }
     }
     for name in &cfg.start {
+        // `ensure [category]`: every resource inside that folder, in name order. The folder is not a
+        // resource itself (is_category).
+        if is_category(name) {
+            let found = category_resources(root, name);
+            if found.is_empty() {
+                issue(name, "resource_not_found");
+                l.log.push(format!("resource {name}: not found in {}", root.display()));
+                continue;
+            }
+            for (r, _) in found {
+                add(&r, root, &mut l, &mut stack, quiet, issue);
+            }
+            continue;
+        }
         add(name, root, &mut l, &mut stack, quiet, issue);
     }
     l
@@ -1072,6 +1159,55 @@ while true do end"), "fxmanifest.lua:2: the manifest runs for too long");
     fn cfg_words_and_commands() {
         assert_eq!(words(r#"set sv_hostname "My VIMP server""#), vec!["set", "sv_hostname", "My VIMP server"]);
         assert_eq!(words("setr voice_useNativeAudio false"), vec!["setr", "voice_useNativeAudio", "false"]);
+    }
+
+    #[test]
+    fn loads_resources_from_a_category_folder() {
+        let root = std::env::temp_dir().join(format!("vimp-res-cat-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let w = |p: &str, s: &str| {
+            let f = root.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, s).unwrap();
+        };
+        w("resources/[SYSYEM]/sessionmanager/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        w("resources/[SYSYEM]/sessionmanager/s.lua", "");
+        w("resources/[SYSYEM]/basic-gamemode/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        w("resources/[SYSYEM]/basic-gamemode/s.lua", "");
+        // Nested categories, and a resource that depends on one of the category's resources.
+        w("resources/[SYSYEM]/[INNER]/hardcap/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        w("resources/[SYSYEM]/[INNER]/hardcap/s.lua", "");
+        w("resources/[GAME]/[UI]/chat/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        w("resources/[GAME]/[UI]/chat/s.lua", "");
+        // A folder whose name has no brackets is still a resource name, not a category.
+        w("resources/plain/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        w("resources/plain/s.lua", "");
+        w("server.cfg", "ensure [SYSYEM]\nensure plain\nensure [NOPE]\n");
+        let cfg = ServerCfg::load(&root.join("server.cfg")).unwrap();
+        let l = load(&cfg, &root.join("resources"));
+        let names: Vec<&str> = l.resources.iter().map(|r| r.name.as_str()).collect();
+        // In name order inside the category, then what came after in server.cfg.
+        assert_eq!(names, vec!["basic-gamemode", "hardcap", "sessionmanager", "plain"]);
+        // A category with nothing in it is said, not silently skipped.
+        assert!(l.log.iter().any(|s| s.contains("[NOPE]: not found")), "{:#?}", l.log);
+        // The same name as a resource wins over the category: a folder not in brackets is a resource.
+        w("server.cfg", "ensure plain\n");
+        let cfg = ServerCfg::load(&root.join("server.cfg")).unwrap();
+        let l = load(&cfg, &root.join("resources"));
+        assert_eq!(l.resources.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), vec!["plain"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_category_name_is_brackets_around_something() {
+        assert!(is_category("[SYSYEM]"));
+        assert!(is_category("[a]"));
+        assert!(!is_category("[]"));
+        assert!(!is_category("["));
+        assert!(!is_category("]"));
+        assert!(!is_category("plain"));
+        assert!(!is_category("[a]b"));
+        assert!(!is_category("a[b]"));
     }
 
     #[test]

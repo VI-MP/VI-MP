@@ -128,8 +128,8 @@ impl HostCfg {
             bad.push(format!("Resources folder: {} does not exist", self.resources.trim()));
         }
         for r in &self.ensure {
-            if !is_word(r) {
-                bad.push(format!("Resource \"{r}\": letters, digits, - _ . only"));
+            if !is_word(r) && !is_category(r) {
+                bad.push(format!("Resource \"{r}\": letters, digits, - _ . only, or a [category] folder"));
             }
         }
         for (k, _) in &self.convars {
@@ -195,6 +195,11 @@ impl HostCfg {
 
 fn is_word(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))
+}
+
+/// A `[category]` folder: the resource list takes it too (vimp-server starts everything inside it).
+pub fn is_category(s: &str) -> bool {
+    s.len() > 2 && s.starts_with('[') && s.ends_with(']') && is_word(&s[1..s.len() - 1])
 }
 
 /// x,y,z[,heading]
@@ -303,7 +308,8 @@ pub fn add_moved(path: &Path, text: &str, moved: &[(&str, &str, &[&str])]) -> io
 }
 
 /// The resources in a folder: folders with an fxmanifest.lua (or __resource.lua), also inside
-/// `[category]` folders, sorted by name.
+/// `[category]` folders, sorted by name. A `[category]` folder that holds something is listed as well:
+/// `ensure [category]` in the resource list starts everything inside it.
 pub fn available(root: &Path) -> Vec<String> {
     fn walk(dir: &Path, depth: u32, out: &mut Vec<String>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -313,9 +319,14 @@ pub fn available(root: &Path) -> Vec<String> {
                 continue;
             }
             let n = e.file_name().to_string_lossy().to_string();
-            if n.starts_with('[') && n.ends_with(']') {
+            if is_category(&n) {
+                let before = out.len();
                 if depth < 4 {
                     walk(&p, depth + 1, out);
+                }
+                // A category is listed when it holds something, so an empty folder is not offered.
+                if out.len() > before && !out.contains(&n) {
+                    out.push(n);
                 }
             } else if p.join("fxmanifest.lua").is_file() || p.join("__resource.lua").is_file() {
                 out.push(n);
@@ -408,7 +419,16 @@ mod tests {
             std::fs::create_dir_all(root.join(p)).unwrap();
             std::fs::write(root.join(p).join(f), "").unwrap();
         }
-        assert_eq!(available(&root), vec!["chat", "old", "pma-voice"]);
+        // The category comes with the resources inside it: `ensure [voice]` starts them all.
+        assert_eq!(available(&root), vec!["[voice]", "chat", "old", "pma-voice"]);
+        // A category with nothing in it is not offered, and a [category] name passes the check.
+        std::fs::create_dir_all(root.join("[empty]")).unwrap();
+        assert_eq!(available(&root), vec!["[voice]", "chat", "old", "pma-voice"]);
+        let mut c = HostCfg::new("ok");
+        c.ensure = vec!["chat".into(), "[voice]".into()];
+        assert!(c.check().is_empty(), "{:?}", c.check());
+        c.ensure.push("[two words]".into());
+        assert!(c.check().join("; ").contains("two words"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
