@@ -100,6 +100,14 @@
     }
   },
   "natives": {
+    "0x4C68AA237855126A": {
+      "name": "GET_PED_WETNESS_AMOUNT",
+      "namespace": "PED",
+      "params": [
+        "entity"
+      ],
+      "how": "Game build 1.0.2.1, read in the exe (client/grimesync.h, kGetWetness): the handler takes the ped in the first 16 bytes of the arguments and returns a float, the game's own wetness value used by L14 to copy a player's wetness onto their copy: 0 dry to 1 soaked, drying on its own about 0.026 a second. Its counterpart _SET_PED_WETNESS_AMOUNT (0x8F175D3406300A44) is already named by the NativeDB."
+    },
     "0x62CFE87AB90C8339": {
       "name": "UI_PROMPT_SET_TEXT",
       "namespace": "HUD",
