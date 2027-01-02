@@ -246,7 +246,7 @@ pub fn scan(root: &Path) -> BTreeMap<String, PathBuf> {
         for e in entries {
             let name = e.file_name().to_string_lossy().to_string();
             let p = e.path();
-            if name.starts_with('[') && name.ends_with(']') {
+            if resources::is_category(&name) {
                 walk(&p, out);
             } else if p.join("fxmanifest.lua").is_file() || p.join("__resource.lua").is_file() {
                 out.entry(name).or_insert(p);
@@ -344,9 +344,43 @@ impl Manager {
         let mut log = Vec::new();
         match (verb, name) {
             ("refresh", _) => self.refresh(rt, &mut log),
+            // `ensure [category]` (or `start [category]`): every resource inside that folder, in name order.
+            // `ensure` restarts what runs, as it does for one resource; `start` leaves it as it is.
+            ("ensure" | "start", Some(n)) if resources::is_category(n) => {
+                let found = self.in_category(n);
+                if found.is_empty() {
+                    log.push(format!("resource {n}: not found in {}", self.root.display()));
+                }
+                let ensure = verb == "ensure";
+                for r in found {
+                    if self.is_started(&r) {
+                        if ensure {
+                            self.restart(rt, core, &r, &mut log);
+                        }
+                    } else {
+                        self.start(rt, core, &r, &mut Vec::new(), &mut HashSet::new(), &mut log);
+                    }
+                }
+            }
             ("start", Some(n)) if self.is_started(n) => log.push(format!("{n} is already started")),
             ("start", Some(n)) => {
                 self.start(rt, core, n, &mut Vec::new(), &mut HashSet::new(), &mut log);
+            }
+            // `stop [category]`: the resources of that folder that run, in reverse order (dependencies last).
+            ("stop", Some(n)) if resources::is_category(n) => {
+                let found = self.in_category(n);
+                if found.is_empty() {
+                    log.push(format!("resource {n}: not found in {}", self.root.display()));
+                }
+                let mut stopped_any = false;
+                for r in found.iter().rev() {
+                    if !self.stop(rt, core, r, &mut log).is_empty() {
+                        stopped_any = true;
+                    }
+                }
+                if !found.is_empty() && !stopped_any {
+                    log.push(format!("{n} is not started"));
+                }
             }
             ("stop", Some(n)) => {
                 if self.stop(rt, core, n, &mut log).is_empty() {
@@ -361,6 +395,17 @@ impl Manager {
             _ => log.push(format!("usage: {verb} <resource>")),
         }
         log
+    }
+
+    /// The resources in the category folder `name` (`[category]`), by name, read from disk: a resource
+    /// added to the folder while the server runs is found by the next `ensure [category]`.
+    fn in_category(&mut self, name: &str) -> Vec<String> {
+        let found = resources::category_resources(&self.root, name);
+        let names: Vec<String> = found.iter().map(|(n, _)| n.clone()).collect();
+        for (r, d) in found {
+            self.known.entry(r).or_insert(d);
+        }
+        names
     }
 
     fn find(&mut self, name: &str) -> Option<PathBuf> {
@@ -774,6 +819,65 @@ mod tests {
         let log = m.run(&mut rt, &mut core, "restart", Some("broken"));
         assert!(log.iter().any(|l| l.contains("read as plain text: fxmanifest.lua:2: ")), "{log:#?}");
         assert!(prints(&mut rt).iter().any(|s| s == "[broken] still here"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_a_category_folder_starts_everything_inside_it() {
+        let root = tmp("category");
+        write(&root, "[SYSYEM]/alpha/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "[SYSYEM]/alpha/s.lua", "print('alpha up')\n");
+        write(&root, "[SYSYEM]/beta/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "[SYSYEM]/beta/s.lua", "print('beta up')\n");
+        // A category inside a category: its resources count too.
+        write(&root, "[SYSYEM]/[INNER]/gamma/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "[SYSYEM]/[INNER]/gamma/s.lua", "print('gamma up')\n");
+        // Another folder with the same name elsewhere: both are the same category of the server.
+        write(&root, "[GAME]/[SYSYEM]/delta/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "[GAME]/[SYSYEM]/delta/s.lua", "print('delta up')\n");
+        // Not in the category: left alone.
+        write(&root, "outside/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "outside/s.lua", "print('outside up')\n");
+        let mut rt = Runtime::new(HashMap::new());
+        let mut core = Core::new(Config::default());
+        let mut m = Manager::new(root.to_path_buf(), Vec::new());
+        let log = m.run(&mut rt, &mut core, "ensure", Some("[SYSYEM]"));
+        assert!(log.iter().any(|l| l.starts_with("started alpha")), "{log:#?}");
+        assert!(log.iter().any(|l| l.starts_with("started beta")), "{log:#?}");
+        assert!(log.iter().any(|l| l.starts_with("started gamma")), "{log:#?}");
+        assert!(log.iter().any(|l| l.starts_with("started delta")), "{log:#?}");
+        assert_eq!(m.started(), vec!["alpha", "beta", "delta", "gamma"]);
+        let p = prints(&mut rt);
+        assert!(p.iter().any(|s| s == "[alpha] alpha up"), "{p:#?}");
+        assert!(!p.iter().any(|s| s == "[outside] outside up"), "{p:#?}");
+        // ensure again: nothing starts twice, every one of them restarts.
+        let log = m.run(&mut rt, &mut core, "ensure", Some("[SYSYEM]"));
+        assert_eq!(log.iter().filter(|l| l.starts_with("stopped ")).count(), 4, "{log:#?}");
+        assert_eq!(m.started(), vec!["alpha", "beta", "delta", "gamma"]);
+        // A folder that does not exist says so, as a resource name that does not.
+        let log = m.run(&mut rt, &mut core, "ensure", Some("[NOPE]"));
+        assert!(log[0].contains("[NOPE]: not found"), "{log:#?}");
+        // `stop [category]` stops every resource of the folder.
+        let log = m.run(&mut rt, &mut core, "stop", Some("[SYSYEM]"));
+        assert_eq!(log.iter().filter(|l| l.starts_with("stopped ")).count(), 4, "{log:#?}");
+        assert!(m.started().is_empty(), "{:?}", m.started());
+        assert!(m.run(&mut rt, &mut core, "stop", Some("[SYSYEM]")).iter().any(|l| l.contains("is not started")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_category_resource_added_while_running_starts_without_a_refresh_first() {
+        let root = tmp("category-late");
+        write(&root, "[SYSYEM]/alpha/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "[SYSYEM]/alpha/s.lua", "print('alpha up')\n");
+        let mut rt = Runtime::new(HashMap::new());
+        let mut core = Core::new(Config::default());
+        let mut m = Manager::new(root.to_path_buf(), Vec::new());
+        assert!(m.run(&mut rt, &mut core, "ensure", Some("[SYSYEM]")).iter().any(|l| l.starts_with("started alpha")));
+        write(&root, "[SYSYEM]/late/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "[SYSYEM]/late/s.lua", "print('late up')\n");
+        let log = m.run(&mut rt, &mut core, "ensure", Some("[SYSYEM]"));
+        assert!(log.iter().any(|l| l.starts_with("started late")), "{log:#?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

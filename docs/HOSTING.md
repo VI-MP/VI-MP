@@ -171,7 +171,8 @@ number), and players add `:30120` to the address.
 ## 3. server.cfg
 
 Same syntax as FiveM's: `set`/`setr`/`sets`, `ensure`/`start`, `exec`, `sv_hostname`, `sv_maxclients`,
-`sv_password`, `endpoint_add_udp`/`endpoint_add_tcp`. A good start:
+`sv_password`, `endpoint_add_udp`/`endpoint_add_tcp`. A folder between brackets is a category: `ensure [category]`
+starts every resource inside it (see [RESOURCES.md](RESOURCES.md#a-whole-category-folder-ensure-category)). A good start:
 
 ```
 endpoint_add_udp "0.0.0.0:7788"
