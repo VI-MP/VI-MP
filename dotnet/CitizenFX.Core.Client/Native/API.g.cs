@@ -741,6 +741,7 @@ namespace CitizenFX.Core.Native
         public static int GetPedWaypointProgress(int p0) => Get<int>("GetPedWaypointProgress", p0);
         public static bool GetPedWeaponGuidAtAttachPoint(int p0, int p1, int p2, bool p3) => Get<bool>("GetPedWeaponGuidAtAttachPoint", p0, p1, p2, p3);
         public static uint GetPedWeapontypeInSlot(int p0, InputArgument p1) => Get<uint>("GetPedWeapontypeInSlot", p0, p1);
+        public static float GetPedWetnessAmount(int p0) => Get<float>("GetPedWetnessAmount", p0);
         public static int GetPedsJacker(int p0) => Get<int>("GetPedsJacker", p0);
         public static int GetPerscharIndexFromPedIndex(int p0) => Get<int>("GetPerscharIndexFromPedIndex", p0);
         public static uint GetPerscharModelName(InputArgument p0) => Get<uint>("GetPerscharModelName", p0);
@@ -2889,7 +2890,6 @@ namespace CitizenFX.Core.Native
         public static void N_0x4c47cbff01301b5a(int p0) => Run("N_0x4c47cbff01301b5a", p0);
         public static bool N_0x4c4d76f1366eee3a(InputArgument p0, int p1) => Get<bool>("N_0x4c4d76f1366eee3a", p0, p1);
         public static void N_0x4c62ea295794f116(InputArgument p0) => Run("N_0x4c62ea295794f116", p0);
-        public static float N_0x4c68aa237855126a(int p0) => Get<float>("N_0x4c68aa237855126a", p0);
         public static int N_0x4c941fa2c85614fe(InputArgument p0, Vector3 p1, int p2, Vector3 p3, bool p4, bool p5, int p6, bool p7, bool p8) => Get<int>("N_0x4c941fa2c85614fe", p0, p1, p2, p3, p4, p5, p6, p7, p8);
         public static int N_0x4c941fa2c85614fe(InputArgument p0, float p1X, float p1Y, float p1Z, int p2, float p3X, float p3Y, float p3Z, bool p4, bool p5, int p6, bool p7, bool p8) => N_0x4c941fa2c85614fe(p0, new Vector3(p1X, p1Y, p1Z), p2, new Vector3(p3X, p3Y, p3Z), p4, p5, p6, p7, p8);
         public static bool N_0x4c95611645602345(InputArgument p0) => Get<bool>("N_0x4c95611645602345", p0);
